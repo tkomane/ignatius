@@ -716,6 +716,8 @@ pub struct SchemaDiffState {
     pub source_schema: String,
     /// Target schema name (e.g. "staging" or "public").
     pub target_schema: String,
+    /// Available schemas discovered from the connected object tree.
+    pub available_schemas: Vec<String>,
     /// Loaded structural difference between the two schemas.
     pub diff: Option<crate::migration::SchemaDiff>,
     /// Active tab in the overlay.
@@ -746,6 +748,13 @@ impl SchemaDiffState {
         unicode: bool,
     ) -> Self {
         let mut state = Self {
+            available_schemas: {
+                let mut schemas = vec![source_schema.clone()];
+                if target_schema != source_schema {
+                    schemas.push(target_schema.clone());
+                }
+                schemas
+            },
             source_schema,
             target_schema,
             diff,
@@ -832,12 +841,58 @@ impl SchemaDiffState {
         }
     }
 
+    /// Replaces the selectable schema list used by source/target cycling.
+    #[must_use]
+    pub fn with_available_schemas(mut self, schemas: Vec<String>) -> Self {
+        if !schemas.is_empty() {
+            self.available_schemas = schemas;
+        }
+        self
+    }
+
+    /// Advances the source schema through `available_schemas`.
+    pub fn cycle_source_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.source_schema, &self.available_schemas)
+    }
+
+    /// Advances the target schema through `available_schemas`.
+    pub fn cycle_target_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.target_schema, &self.available_schemas)
+    }
+
+    /// Swaps the selected source and target schemas.
+    pub fn swap_schemas(&mut self) -> bool {
+        if self.source_schema == self.target_schema {
+            return false;
+        }
+        std::mem::swap(&mut self.source_schema, &mut self.target_schema);
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+        true
+    }
+
     /// Moves focus to previous column in Table Designer.
     pub fn prev_column(&mut self) {
         if self.blueprint.focused_column > 0 {
             self.blueprint.focused_column -= 1;
         }
     }
+}
+
+fn cycle_schema_name(current: &mut String, available: &[String]) -> bool {
+    if available.len() < 2 {
+        return false;
+    }
+    let next_idx = available
+        .iter()
+        .position(|name| name == current)
+        .map_or(0, |idx| (idx + 1) % available.len());
+    let next = &available[next_idx];
+    if next == current {
+        return false;
+    }
+    current.clone_from(next);
+    true
 }
 
 /// Active step in the bulk data import wizard.
@@ -1154,8 +1209,6 @@ impl RoutineRunnerState {
             .map(|routine| crate::routine::RoutineCall {
                 routine: routine.clone(),
                 options: crate::routine::RoutineExecutionOptions {
-                    schema: routine.schema.clone(),
-                    name: routine.name.clone(),
                     args: self.args.clone(),
                     rollback_savepoint: self.rollback_savepoint,
                     timeout_ms: Some(30_000),
@@ -1303,6 +1356,17 @@ impl MaintenanceOpsStep {
     }
 }
 
+/// One maintenance command the server has not answered yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaintenanceRun {
+    /// Identifies the run, so an answer to another request cannot end it.
+    pub request: u64,
+    /// The SQL that was sent.
+    pub sql: String,
+    /// Whether cancellation was requested. The run lasts until the server answers.
+    pub cancelling: bool,
+}
+
 /// Interactive state for the maintenance operations runner and pub/sub monitor (`033-listen-notify-and-maintenance-ops`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaintenanceOpsState {
@@ -1322,8 +1386,14 @@ pub struct MaintenanceOpsState {
     pub selected_idx: usize,
     /// Maintenance operation kind (Vacuum, Analyze, Reindex).
     pub maintenance_kind: crate::ops::MaintenanceKind,
-    /// Target relation or table name for maintenance.
-    pub target_relation: String,
+    /// What maintenance will work on.
+    pub target: crate::ops::MaintenanceTarget,
+    /// The time limits the server will apply, or why they could not be read.
+    /// `None` until the server answers.
+    pub limits: Option<Result<crate::ops::MaintenanceLimits, String>>,
+    /// The command in flight. The screen stays open until the server answers,
+    /// so no run can hold the query connection unseen.
+    pub run: Option<MaintenanceRun>,
     /// Last maintenance execution result.
     pub last_result: Option<crate::ops::MaintenanceResult>,
     /// Live progress entries from pg_stat_progress_*.
@@ -1352,7 +1422,9 @@ impl Default for MaintenanceOpsState {
                 verbose: true,
                 analyze: true,
             },
-            target_relation: String::new(),
+            target: crate::ops::MaintenanceTarget::Unset,
+            limits: None,
+            run: None,
             last_result: None,
             progress: Vec::new(),
             executing: false,
@@ -1363,16 +1435,28 @@ impl Default for MaintenanceOpsState {
 }
 
 impl MaintenanceOpsState {
-    /// The command the screen describes. It is unconfirmed: only an accepted
-    /// production review confirms one, and only for that run.
-    #[must_use]
-    pub fn options(&self) -> crate::ops::MaintenanceOptions {
-        let target = self.target_relation.trim();
-        crate::ops::MaintenanceOptions {
+    /// The command the screen describes, with its SQL. It is unconfirmed: only
+    /// an accepted production review confirms one, and only for that run.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no command yet, such as no target being chosen.
+    pub fn command(&self) -> Result<(crate::ops::MaintenanceOptions, String), String> {
+        use crate::ops::MaintenanceTarget;
+        let target = match &self.target {
+            MaintenanceTarget::Unset => {
+                return Err("choose a table (t) or the whole database (d)".to_owned());
+            }
+            MaintenanceTarget::Database => None,
+            MaintenanceTarget::Relation(name) => Some(name.clone()),
+        };
+        let options = crate::ops::MaintenanceOptions {
             kind: self.maintenance_kind.clone(),
-            target: (!target.is_empty()).then(|| target.to_owned()),
+            target,
             confirm_production: false,
-        }
+        };
+        let sql = crate::ops::build_maintenance_sql(&options)?;
+        Ok((options, sql))
     }
 
     /// Scroll down.
@@ -1437,6 +1521,7 @@ impl MaintenanceOpsState {
                 analyze: true,
             },
         };
+        self.status_message = None;
     }
 }
 
@@ -3060,6 +3145,11 @@ pub enum NamePurpose {
     RollbackToSavepoint,
     /// Releasing a named savepoint inside an active transaction.
     ReleaseSavepoint,
+    /// Choosing the table the maintenance screen works on.
+    MaintenanceTarget {
+        /// Why the latest name could not be read.
+        error: Option<&'static str>,
+    },
     /// Editing a reviewed directive in the active editor buffer.
     EditPsqlArguments {
         /// Identity and revision of the editor when the prompt opened.
@@ -3217,14 +3307,21 @@ impl NamePrompt {
         }
     }
 
-    pub(crate) fn set_save_name_error(&mut self, message: Option<&'static str>) {
-        if let NamePurpose::SaveQuery { error, .. } = &mut self.purpose {
+    /// Whether the name is edited at a caret, rather than only at its end.
+    pub(crate) fn edits_name_at_caret(&self) -> bool {
+        self.saves_query() || matches!(self.purpose, NamePurpose::MaintenanceTarget { .. })
+    }
+
+    pub(crate) fn set_name_error(&mut self, message: Option<&'static str>) {
+        if let NamePurpose::SaveQuery { error, .. } | NamePurpose::MaintenanceTarget { error } =
+            &mut self.purpose
+        {
             *error = message;
         }
     }
 
     pub(crate) fn requires_usable_geometry(&self) -> bool {
-        self.edits_psql_argument() || self.saves_query()
+        self.edits_psql_argument() || self.edits_name_at_caret()
     }
 
     pub(crate) fn field_caret(&self) -> usize {
@@ -3367,6 +3464,21 @@ impl NamePrompt {
                 error: None,
             },
             note: "name or collection/name (.sql)".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for the table the maintenance screen works on, starting
+    /// from the name it already has.
+    #[must_use]
+    pub fn for_maintenance_target(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "Table to maintain, as name or schema.name".to_owned(),
+            purpose: NamePurpose::MaintenanceTarget { error: None },
+            note: "Taken as typed, so case matters. Empty clears the target.".to_owned(),
             export_format: None,
             prepare_picker: None,
         }
@@ -5366,6 +5478,8 @@ pub struct Model {
     pub maintenance_ops: Option<MaintenanceOpsState>,
     /// Request counter for in-flight maintenance operations.
     pub maintenance_ops_request: u64,
+    /// Request counter for reading the maintenance time limits.
+    pub(crate) maintenance_limits_request: u64,
     /// Interactive query performance and pg_stat_statements forensics overlay state.
     pub query_performance: Option<QueryPerformanceState>,
     /// Request counter for in-flight query performance operations.
@@ -5521,7 +5635,12 @@ impl Model {
     /// the boot reveal and the mouse clock depend on.
     #[must_use]
     pub const fn is_busy_animating(&self) -> bool {
-        self.phase.is_busy() || matches!(self.connection, ConnectionState::Connecting { .. })
+        self.phase.is_busy()
+            || matches!(self.connection, ConnectionState::Connecting { .. })
+            || matches!(
+                self.query_bench,
+                Some(QueryBenchState { loading: true, .. })
+            )
     }
 
     /// Whether a statement, plan, or explicit transaction-control round trip is in flight.
@@ -5610,13 +5729,22 @@ impl Model {
         self.next_update_request
     }
 
-    /// Discards the import and any screen operation under review, which are
-    /// tied to a retired physical connection.
+    /// Discards the import, any screen operation under review and the running
+    /// maintenance command, which are tied to a retired physical connection.
     pub(crate) fn retire_import(&mut self) {
         self.import_wizard = None;
         self.pending_import = None;
         self.pending_operation = None;
         self.import_in_flight = None;
+        if let Some(ops) = &mut self.maintenance_ops {
+            ops.limits = None;
+            if ops.run.take().is_some() {
+                ops.executing = false;
+                ops.status_message = Some(
+                    "The connection ended during maintenance; its outcome is unknown.".to_owned(),
+                );
+            }
+        }
     }
 
     /// Captures a ready query session through its existing physical installation identity.
@@ -5634,8 +5762,9 @@ impl Model {
     }
 
     /// Whether an open overlay is running something on the user's session: a
-    /// benchmark, or a routine call with rollback off. The overlay cannot be
-    /// closed and the connection cannot be changed until it ends.
+    /// benchmark, a routine call with rollback off, or a maintenance command.
+    /// The overlay cannot be closed, the connection cannot be changed and no
+    /// other overlay may start such work until it ends.
     #[must_use]
     pub(crate) fn overlay_holds_session(&self) -> bool {
         self.query_bench.as_ref().is_some_and(|bench| bench.loading)
@@ -5643,6 +5772,10 @@ impl Model {
                 .routine_runner
                 .as_ref()
                 .is_some_and(|runner| runner.live_call)
+            || self
+                .maintenance_ops
+                .as_ref()
+                .is_some_and(|ops| ops.run.is_some())
     }
 
     /// The environment classification of the current connection.

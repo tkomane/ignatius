@@ -3237,8 +3237,6 @@ fn a_routine_call_keeps_its_writes_only_with_rollback_off() {
         let start = |name: &str, rollback: bool, accepted_on: u64| {
             let routine = routines.iter().find(|r| r.name == name).unwrap().clone();
             let options = crate::routine::RoutineExecutionOptions {
-                schema: routine.schema.clone(),
-                name: routine.name.clone(),
                 args: std::collections::BTreeMap::new(),
                 rollback_savepoint: rollback,
                 timeout_ms: None,

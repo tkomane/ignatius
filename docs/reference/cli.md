@@ -20,6 +20,14 @@ ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --outpu
 ignatius maintain "$DATABASE_URL" analyze '"my.schema".orders'
 ```
 
+A routine name can have several overloads. `run-routine` and `profile-routine` then call nothing, exit `2` and list each signature. Pass the one you mean, with its argument types:
+
+```bash
+ignatius run-routine "$DATABASE_URL" 'billing.close(integer, text)' -a 7 -a final
+```
+
+PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` work, and only input parameters count. The name before the parenthesis is read as above. If the same text is also the whole name of another routine, it is refused until you quote the name: `'billing."close"(integer)'` or `'billing."close(integer)"'`.
+
 `run-routine` takes each argument as `-a name=value`, or as `-a value` by position. PostgreSQL reads the value as the parameter's type, exactly as given after outer spaces are removed. `null` in any case means `NULL`. To pass the text `null`, or to keep outer spaces, give one whole SQL string: `-a "note='null'"`. A `VARIADIC` parameter takes the whole array, such as `-a "tags={a,b}"`.
 
 A parameter name is used exactly as typed, or in double quotes as in SQL: `-a "my arg=5"` and `-a '"my arg"=5'` are the same. A parameter without a name is listed as `arg1`, `arg2` and so on, by its place among all the parameters. A parameter of a polymorphic type such as `anyelement` takes its type from the value, and a value given here has none, so the call is refused with exit `2` unless another parameter's default settles the type.
@@ -32,6 +40,8 @@ An argument that no parameter takes is refused with exit `2` before the routine 
 - a second value for one parameter, whether by name or by position. A position counts every `-a` before it, so in `-a b=1 -a 5` the `5` is for the second parameter, not the first.
 
 A value that contains `=` needs the parameter's name or position in front of it, as in `-a "filter=a=b"` or `-a '$1=a=b'`. Without one, the text before the first `=` is read as a name.
+
+`profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
 
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 

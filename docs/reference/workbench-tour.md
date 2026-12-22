@@ -180,8 +180,8 @@ The wheel moves one match at a time when the picker shows one match. Below
 
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="../assets/motion/palette-themes-still.png" />
-    <img src="../assets/motion/palette-themes.png" alt="Browsing Theme entries in the floating Spotlight palette renders live mini-workbench previews for field-industrial, material, atelier, and paper before sweeping a luminous theme curtain across the workspace." width="92%" />
+    <source media="(prefers-reduced-motion: reduce)" srcset="../assets/motion/theme-picker-still.png" />
+    <img src="../assets/motion/theme-picker.gif" alt="Ctrl+P opens the command palette and typing theme: narrows it to the seven themes. Each step down the list redraws a small workbench in the next theme. Choosing paper sweeps the whole workbench from dark to light, then field-industrial and atelier are applied the same way." width="92%" />
   </picture>
 </p>
 
@@ -195,6 +195,12 @@ Browse `Theme: ...` entries right inside the `Ctrl+P` palette to inspect a live 
 </p>
 
 Seven curated built-in palettes (`atelier`, `paper`, `material`, `field-industrial`, `dark`, `light`, and `high-contrast`) ship out of the box, or `ui.theme = "auto"` can match your terminal background via OSC 11. Every non-border foreground token across all seven palettes is pinned by automated tests at `>= 4.5:1` WCAG contrast (`>= 7.0:1` in `high-contrast`) across all four elevation surfaces.
+
+<p align="center">
+  <img src="../assets/screenshots/workbench-atelier.png" alt="The workbench in the atelier theme: object tree, a SQL editor with three open tabs, and a 14-row result sorted by amount_cents with its column statistics underneath." width="92%" />
+  <br />
+  <sub><code>atelier</code>: warm espresso dark, the default.</sub>
+</p>
 
 <table>
   <tr>

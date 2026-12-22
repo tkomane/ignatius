@@ -184,6 +184,54 @@ pub struct MaintenanceOptions {
     pub confirm_production: bool,
 }
 
+/// What the maintenance screen will work on.
+///
+/// The whole database is a choice of its own. An empty name must never mean it,
+/// or clearing a field would turn one locked table into all of them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum MaintenanceTarget {
+    /// Nothing is chosen, so nothing can run.
+    #[default]
+    Unset,
+    /// The connected database, as each command reads having no table name.
+    Database,
+    /// One relation, written as `name` or `schema.name`.
+    Relation(String),
+}
+
+/// The server-side time limits on a maintenance run, as PostgreSQL reports them
+/// on the session that will run it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaintenanceLimits {
+    /// `statement_timeout`, where `0` means none.
+    pub statement_timeout: String,
+    /// `lock_timeout`, where `0` means none.
+    pub lock_timeout: String,
+    /// `transaction_timeout`, which PostgreSQL has from version 17.
+    pub transaction_timeout: Option<String>,
+}
+
+impl MaintenanceLimits {
+    /// The limits in words. `transaction_timeout` is named only when it is set,
+    /// because reaching it closes the connection as well.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let value = |setting: &str| match setting {
+            "0" => "none".to_owned(),
+            other => other.to_owned(),
+        };
+        let mut text = format!(
+            "statement_timeout {}, lock_timeout {}",
+            value(&self.statement_timeout),
+            value(&self.lock_timeout)
+        );
+        if let Some(limit) = self.transaction_timeout.as_deref().filter(|&t| t != "0") {
+            text.push_str(&format!(", transaction_timeout {limit}"));
+        }
+        text
+    }
+}
+
 /// Live progress telemetry entry reported from `pg_stat_progress_*` system views.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaintenanceProgressEntry {

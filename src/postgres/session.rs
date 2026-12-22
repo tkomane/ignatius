@@ -1839,37 +1839,108 @@ impl Session {
         crate::postgres::metadata::discover_routines(&self.client, schema, routine_name).await
     }
 
-    /// Finds a routine by name and calls it, with its changes rolled back or
-    /// kept. With several overloads it calls the first one found.
+    /// Finds the one routine that `readings` of a typed name stand for.
     ///
-    /// Refuses to start while the session is inside a transaction block.
-    pub async fn execute_routine(
+    /// Several matches are refused with each signature, because choosing one
+    /// could call the wrong routine and keep what it changed. Nothing is called.
+    pub async fn find_routine(
         &self,
-        options: &crate::routine::RoutineExecutionOptions,
-    ) -> Result<crate::routine::RoutineExecutionResult, Diagnostic> {
-        let routines = self
-            .discover_routines(Some(&options.schema), Some(&options.name))
-            .await?;
-        let routine = routines.into_iter().next().ok_or_else(|| {
-            Diagnostic::new(
+        readings: &[crate::query::identifiers::RoutineReading],
+    ) -> Result<crate::routine::RoutineSignature, Diagnostic> {
+        let attempted = "finding the routine to call";
+        let mut found = Vec::new();
+        for reading in readings {
+            if reading.argument_types.is_none() {
+                found.extend(
+                    self.discover_routines(Some(&reading.schema), Some(&reading.name))
+                        .await?,
+                );
+                continue;
+            }
+            match crate::postgres::metadata::routine_by_signature(
+                &self.client,
+                &reading.to_string(),
+            )
+            .await
+            {
+                Ok(routine) => found.extend(routine),
+                // The text is a whole name that exists, so it need not also
+                // read as argument types.
+                Err(_) if !found.is_empty() => {}
+                Err(mut diagnostic) if diagnostic.kind == DiagnosticKind::Query => {
+                    diagnostic.kind = DiagnosticKind::Usage;
+                    diagnostic.headline =
+                        format!("cannot look up routine {reading}: {}", diagnostic.headline);
+                    diagnostic.attempted = attempted.to_owned();
+                    diagnostic.statement_number = None;
+                    diagnostic.position = None;
+                    return Err(diagnostic.next_action(
+                        "check the argument types. One outside the search path needs its schema, as in app.mood",
+                    ));
+                }
+                Err(diagnostic) => return Err(diagnostic),
+            }
+        }
+
+        let signatures = |routines: &[crate::routine::RoutineSignature]| {
+            let listed: Vec<_> = routines.iter().map(|r| r.identity.as_str()).collect();
+            crate::query::value::sanitize_for_display(&listed.join("; "))
+        };
+        if found.len() > 1 {
+            let refusal = Diagnostic::new(
                 DiagnosticKind::Usage,
                 format!(
-                    "routine \"{}\".\"{}\" not found",
-                    options.schema, options.name
+                    "{} routines match, so none was called: {}",
+                    found.len(),
+                    signatures(&found)
                 ),
-                "executing routine",
-            )
-            .likely_cause("the function or procedure name does not exist in the specified schema")
-            .next_action(
-                "verify the schema and routine name via ignatius run-routine or the object tree",
-            )
-        })?;
-        let call = crate::routine::RoutineCall {
-            routine,
-            options: options.clone(),
+                attempted,
+            );
+            return Err(match readings {
+                // Without quotes, a listed signature would be read both ways again.
+                [name, signature] => refusal
+                    .likely_cause("this text is one routine's whole name and another's signature")
+                    .next_action(format!(
+                        "quote the name: {signature} is the signature, and {name} is the whole name"
+                    )),
+                _ => refusal
+                    .likely_cause(
+                        "the name is overloaded, and only the argument types tell them apart",
+                    )
+                    .next_action(
+                        "pass one of these signatures in place of the name, in single quotes for the shell",
+                    ),
+            });
+        }
+        if let Some(routine) = found.pop() {
+            return Ok(routine);
+        }
+
+        // The last reading is the signature when there is one.
+        let typed = readings.last().map(ToString::to_string).unwrap_or_default();
+        let missing = Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("routine {typed} not found"),
+            attempted,
+        );
+        let overloads = match readings.last() {
+            Some(reading) if reading.argument_types.is_some() => {
+                self.discover_routines(Some(&reading.schema), Some(&reading.name))
+                    .await?
+            }
+            _ => Vec::new(),
         };
-        self.call_routine(&call, &StatementCancellation::new())
-            .await
+        Err(if overloads.is_empty() {
+            missing
+                .likely_cause(
+                    "the function or procedure name does not exist in the specified schema",
+                )
+                .next_action("verify the schema and routine name in the object tree")
+        } else {
+            missing
+                .likely_cause("a routine with that name exists, but not with these argument types")
+                .next_action(format!("pass one of these: {}", signatures(&overloads)))
+        })
     }
 
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
@@ -1881,7 +1952,7 @@ impl Session {
     /// server reports the session outside a transaction block. Inside one, the
     /// rollback would end the caller's transaction and discard its work, and a
     /// call whose changes should be kept would only join it.
-    pub(crate) async fn call_routine(
+    pub async fn call_routine(
         &self,
         call: &crate::routine::RoutineCall,
         cancellation: &StatementCancellation,
@@ -2001,27 +2072,20 @@ impl Session {
     }
 
     /// Profiles a PL/pgSQL routine using plpgsql_check if available or built-in static inspection.
+    ///
+    /// It also calls the routine once, rolled back, with each default or NULL.
+    /// The report says so when that call fails, because the rest still stands.
     pub async fn profile_routine(
         &self,
-        schema: &str,
-        name: &str,
+        routine: &crate::routine::RoutineSignature,
     ) -> Result<crate::routine::RoutineProfileReport, Diagnostic> {
-        let routines = self.discover_routines(Some(schema), Some(name)).await?;
-        let routine = routines.into_iter().next().ok_or_else(|| {
-            Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!("routine \"{schema}\".\"{name}\" not found"),
-                "profiling routine",
-            )
-        })?;
-
         let ext_check_query = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'plpgsql_check') AS has_check;";
         let ext_row = self.client.query_one(ext_check_query, &[]).await;
         let has_plpgsql_check = ext_row.is_ok_and(|r| r.get("has_check"));
 
         let mut findings = Vec::new();
         if has_plpgsql_check {
-            let check_query = crate::routine::plpgsql_check_sql(&routine.schema, &routine.name);
+            let check_query = crate::routine::plpgsql_check_sql(&routine.identity);
             if let Ok(check_rows) = self.client.query(&check_query, &[]).await {
                 for row in check_rows {
                     let msg: String = row.get("message");
@@ -2039,43 +2103,44 @@ impl Session {
         }
 
         if findings.is_empty() {
-            findings = crate::routine::static_inspect_routine_source(&routine);
+            findings = crate::routine::static_inspect_routine_source(routine);
         }
 
-        let exec_options = crate::routine::RoutineExecutionOptions {
-            schema: schema.to_string(),
-            name: name.to_string(),
-            args: std::collections::BTreeMap::new(),
-            rollback_savepoint: true,
-            timeout_ms: Some(10000),
+        let sample = crate::routine::RoutineCall {
+            routine: routine.clone(),
+            options: crate::routine::RoutineExecutionOptions {
+                args: std::collections::BTreeMap::new(),
+                rollback_savepoint: true,
+                timeout_ms: Some(10000),
+            },
         };
-
-        let exec_result = self.execute_routine(&exec_options).await;
-        let (elapsed_ms, notices, invocation_sql, rolled_back) = match exec_result {
-            Ok(res) => (
-                res.elapsed_ms,
-                res.notices,
-                res.executed_sql,
-                res.rolled_back,
-            ),
-            Err(_) => {
-                let call_sql = crate::routine::build_routine_call_sql(
-                    &routine,
-                    &std::collections::BTreeMap::new(),
-                );
-                (0.0, Vec::new(), call_sql, true)
-            }
-        };
-
-        Ok(crate::routine::RoutineProfileReport {
-            routine,
+        let mut report = crate::routine::RoutineProfileReport {
+            routine: routine.clone(),
             findings,
-            invocation_sql,
-            notices,
-            elapsed_ms,
-            rolled_back,
+            invocation_sql: String::new(),
+            notices: Vec::new(),
+            elapsed_ms: None,
+            sample_call_error: None,
+            rolled_back: true,
             has_plpgsql_check,
-        })
+        };
+        match self
+            .call_routine(&sample, &StatementCancellation::new())
+            .await
+        {
+            Ok(result) => {
+                report.elapsed_ms = Some(result.elapsed_ms);
+                report.notices = result.notices;
+                report.invocation_sql = result.executed_sql;
+                report.rolled_back = result.rolled_back;
+            }
+            Err(diagnostic) => {
+                report.invocation_sql =
+                    crate::routine::build_routine_call_sql(routine, &sample.options.args);
+                report.sample_call_error = Some(diagnostic.into());
+            }
+        }
+        Ok(report)
     }
 
     /// Returns the captured asynchronous notifications received since the connection opened (`033-listen-notify-and-maintenance-ops`).
@@ -2091,11 +2156,98 @@ impl Session {
     }
 
     /// Executes a database maintenance operation (VACUUM, ANALYZE, REINDEX, CLUSTER) with notice and duration telemetry (`033-listen-notify-and-maintenance-ops`).
+    ///
+    /// It runs under this session's own `statement_timeout` and `lock_timeout`.
+    /// Nothing here sets or restores a limit, so whoever opened the session
+    /// decides how long maintenance may take.
     pub async fn execute_maintenance(
         &self,
         options: &crate::ops::MaintenanceOptions,
     ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
         let _gate = self.user_sql_gate.lock().await;
+        self.execute_maintenance_locked(options).await
+    }
+
+    /// [`Self::execute_maintenance`] on a session the user is also working in.
+    ///
+    /// It can be cancelled, and it refuses to start inside a transaction:
+    /// `VACUUM` cannot run there, and the others would hold their locks until
+    /// the user ended it.
+    pub async fn execute_maintenance_cancellable(
+        &self,
+        options: &crate::ops::MaintenanceOptions,
+        cancellation: &StatementCancellation,
+    ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
+        let withdrawn = || {
+            Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "maintenance was cancelled before it was sent",
+                "executing maintenance command",
+            )
+        };
+        let _gate = self
+            .wait_for_user_sql(cancellation)
+            .await
+            .ok_or_else(withdrawn)?;
+        self.require_autocommit(
+            "maintenance",
+            "executing maintenance command",
+            "maintenance command",
+        )
+        .await?;
+        let _execution = cancellation
+            .admit(self.cancel_handle())
+            .ok_or_else(withdrawn)?;
+        self.execute_maintenance_locked(options).await
+    }
+
+    /// Reads the time limits a maintenance run on this session would have.
+    ///
+    /// The server is asked, because a role or database default and a `SET` typed
+    /// in the editor both count and neither is known here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a reason fit for the screen when the session is busy, is inside a
+    /// transaction, or does not answer.
+    pub async fn maintenance_limits(&self) -> Result<crate::ops::MaintenanceLimits, String> {
+        let row = self
+            .read_shared_catalogue(single_row(
+                &self.client,
+                "SELECT current_setting('statement_timeout') AS statement, \
+                 current_setting('lock_timeout') AS lock, \
+                 current_setting('transaction_timeout', true) AS transaction",
+            ))
+            .await
+            .map_err(|deferral| {
+                match deferral {
+                    CatalogueDeferral::Busy => "the query connection is busy",
+                    CatalogueDeferral::Transaction => {
+                        "a transaction is open on the query connection"
+                    }
+                    CatalogueDeferral::StateUnknown => {
+                        "the query connection's transaction state is unknown"
+                    }
+                }
+                .to_owned()
+            })?
+            .map_err(|err| from_query_error(&err, 0).headline)?
+            .ok_or_else(|| "PostgreSQL did not report them".to_owned())?;
+        let read = |name: &str| row.get(name).map(str::to_owned);
+        match (read("statement"), read("lock")) {
+            (Some(statement_timeout), Some(lock_timeout)) => Ok(crate::ops::MaintenanceLimits {
+                statement_timeout,
+                lock_timeout,
+                transaction_timeout: read("transaction"),
+            }),
+            _ => Err("PostgreSQL did not report them".to_owned()),
+        }
+    }
+
+    async fn execute_maintenance_locked(
+        &self,
+        options: &crate::ops::MaintenanceOptions,
+    ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
         let mut options = options.clone();
         if options.target.is_none()
             && matches!(
@@ -2153,7 +2305,15 @@ impl Session {
                 notices,
                 message: format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
             }),
-            Err(e) => Err(from_query_error(&e, 1)),
+            Err(e) => {
+                let mut diagnostic = from_query_error(&e, 1);
+                if diagnostic.kind == DiagnosticKind::Connection {
+                    diagnostic.headline =
+                        "the connection was lost during maintenance; its outcome is unknown"
+                            .to_owned();
+                }
+                Err(diagnostic)
+            }
         }
     }
 

@@ -18,7 +18,7 @@ before trusting anything else.
 
 ## Routine parameters are read from the catalog - 22 December 2026
 
-- **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. `parse_routine_arguments` is gone.
+- **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
 - **What changed**:
   - `discover_routines` in `src/postgres/metadata.rs` reads each parameter's name, mode, type and default from `pg_proc`, still in one query for the whole list. The columns of a `RETURNS TABLE` are listed too, with mode `table`.
   - Names arrive without their quotes, so `-a MyArg=5` reaches a parameter declared `"MyArg"`. The quoted form, which was the only one that worked before, still does. A signature on screen quotes a name that would not read as one.
@@ -32,6 +32,47 @@ before trusting anything else.
   - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL` (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
+## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
+
+- **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
+- **Target**: it starts from the table, partitioned table or materialized view selected in the Object Tree. `t` edits it in the name prompt, through `parse_object_name`. `d` chooses the whole database. `MaintenanceTarget` in `src/ops/mod.rs` keeps "nothing chosen" apart from "whole database", so a cleared name runs nothing.
+- **Behaviour changes, accepted by the owner on 22 December 2026**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database, and now needs a table or `d` first. Maintenance runs on the query connection, so its screen stays open until the run ends or `Ctrl+C` stops it.
+- **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
+- **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
+- **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
+- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
+- **Verification**: recorded in the pull request.
+
+## Overloads are told apart, and a profile says when its call failed - 22 December 2026
+
+- **What was wrong**:
+  - `ignatius run-routine` and `profile-routine` called the first routine with the typed name. With several overloads the wrong one could run, and `--rollback false` kept its changes. `p` in the workbench did the same.
+  - A profile dropped the error of its sample call and showed `0.00ms` and `Rollback: YES`, as if the call had worked.
+- **What changed**:
+  - `Session::find_routine` turns the typed text into one routine or refuses it with exit `2`, listing the signatures, before anything is called. Calls and profiles now take that routine, so nothing looks one up by name again.
+  - Both commands accept a signature such as `public.f(integer, text)`. The server's `regprocedure` reads the types. The name keeps the meaning it has without a signature: no case folding, and `public` when no schema is typed.
+  - Without quotes, `f(integer)` can also be a routine's whole name, as before. Both readings are looked up, and the text is refused if both exist.
+  - The table, the JSON and the workbench profile screen give the reason a sample call failed. `elapsed_ms` is then `null`, and the new `sample_call_error` holds the message and SQLSTATE. The exit status stays `0`, because the rest of the report stands.
+- **Also fixed, because a chosen signature could not be called**: an unnamed parameter of a type such as `double precision` was read as a parameter named `double`.
+- **Behaviour change for the owner to accept**: a script that passes an overloaded name now fails with exit `2` until it passes a signature.
+- **Limits**: the sample call passes each default, or NULL, so a routine that needs a value can fail for that reason alone. `plpgsql_check` is now asked about the exact overload, but no test server has that extension, so only the SQL is checked.
+- **Verification**: recorded in the pull request.
+
+## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
+
+- **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
+- **Why it was rare, and new**: with crossterm's default reader, the kernel clears the flag during the restore, because the terminal is registered with kqueue. The `use-dev-tty` reader, on since 22 December 2026, waits in `select` for up to 100 ms at a time on a thread that stops once the client is quitting. If a busy machine makes the quit outlast that wait, nothing clears the flag before the client exits.
+- **What changed**: tests only. `tests/support/tty_attributes.rs` ignores `PENDIN` and compares everything else exactly, for both `tests/guided_commands_contract.rs` and `tests/terminal_restore.rs`, which had the same comparison. A failure now prints the client's exit status, both readings and the transcript. The client is unchanged: a shell works normally with the flag set, and `/usr/bin/less` leaves it set too.
+- **Verification**, in owned macOS PTYs:
+  - Client built with a temporary 150 ms delay before the restore: the flag was left set in 200 of 200 quits with the `use-dev-tty` reader and 0 of 200 with the default reader.
+  - Unmodified client, paused for 120 ms just after Ctrl+Q: 5 of 2,660 quits with the `use-dev-tty` reader and 0 of 2,400 with the default reader. Without a pause, 0 of 1,500 with either.
+  - Every one of those 205 terminals matched its original attributes exactly after one ordinary line was read. With the flag set, `zsh`, `bash` and `sh` each ran the next typed command.
+  - With the delayed client, both tests that had failed did so again under the exact comparison and passed under the corrected one.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## The routine runner takes argument values - 22 December 2026
 
 - **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
@@ -42,10 +83,9 @@ before trusting anything else.
   - Values, the last result and the last profile are cleared when another routine is selected. None of them can change while a request runs, so an answer is never shown beside values it did not come from.
 - **The SQL a value becomes**: every value is now one string literal, for the CLI too. Before, a value that began with a quote was sent as raw SQL and could end the call and start another statement. A number was sent bare, so `007` reached a `text` parameter as `7`. A cast to `character` or `bit` kept only the first character. A `VARIADIC` routine could not be called at all.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
-- **Decision for the owner**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
+- **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
-  - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails (addressed by the entry above).
-  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant (the entry above says so before the call).
+  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant (the entry on routine parameters above says so before the call).
   - `p` profiles with defaults or `NULL`, not with the values set.
   - The routine list does not scroll, so a routine below the last row can be selected but not seen.
   - A returned `NULL` and a returned empty text look the same in the result rows.
@@ -66,8 +106,6 @@ before trusting anything else.
   - The workbench calls the overload it shows. It used to look the name up again and take the first match.
 - **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
 - **Known gaps**:
-  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
-  - A profile does not say when its sample call failed.
   - The workbench has no way to type an argument. A call uses each default, or NULL (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
@@ -77,10 +115,41 @@ before trusting anything else.
 - **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
 - **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
 - **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
-- **Known gaps found on the way, not fixed here**:
-  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
-  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
+- **Known gaps found on the way**: two about maintenance and two about the routine runner. The two entries above fixed all four.
 - **Verification**: recorded in the pull request.
+
+## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026
+
+- **What changed**:
+  - **Results live running state after failure** (`src/ui/widgets/results.rs`): broadened `previous_cancellation` to `previous_non_success` (`Cancelled | Failed`) so starting a new query after a failed execution (outside a failed transaction) shows `Running` instead of stale `Failed`, or `Previous result` when retained rows remain.
+  - **Query Benchmark busy animation** (`src/app/model.rs`): `Model::is_busy_animating` now returns `true` while `query_bench.loading` is `true`, driving the spinner and heartbeat meter.
+  - **ER diagram card width** (`src/diagram/mod.rs`): fixed the `" : "` separator width calculation from `+ 2` to `+ 3` so Unicode and ASCII cards retain the last character of their widest row (within the existing 76-column clamp).
+  - **Workbench multi-schema diff** (`src/app/model.rs`, `src/app/update.rs`, `src/ui/widgets/overlays.rs`): `schema_diff_open` discovers schemas from the connected `ObjectTree` and defaults to two distinct schemas when available. The `DiffTree` header shows `Compare: <source> -> <target>` (noting same-schema comparisons), and `[a]`/`[b]`/`[x]` cycle source, cycle target, and swap schemas.
+  - **Maintenance guard coordination**: our earlier single-use `[p]` maintenance guard was dropped in favor of PR #411's stronger typed-database-name confirmation guard enforced across CLI, workbench, and `Session::execute_maintenance`.
+  - **Release workflow `actionlint` fix** (`.github/workflows/release.yml`, `tests/release_contract.rs`): replaced three piped `python --version 2>&1 | grep -Eq '^Python 3(\.|$)'` checks with process substitution (`< <(python --version 2>&1)`) to eliminate ShellCheck `SC2337` warnings.
+  - **Third-party notices** (`THIRD_PARTY_NOTICES.md`, `docs/architecture/decisions/0004-tls-and-trust.md`): documented `aws-lc-rs` 1.20.0 / `aws-lc-sys` 0.48.0 attributions (BoringSSL, OpenSSL/SSLeay, `mlkem-native`, `mldsa-native`, Fiat Cryptography, `s2n-bignum`, Jitter Entropy RNG, CC0), bundled `SymbolsNerdFontMono-Regular.ttf` v3.5.1, and vendored `tokio-postgres` 0.7.18 at repository root (attached beside release sidecars without changing the single-binary archive contract).
+  - **ADR-0008 trust configuration and signing workflow** (`.github/workflows/release-sign.yml`, `tests/workflow_contract.rs`, `docs/architecture/decisions/0008-packaging-and-release.md`, `docs/operations/release.md`, `release-evidence/README.md`): added a `workflow_dispatch`-only, non-publishing signing and attestation workflow (`actions: read`, `attestations: write`, `contents: read`, `id-token: write`; no `contents: write`), pinned external actions to 40-char commit SHAs, recorded exact Sigstore keyless identity, OIDC issuer, SLSA v1 signer workflow, canonical retention location, lifecycle/revocation/outage policy, and added contract coverage.
+  - **Support window and governance re-checks** (`docs/support/compatibility.md`, `docs/product/landscape.md`, `SECURITY.md`): locked `v0.1.0` to PostgreSQL 14-18 (PG 14 best-effort in `0.1.x` after 2026-11-12 upstream EOL, dropped in `0.2.0`; PG 19.0 planned for `0.2.0`), recorded 2026-12-22 `crates.io`/Homebrew/DNS re-checks, and confirmed GitHub API private vulnerability reporting, Dependabot security updates, secret scanning, and push protection remain enabled.
+  - **README hero banner redesign** (`scripts/render-banner.py`, `docs/assets/banner-dark.svg`, `docs/assets/banner-light.svg`): replaced the cluttered plaque with a deterministic, zero-dependency 3D isometric emblem (three chamfered stratigraphic plinths pierced by a forged keystone monolith) beside the editorial `Ignatius.` wordmark, horizon rule, subtitle, and aligned colophon, with CSS motion disabled under `prefers-reduced-motion: reduce`.
+- **Limits**:
+  - `schema_diff_open` still sees only schemas loaded into `model.tree.roots`, and cycling wraps cleanly back to the other slot (same-schema selections are flagged explicitly in the header rather than refused).
+  - The banner uses system serif/sans/mono font stacks, so character metrics vary slightly across operating systems (the period after `Ignatius` uses `<tspan>` for cross-platform alignment).
+  - Human terminal hand use (`001 T051`/`T052`, installed Warp), screen-reader review (`007 T032`/`T033`), formal trademark/registrar clearance, and live vulnerability submission receipt remain open owner gates.
+- **Verification**:
+  - **Focused & contract**: `actionlint` (exit `0`), digest-pinned `zizmor v1.32.0` (`No findings to report`), `release_contract` (`89 passed; 0 failed`), `workflow_contract` (`25 passed; 0 failed`), `documentation_matches_the_build` (`26 passed; 0 failed`), `release-notes/validate.sh` (valid blocked record), and byte-identical banner regeneration.
+  - **Full suite and hosted CI**: recorded in the pull request (note: local `pre-push` TLS tests hit cert mismatch against another active worktree's container on port `55433`, which was left untouched).
+
+## README rebuilt around recordings - 22 December 2026
+
+- **What changed**: the README leads with what Ignatius is, plays eight recordings, corrects claims the source does not support, and says where the product is going. The banner drops its feature matrix (and is replaced by the isometric keystone monolith banners above).
+- **Recordings**: `tour_showcase` in `src/ui/acceptance/tests.rs` presses real keys through `Keymap::resolve` and the reducer, and captures the drawn buffers. `scripts/render-showcase.py --gif-output` turns them into GIFs. Server answers are scripted, timings included, and the README says so.
+- **Contract**: `readme_showcase_and_workflow_guide_matches_the_build` requires each recording, its reduced-motion still, alt text and a size limit. The stills may now be on the workbench tour page.
+- **Product problems found on the way (historical list from PR #408)**:
+  - The workbench schema diff always compares `public` with `public` (fixed above).
+  - ER diagram cards lose the last character of their widest row, because `src/diagram/mod.rs` counts the three-character separator as two (fixed above).
+  - After a failed run, the Results pane still says `Failed` while the next statement runs (fixed above).
+  - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
+- **Verification**: recorded in PR #408.
 
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 

@@ -294,9 +294,12 @@ pub(crate) fn render_results(
         return;
     }
 
-    let previous_cancellation =
-        model.phase.is_busy() && execution.status == ExecutionStatus::Cancelled;
-    if previous_cancellation && model.visible_result().is_none() {
+    let previous_non_success = model.phase.is_busy()
+        && matches!(
+            execution.status,
+            ExecutionStatus::Cancelled | ExecutionStatus::Failed
+        );
+    if previous_non_success && model.visible_result().is_none() {
         render_results_placeholder(model, keymap, presentation, focused, area, buf);
         return;
     }
@@ -321,7 +324,7 @@ pub(crate) fn render_results(
         execution.status == ExecutionStatus::ConnectionLost && area.width < crate::ui::MIN_COLUMNS;
     let status = if model.running_refresh {
         "Refreshing retained result".to_owned()
-    } else if previous_cancellation {
+    } else if previous_non_success {
         "Previous result".to_owned()
     } else if compact_loss {
         // The compact workbench header already identifies the lost connection.
@@ -553,8 +556,11 @@ fn result_settle_progress(model: &Model, presentation: &Presentation) -> Option<
         return None;
     }
     let execution = model.last_execution.as_ref()?;
-    let previous_cancellation =
-        model.phase.is_busy() && execution.status == ExecutionStatus::Cancelled;
+    let previous_non_success = model.phase.is_busy()
+        && matches!(
+            execution.status,
+            ExecutionStatus::Cancelled | ExecutionStatus::Failed
+        );
     model
         .motion()
         .result_settle()
@@ -562,7 +568,7 @@ fn result_settle_progress(model: &Model, presentation: &Presentation) -> Option<
             *job == execution.job
                 && execution.status == ExecutionStatus::Succeeded
                 && !model.running_refresh
-                && !previous_cancellation
+                && !previous_non_success
         })
         .map(|(_, progress)| progress)
 }
