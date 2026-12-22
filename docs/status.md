@@ -18,6 +18,18 @@ before trusting anything else.
   - `db up` on the shared pair from a second checkout still recreates it with that checkout's certificates.
 - **Verification**: recorded in the pull request.
 
+## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
+
+- **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
+- **Target**: it starts from the table, partitioned table or materialized view selected in the Object Tree. `t` edits it in the name prompt, through `parse_object_name`. `d` chooses the whole database. `MaintenanceTarget` in `src/ops/mod.rs` keeps "nothing chosen" apart from "whole database", so a cleared name runs nothing.
+- **Behaviour changes, accepted by the owner on 22 December 2026**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database, and now needs a table or `d` first. Maintenance runs on the query connection, so its screen stays open until the run ends or `Ctrl+C` stops it.
+- **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
+- **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
+- **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
+- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
+- **Verification**: recorded in the pull request.
+
 ## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
 
 - **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
@@ -31,6 +43,25 @@ before trusting anything else.
   - Full suite and hosted CI: recorded in the pull request.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## The routine runner takes argument values - 22 December 2026
+
+- **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
+- **What changed**:
+  - On the arguments tab, `v` types a value, `n` sets `NULL` and `u` unsets it. While a value is typed, every printable key and any paste goes into it. `Enter` keeps it and never runs the routine.
+  - `NULL` is a value of its own (`RoutineArgument`), so the text `NULL` can be sent too. `bound_argument` in `src/routine/mod.rs` decides what a parameter gets, for the SQL and the screen alike. Set text is shown in quotes, and a parameter with neither a value nor a default reads `not set, sends NULL`.
+  - Values are held by position, because an unnamed parameter is listed as `arg<N>` and another can really have that name.
+  - Values, the last result and the last profile are cleared when another routine is selected. None of them can change while a request runs, so an answer is never shown beside values it did not come from.
+- **The SQL a value becomes**: every value is now one string literal, for the CLI too. Before, a value that began with a quote was sent as raw SQL and could end the call and start another statement. A number was sent bare, so `007` reached a `text` parameter as `7`. A cast to `character` or `bit` kept only the first character. A `VARIADIC` routine could not be called at all.
+- **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
+- **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
+- **Known gaps**:
+  - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails.
+  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
+  - `p` profiles with defaults or `NULL`, not with the values set.
+  - The routine list does not scroll, so a routine below the last row can be selected but not seen.
+  - A returned `NULL` and a returned empty text look the same in the result rows.
+- **Verification**: recorded in the pull request.
 
 ## The routine runner works with procedures and writes - 22 December 2026
 
@@ -49,7 +80,7 @@ before trusting anything else.
 - **Known gaps**:
   - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
   - A profile does not say when its sample call failed.
-  - The workbench has no way to type an argument. A call uses each default, or NULL.
+  - The workbench has no way to type an argument. A call uses each default, or NULL (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
 ## The maintenance screen and routine runner ask on production - 22 December 2026
@@ -58,9 +89,7 @@ before trusting anything else.
 - **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
 - **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
 - **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
-- **Known gaps found on the way, not fixed here**:
-  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
-  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
+- **Known gaps found on the way**: two about maintenance and two about the routine runner. The two entries above fixed all four.
 - **Verification**: recorded in the pull request.
 
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026

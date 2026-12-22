@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn text(value: &str) -> RoutineArgument {
+    RoutineArgument::Text(value.to_owned())
+}
+
 fn sample_function() -> RoutineSignature {
     RoutineSignature {
         schema: "public".to_string(),
@@ -102,19 +106,19 @@ fn display_signature_formats_cleanly() {
 fn build_routine_call_sql_for_function_and_procedure() {
     let func = sample_function();
     let mut args = BTreeMap::new();
-    args.insert("subtotal".to_string(), "100.00".to_string());
-    args.insert("tax_rate".to_string(), "0.05".to_string());
+    args.insert("subtotal".to_string(), text("100.00"));
+    args.insert("tax_rate".to_string(), text("0.05"));
 
     let sql = build_routine_call_sql(&func, &args);
     assert_eq!(
         sql,
-        "SELECT \"public\".\"calculate_tax\"(100.00::numeric, 0.05::numeric);"
+        "SELECT \"public\".\"calculate_tax\"('100.00'::numeric, '0.05'::numeric);"
     );
 
     // Procedure CALL
     let proc = sample_procedure();
     let mut proc_args = BTreeMap::new();
-    proc_args.insert("before_date".to_string(), "2026-01-01".to_string());
+    proc_args.insert("before_date".to_string(), text("2026-01-01"));
     let proc_sql = build_routine_call_sql(&proc, &proc_args);
     assert_eq!(
         proc_sql, "CALL \"billing\".\"archive_invoices\"('2026-01-01'::date, NULL::integer);",
@@ -124,7 +128,7 @@ fn build_routine_call_sql_for_function_and_procedure() {
     // The placeholder takes no value, so `$1` stays the first input.
     let mut out_first = proc;
     out_first.params.reverse();
-    let args = BTreeMap::from([("$1".to_string(), "2026-01-01".to_string())]);
+    let args = BTreeMap::from([("$1".to_string(), text("2026-01-01"))]);
     assert_eq!(
         build_routine_call_sql(&out_first, &args),
         "CALL \"billing\".\"archive_invoices\"(NULL::integer, '2026-01-01'::date);"
@@ -149,7 +153,7 @@ fn build_routine_call_sql_for_function_and_procedure() {
 fn build_test_harness_sql_wraps_in_savepoint_rollback() {
     let func = sample_function();
     let mut args = BTreeMap::new();
-    args.insert("subtotal".to_string(), "50.0".to_string());
+    args.insert("subtotal".to_string(), text("50.0"));
 
     let rollback_sql = build_test_harness_sql(&func, &args, true);
     assert!(rollback_sql.contains("BEGIN;"));
@@ -158,14 +162,14 @@ fn build_test_harness_sql_wraps_in_savepoint_rollback() {
     assert!(rollback_sql.contains("ROLLBACK;"));
     assert!(
         rollback_sql
-            .contains("SELECT \"public\".\"calculate_tax\"(50.0::numeric, 0.0825::numeric);")
+            .contains("SELECT \"public\".\"calculate_tax\"('50.0'::numeric, 0.0825::numeric);")
     );
 
     let direct_sql = build_test_harness_sql(&func, &args, false);
     assert!(!direct_sql.contains("SAVEPOINT"));
     assert_eq!(
         direct_sql,
-        "SELECT \"public\".\"calculate_tax\"(50.0::numeric, 0.0825::numeric);"
+        "SELECT \"public\".\"calculate_tax\"('50.0'::numeric, 0.0825::numeric);"
     );
 }
 
@@ -247,7 +251,122 @@ fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
         volatility: "stable".to_owned(),
         security_definer: false,
     };
-    let args = std::collections::BTreeMap::from([("v".to_owned(), r"x\y".to_owned())]);
+    let args = std::collections::BTreeMap::from([("v".to_owned(), text(r"x\y"))]);
     let sql = build_routine_call_sql(&routine, &args);
     assert!(sql.contains(r"E'x\\y'::text"), "{sql}");
+}
+
+/// The call one input parameter gets, for a routine named `f` in `public`.
+fn call_with(arguments: &str, supplied: &[(&str, RoutineArgument)]) -> String {
+    let routine = RoutineSignature {
+        name: "f".to_owned(),
+        return_type: Some("text".to_owned()),
+        params: parse_routine_arguments(arguments),
+        ..sample_function()
+    };
+    let args = supplied
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), value.clone()))
+        .collect();
+    build_routine_call_sql(&routine, &args)
+        .strip_prefix("SELECT \"public\".\"f\"(")
+        .and_then(|rest| rest.strip_suffix(");"))
+        .expect("a scalar call")
+        .to_owned()
+}
+
+#[test]
+fn a_supplied_value_is_one_literal_whatever_it_looks_like() {
+    for (value, literal) in [
+        ("", "''"),
+        ("NULL", "'NULL'"),
+        ("'tis", "'''tis'"),
+        ("'quoted'", "'''quoted'''"),
+        ("x'); DROP TABLE t; --", "'x''); DROP TABLE t; --'"),
+        ("'); COMMIT; --", "'''); COMMIT; --'"),
+        ("  padded  ", "'  padded  '"),
+        ("007", "'007'"),
+        ("-1", "'-1'"),
+        ("nan", "'nan'"),
+        ("TRUE", "'TRUE'"),
+        ("two\nlines", "'two\nlines'"),
+    ] {
+        assert_eq!(
+            call_with("v text", &[("$1", text(value))]),
+            format!("{literal}::text"),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn null_default_and_nothing_set_are_told_apart() {
+    let params = parse_routine_arguments("a text, b text DEFAULT 'x'::text");
+    let none = BTreeMap::new();
+    assert_eq!(bound_argument(&params[0], 0, &none), BoundArgument::Missing);
+    assert_eq!(
+        bound_argument(&params[1], 1, &none),
+        BoundArgument::Default("'x'::text")
+    );
+    let set = BTreeMap::from([
+        (argument_key(0), RoutineArgument::Null),
+        (argument_key(1), text("")),
+    ]);
+    assert_eq!(bound_argument(&params[0], 0, &set), BoundArgument::Null);
+    assert_eq!(
+        bound_argument(&params[1], 1, &set),
+        BoundArgument::Text(""),
+        "an empty text replaces the default"
+    );
+}
+
+#[test]
+fn a_position_never_reaches_a_parameter_named_like_another_ones_placeholder() {
+    // The second parameter has no name, so it is listed as `arg2`, which is
+    // what the first one is really called.
+    let arguments = "arg2 integer, integer";
+    assert_eq!(
+        call_with(arguments, &[("$2", text("5"))]),
+        "NULL::integer, '5'::integer"
+    );
+    assert_eq!(
+        call_with(arguments, &[("$1", text("4")), ("$2", text("5"))]),
+        "'4'::integer, '5'::integer"
+    );
+}
+
+#[test]
+fn a_cast_never_shortens_a_value() {
+    for (declared, cast) in [
+        ("character", "\"bpchar\""),
+        ("character[]", "\"bpchar\"[]"),
+        ("bit", "\"bit\""),
+        ("bit[]", "\"bit\"[]"),
+        ("character varying", "character varying"),
+        ("bit varying", "bit varying"),
+        ("\"char\"", "\"char\""),
+        ("timestamp with time zone", "timestamp with time zone"),
+    ] {
+        assert_eq!(
+            call_with(&format!("v {declared}"), &[("v", text("101"))]),
+            format!("'101'::{cast}")
+        );
+    }
+    assert_eq!(
+        call_with("v character DEFAULT 'abc'::bpchar", &[]),
+        "'abc'::bpchar::\"bpchar\""
+    );
+}
+
+#[test]
+fn a_variadic_value_is_passed_as_the_whole_array() {
+    let arguments = "label text, VARIADIC v integer[]";
+    assert_eq!(
+        call_with(arguments, &[("$1", text("a")), ("$2", text("{1,2}"))]),
+        "'a'::text, VARIADIC '{1,2}'::integer[]"
+    );
+    assert_eq!(
+        call_with(arguments, &[]),
+        "NULL::text, VARIADIC NULL::integer[]"
+    );
 }

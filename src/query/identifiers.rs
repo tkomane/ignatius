@@ -61,13 +61,21 @@ pub enum ObjectNameError {
     TrailingText,
 }
 
-impl std::fmt::Display for ObjectNameError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
+impl ObjectNameError {
+    /// The reason in words, for a message or a prompt.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
             Self::Empty => "the name or its schema is empty",
             Self::Unterminated => "a quoted name is not closed",
             Self::TrailingText => "only name or schema.name is accepted after a closing quote",
-        })
+        }
+    }
+}
+
+impl std::fmt::Display for ObjectNameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
     }
 }
 

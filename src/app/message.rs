@@ -2056,6 +2056,20 @@ pub enum Message {
         /// Execution result, or error.
         result: Box<Result<crate::ops::MaintenanceResult, Diagnostic>>,
     },
+    /// The time limits a maintenance run would have, or why they are unknown.
+    MaintenanceLimitsLoaded {
+        /// Which request this answers, so a late answer is discarded.
+        request: u64,
+        /// The limits, or a reason fit for the screen.
+        result: Result<crate::ops::MaintenanceLimits, String>,
+    },
+    /// The request to cancel a maintenance run could not be delivered.
+    MaintenanceCancelFailed {
+        /// The run that was to be cancelled.
+        request: u64,
+        /// Why it was not delivered.
+        reason: String,
+    },
     /// Channel subscription registered.
     ChannelSubscribed {
         /// Which request this answers, so a late answer is discarded.
@@ -2560,12 +2574,23 @@ pub enum Effect {
         /// Identity used to reject a late response.
         request: u64,
     },
-    /// Execute maintenance operation (vacuum, analyze, reindex).
+    /// Execute maintenance operation (vacuum, analyze, reindex) on the query
+    /// connection, under that connection's own time limits.
     ExecuteMaintenance {
         /// Identity used to reject a late response.
         request: u64,
         /// Maintenance options.
         options: crate::ops::MaintenanceOptions,
+    },
+    /// Ask the server to cancel a running maintenance operation.
+    CancelMaintenance {
+        /// The run to cancel.
+        request: u64,
+    },
+    /// Read the time limits the query connection puts on maintenance.
+    LoadMaintenanceLimits {
+        /// Identity used to reject a late response.
+        request: u64,
     },
     /// Subscribe to a pub/sub channel using LISTEN.
     SubscribeChannel {
