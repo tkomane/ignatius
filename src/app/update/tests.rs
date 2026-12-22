@@ -121,7 +121,7 @@ fn manual_theme_cycle_preserves_the_complete_model_including_busy_sessions() {
 fn manual_theme_direct_action_preserves_every_input_owner_and_pending_prefix() {
     let action = crate::ui::keymap::action_named("switch-theme").expect("theme action exists");
     let mut owners = split_modal_models();
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         owners.push(review_viewport_case(family, false));
     }
     let mut notice = notice_model_pending();
@@ -449,7 +449,7 @@ fn explicit_run_reveals_its_surface_and_keeps_the_existing_one_shot_effect() {
 
 #[test]
 fn help_stays_beneath_every_protected_sending_review() {
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         let mut model = review_viewport_case(family, true);
         model.size = (40, 8);
         model.help_open = true;
@@ -551,6 +551,16 @@ fn help_palette_toggle_and_empty_choice_preserve_their_existing_meanings() {
     assert!(!model.help_open);
 }
 
+/// Every review that can send something, by the name the helpers below use.
+const REVIEW_FAMILIES: [&str; 6] = [
+    "copy",
+    "update",
+    "production",
+    "operation",
+    "analyze",
+    "parameter",
+];
+
 fn review_viewport_case(family: &str, long: bool) -> Model {
     let mut model = match family {
         "copy" => {
@@ -598,6 +608,16 @@ fn review_viewport_case(family: &str, long: bool) -> Model {
             assert!(model.pending_run.is_some());
             model
         }
+        "operation" => {
+            let mut model = maintenance_review_model(Environment::Production, vacuum(true));
+            if long {
+                model.maintenance_ops.as_mut().unwrap().target_relation = "t".repeat(1400);
+            }
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            assert!(model.pending_operation.is_some());
+            type_import_name(&mut model, "review_db");
+            model
+        }
         "analyze" => {
             let mut model = connected();
             model.editor.set_text("SELECT 1;");
@@ -637,6 +657,7 @@ fn review_viewport_pending(model: &Model, family: &str) -> bool {
         "copy" => model.pending_copy.is_some(),
         "update" => model.pending_update.is_some(),
         "production" => model.pending_run.is_some(),
+        "operation" => model.pending_operation.is_some(),
         "analyze" => model.pending_plan.is_some(),
         "parameter" => model.parameter_prompt.is_some(),
         _ => false,
@@ -685,6 +706,11 @@ fn review_viewport_production_refuses_hidden_content() {
 }
 
 #[test]
+fn review_viewport_operation_refuses_hidden_content() {
+    review_viewport_refuses_hidden_content("operation");
+}
+
+#[test]
 fn review_viewport_analyze_refuses_hidden_content() {
     review_viewport_refuses_hidden_content("analyze");
 }
@@ -699,6 +725,7 @@ fn review_viewport_kind(family: &str) -> crate::ui::review::Kind {
         "copy" => crate::ui::review::Kind::Copy,
         "update" => crate::ui::review::Kind::Update,
         "production" => crate::ui::review::Kind::Production,
+        "operation" => crate::ui::review::Kind::Operation,
         "analyze" => crate::ui::review::Kind::Analyze,
         "parameter" => crate::ui::review::Kind::Parameter,
         _ => unreachable!(),
@@ -1008,7 +1035,7 @@ fn review_viewport_view(model: &Model, family: &str) -> crate::ui::review::View 
 
 #[test]
 fn review_viewport_final_current_page_is_required_for_both_aliases_and_every_family() {
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         for density in [
             crate::config::Density::Comfortable,
             crate::config::Density::Compact,
@@ -1062,6 +1089,7 @@ fn review_viewport_final_current_page_is_required_for_both_aliases_and_every_fam
                             [Effect::ExecuteParameterized { .. }]
                         )
                         | ("production", [Effect::Execute { .. }])
+                        | ("operation", [Effect::ExecuteMaintenance { .. }])
                         | ("analyze", [Effect::Explain { .. }])
                 ));
                 if let Some(expected) = expected {
@@ -1089,7 +1117,7 @@ fn review_viewport_final_current_page_is_required_for_both_aliases_and_every_fam
 
 #[test]
 fn review_viewport_real_resize_resets_but_ticks_and_same_size_do_not() {
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         let mut model = review_viewport_case(family, true);
         update(&mut model, Message::Resized(40, 12));
         update(&mut model, Message::Action(Action::MoveBufferEnd));
@@ -1109,7 +1137,7 @@ fn review_viewport_real_resize_resets_but_ticks_and_same_size_do_not() {
 
 #[test]
 fn review_viewport_fresh_input_geometry_requires_another_explicit_accept_after_paint() {
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         for action in [Action::Activate, Action::RunBuffer] {
             let mut model = review_viewport_case(family, false);
             update(&mut model, Message::Resized(40, 8));
@@ -1185,7 +1213,7 @@ fn review_viewport_fresh_input_size_does_not_suppress_ordinary_sql() {
 
 #[test]
 fn review_viewport_cancel_and_quit_remain_available_without_geometry() {
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         for action in [Action::Cancel, Action::Dismiss, Action::Quit] {
             let mut model = review_viewport_case(family, true);
             update(&mut model, Message::Resized(0, 0));
@@ -1202,7 +1230,7 @@ fn review_viewport_cancel_and_quit_remain_available_without_geometry() {
 
 #[test]
 fn review_viewport_each_new_candidate_starts_at_zero() {
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         let mut model = review_viewport_case(family, true);
         update(&mut model, Message::Resized(40, 12));
         update(&mut model, Message::Action(Action::MoveBufferEnd));
@@ -1214,6 +1242,9 @@ fn review_viewport_each_new_candidate_starts_at_zero() {
             }
             "production" | "parameter" => {
                 update(&mut model, Message::Action(Action::RunBuffer));
+            }
+            "operation" => {
+                update(&mut model, Message::Action(Action::Activate));
             }
             "analyze" => {
                 update(&mut model, Message::Action(Action::AnalyzePlan));
@@ -1336,7 +1367,7 @@ fn review_viewport_current_remaps_ascii_and_no_colour_keep_visible_acceptance_tr
         crate::config::Density::Comfortable,
         crate::config::Density::Compact,
     ] {
-        for family in ["copy", "update", "production", "analyze", "parameter"] {
+        for family in REVIEW_FAMILIES {
             let mut model = review_viewport_case(family, true);
             model.presentation = crate::ui::Presentation::new(
                 crate::ui::Theme::new(crate::config::ThemeChoice::Dark, false),
@@ -10927,7 +10958,7 @@ fn notice_reader_preserves_owners_paste_hidden_editor_and_palette_cancel() {
     update(&mut model, Message::Action(Action::OpenPalette));
     update(&mut model, Message::Action(Action::Dismiss));
     assert_eq!(model.notice_details.as_ref().unwrap().scroll, scroll);
-    for family in ["copy", "update", "production", "analyze", "parameter"] {
+    for family in REVIEW_FAMILIES {
         let mut guarded = review_viewport_case(family, true);
         guarded.notice_details = model.notice_details.clone();
         let pending = guarded.notice_state.pending;
@@ -14211,6 +14242,71 @@ fn schema_diff_overlay_lifecycle_navigation_and_editor_loading() {
 }
 
 #[test]
+fn schema_diff_multi_schema_selection_and_swap() {
+    let mut model = connected();
+    model.tree.set_schemas(vec![
+        crate::postgres::metadata::SchemaSummary {
+            name: "public".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "reporting".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "staging".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+    ]);
+
+    let effects = update(&mut model, Message::Action(Action::SchemaDiff));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 1,
+            source_schema: "public".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle source schema: public -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('a')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 2,
+            source_schema: "reporting".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle target schema: reporting -> staging
+    let effects = update(&mut model, Message::Action(Action::Insert('b')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 3,
+            source_schema: "reporting".to_owned(),
+            target_schema: "staging".to_owned(),
+        }]
+    );
+
+    // Swap source and target: staging -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('x')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 4,
+            source_schema: "staging".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+}
+
+#[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     let mut model = connected();
 
@@ -14627,6 +14723,372 @@ fn import_file_reload_discards_stale_preview_result_and_blocks_run() {
     assert!(model.import_in_flight.is_none());
 }
 
+/// Every classification the workbench does not treat as production.
+fn other_environments() -> [Environment; 6] {
+    [
+        Environment::Unclassified,
+        Environment::Local,
+        Environment::Development,
+        Environment::Test,
+        Environment::Staging,
+        Environment::Custom("prod-copy".into()),
+    ]
+}
+
+fn operation_review_model(environment: Environment) -> Model {
+    let mut model = connected();
+    let mut info = session();
+    info.database = "review_db".into();
+    info.environment = environment;
+    update(&mut model, Message::Connected(info));
+    update(&mut model, Message::Resized(100, 30));
+    model
+}
+
+/// The maintenance runner, showing `kind` for the whole database.
+fn maintenance_review_model(environment: Environment, kind: crate::ops::MaintenanceKind) -> Model {
+    let mut model = operation_review_model(environment);
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    let request = model.maintenance_ops_request;
+    update(
+        &mut model,
+        Message::MaintenanceProgressLoaded {
+            request,
+            result: Box::new(Ok(Vec::new())),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('2')));
+    model.maintenance_ops.as_mut().unwrap().maintenance_kind = kind;
+    model
+}
+
+/// The routine runner with one procedure selected and rollback as given.
+fn routine_review_model(environment: Environment, rollback: bool) -> Model {
+    let mut model = operation_review_model(environment);
+    update(&mut model, Message::Action(Action::RoutineRunner));
+    let request = model.routine_runner_request;
+    update(
+        &mut model,
+        Message::RoutinesLoaded {
+            request,
+            result: Box::new(Ok(vec![crate::routine::RoutineSignature {
+                schema: "public".into(),
+                name: "close_month".into(),
+                kind: crate::routine::RoutineKind::Procedure,
+                language: "plpgsql".into(),
+                return_type: "void".into(),
+                is_set_returning: false,
+                params: Vec::new(),
+                source: "BEGIN DELETE FROM open_items; END;".into(),
+                volatility: "volatile".into(),
+                security_definer: false,
+            }])),
+        },
+    );
+    if !rollback {
+        update(&mut model, Message::Action(Action::Insert('s')));
+    }
+    assert_eq!(
+        model.routine_runner.as_ref().unwrap().rollback_savepoint,
+        rollback
+    );
+    model
+}
+
+const fn vacuum(full: bool) -> crate::ops::MaintenanceKind {
+    crate::ops::MaintenanceKind::Vacuum {
+        full,
+        freeze: false,
+        verbose: true,
+        analyze: true,
+    }
+}
+
+const fn reindex(concurrently: bool) -> crate::ops::MaintenanceKind {
+    crate::ops::MaintenanceKind::Reindex {
+        concurrently,
+        scope: crate::ops::ReindexScope::Table,
+    }
+}
+
+const RUN_KEYS: [Action; 2] = [Action::Activate, Action::Insert('r')];
+
+#[test]
+fn production_maintenance_that_locks_readers_out_needs_the_exact_database_name() {
+    for (kind, sql) in [
+        (vacuum(true), "VACUUM (FULL, VERBOSE, ANALYZE)"),
+        (reindex(false), "REINDEX TABLE"),
+        (
+            crate::ops::MaintenanceKind::Cluster { verbose: true },
+            "CLUSTER (VERBOSE)",
+        ),
+    ] {
+        for key in RUN_KEYS {
+            let mut model = maintenance_review_model(Environment::Production, kind.clone());
+            model.maintenance_ops.as_mut().unwrap().target_relation = "public.orders".into();
+            assert!(
+                update(&mut model, Message::Action(key.clone())).is_empty(),
+                "{kind:?} {key:?}: opening the review must send nothing"
+            );
+            let frame = split_frame(&model);
+            assert!(frame.contains("Confirm production maintenance"), "{frame}");
+            assert!(frame.contains("[PROD] Database: review_db"), "{frame}");
+            assert!(frame.contains("AccessExclusiveLock"), "{frame}");
+            assert!(
+                frame.contains(&format!(r#"{sql} "public"."orders";"#)),
+                "{frame}"
+            );
+            assert!(
+                !model.maintenance_ops.as_ref().unwrap().executing,
+                "nothing is running while the review is open"
+            );
+
+            // The key that opened the review, held down, cannot also accept it.
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            update(&mut model, Message::Pasted("review_db".into()));
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            type_import_name(&mut model, "review_dB");
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            update(&mut model, Message::Action(Action::Backspace));
+            type_import_name(&mut model, "b");
+
+            let effects = update(&mut model, Message::Action(Action::Activate));
+            let [Effect::ExecuteMaintenance { request, options }] = effects.as_slice() else {
+                panic!("one approved operation, got {effects:?}")
+            };
+            assert_eq!(*request, model.maintenance_ops_request);
+            assert_eq!(options.kind, kind);
+            assert_eq!(options.target.as_deref(), Some("public.orders"));
+            assert!(options.confirm_production, "the approval travels with it");
+            assert!(model.maintenance_ops.as_ref().unwrap().executing);
+
+            // One approval, one run.
+            assert!(
+                update(&mut model, Message::Action(key)).is_empty(),
+                "the next run asks again"
+            );
+        }
+    }
+}
+
+#[test]
+fn production_maintenance_that_lets_readers_work_runs_without_asking() {
+    for kind in [
+        vacuum(false),
+        crate::ops::MaintenanceKind::Analyze { verbose: true },
+        reindex(true),
+    ] {
+        let mut model = maintenance_review_model(Environment::Production, kind.clone());
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        assert!(
+            matches!(effects.as_slice(), [Effect::ExecuteMaintenance { options, .. }]
+                if options.kind == kind && !options.confirm_production),
+            "{kind:?}: {effects:?}"
+        );
+    }
+}
+
+#[test]
+fn maintenance_outside_production_runs_without_asking() {
+    for environment in other_environments() {
+        for kind in [
+            vacuum(true),
+            crate::ops::MaintenanceKind::Cluster { verbose: true },
+        ] {
+            let mut model = maintenance_review_model(environment.clone(), kind.clone());
+            let effects = update(&mut model, Message::Action(Action::Activate));
+            assert!(
+                matches!(effects.as_slice(), [Effect::ExecuteMaintenance { .. }]),
+                "{environment:?} {kind:?}: {effects:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn production_maintenance_that_cannot_be_built_says_so_instead_of_asking() {
+    let mut model = maintenance_review_model(Environment::Production, reindex(false));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert!(!ops.executing);
+    assert_eq!(
+        ops.status_message.as_deref(),
+        Some("Not run: reindex table requires a target table name. Nothing was sent.")
+    );
+    assert!(!split_frame(&model).contains("Confirm production maintenance"));
+}
+
+#[test]
+fn production_routine_without_rollback_needs_the_exact_database_name() {
+    for key in RUN_KEYS {
+        let mut model = routine_review_model(Environment::Production, false);
+        assert!(
+            update(&mut model, Message::Action(key.clone())).is_empty(),
+            "opening the review must send nothing"
+        );
+        let frame = split_frame(&model);
+        assert!(frame.contains("Confirm production routine"), "{frame}");
+        assert!(frame.contains("[PROD] Database: review_db"), "{frame}");
+        assert!(frame.contains("Rollback is off"), "{frame}");
+        assert!(
+            frame.contains(r#"CALL "public"."close_month"();"#),
+            "{frame}"
+        );
+        assert!(!model.routine_runner.as_ref().unwrap().executing);
+
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        type_import_name(&mut model, "review_dB");
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        update(&mut model, Message::Action(Action::Backspace));
+        type_import_name(&mut model, "b");
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        let [Effect::ExecuteRoutine { request, options }] = effects.as_slice() else {
+            panic!("one approved routine, got {effects:?}")
+        };
+        assert_eq!(*request, model.routine_runner_request);
+        assert_eq!(options.name, "close_month");
+        assert!(!options.rollback_savepoint);
+        assert!(model.routine_runner.as_ref().unwrap().executing);
+        assert!(
+            update(&mut model, Message::Action(key)).is_empty(),
+            "the next run asks again"
+        );
+    }
+}
+
+#[test]
+fn routine_with_rollback_or_outside_production_runs_without_asking() {
+    let mut cases = vec![(Environment::Production, true)];
+    cases.extend(other_environments().map(|environment| (environment, false)));
+    for (environment, rollback) in cases {
+        let mut model = routine_review_model(environment.clone(), rollback);
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        assert!(
+            matches!(effects.as_slice(), [Effect::ExecuteRoutine { options, .. }]
+                if options.rollback_savepoint == rollback),
+            "{environment:?} rollback {rollback}: {effects:?}"
+        );
+    }
+}
+
+#[test]
+fn a_screen_operation_without_a_live_connection_sends_nothing() {
+    // Only a live session carries a classification, so these states must not
+    // read as "not production" while the screen is still open.
+    let failed = Diagnostic::new(DiagnosticKind::Connection, "refused", "connecting");
+    for connection in [
+        ConnectionState::Disconnected,
+        ConnectionState::Connecting {
+            step: crate::app::model::ConnectingStep::ResolvingProfile,
+            target: "prod".into(),
+        },
+        ConnectionState::Failed(Box::new(failed)),
+    ] {
+        let mut model = maintenance_review_model(Environment::Production, vacuum(true));
+        model.connection = connection.clone();
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.pending_operation.is_none());
+        assert_eq!(
+            model
+                .maintenance_ops
+                .as_ref()
+                .unwrap()
+                .status_message
+                .as_deref(),
+            Some("Not run: there is no live connection. Nothing was sent.")
+        );
+
+        let mut model = routine_review_model(Environment::Production, false);
+        model.connection = connection;
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        assert!(model.pending_operation.is_none());
+    }
+}
+
+#[test]
+fn both_screens_say_whether_the_next_run_asks() {
+    for (environment, kind, line) in [
+        (
+            Environment::Production,
+            vacuum(true),
+            "Production Guard: [PROD] Asks for the database name before it runs",
+        ),
+        (
+            Environment::Production,
+            vacuum(false),
+            "Production Guard: [PROD] Runs without asking: reads and writes continue",
+        ),
+        (
+            Environment::Unclassified,
+            vacuum(true),
+            "Production Guard: Does not ask: this connection is not marked prod",
+        ),
+    ] {
+        let frame = split_frame(&maintenance_review_model(environment, kind));
+        assert!(frame.contains(line), "{line}\n{frame}");
+        assert!(!frame.contains("[p]"), "the toggle is gone\n{frame}");
+    }
+    for (environment, line) in [
+        (
+            Environment::Production,
+            "Live Commit (asks first on [PROD])",
+        ),
+        (Environment::Local, "Live Commit (Caution: Mutating)"),
+    ] {
+        let mut model = routine_review_model(environment, false);
+        update(&mut model, Message::Action(Action::Insert('2')));
+        let frame = split_frame(&model);
+        assert!(frame.contains(line), "{line}\n{frame}");
+    }
+}
+
+#[test]
+fn cancelled_or_stale_production_operations_send_nothing() {
+    for screen in ["maintenance", "routine"] {
+        for change in ["cancel", "loss", "generation", "database", "operation"] {
+            let mut model = if screen == "maintenance" {
+                maintenance_review_model(Environment::Production, vacuum(true))
+            } else {
+                routine_review_model(Environment::Production, false)
+            };
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            type_import_name(&mut model, "review_db");
+            match change {
+                "cancel" => {
+                    assert!(update(&mut model, Message::Action(Action::Dismiss)).is_empty());
+                    assert!(
+                        model.maintenance_ops.is_some() || model.routine_runner.is_some(),
+                        "cancelling the review keeps the screen behind it"
+                    );
+                }
+                "loss" => {
+                    update(&mut model, Message::ConnectionLost);
+                }
+                "generation" => model.connection_generation += 1,
+                "database" => {
+                    let ConnectionState::Connected(info) = &mut model.connection else {
+                        panic!("connected")
+                    };
+                    info.database = "other_db".into();
+                }
+                "operation" => {
+                    if let Some(ops) = &mut model.maintenance_ops {
+                        ops.target_relation = "public.orders".into();
+                    }
+                    if let Some(runner) = &mut model.routine_runner {
+                        runner.args.insert("p".into(), "1".into());
+                    }
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                update(&mut model, Message::Action(Action::Activate)).is_empty(),
+                "{screen}: {change}"
+            );
+        }
+    }
+}
+
 #[test]
 fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
     let mut model = connected();
@@ -14902,12 +15364,10 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
         crate::ops::MaintenanceKind::Vacuum { full: true, .. }
     ));
 
-    // 6. Toggle production guard
-    assert!(!model.maintenance_ops.as_ref().unwrap().confirm_production);
-    update(&mut model, Message::Action(Action::Insert('p')));
-    assert!(model.maintenance_ops.as_ref().unwrap().confirm_production);
-    update(&mut model, Message::Action(Action::Insert('p')));
-    assert!(!model.maintenance_ops.as_ref().unwrap().confirm_production);
+    // 6. There is no standing confirmation to switch on
+    let before = model.maintenance_ops.clone();
+    assert!(update(&mut model, Message::Action(Action::Insert('p'))).is_empty());
+    assert_eq!(model.maintenance_ops, before);
 
     // 7. Execute maintenance
     let run_effects = update(&mut model, Message::Action(Action::Insert('r')));
@@ -17311,6 +17771,24 @@ fn motion_a_complete_successful_statement_settles_once_per_job() {
 }
 
 #[test]
+fn query_bench_loading_activates_busy_animation() {
+    let mut model = connected();
+    assert!(!model.is_busy_animating());
+
+    model.query_bench = Some(crate::app::model::QueryBenchState {
+        loading: true,
+        ..Default::default()
+    });
+    assert!(
+        model.is_busy_animating(),
+        "busy animation ticker must run while a query benchmark is in flight"
+    );
+
+    model.query_bench.as_mut().unwrap().loading = false;
+    assert!(!model.is_busy_animating());
+}
+
+#[test]
 fn motion_failed_cancelled_lost_and_limited_results_keep_their_static_colours() {
     for status in [
         ExecutionStatus::Failed,
@@ -17641,16 +18119,22 @@ fn motion_holds_still_while_a_dashboard_confirmation_is_armed() {
     update(&mut model, Message::Action(Action::SwitchTheme));
     assert!(model.motion().theme_curtain().is_some());
 
-    // Maintenance acknowledged for production and the import review step own
+    // A maintenance command under production review and the import review step own
     // the keyboard, so they can only become armed under a running transition
     // that started first; the next motion frame settles it.
     type Arm = (&'static str, fn(&mut Model));
     let armed: [Arm; 2] = [
         ("maintenance for production", |model| {
+            let mut info = session();
+            info.environment = Environment::Production;
+            model.connection = ConnectionState::Connected(info);
             model.maintenance_ops = Some(MaintenanceOpsState {
-                confirm_production: true,
+                step: crate::app::model::MaintenanceOpsStep::Maintain,
+                maintenance_kind: vacuum(true),
                 ..MaintenanceOpsState::default()
             });
+            assert!(update(model, Message::Action(Action::Activate)).is_empty());
+            assert!(model.pending_operation.is_some());
         }),
         ("import review step", |model| {
             let mut wizard = ImportWizardState::new("public".into(), "orders".into());

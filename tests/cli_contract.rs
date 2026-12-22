@@ -4762,6 +4762,31 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         let vacuum_str = stdout(&maintain_vacuum);
         assert!(vacuum_str.contains("Maintenance completed successfully"));
 
+        // On production, what locks readers out needs --confirm-production.
+        // The table does not exist, so nothing could run even if it were sent.
+        for (operation, refusal) in [
+            (
+                vec!["vacuum", "no_such_table", "--full"],
+                "refusing VACUUM FULL against production",
+            ),
+            (
+                vec!["reindex", "no_such_table"],
+                "refusing non-concurrent REINDEX against production",
+            ),
+        ] {
+            let refused = binary()
+                .args(["maintain", &uri, "--environment", "production"])
+                .args(&operation)
+                .output()
+                .expect("run ignatius maintain on production");
+            assert_eq!(code(&refused), 2, "{operation:?}: {}", stderr(&refused));
+            assert!(
+                stderr(&refused).contains(refusal),
+                "{operation:?}: {}",
+                stderr(&refused)
+            );
+        }
+
         // Run analyze
         let maintain_analyze = binary()
             .args(["maintain", &uri, "analyze", "--verbose"])

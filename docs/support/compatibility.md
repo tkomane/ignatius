@@ -14,8 +14,12 @@ which upstream minor version is current.
 
 On 20 November 2026, upstream listed PostgreSQL 14.25 as its final PostgreSQL
 14 release and recorded end of support on 12 November 2026. PostgreSQL 19.0
-was released on 19 November 2026. The declared Ignatius compatibility window
-remains 14 through 18. [PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
+was released on 19 November 2026. For `v0.1.0`, the declared Ignatius
+compatibility window remains **14 through 18** (all five digest-pinned and
+tested in CI). PostgreSQL 14 is carried best-effort through `0.1.x` only and
+is scheduled to be dropped in `0.2.0`; PostgreSQL 19.0 support is planned for
+`0.2.0` once digest-pinned CI fixtures and matrix verification pass.
+[PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
 
 **Hosted evidence: 14, 15, 16, 17 and 18**, through plain/TLS integration
 contracts on Linux at source `52872ac` in
@@ -996,6 +1000,27 @@ parenthesised option list) executes its statement, so it is judged by that
 statement: `EXPLAIN ANALYZE DELETE ...` is destructive. It cannot see inside a
 function, so `SELECT wipe_all()` is a read as far as it can tell. **It is
 advisory and is described that way wherever it appears.**
+
+The maintenance screen (`Ctrl+K >`) and the routine runner (`Ctrl+K (`) send
+commands of their own, so they do not use that classification. On a production
+connection these open a review that needs the exact database name typed:
+
+- `VACUUM FULL`, `REINDEX` without `CONCURRENTLY`, and `CLUSTER`, whose exclusive
+  lock can make readers wait;
+- a routine call with rollback off, whose changes are kept.
+
+Each approval covers one run on one connection, and nothing carries over to the
+next. Other maintenance, and a routine call with rollback on, runs at once. The
+CLI applies the same rule through `--confirm-production` on `maintain` and
+`run-routine`; it has no `CLUSTER` command. Rollback undoes only what
+PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
+
+Both screens send their commands on the object tree's connection when it is
+open. That session is read-only, so PostgreSQL refuses an ordinary write from a
+routine there even after approval, and the routine runner does not show the
+error yet. Use `ignatius run-routine --rollback false` for a call that writes.
+The session also has a 30 second statement timeout, which cancels a longer
+`VACUUM FULL`. `ignatius maintain` uses the timeout you give it, or none.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run

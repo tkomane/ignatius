@@ -18,6 +18,8 @@ pub(crate) enum Kind {
     Update,
     Production,
     Import,
+    /// A maintenance command or routine call a screen runs on production.
+    Operation,
     Analyze,
     Parameter,
 }
@@ -35,6 +37,9 @@ pub(crate) fn active_kind(model: &Model) -> Option<Kind> {
     }
     if model.pending_import.is_some() {
         return Some(Kind::Import);
+    }
+    if model.pending_operation.is_some() {
+        return Some(Kind::Operation);
     }
     if model.pending_run.is_some() {
         return Some(Kind::Production);
@@ -1559,6 +1564,55 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
             doc.input = Some(Input::Name(display(&pending.typed)));
             doc.typed_satisfied =
                 !pending.typed.is_empty() && pending.typed == pending.connection.database;
+        }
+        Kind::Operation => {
+            let pending = model.pending_operation.as_ref()?;
+            let database = sanitize_for_display(&pending.database);
+            push(
+                &mut rows,
+                format!("[PROD] Database: {database}"),
+                Token::EnvironmentProduction,
+            );
+            match &pending.operation {
+                crate::app::model::ScreenOperation::Maintenance(options) => {
+                    doc.title = "Confirm production maintenance";
+                    doc.accept = "run it once";
+                    push(
+                        &mut rows,
+                        format!(
+                            "Lock: {}",
+                            crate::ops::estimate_maintenance_lock_level(&options.kind)
+                        ),
+                        Token::Danger,
+                    );
+                    push(
+                        &mut rows,
+                        if options.target.is_some() {
+                            "Other sessions using this table may wait until it finishes."
+                        } else {
+                            "No table is chosen: it works through the database, locking each table it rewrites in turn."
+                        },
+                        Token::Warning,
+                    );
+                }
+                crate::app::model::ScreenOperation::Routine(_) => {
+                    doc.title = "Confirm production routine";
+                    doc.accept = "call it once";
+                    push(
+                        &mut rows,
+                        "Rollback is off: whatever this routine changes is kept.",
+                        Token::Danger,
+                    );
+                }
+            }
+            preview(&mut rows, &pending.sql, false);
+            push(
+                &mut rows,
+                format!("Type the database name to continue: {database}"),
+                Token::Warning,
+            );
+            doc.input = Some(Input::Name(sanitize_for_display(&pending.typed)));
+            doc.typed_satisfied = pending.is_satisfied();
         }
         Kind::Production | Kind::Analyze => {
             let (sql, impact, typed, required) = if kind == Kind::Production {

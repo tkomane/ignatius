@@ -278,7 +278,7 @@ multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 - `Tab` or `1` / `2` / `3` cycles between `Routines` (`1`), `Arguments & Run` (`2`), and `Profiler` (`3`).
 - `Up` / `Down` or `k` / `j` navigates routines in Step 1, arguments in Step 2, or scrolls profiling findings in Step 3.
 - `s` toggles savepoint rollback protection.
-- `r` or `Enter` executes the selected routine.
+- `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed.
 - `p` runs the routine profiler.
 - `e` loads the routine invocation SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `Esc` closes the overlay without side effects.
@@ -288,16 +288,15 @@ With the workbench active, `Ctrl+K >` (`maintenance-ops`) opens the Maintenance
 Operations and Pub/Sub Monitor overlay, providing dedicated pub/sub monitoring for
 `LISTEN` and `NOTIFY`, maintenance execution for `VACUUM`, `ANALYZE`, `REINDEX`,
 and `CLUSTER` with lock level estimation (`AccessExclusiveLock` vs `ShareUpdateExclusiveLock`),
-production safety confirmation guards, and real-time progress telemetry from
+a review before a locking operation on production, and real-time progress telemetry from
 `pg_stat_progress_vacuum`, `pg_stat_progress_cluster`, and `pg_stat_progress_create_index`.
 Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between Pub/Sub Monitor (`1`), Maintenance Runner (`2`), and Live Progress Telemetry (`3`).
 - `Up` / `Down` or `k` / `j` navigates notification stream records or active telemetry rows.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
-- `p` toggles production safety confirmation.
 - `l` issues `LISTEN` on the target channel.
 - `n` dispatches `NOTIFY` with the specified payload.
-- `r` or `Enter` executes the maintenance operation or polls notifications.
+- `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.
 - `e` loads the generated maintenance SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `c` clears the notification buffer.
 - `Esc` closes the overlay without side effects.

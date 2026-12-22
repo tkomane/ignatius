@@ -716,6 +716,8 @@ pub struct SchemaDiffState {
     pub source_schema: String,
     /// Target schema name (e.g. "staging" or "public").
     pub target_schema: String,
+    /// Available schemas discovered from the connected object tree.
+    pub available_schemas: Vec<String>,
     /// Loaded structural difference between the two schemas.
     pub diff: Option<crate::migration::SchemaDiff>,
     /// Active tab in the overlay.
@@ -746,6 +748,13 @@ impl SchemaDiffState {
         unicode: bool,
     ) -> Self {
         let mut state = Self {
+            available_schemas: {
+                let mut schemas = vec![source_schema.clone()];
+                if target_schema != source_schema {
+                    schemas.push(target_schema.clone());
+                }
+                schemas
+            },
             source_schema,
             target_schema,
             diff,
@@ -832,12 +841,58 @@ impl SchemaDiffState {
         }
     }
 
+    /// Replaces the selectable schema list used by source/target cycling.
+    #[must_use]
+    pub fn with_available_schemas(mut self, schemas: Vec<String>) -> Self {
+        if !schemas.is_empty() {
+            self.available_schemas = schemas;
+        }
+        self
+    }
+
+    /// Advances the source schema through `available_schemas`.
+    pub fn cycle_source_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.source_schema, &self.available_schemas)
+    }
+
+    /// Advances the target schema through `available_schemas`.
+    pub fn cycle_target_schema(&mut self) -> bool {
+        cycle_schema_name(&mut self.target_schema, &self.available_schemas)
+    }
+
+    /// Swaps the selected source and target schemas.
+    pub fn swap_schemas(&mut self) -> bool {
+        if self.source_schema == self.target_schema {
+            return false;
+        }
+        std::mem::swap(&mut self.source_schema, &mut self.target_schema);
+        self.scroll_y = 0;
+        self.scroll_x = 0;
+        true
+    }
+
     /// Moves focus to previous column in Table Designer.
     pub fn prev_column(&mut self) {
         if self.blueprint.focused_column > 0 {
             self.blueprint.focused_column -= 1;
         }
     }
+}
+
+fn cycle_schema_name(current: &mut String, available: &[String]) -> bool {
+    if available.len() < 2 {
+        return false;
+    }
+    let next_idx = available
+        .iter()
+        .position(|name| name == current)
+        .map_or(0, |idx| (idx + 1) % available.len());
+    let next = &available[next_idx];
+    if next == current {
+        return false;
+    }
+    current.clone_from(next);
+    true
 }
 
 /// Active step in the bulk data import wizard.
@@ -893,6 +948,40 @@ pub(crate) struct PendingImport {
     pub connection: ImportConnection,
     pub options: crate::transfer::ImportOptions,
     pub typed: String,
+}
+
+/// An operation a workbench screen runs by itself, with no editor statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ScreenOperation {
+    /// One maintenance command from the maintenance screen.
+    Maintenance(crate::ops::MaintenanceOptions),
+    /// One routine call from the routine runner.
+    Routine(crate::routine::RoutineExecutionOptions),
+}
+
+/// One production screen operation waiting for its exact database name.
+///
+/// It authorizes a single run, as [`PendingRun`] does. Nothing about it
+/// outlives the review, so there is no confirmation to leave switched on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingOperation {
+    /// What runs if it is confirmed.
+    pub operation: ScreenOperation,
+    /// The SQL shown in the review.
+    pub sql: String,
+    /// Connection generation the review was opened on.
+    pub generation: u64,
+    /// The database name that must be typed.
+    pub database: String,
+    /// What the user has typed so far.
+    pub typed: String,
+}
+
+impl PendingOperation {
+    /// Whether the database name has been typed exactly.
+    pub(crate) fn is_satisfied(&self) -> bool {
+        !self.typed.is_empty() && self.typed == self.database
+    }
 }
 
 /// Interactive state for the bulk data import wizard (`028-data-import-export-and-backup`).
@@ -1106,6 +1195,19 @@ pub struct RoutineRunnerState {
 }
 
 impl RoutineRunnerState {
+    /// The call the screen describes, when a routine is selected.
+    #[must_use]
+    pub fn options(&self) -> Option<crate::routine::RoutineExecutionOptions> {
+        self.selected_routine()
+            .map(|routine| crate::routine::RoutineExecutionOptions {
+                schema: routine.schema.clone(),
+                name: routine.name.clone(),
+                args: self.args.clone(),
+                rollback_savepoint: self.rollback_savepoint,
+                timeout_ms: Some(30_000),
+            })
+    }
+
     /// Selected routine signature if available.
     #[must_use]
     pub fn selected_routine(&self) -> Option<&crate::routine::RoutineSignature> {
@@ -1212,8 +1314,6 @@ pub struct MaintenanceOpsState {
     pub maintenance_kind: crate::ops::MaintenanceKind,
     /// Target relation or table name for maintenance.
     pub target_relation: String,
-    /// Whether user confirmed maintenance on production.
-    pub confirm_production: bool,
     /// Last maintenance execution result.
     pub last_result: Option<crate::ops::MaintenanceResult>,
     /// Live progress entries from pg_stat_progress_*.
@@ -1243,7 +1343,6 @@ impl Default for MaintenanceOpsState {
                 analyze: true,
             },
             target_relation: String::new(),
-            confirm_production: false,
             last_result: None,
             progress: Vec::new(),
             executing: false,
@@ -1254,6 +1353,18 @@ impl Default for MaintenanceOpsState {
 }
 
 impl MaintenanceOpsState {
+    /// The command the screen describes. It is unconfirmed: only an accepted
+    /// production review confirms one, and only for that run.
+    #[must_use]
+    pub fn options(&self) -> crate::ops::MaintenanceOptions {
+        let target = self.target_relation.trim();
+        crate::ops::MaintenanceOptions {
+            kind: self.maintenance_kind.clone(),
+            target: (!target.is_empty()).then(|| target.to_owned()),
+            confirm_production: false,
+        }
+    }
+
     /// Scroll down.
     pub fn scroll_down(&mut self) {
         self.scroll_y = self.scroll_y.saturating_add(1);
@@ -1316,6 +1427,7 @@ impl MaintenanceOpsState {
                 analyze: true,
             },
         };
+        self.status_message = None;
     }
 }
 
@@ -5231,6 +5343,8 @@ pub struct Model {
     pub import_wizard: Option<ImportWizardState>,
     /// Production confirmation for one captured import configuration.
     pub(crate) pending_import: Option<PendingImport>,
+    /// Production confirmation for one maintenance command or routine call.
+    pub(crate) pending_operation: Option<PendingOperation>,
     /// Execution request still outstanding, including after the wizard closes.
     pub(crate) import_in_flight: Option<u64>,
     /// Request counter for in-flight import operations.
@@ -5398,7 +5512,12 @@ impl Model {
     /// the boot reveal and the mouse clock depend on.
     #[must_use]
     pub const fn is_busy_animating(&self) -> bool {
-        self.phase.is_busy() || matches!(self.connection, ConnectionState::Connecting { .. })
+        self.phase.is_busy()
+            || matches!(self.connection, ConnectionState::Connecting { .. })
+            || matches!(
+                self.query_bench,
+                Some(QueryBenchState { loading: true, .. })
+            )
     }
 
     /// Whether a statement, plan, or explicit transaction-control round trip is in flight.
@@ -5445,8 +5564,9 @@ impl Model {
     /// them is open every transition is settled and none starts. Each is named
     /// here rather than inferred, so a new one is a deliberate addition. That
     /// includes the confirmations armed inside a dashboard: the statistics
-    /// reset hazard, maintenance acknowledged for production, and the import
-    /// wizard's review step, where the next Enter writes rows.
+    /// reset hazard, a maintenance command or routine call under review for
+    /// production, and the import wizard's review step, where the next Enter
+    /// writes rows.
     #[must_use]
     pub fn holds_motion_still(&self) -> bool {
         self.password_prompt.is_some()
@@ -5462,10 +5582,7 @@ impl Model {
                 .query_performance
                 .as_ref()
                 .is_some_and(|perf| perf.confirm_reset)
-            || self
-                .maintenance_ops
-                .as_ref()
-                .is_some_and(|ops| ops.confirm_production)
+            || self.pending_operation.is_some()
             || self
                 .import_wizard
                 .as_ref()
@@ -5489,10 +5606,12 @@ impl Model {
         self.next_update_request
     }
 
-    /// Discards import state tied to a retired physical connection.
+    /// Discards the import and any screen operation under review, which are
+    /// tied to a retired physical connection.
     pub(crate) fn retire_import(&mut self) {
         self.import_wizard = None;
         self.pending_import = None;
+        self.pending_operation = None;
         self.import_in_flight = None;
     }
 

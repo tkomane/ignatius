@@ -290,6 +290,7 @@ pub(super) fn covered(model: &Model) -> bool {
         || model.parameter_prompt.is_some()
         || model.name_prompt.is_some()
         || model.pending_import.is_some()
+        || model.pending_operation.is_some()
         || model.pending_run.is_some()
         || model.pending_plan.is_some()
         || model.pending_copy.is_some()

@@ -210,3 +210,43 @@ fn render_maintenance_progress_table_and_json() {
     assert!(json.contains("\"command\": \"VACUUM\""));
     assert!(json.contains("\"percent\": 45.0"));
 }
+
+#[test]
+fn production_confirmation_follows_the_lock_the_screen_shows() {
+    let vacuum = |full| MaintenanceKind::Vacuum {
+        full,
+        freeze: true,
+        verbose: true,
+        analyze: true,
+    };
+    let mut kinds = vec![
+        (vacuum(true), true),
+        (vacuum(false), false),
+        (MaintenanceKind::Analyze { verbose: true }, false),
+        (MaintenanceKind::Cluster { verbose: false }, true),
+    ];
+    for scope in [
+        ReindexScope::Table,
+        ReindexScope::Index,
+        ReindexScope::Schema,
+        ReindexScope::Database,
+    ] {
+        for concurrently in [false, true] {
+            kinds.push((
+                MaintenanceKind::Reindex {
+                    concurrently,
+                    scope,
+                },
+                !concurrently,
+            ));
+        }
+    }
+    for (kind, asks) in kinds {
+        assert_eq!(kind.needs_production_confirmation(), asks, "{kind:?}");
+        assert_eq!(
+            estimate_maintenance_lock_level(&kind).starts_with("AccessExclusiveLock"),
+            asks,
+            "{kind:?}"
+        );
+    }
+}

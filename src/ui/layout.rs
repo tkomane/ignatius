@@ -223,6 +223,7 @@ pub(crate) fn workbench_recedes(model: &Model) -> bool {
             || model.pending_plan.is_some()
             || model.pending_run.is_some()
             || model.pending_import.is_some()
+            || model.pending_operation.is_some()
             || model.prefix_pending
             || model.connection_details
             || model.palette.is_some()
@@ -385,12 +386,14 @@ fn render_overlays(
     }
     if let Some(runner) = &model.routine_runner {
         render_layer(false, &mut |b| {
-            render_routine_runner(runner, presentation, area, b);
+            let production = model.environment().is_production();
+            render_routine_runner(runner, production, presentation, area, b);
         });
     }
     if let Some(ops) = &model.maintenance_ops {
         render_layer(false, &mut |b| {
-            render_maintenance_ops(ops, presentation, area, b);
+            let production = model.environment().is_production();
+            render_maintenance_ops(ops, production, presentation, area, b);
         });
     }
     if let Some(perf) = &model.query_performance {
@@ -519,6 +522,17 @@ fn render_overlays(
             crate::ui::widgets::overlays::render_sending_review(
                 model,
                 crate::ui::review::Kind::Import,
+                presentation,
+                area,
+                b,
+            );
+        });
+    }
+    if model.pending_operation.is_some() {
+        render_layer(false, &mut |b| {
+            crate::ui::widgets::overlays::render_sending_review(
+                model,
+                crate::ui::review::Kind::Operation,
                 presentation,
                 area,
                 b,

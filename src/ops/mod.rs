@@ -82,6 +82,22 @@ pub enum MaintenanceKind {
 }
 
 impl MaintenanceKind {
+    /// Whether a production target must confirm this operation first.
+    ///
+    /// True for the operations whose `AccessExclusiveLock` can make readers
+    /// wait: `VACUUM FULL` and `CLUSTER` on the table, and `REINDEX` without
+    /// `CONCURRENTLY` on each index it rebuilds. The CLI, the workbench and
+    /// `Session::execute_maintenance` all ask here.
+    #[must_use]
+    pub const fn needs_production_confirmation(&self) -> bool {
+        match self {
+            Self::Vacuum { full, .. } => *full,
+            Self::Reindex { concurrently, .. } => !*concurrently,
+            Self::Cluster { .. } => true,
+            Self::Analyze { .. } => false,
+        }
+    }
+
     /// Returns the primary SQL keyword command name.
     #[must_use]
     pub const fn command_name(&self) -> &'static str {
@@ -163,7 +179,8 @@ pub struct MaintenanceOptions {
     pub kind: MaintenanceKind,
     /// Target relation or identifier (e.g. `"public"."orders"`), or None for entire database.
     pub target: Option<String>,
-    /// Explicit confirmation when operating against production-classified environments.
+    /// Whether the user confirmed this operation for a production target. The
+    /// session refuses one that needs it and does not have it.
     pub confirm_production: bool,
 }
 

@@ -4627,7 +4627,10 @@ fn run_maintain(
                 verbose: *verbose,
                 analyze: *analyze,
             };
-            if target.environment.is_production() && *full && !args.confirm_production {
+            if target.environment.is_production()
+                && kind.needs_production_confirmation()
+                && !args.confirm_production
+            {
                 return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
                     "refusing VACUUM FULL against production database without confirmation",
@@ -4685,7 +4688,10 @@ fn run_maintain(
                 scope,
             };
 
-            if target.environment.is_production() && !*concurrently && !args.confirm_production {
+            if target.environment.is_production()
+                && kind.needs_production_confirmation()
+                && !args.confirm_production
+            {
                 return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
                     "refusing non-concurrent REINDEX against production database without confirmation",

@@ -18,8 +18,8 @@ mod guided_commands;
 mod saved_queries;
 use crate::app::model::{
     ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, MetadataLink, Model,
-    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, SubmissionSource, UpdateCandidate,
-    UpdateLookup, UpdatePrompt,
+    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, ScreenOperation, SubmissionSource,
+    UpdateCandidate, UpdateLookup, UpdatePrompt,
 };
 use crate::platform::ReviewedRemoval;
 use crate::query::completion::CompletionScope;
@@ -3216,6 +3216,7 @@ fn switch_theme_action(model: &mut Model) -> Vec<Effect> {
         || model.connection_details
         || model.prefix_pending
         || model.pending_import.is_some()
+        || model.pending_operation.is_some()
         || model.pending_run.is_some()
         || model.pending_plan.is_some()
         || model.pending_copy.is_some()
@@ -3364,6 +3365,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     }
     if model.pending_import.is_some() {
         return import_confirmation_action(model, action);
+    }
+    if model.pending_operation.is_some() {
+        return operation_confirmation_action(model, action);
     }
     if model.pending_run.is_some() {
         return confirmation_action(model, action);
@@ -6024,6 +6028,21 @@ fn security_audit_action(model: &mut Model, action: Action) -> Vec<Effect> {
     Vec::new()
 }
 
+fn available_diff_schemas(model: &Model) -> Vec<String> {
+    let mut schemas = Vec::new();
+    for root in &model.tree.roots {
+        if let crate::app::tree::NodeKind::Schema(summary) = &root.kind
+            && !schemas.contains(&summary.name)
+        {
+            schemas.push(summary.name.clone());
+        }
+    }
+    if schemas.is_empty() {
+        schemas.push("public".to_owned());
+    }
+    schemas
+}
+
 fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
     if model.schema_diff.is_some() {
         model.schema_diff = None;
@@ -6033,20 +6052,45 @@ fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let unicode = !model.presentation.glyphs.is_ascii();
+    let schemas = available_diff_schemas(model);
+    let selected_schema = model
+        .tree
+        .selected_row()
+        .and_then(|row| row.path.first().copied())
+        .and_then(|idx| model.tree.roots.get(idx))
+        .and_then(|node| match &node.kind {
+            crate::app::tree::NodeKind::Schema(summary) => Some(summary.name.as_str()),
+            _ => None,
+        });
+    let source_schema = selected_schema
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            schemas
+                .iter()
+                .find(|name| name.as_str() == "public")
+                .cloned()
+        })
+        .unwrap_or_else(|| schemas[0].clone());
+    let target_schema = schemas
+        .iter()
+        .find(|name| name.as_str() != source_schema.as_str())
+        .cloned()
+        .unwrap_or_else(|| source_schema.clone());
     model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
     let request = model.schema_diff_request;
     let mut state = crate::app::model::SchemaDiffState::new(
         None,
-        "public".to_owned(),
-        "public".to_owned(),
+        source_schema.clone(),
+        target_schema.clone(),
         unicode,
-    );
+    )
+    .with_available_schemas(schemas);
     state.loading = true;
     model.schema_diff = Some(state);
     vec![Effect::LoadSchemaDiff {
         request,
-        source_schema: "public".to_owned(),
-        target_schema: "public".to_owned(),
+        source_schema,
+        target_schema,
     }]
 }
 
@@ -6117,6 +6161,59 @@ fn schema_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('3') => {
             if let Some(diff) = &mut model.schema_diff {
                 diff.set_tab(crate::app::model::SchemaDiffTab::MigrationSql, unicode);
+            }
+        }
+        Action::Insert('a' | 'A') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.cycle_source_schema()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                diff.scroll_y = 0;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
+            }
+        }
+        Action::Insert('b' | 'B') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.cycle_target_schema()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                diff.scroll_y = 0;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
+            }
+        }
+        Action::Insert('x' | 'X') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.swap_schemas()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
             }
         }
         Action::Insert('r' | 'R') | Action::ReloadObjects | Action::RefreshResult => {
@@ -6382,6 +6479,163 @@ fn start_import(
     }]
 }
 
+/// The routine call the runner would send now.
+fn routine_operation(model: &Model) -> Option<ScreenOperation> {
+    model
+        .routine_runner
+        .as_ref()?
+        .options()
+        .map(ScreenOperation::Routine)
+}
+
+/// The maintenance command the runner step would send now.
+fn maintenance_operation(model: &Model) -> Option<ScreenOperation> {
+    let ops = model.maintenance_ops.as_ref()?;
+    (ops.step == crate::app::model::MaintenanceOpsStep::Maintain)
+        .then(|| ScreenOperation::Maintenance(ops.options()))
+}
+
+/// Runs an operation a screen owns, or opens its production review first.
+///
+/// The CLI is the reference for what asks: `maintain` for a command that locks
+/// readers out, and `run-routine` for a call whose changes are kept.
+fn run_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<Effect> {
+    // Without a live connection its classification is unknown, so nothing may
+    // pass as "not production".
+    if !model.connection.is_ready() {
+        refuse_screen_operation(model, "there is no live connection");
+        return Vec::new();
+    }
+    let needs_confirmation = match &operation {
+        ScreenOperation::Maintenance(options) => options.kind.needs_production_confirmation(),
+        ScreenOperation::Routine(options) => !options.rollback_savepoint,
+    };
+    if !needs_confirmation || !model.environment().is_production() {
+        return start_screen_operation(model, operation);
+    }
+    let sql = match &operation {
+        ScreenOperation::Maintenance(options) => crate::ops::build_maintenance_sql(options),
+        ScreenOperation::Routine(options) => model
+            .routine_runner
+            .as_ref()
+            .and_then(crate::app::model::RoutineRunnerState::selected_routine)
+            .map(|routine| crate::routine::build_routine_call_sql(routine, &options.args))
+            .ok_or_else(|| "no routine is selected".to_owned()),
+    };
+    let sql = match sql {
+        Ok(sql) => sql,
+        Err(reason) => {
+            refuse_screen_operation(model, &reason);
+            return Vec::new();
+        }
+    };
+    let database = model
+        .connection
+        .info()
+        .map_or_else(String::new, |info| info.database.clone());
+    model.review_scroll = 0;
+    model.pending_operation = Some(crate::app::model::PendingOperation {
+        operation,
+        sql,
+        generation: model.connection_generation,
+        database,
+        typed: String::new(),
+    });
+    Vec::new()
+}
+
+/// Says why nothing was sent, on the screen that has a line for it.
+fn refuse_screen_operation(model: &mut Model, reason: &str) {
+    if let Some(ops) = &mut model.maintenance_ops {
+        ops.status_message = Some(format!("Not run: {reason}. Nothing was sent."));
+    }
+}
+
+/// Sends an operation that needs no confirmation, or has just been given one.
+fn start_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<Effect> {
+    match operation {
+        ScreenOperation::Maintenance(options) => {
+            let Some(ops) = &mut model.maintenance_ops else {
+                return Vec::new();
+            };
+            ops.executing = true;
+            model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
+            vec![Effect::ExecuteMaintenance {
+                request: model.maintenance_ops_request,
+                options,
+            }]
+        }
+        ScreenOperation::Routine(options) => {
+            let Some(runner) = &mut model.routine_runner else {
+                return Vec::new();
+            };
+            runner.executing = true;
+            model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
+            vec![Effect::ExecuteRoutine {
+                request: model.routine_runner_request,
+                options,
+            }]
+        }
+    }
+}
+
+/// Handles input while a screen operation is waiting for its production review.
+///
+/// The approval covers what was reviewed and nothing else: a changed
+/// connection, database or screen closes the review with nothing sent.
+fn operation_confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    let Some(pending) = model.pending_operation.as_ref() else {
+        return Vec::new();
+    };
+    let described = match &pending.operation {
+        ScreenOperation::Maintenance(_) => maintenance_operation(model),
+        ScreenOperation::Routine(_) => routine_operation(model),
+    };
+    if !model.connection.is_ready()
+        || model.connection_generation != pending.generation
+        || model
+            .connection
+            .info()
+            .is_none_or(|info| info.database != pending.database)
+        || described.as_ref() != Some(&pending.operation)
+    {
+        model.pending_operation = None;
+        return Vec::new();
+    }
+    if review_action(model, crate::ui::review::Kind::Operation, &action) {
+        return Vec::new();
+    }
+    let Some(pending) = model.pending_operation.as_mut() else {
+        return Vec::new();
+    };
+    match action {
+        Action::Insert(ch) => pending.typed.push(ch),
+        Action::Backspace => {
+            pending.typed.pop();
+        }
+        Action::Activate | Action::RunBuffer => {
+            if !pending.is_satisfied() {
+                return Vec::new();
+            }
+            let Some(pending) = model.pending_operation.take() else {
+                return Vec::new();
+            };
+            let mut operation = pending.operation;
+            if let ScreenOperation::Maintenance(options) = &mut operation {
+                options.confirm_production = true;
+            }
+            return start_screen_operation(model, operation);
+        }
+        Action::Cancel | Action::Dismiss => model.pending_operation = None,
+        Action::Quit => {
+            model.should_quit = true;
+            return vec![Effect::Quit];
+        }
+        _ => {}
+    }
+    Vec::new()
+}
+
 fn routine_runner_open(model: &mut Model) -> Vec<Effect> {
     if model.routine_runner.is_some() {
         model.routine_runner = None;
@@ -6473,31 +6727,8 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') | Action::Activate => {
-            if let Some((schema, name, args, rollback)) =
-                model.routine_runner.as_ref().and_then(|r| {
-                    r.selected_routine().map(|s| {
-                        (
-                            s.schema.clone(),
-                            s.name.clone(),
-                            r.args.clone(),
-                            r.rollback_savepoint,
-                        )
-                    })
-                })
-            {
-                if let Some(runner) = &mut model.routine_runner {
-                    runner.executing = true;
-                }
-                model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
-                let request = model.routine_runner_request;
-                let options = crate::routine::RoutineExecutionOptions {
-                    schema,
-                    name,
-                    args,
-                    rollback_savepoint: rollback,
-                    timeout_ms: Some(30_000),
-                };
-                return vec![Effect::ExecuteRoutine { request, options }];
+            if let Some(operation) = routine_operation(model) {
+                return run_screen_operation(model, operation);
             }
         }
         Action::Insert('p' | 'P') => {
@@ -6604,11 +6835,6 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 ops.cycle_maintenance_kind();
             }
         }
-        Action::Insert('p' | 'P') => {
-            if let Some(ops) = &mut model.maintenance_ops {
-                ops.confirm_production = !ops.confirm_production;
-            }
-        }
         Action::Insert('c' | 'C') => {
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.notifications.clear();
@@ -6660,45 +6886,25 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') | Action::Activate => {
+            if let Some(operation) = maintenance_operation(model) {
+                return run_screen_operation(model, operation);
+            }
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.executing = true;
                 model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
                 let request = model.maintenance_ops_request;
-                match ops.step {
-                    crate::app::model::MaintenanceOpsStep::Maintain => {
-                        let target = if ops.target_relation.trim().is_empty() {
-                            None
-                        } else {
-                            Some(ops.target_relation.trim().to_owned())
-                        };
-                        let options = crate::ops::MaintenanceOptions {
-                            kind: ops.maintenance_kind.clone(),
-                            target,
-                            confirm_production: ops.confirm_production,
-                        };
-                        return vec![Effect::ExecuteMaintenance { request, options }];
-                    }
-                    crate::app::model::MaintenanceOpsStep::Progress => {
-                        return vec![Effect::LoadMaintenanceProgress { request }];
-                    }
-                    crate::app::model::MaintenanceOpsStep::PubSub => {
-                        return vec![Effect::PollNotifications { request }];
-                    }
-                }
+                return vec![
+                    if ops.step == crate::app::model::MaintenanceOpsStep::Progress {
+                        Effect::LoadMaintenanceProgress { request }
+                    } else {
+                        Effect::PollNotifications { request }
+                    },
+                ];
             }
         }
         Action::Insert('e' | 'E') => {
             if let Some(ops) = model.maintenance_ops.as_ref() {
-                let target = if ops.target_relation.trim().is_empty() {
-                    None
-                } else {
-                    Some(ops.target_relation.trim().to_owned())
-                };
-                let options = crate::ops::MaintenanceOptions {
-                    kind: ops.maintenance_kind.clone(),
-                    target,
-                    confirm_production: ops.confirm_production,
-                };
+                let options = ops.options();
                 if let Ok(sql) = crate::ops::build_maintenance_sql(&options) {
                     edit_editor(model, |editor| {
                         editor.set_text(sql);
@@ -16602,6 +16808,7 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
         return Vec::new();
     }
     if model.pending_import.is_some()
+        || model.pending_operation.is_some()
         || model.pending_run.is_some()
         || model.pending_plan.is_some()
         || model.pending_copy.is_some()
