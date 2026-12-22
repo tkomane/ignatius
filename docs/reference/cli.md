@@ -43,6 +43,8 @@ A value that contains `=` needs the parameter's name or position in front of it,
 
 A signature chooses the routine, but PostgreSQL still picks what the SQL runs. If it would run another overload, such as `f(text)` for `f(anycompatible)`, `run-routine` calls nothing, exits `2` and names the other one. `profile-routine` reports the same reason for its sample call. Write such a call in SQL with a typed value, such as `5::integer`. The [compatibility notes](../support/compatibility.md) say how the server is asked.
 
+The tables of `run-routine` and `profile-routine` escape control characters in what the server sends, on the terminal and in an `--output` file alike: a line break in a value shows as `\n`. Use `--format json` for the exact values.
+
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:

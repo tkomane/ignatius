@@ -9,7 +9,7 @@ mod tests;
 
 use crate::diagnostics::Diagnostic;
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
-use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
+use crate::query::value::{Cell, sanitize_for_display};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -453,7 +453,7 @@ impl std::fmt::Display for RoutineCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&sanitize_for_display(&self.message))?;
         match &self.sqlstate {
-            Some(state) => write!(f, " (SQLSTATE {state})"),
+            Some(state) => write!(f, " (SQLSTATE {})", sanitize_for_display(state)),
             None => Ok(()),
         }
     }
@@ -1076,56 +1076,69 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
     findings
 }
 
+/// Adds one line to a table for the terminal.
+///
+/// The whole line is escaped, not each field, so a field added later cannot be
+/// missed: no text from the server can end the line or control the terminal.
+fn push_line(out: &mut String, line: &str) {
+    out.push_str(&sanitize_for_display(line));
+    out.push('\n');
+}
+
 /// Renders a tabular ASCII representation of routine execution results.
 #[must_use]
 pub fn render_routine_result_table(result: &RoutineExecutionResult) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "=== Routine Execution: {} ===\n",
-        result.routine_name
-    ));
-    out.push_str(&format!(
-        "Status: {} | Duration: {:.2}ms | Rollback: {}\n\n",
-        if result.success { "SUCCESS" } else { "FAILED" },
-        result.elapsed_ms,
-        if result.rolled_back {
-            "YES (safe savepoint)"
-        } else {
-            "NO"
-        }
-    ));
+    push_line(
+        &mut out,
+        &format!("=== Routine Execution: {} ===", result.routine_name),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Status: {} | Duration: {:.2}ms | Rollback: {}",
+            if result.success { "SUCCESS" } else { "FAILED" },
+            result.elapsed_ms,
+            if result.rolled_back {
+                "YES (safe savepoint)"
+            } else {
+                "NO"
+            }
+        ),
+    );
+    out.push('\n');
 
     if !result.notices.is_empty() {
-        out.push_str("--- Captured Notices ---\n");
+        push_line(&mut out, "--- Captured Notices ---");
         for notice in &result.notices {
-            out.push_str(&format!("[{}] {}\n", notice.severity, notice.message));
+            push_line(
+                &mut out,
+                &format!("[{}] {}", notice.severity, notice.message),
+            );
             if let Some(ref detail) = notice.detail {
-                out.push_str(&format!("  Detail: {detail}\n"));
+                push_line(&mut out, &format!("  Detail: {detail}"));
             }
             if let Some(ref hint) = notice.hint {
-                out.push_str(&format!("  Hint: {hint}\n"));
+                push_line(&mut out, &format!("  Hint: {hint}"));
             }
         }
         out.push('\n');
     }
 
     if !result.columns.is_empty() {
-        out.push_str("--- Return Records ---\n");
-        let header = result.columns.join(" | ");
-        out.push_str(&header);
-        out.push('\n');
-        out.push_str(&"-".repeat(header.len().max(20)));
-        out.push('\n');
+        push_line(&mut out, "--- Return Records ---");
+        let header = sanitize_for_display(&result.columns.join(" | "));
+        push_line(&mut out, &header);
+        push_line(&mut out, &"-".repeat(header.len().max(20)));
 
         for row in &result.rows {
             // The marker `ignatius query` prints. An empty text stays empty.
-            let values: Vec<_> = row.iter().map(|cell| cell.export(NULL_MARKER)).collect();
-            out.push_str(&values.join(" | "));
-            out.push('\n');
+            let values: Vec<_> = row.iter().map(Cell::display).collect();
+            push_line(&mut out, &values.join(" | "));
         }
-        out.push_str(&format!("({} rows)\n", result.rows.len()));
+        push_line(&mut out, &format!("({} rows)", result.rows.len()));
     } else {
-        out.push_str("No tabular data returned.\n");
+        push_line(&mut out, "No tabular data returned.");
     }
 
     out
@@ -1141,14 +1154,20 @@ pub fn render_routine_result_json(result: &RoutineExecutionResult) -> String {
 #[must_use]
 pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "=== PL/pgSQL Routine Profile: {} ===\n",
-        report.routine.display_signature()
-    ));
-    out.push_str(&format!(
-        "Language: {} | Volatility: {} | Security Definer: {}\n",
-        report.routine.language, report.routine.volatility, report.routine.security_definer
-    ));
+    push_line(
+        &mut out,
+        &format!(
+            "=== PL/pgSQL Routine Profile: {} ===",
+            report.routine.display_signature()
+        ),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Language: {} | Volatility: {} | Security Definer: {}",
+            report.routine.language, report.routine.volatility, report.routine.security_definer
+        ),
+    );
     let rollback = if report.rolled_back { "YES" } else { "NO" };
     let sample = if report.sample_call_skipped.is_some() {
         "Sample call: NOT MADE".to_owned()
@@ -1157,56 +1176,72 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     } else {
         format!("Sample call: FAILED | Rollback: {rollback}")
     };
-    out.push_str(&format!(
-        "Profiler: {} | {sample}\n",
-        report.analyzer.label()
-    ));
+    push_line(
+        &mut out,
+        &format!("Profiler: {} | {sample}", report.analyzer.label()),
+    );
     if let Some(note) = report.plpgsql_check_note() {
-        out.push_str(&format!("{note}\n"));
+        push_line(&mut out, &note);
     }
     if let Some(error) = &report.sample_call_error {
-        out.push_str(&format!("Sample call failed: {error}\n"));
+        push_line(&mut out, &format!("Sample call failed: {error}"));
     }
     if let Some(reason) = &report.sample_call_skipped {
-        out.push_str(&format!("Sample call not made: {reason}\n"));
+        push_line(&mut out, &format!("Sample call not made: {reason}"));
     }
     out.push('\n');
 
     if let Some(sql) = &report.invocation_sql {
-        out.push_str(&format!("Invocation SQL:\n  {sql}\n\n"));
+        push_line(&mut out, "Invocation SQL:");
+        // The line breaks are the SQL's own. The indent keeps every line of it
+        // apart from the lines of the report.
+        for line in sql.split('\n') {
+            push_line(&mut out, &format!("  {line}"));
+        }
+        out.push('\n');
     }
 
     if report.findings.is_empty() {
-        out.push_str("Diagnostics: No performance or logic warnings detected.\n");
+        push_line(
+            &mut out,
+            "Diagnostics: No performance or logic warnings detected.",
+        );
     } else {
-        out.push_str(&format!(
-            "--- Findings ({} issues) ---\n",
-            report.findings.len()
-        ));
+        push_line(
+            &mut out,
+            &format!("--- Findings ({} issues) ---", report.findings.len()),
+        );
         for finding in &report.findings {
             let line_info = finding
                 .line
                 .map_or(String::new(), |l| format!(" [line {l}]"));
-            out.push_str(&format!(
-                "[{}] {}{}: {}\n",
-                finding.severity.label(),
-                finding.code,
-                line_info,
-                finding.message
-            ));
+            push_line(
+                &mut out,
+                &format!(
+                    "[{}] {}{}: {}",
+                    finding.severity.label(),
+                    finding.code,
+                    line_info,
+                    finding.message
+                ),
+            );
             if let Some(ref stmt) = finding.statement {
-                out.push_str(&format!("  Statement: {stmt}\n"));
+                push_line(&mut out, &format!("  Statement: {stmt}"));
             }
             for remark in finding.remarks() {
-                out.push_str(&format!("  {remark}\n"));
+                push_line(&mut out, &format!("  {remark}"));
             }
         }
     }
 
     if !report.notices.is_empty() {
-        out.push_str("\n--- Captured Notices ---\n");
+        out.push('\n');
+        push_line(&mut out, "--- Captured Notices ---");
         for notice in &report.notices {
-            out.push_str(&format!("[{}] {}\n", notice.severity, notice.message));
+            push_line(
+                &mut out,
+                &format!("[{}] {}", notice.severity, notice.message),
+            );
         }
     }
 

@@ -4869,6 +4869,121 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn routine_tables_escape_what_the_server_sends_and_the_json_keeps_it() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_escape_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        // The body holds a real ESC in a comment, which the profile quotes as a
+        // finding. The other control characters are made by the server.
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.hostile() RETURNS TABLE (\"col\u{1b}[7m\" text)
+                         LANGUAGE plpgsql AS $$
+                     BEGIN
+                         RAISE NOTICE '%', chr(27) || '[31mred' || chr(10) || '[ERROR] forged';
+                         UPDATE pg_temp.missing SET a = 1; -- \u{1b}[2Jwipe
+                     EXCEPTION WHEN undefined_table THEN
+                         \"col\u{1b}[7m\" := 'v' || chr(27) || '[2J' || chr(10) || '(9 rows)';
+                         RETURN NEXT;
+                     END $$;
+                     CREATE FUNCTION {schema}.fails() RETURNS text LANGUAGE plpgsql AS $$
+                     BEGIN
+                         RAISE EXCEPTION '%', 'no' || chr(27) || '[2J' || chr(10) || 'Rollback: NO';
+                     END $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let run_routine = |command: &str, name: &str, extra: &[&str]| {
+            let output = binary()
+                .args([command, &uri, &format!("{schema}.{name}")])
+                .args(extra)
+                .output()
+                .expect(command);
+            assert_eq!(code(&output), 0, "{command}: {}", stderr(&output));
+            assert!(!stderr(&output).contains('\u{1b}'), "{command} stderr");
+            stdout(&output)
+        };
+        let run = |command: &str, extra: &[&str]| run_routine(command, "hostile", extra);
+
+        let table = run("run-routine", &["--format", "table"]);
+        assert!(!table.contains('\u{1b}'), "{table:?}");
+        for shown in [
+            "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
+            "\ncol\\x1B[7m\n",
+            "\nv\\x1B[2J\\n(9 rows)\n(1 rows)\n",
+        ] {
+            assert!(table.contains(shown), "{shown:?} is not in {table:?}");
+        }
+
+        let profile = run("profile-routine", &["--format", "table"]);
+        assert!(!profile.contains('\u{1b}'), "{profile:?}");
+        for shown in [
+            "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
+            "\n  BEGIN;\n  SAVEPOINT ignatius_routine_test;\n",
+            "-- \\x1B[2Jwipe\n",
+            "col\\x1B[7m",
+        ] {
+            assert!(profile.contains(shown), "{shown:?} is not in {profile:?}");
+        }
+
+        let json: serde_json::Value =
+            serde_json::from_str(&run("run-routine", &["--format", "json"])).expect("valid JSON");
+        assert_eq!(json["rows"], serde_json::json!([["v\u{1b}[2J\n(9 rows)"]]));
+        assert_eq!(json["columns"], serde_json::json!(["col\u{1b}[7m"]));
+        let message = "\u{1b}[31mred\n[ERROR] forged";
+        assert_eq!(json["notices"][0]["message"], message);
+        let json: serde_json::Value =
+            serde_json::from_str(&run("profile-routine", &["--format", "json"]))
+                .expect("valid JSON");
+        assert_eq!(json["notices"][0]["message"], message);
+
+        // A profile still succeeds when its sample call fails, and says why.
+        let profile = run_routine("profile-routine", "fails", &["--format", "table"]);
+        assert!(!profile.contains('\u{1b}'), "{profile:?}");
+        let shown = "\nSample call failed: no\\x1B[2J\\nRollback: NO (SQLSTATE P0001)\n";
+        assert!(profile.contains(shown), "{shown:?} is not in {profile:?}");
+        let json: serde_json::Value = serde_json::from_str(&run_routine(
+            "profile-routine",
+            "fails",
+            &["--format", "json"],
+        ))
+        .expect("valid JSON");
+        assert_eq!(
+            json["sample_call_error"]["message"],
+            "no\u{1b}[2J\nRollback: NO"
+        );
+
+        // A table file is read in a terminal too, so it holds the same text.
+        let dir = tempfile::tempdir().expect("temporary directory");
+        for command in ["run-routine", "profile-routine"] {
+            let path = dir.path().join(command);
+            let path_arg = path.to_str().expect("UTF-8 path");
+            assert_eq!(run(command, &["--output", path_arg]), "");
+            let file = std::fs::read_to_string(&path).expect("the table file");
+            assert!(!file.contains('\u{1b}'), "{file:?}");
+            assert!(file.contains("\n[NOTICE] \\x1B[31mred\\n"), "{file:?}");
+        }
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()
@@ -6000,6 +6115,68 @@ BEGIN
                            ' old ' || oldtable, ' new ' || newtable);
 END $$;"#,
         );
+    }
+
+    #[test]
+    fn a_profile_table_escapes_what_plpgsql_check_says() {
+        let uri = uri_or_skip!();
+        let run = |args: &[&str]| {
+            let output = binary().args(args).output().expect("run");
+            assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+            stdout(&output)
+        };
+        // Its own database, because the stand-in changes the catalog.
+        let name = format!("ign_check_hostile_{}", std::process::id());
+        run(&["query", &uri, "-c", &format!("CREATE DATABASE {name}")]);
+        let _fixture = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let scratch = format!("{server}/{name}");
+        run(&[
+            "query",
+            &scratch,
+            "-c",
+            "UPDATE pg_catalog.pg_extension SET extname = 'plpgsql_check',
+  extnamespace = 'public'::regnamespace WHERE extname = 'plpgsql';
+CREATE FUNCTION found() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION failed() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION used() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE TABLE \"t\u{1b}[7m\" (a int);
+CREATE TRIGGER \"g\u{1b}[7m\" BEFORE INSERT ON \"t\u{1b}[7m\" FOR EACH ROW EXECUTE FUNCTION used();
+CREATE FUNCTION plpgsql_check_function_tb(funcoid regprocedure, relid regclass DEFAULT 0,
+  oldtable name DEFAULT NULL, newtable name DEFAULT NULL)
+RETURNS TABLE(lineno int, statement text, level text, message text, detail text, hint text)
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF funcoid::text = 'failed()' THEN
+    RAISE EXCEPTION '%', 'no' || chr(27) || '[2J' || chr(10) || 'forged';
+  END IF;
+  RETURN QUERY SELECT 1, 'SQL' || chr(27) || '[1m', 'error', 'bad' || chr(27) || '[2J' || chr(10) || 'forged',
+    'more' || chr(27) || '[1m', 'try' || chr(27) || '[1m';
+END $$;",
+        ]);
+
+        for (routine, shown) in [
+            (
+                "found",
+                "\n[ERROR] plpgsql_check [line 1]: bad\\x1B[2J\\nforged\n  Statement: SQL\\x1B[1m\n  \
+                 Detail: more\\x1B[1m\n  Hint: try\\x1B[1m\n",
+            ),
+            (
+                "used",
+                "\n  Table: public.\"t\\x1B[7m\" (trigger g\\x1B[7m)\n",
+            ),
+            (
+                "failed",
+                "\nplpgsql_check failed: no\\x1B[2J\\nforged (SQLSTATE P0001)\n",
+            ),
+        ] {
+            let table = run(&["profile-routine", &scratch, routine]);
+            assert!(!table.contains('\u{1b}'), "{table:?}");
+            assert!(table.contains(shown), "{shown:?} is not in {table:?}");
+        }
     }
 
     #[test]
