@@ -4,6 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Each worktree can have its own test servers - 22 December 2026
+
+- **What was wrong**: every checkout used one pair of PostgreSQL servers on ports 55432 and 55433. The live tests use fixed object names, so two gates at once dropped each other's tables. `db up` and `db down` also acted on everyone's servers.
+- **What changed**:
+  - `IGNATIUS_DEV_PORT` gives a checkout its own pair, for `db up`, `db down`, `db status`, `run`, `sql`, `test`, `verify` and the pre-push hook. The plain server takes that port and TLS the next one. `xtask/src/dev_servers.rs` is the one place that decides, and [local development](operations/local-development.md#servers-for-one-checkout) describes it.
+  - Unset, nothing changes: the project is still `ignatius-dev` on 55432 and 55433, for xtask, CI and `docker compose` run by hand.
+  - An empty or invalid value is refused. Reading it as unset would let `db down` delete the shared servers.
+  - The project name holds a hash of the checkout's path. Two checkouts that pick one port get an error from Docker, not each other's servers.
+  - The live TLS tests in `tests/cli_contract.rs` and `tests/terminal_restore.rs` asked for certificate verification only when the address held `55433`. They now always ask for it, and a missing certificate file fails the test. `tests/support/live_tls.rs` holds the rule for both.
+- **Known limits**:
+  - The variable has to be set for every command. A task without it means the shared pair, `db down` included.
+  - `db up` on the shared pair from a second checkout still recreates it with that checkout's certificates.
+- **Verification**: recorded in the pull request.
+
 ## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
 
 - **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.

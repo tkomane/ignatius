@@ -29,7 +29,7 @@ in the workspace's committed lockfile and security checks.
 | Command | What it does |
 | --- | --- |
 | `cargo xtask db up` | Starts `postgres:18.7-alpine` on ports 55432 and 55433, waits until both servers accept connections, and prints the connection details |
-| `cargo xtask db down` | Stops it and deletes its data |
+| `cargo xtask db down` | Stops it and deletes its data. Acts on one pair of servers only, and names it |
 | `cargo xtask db status` | Whether it is running and ready |
 | `cargo xtask run [args]` | Opens the full-screen client against it |
 | `cargo xtask sql "SELECT 1"` | Runs one statement against it |
@@ -52,6 +52,41 @@ certificate authority in the ignored `docker/tls/generated` directory on
 demand. The TLS certificate covers `localhost`. Tests connect to `127.0.0.1`
 to exercise hostname rejection in `verify-full` and CA-only verification in
 `verify-ca`.
+
+### Servers for one checkout
+
+Every checkout and git worktree shares that pair by default. The live tests use
+fixed object names, so two `cargo xtask test` or `cargo xtask verify` runs on one
+pair drop each other's tables and fail. `db up` from a second checkout also
+recreates the shared servers with that checkout's certificates, and `db down`
+removes them for everyone.
+
+To run gates side by side, give a checkout its own pair with `IGNATIUS_DEV_PORT`:
+
+```bash
+export IGNATIUS_DEV_PORT=55442
+cargo xtask db up        # plain on 55442, TLS on 55443
+cargo xtask verify       # uses that pair
+cargo xtask db down      # removes that pair and nothing else
+```
+
+- The plain server takes the port you name and TLS takes the next one. Any port
+  from 1024 to 65534 works, except 55431 and 55433, which would overlap the
+  shared pair.
+- Every task that touches a server reads the variable: `db up`, `db down`,
+  `db status`, `run`, `sql`, `test`, `verify` and the pre-push hook. **Set it for
+  all of them.** Without it a task means the shared pair, `db down` included.
+- The compose project is `ignatius-dev-<port>-<checkout>`, where the last part is
+  a hash of the checkout's path. If two checkouts pick the same port, Docker
+  refuses the second with `port is already allocated`. Pick another port, then
+  run `db down` with the old one to clear what was half created.
+- Run `db down` before you delete or move the worktree. Afterwards the name can
+  no longer be derived, and `docker compose -p <project> down -v` is the way to
+  remove the servers. `docker compose ls` lists the projects.
+- `docker compose -f docker/compose.yaml` without `-p` means the shared pair, even
+  when `IGNATIUS_DEV_PORT` is set.
+
+### Credentials and readiness
 
 Credentials live in `docker/dev.env`. They are synthetic, deliberately committed,
 and exist only inside that container. Never point the test suite at a database
