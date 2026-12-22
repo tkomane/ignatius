@@ -704,6 +704,60 @@ async fn cancelling_workbench_sql_waiting_behind_catalogue_withdraws_the_job() {
 }
 
 #[tokio::test]
+async fn a_cancellation_and_a_commit_exclude_each_other() {
+    let first = StatementCancellation::new();
+    first.request_cancel().await.expect("nothing to deliver");
+    assert!(!first.admit_commit(), "a cancelled operation never commits");
+    assert!(!first.is_commit_sent());
+    assert_eq!(first.until_requested(async {}).await, None);
+
+    let second = StatementCancellation::new();
+    assert_eq!(second.until_requested(async { 1 }).await, Some(1));
+    assert!(second.admit_commit());
+    second.request_cancel().await.expect("nothing to deliver");
+    assert!(second.is_commit_sent(), "a later request cannot undo it");
+}
+
+#[test]
+fn a_cancelled_sync_claims_only_what_each_server_confirmed() {
+    for (source, destination, kind, silent) in [
+        (true, None, DiagnosticKind::Cancelled, None),
+        (true, Some(true), DiagnosticKind::Cancelled, None),
+        (
+            false,
+            None,
+            DiagnosticKind::Connection,
+            Some("the source did not"),
+        ),
+        (
+            false,
+            Some(true),
+            DiagnosticKind::Connection,
+            Some("the source did not"),
+        ),
+        (
+            true,
+            Some(false),
+            DiagnosticKind::Connection,
+            Some("the destination did not"),
+        ),
+        (
+            false,
+            Some(false),
+            DiagnosticKind::Connection,
+            Some("the source and the destination did not"),
+        ),
+    ] {
+        let said = sync_cancelled(source, destination);
+        assert_eq!(said.kind, kind, "{said:?}");
+        if let Some(silent) = silent {
+            assert!(said.headline.starts_with(silent), "{said:?}");
+            assert!(said.headline.contains("may still be running"), "{said:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn parameter_semantics_gate_covers_every_user_sql_entry_point() {
     let Some(session) = live_session(None).await else {
         return;

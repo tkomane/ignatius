@@ -32,5 +32,10 @@ sink. Bulk import validates and retains the COPY row count pending ReadyForQuery
 on the original request. A deferred PostgreSQL rejection can then reach the
 caller. The ordinary sink and binary sync still return at the command tag.
 
+`src/copy_in.rs` also starts `COPY ... FROM STDIN` without a Sync of its own, so
+each COPY has one. With two, a COPY that failed or was cancelled before copy mode
+got two answers, the next request took the second one, and the driver then closed
+the connection.
+
 When a compatible upstream release provides these capabilities, remove this copy,
 the Cargo patch and the patch-specific inventory and advisory checks.

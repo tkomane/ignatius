@@ -276,6 +276,7 @@ pub enum StreamStop {
 pub struct CancelHandle {
     token: tokio_postgres::CancelToken,
     tls: crate::postgres::tls::TlsOptions,
+    server: Option<&'static str>,
 }
 
 impl std::fmt::Debug for CancelHandle {
@@ -323,6 +324,12 @@ where
 }
 
 impl CancelHandle {
+    /// Names the server when it cannot be reached, for an operation that uses two.
+    const fn on(mut self, server: &'static str) -> Self {
+        self.server = Some(server);
+        self
+    }
+
     /// Sends a cancellation request for whatever the session is running.
     ///
     /// Returning `Ok` means the server received the request and closed the
@@ -347,6 +354,7 @@ impl CancelHandle {
 
 /// Cancellation for one operation that may still be waiting for the user SQL gate.
 /// A PostgreSQL cancel packet is eligible only while its statement is admitted.
+/// A sync can have a statement admitted on each of its two servers.
 #[derive(Clone, Default)]
 pub struct StatementCancellation {
     state: Arc<StatementCancelState>,
@@ -355,8 +363,9 @@ pub struct StatementCancellation {
 #[derive(Default)]
 struct StatementCancelState {
     cancelled: AtomicBool,
+    commit_sent: AtomicBool,
     notify: tokio::sync::Notify,
-    executing: std::sync::Mutex<Option<CancelHandle>>,
+    executing: std::sync::Mutex<Vec<Arc<CancelHandle>>>,
 }
 
 impl std::fmt::Debug for StatementCancellation {
@@ -386,9 +395,16 @@ impl StatementCancellation {
         Arc::ptr_eq(&self.state, &other.state)
     }
 
+    /// Whether the operation's `COMMIT` was sent. Cancelling can no longer undo
+    /// its work then, and only PostgreSQL's answer tells whether it was kept.
+    #[must_use]
+    pub fn is_commit_sent(&self) -> bool {
+        self.state.commit_sent.load(Ordering::SeqCst)
+    }
+
     /// Withdraws an unsubmitted operation or asks PostgreSQL to cancel an admitted one.
     pub async fn request_cancel(&self) -> Result<(), Diagnostic> {
-        let handle = {
+        let handles = {
             let executing = self
                 .state
                 .executing
@@ -398,10 +414,26 @@ impl StatementCancellation {
             self.state.notify.notify_waiters();
             executing.clone()
         };
-        if let Some(handle) = handle {
-            handle.cancel().await?;
+        // Every server is asked, even when another one cannot be reached.
+        let deliveries =
+            futures_util::future::join_all(handles.iter().map(|handle| handle.cancel())).await;
+        let mut unreached = Vec::new();
+        let mut failure = None;
+        for (handle, delivery) in handles.iter().zip(deliveries) {
+            if let Err(undelivered) = delivery {
+                unreached.extend(handle.server);
+                failure.get_or_insert(undelivered);
+            }
         }
-        Ok(())
+        match failure {
+            None => Ok(()),
+            Some(undelivered) if unreached.is_empty() => Err(undelivered),
+            Some(undelivered) => Err(undelivered.next_action(format!(
+                "a statement may still be running on {}; it can be stopped with \
+                 pg_cancel_backend() by an administrator",
+                unreached.join(" and ")
+            ))),
+        }
     }
 
     pub(super) fn admit(&self, handle: CancelHandle) -> Option<ExecutingCancelGuard<'_>> {
@@ -413,22 +445,58 @@ impl StatementCancellation {
         if self.is_cancelled() {
             return None;
         }
-        *executing = Some(handle);
-        Some(ExecutingCancelGuard { state: &self.state })
+        let handle = Arc::new(handle);
+        executing.push(Arc::clone(&handle));
+        Some(ExecutingCancelGuard {
+            state: &self.state,
+            handle,
+        })
+    }
+
+    /// Settles whether the operation may send its `COMMIT`. Once this returns
+    /// true no cancel packet is sent, so none can reach the commit.
+    fn admit_commit(&self) -> bool {
+        let _executing = self
+            .state
+            .executing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let admitted = !self.is_cancelled();
+        self.state.commit_sent.store(admitted, Ordering::SeqCst);
+        admitted
+    }
+
+    /// Runs `work` until it answers, or drops it once cancellation is requested.
+    /// What it had already sent is then still with the server.
+    async fn until_requested<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let notified = self.state.notify.notified();
+        tokio::pin!(notified);
+        // Register before checking the flag, so a cancellation in between the
+        // check and select cannot leave this waiter queued behind a long read.
+        notified.as_mut().enable();
+        if self.is_cancelled() {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            () = &mut notified => None,
+            answer = work => Some(answer),
+        }
     }
 }
 
 pub(super) struct ExecutingCancelGuard<'a> {
     state: &'a StatementCancelState,
+    handle: Arc<CancelHandle>,
 }
 
 impl Drop for ExecutingCancelGuard<'_> {
     fn drop(&mut self) {
-        *self
-            .state
+        self.state
             .executing
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|executing| !Arc::ptr_eq(executing, &self.handle));
     }
 }
 
@@ -588,6 +656,38 @@ fn transfer_commit_error(
     diagnostic
 }
 
+/// What a cancelled sync may claim. `COMMIT` was not sent, so nothing was kept
+/// either way. `destination` is `None` when nothing was begun there.
+fn sync_cancelled(source_stopped: bool, destination_rolled_back: Option<bool>) -> Diagnostic {
+    let silent = match (source_stopped, destination_rolled_back) {
+        (true, None | Some(true)) => {
+            return Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "the sync was cancelled, and nothing was committed",
+                "synchronizing data",
+            )
+            .likely_cause(if destination_rolled_back.is_some() {
+                "PostgreSQL confirmed that the source stopped and the destination rolled back"
+            } else {
+                "PostgreSQL confirmed that the source stopped"
+            });
+        }
+        (true, Some(false)) => "the destination",
+        (false, None | Some(true)) => "the source",
+        (false, Some(false)) => "the source and the destination",
+    };
+    Diagnostic::new(
+        DiagnosticKind::Connection,
+        format!("{silent} did not confirm the cancellation, so a statement may still be running"),
+        "synchronizing data",
+    )
+    .likely_cause("the connection failed before PostgreSQL answered")
+    .next_action(format!(
+        "check {silent} with ignatius activity, and stop it with pg_cancel_backend(); \
+         no commit was sent, so nothing was kept"
+    ))
+}
+
 impl Session {
     /// The driver client, for catalog readers in sibling modules.
     #[must_use]
@@ -613,6 +713,7 @@ impl Session {
         CancelHandle {
             token: self.client.cancel_token(),
             tls: self.tls.clone(),
+            server: None,
         }
     }
 
@@ -1550,6 +1651,7 @@ impl Session {
                 truncate_order,
                 cascade,
                 table.schema == "pg_temp",
+                &StatementCancellation::new(),
             )
             .await?;
         Ok(progress.pop().expect("single-table sync returns one table"))
@@ -1574,15 +1676,45 @@ impl Session {
         })
     }
 
+    /// Runs reads that need only the source. Once cancelled, this returns after
+    /// the source has answered that it stopped, or says that it did not.
+    async fn read_sync_source<T>(
+        &self,
+        cancellation: &StatementCancellation,
+        read: impl Future<Output = Result<T, Diagnostic>>,
+    ) -> Result<T, Diagnostic> {
+        let answer = {
+            let _executing = cancellation.admit(self.cancel_handle().on("the source"));
+            cancellation.until_requested(read).await
+        };
+        match answer {
+            Some(answer) if !cancellation.is_cancelled() => answer,
+            _ => Err(sync_cancelled(
+                self.client.transaction_status().await.is_ok(),
+                None,
+            )),
+        }
+    }
+
     /// The COPY resources leave scope before the caller can roll back the transaction.
     async fn stream_sync_table(
         &self,
         transaction: &Transaction<'_>,
         table: &TableKey,
+        cancellation: &StatementCancellation,
     ) -> Result<SyncTableProgress, Diagnostic> {
         use futures_util::SinkExt;
 
         let start = Instant::now();
+        let source_executing = cancellation
+            .admit(self.cancel_handle().on("the source"))
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    DiagnosticKind::Cancelled,
+                    "the copy was cancelled before it was sent",
+                    "synchronizing data",
+                )
+            })?;
         let copy_out_sql = format!("COPY {} TO STDOUT (FORMAT BINARY)", table.qualified_sql());
         let copy_in_sql = format!("COPY {} FROM STDIN (FORMAT BINARY)", table.qualified_sql());
 
@@ -1609,6 +1741,7 @@ impl Session {
                 .await
                 .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY write"))?;
         }
+        drop(source_executing);
         let rows_copied = sink
             .finish()
             .await
@@ -1625,6 +1758,11 @@ impl Session {
     }
 
     /// The exclusive borrow owns every request on the destination through COMMIT.
+    ///
+    /// A cancellation drops the statements that are still running, which also
+    /// ends an unfinished COPY FROM. `ROLLBACK` then waits behind them, so its
+    /// answer proves that the destination stopped. An empty query proves the
+    /// same for the source.
     async fn write_sync_tables(
         &self,
         destination: &mut Session,
@@ -1632,6 +1770,7 @@ impl Session {
         truncate_order: &[TableKey],
         cascade: bool,
         session_local_table: bool,
+        cancellation: &StatementCancellation,
     ) -> Result<Vec<SyncTableProgress>, Diagnostic> {
         destination
             .require_autocommit(
@@ -1640,12 +1779,13 @@ impl Session {
                 "destination write",
             )
             .await?;
+        let destination_handle = destination.cancel_handle().on("the destination");
         let transaction = destination
             .client
             .transaction()
             .await
             .map_err(|e| TransferOperation::Sync.error(&e, "destination begin"))?;
-        let copied = async {
+        let copy = async {
             if !session_local_table && self.same_sync_database(&transaction).await? {
                 return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
@@ -1669,14 +1809,21 @@ impl Session {
             }
             let mut progress = Vec::with_capacity(insert_order.len());
             for table in insert_order {
-                progress.push(self.stream_sync_table(&transaction, table).await?);
+                progress.push(
+                    self.stream_sync_table(&transaction, table, cancellation)
+                        .await?,
+                );
             }
             Ok(progress)
-        }
-        .await;
+        };
+        let copied = {
+            // Withdrawn before ROLLBACK or COMMIT, so that neither is cancelled.
+            let _executing = cancellation.admit(destination_handle);
+            cancellation.until_requested(copy).await
+        };
         let progress = match copied {
-            Ok(progress) => progress,
-            Err(mut diagnostic) => {
+            Some(Ok(progress)) if cancellation.admit_commit() => progress,
+            Some(Err(mut diagnostic)) if !cancellation.is_cancelled() => {
                 if transaction.rollback().await.is_err() {
                     diagnostic = diagnostic
                         .likely_cause("PostgreSQL did not acknowledge the destination rollback")
@@ -1689,6 +1836,11 @@ impl Session {
                         .next_action("reconnect before starting another sync");
                 }
                 return Err(diagnostic);
+            }
+            _ => {
+                let (rolled_back, source) =
+                    tokio::join!(transaction.rollback(), self.client.transaction_status());
+                return Err(sync_cancelled(source.is_ok(), Some(rolled_back.is_ok())));
             }
         };
         transaction.commit().await.map_err(|error| {
@@ -1743,23 +1895,28 @@ impl Session {
     }
 
     /// Executes an end-to-end topological cross-database copy and synchronization pipeline.
+    ///
+    /// Cancelling asks both servers to stop, until the destination `COMMIT` is
+    /// sent. It is reported as cancelled only once both have answered.
     pub async fn execute_sync_pipeline(
         &self,
         target_session: Option<&mut Session>,
-        schema: Option<&str>,
-        filter_tables: &[String],
-        truncate: bool,
-        cascade: bool,
-        dry_run: bool,
+        options: &crate::sync::SyncOptions<'_>,
+        cancellation: &StatementCancellation,
     ) -> Result<crate::sync::SyncReport, Diagnostic> {
         let start = std::time::Instant::now();
-        let graph = self.discover_table_dependencies(schema).await?;
+        let graph = self
+            .read_sync_source(
+                cancellation,
+                self.discover_table_dependencies(options.schema),
+            )
+            .await?;
 
-        let filtered_graph = if filter_tables.is_empty() {
+        let filtered_graph = if options.tables.is_empty() {
             graph
         } else {
             let requested_tables: std::collections::HashSet<&str> =
-                filter_tables.iter().map(String::as_str).collect();
+                options.tables.iter().map(String::as_str).collect();
             let matched_tables: Vec<crate::sync::TableKey> = graph
                 .nodes
                 .iter()
@@ -1791,12 +1948,15 @@ impl Session {
             .info
             .target
             .clone();
-        let table_progress = if dry_run {
-            let mut progress = Vec::with_capacity(plan.insert_order.len());
-            for table in &plan.insert_order {
-                progress.push(self.count_sync_table(table).await?);
-            }
-            progress
+        let table_progress = if options.dry_run {
+            self.read_sync_source(cancellation, async {
+                let mut progress = Vec::with_capacity(plan.insert_order.len());
+                for table in &plan.insert_order {
+                    progress.push(self.count_sync_table(table).await?);
+                }
+                Ok(progress)
+            })
+            .await?
         } else if plan.insert_order.is_empty() {
             Vec::new()
         } else {
@@ -1807,7 +1967,7 @@ impl Session {
                     "synchronizing data",
                 )
             })?;
-            let truncate_order = if truncate {
+            let truncate_order = if options.truncate {
                 plan.truncate_order.as_slice()
             } else {
                 &[]
@@ -1816,8 +1976,9 @@ impl Session {
                 destination,
                 &plan.insert_order,
                 truncate_order,
-                cascade,
+                options.cascade,
                 false,
+                cancellation,
             )
             .await?
         };
@@ -2827,19 +2988,9 @@ impl Session {
         &self,
         cancellation: &StatementCancellation,
     ) -> Option<UserSqlGuard<'_>> {
-        let notified = cancellation.state.notify.notified();
-        tokio::pin!(notified);
-        // Register before checking the flag, so a cancellation in between the
-        // check and select cannot leave this waiter queued behind a long read.
-        notified.as_mut().enable();
-        if cancellation.is_cancelled() {
-            return None;
-        }
-        tokio::select! {
-            biased;
-            () = &mut notified => None,
-            gate = self.user_sql_gate.lock() => Some(gate),
-        }
+        cancellation
+            .until_requested(self.user_sql_gate.lock())
+            .await
     }
 
     /// Streams a single statement's rows without retaining any of them.

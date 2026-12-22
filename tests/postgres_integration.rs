@@ -3791,6 +3791,51 @@ fn live_postgres_schema_snapshot_and_diff_detects_tables_columns_and_synthesizes
     );
 }
 
+/// PostgreSQL refuses this COPY before it asks for data. The driver then sent one
+/// Sync too many, and its answer cost the user the session.
+#[test]
+fn an_import_refused_before_it_starts_keeps_the_session() {
+    use ignatius::query::result::TransactionState;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let table = unique_sync_database_name("import_refused");
+    let run = |sql: &str| {
+        let ran = fx.block_on(fx.session.execute(sql, 10, JobId(9500)));
+        assert_eq!(ran.status, ExecutionStatus::Succeeded, "{sql}: {ran:?}");
+        assert_eq!(ran.transaction, TransactionState::Autocommit, "{sql}");
+    };
+    run(&format!("CREATE TABLE public.{table} (id integer)"));
+    run("SET default_transaction_read_only = on");
+
+    // Several times, because the second answer raced with the next request.
+    for transactional in [true, false, true, false] {
+        let options = ignatius::transfer::ImportOptions {
+            schema: "public".to_owned(),
+            table: table.clone(),
+            file_path: "synthetic.csv".to_owned(),
+            format: ignatius::transfer::TransferFormat::Csv,
+            delimiter: b',',
+            has_header: false,
+            null_string: String::new(),
+            quote: b'"',
+            escape: b'"',
+            columns: Vec::new(),
+            dry_run: false,
+            transactional,
+        };
+        let refused = fx
+            .block_on(fx.session.execute_import(&options, b"1\n"))
+            .expect_err("a read-only session cannot import");
+        assert_eq!(sqlstate(&refused), "25006");
+        assert_eq!(refused.headline, "COPY import failed");
+        run("SELECT 1");
+    }
+
+    run("SET default_transaction_read_only = off");
+    run(&format!("DROP TABLE public.{table}"));
+}
+
 #[test]
 fn live_postgres_streaming_copy_in_and_out_with_transactional_rollback() {
     let uri = target_or_skip!();
@@ -5087,16 +5132,19 @@ fn sync_pipeline_atomically_replaces_related_tables() {
     ));
     assert_eq!(previous.status, ExecutionStatus::Succeeded);
 
-    let tables = vec!["parent".to_owned(), "child".to_owned()];
+    let tables = ["parent".to_owned(), "child".to_owned()];
+    let options = ignatius::sync::SyncOptions {
+        schema: Some("sync_atomicity"),
+        tables: &tables,
+        truncate: true,
+        ..Default::default()
+    };
     let first = within_sync_timeout(
         &source,
         source.session.execute_sync_pipeline(
             Some(&mut destination.session),
-            Some("sync_atomicity"),
-            &tables,
-            true,
-            false,
-            false,
+            &options,
+            &StatementCancellation::new(),
         ),
     )
     .expect("related table replacement commits");
@@ -5122,11 +5170,8 @@ fn sync_pipeline_atomically_replaces_related_tables() {
         &source,
         source.session.execute_sync_pipeline(
             Some(&mut destination.session),
-            Some("sync_atomicity"),
-            &tables,
-            true,
-            false,
-            false,
+            &options,
+            &StatementCancellation::new(),
         ),
     )
     .expect_err("destination CHECK must reject the later child COPY");
