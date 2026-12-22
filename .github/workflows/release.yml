@@ -349,7 +349,7 @@ jobs:
 
           if command -v python3 >/dev/null 2>&1; then
             python_bin=python3
-          elif command -v python >/dev/null 2>&1 && python --version 2>&1 | grep -Eq '^Python 3(\.|$)'; then
+          elif command -v python >/dev/null 2>&1 && grep -Eq '^Python 3(\.|$)' < <(python --version 2>&1); then
             python_bin=python
           else
             echo "a Python 3 interpreter is required for deterministic archive creation" >&2
@@ -561,7 +561,7 @@ jobs:
 
           if command -v python3 >/dev/null 2>&1; then
             python_bin=python3
-          elif command -v python >/dev/null 2>&1 && python --version 2>&1 | grep -Eq '^Python 3(\.|$)'; then
+          elif command -v python >/dev/null 2>&1 && grep -Eq '^Python 3(\.|$)' < <(python --version 2>&1); then
             python_bin=python
           else
             echo "a Python 3 interpreter is required for runtime evidence" >&2
@@ -1014,7 +1014,7 @@ jobs:
           esac
           if command -v python3 >/dev/null 2>&1; then
             python_bin=python3
-          elif command -v python >/dev/null 2>&1 && python --version 2>&1 | grep -Eq '^Python 3(\.|$)'; then
+          elif command -v python >/dev/null 2>&1 && grep -Eq '^Python 3(\.|$)' < <(python --version 2>&1); then
             python_bin=python
           else
             echo "a Python 3 interpreter is required for reproducibility packaging" >&2
