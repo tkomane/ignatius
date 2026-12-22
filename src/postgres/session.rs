@@ -2048,11 +2048,11 @@ impl Session {
                             columns.push(row.columns()[i].name().to_string());
                         }
                     }
-                    let mut row_vals = Vec::new();
-                    for i in 0..row.len() {
-                        row_vals.push(row.get(i).unwrap_or("").to_string());
-                    }
-                    rows.push(row_vals);
+                    rows.push(
+                        (0..row.len())
+                            .map(|i| Cell::from_option(row.get(i)))
+                            .collect(),
+                    );
                 }
                 tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
                 _ => {}

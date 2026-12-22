@@ -41,6 +41,8 @@ An argument that no parameter takes is refused with exit `2` before the routine 
 
 A value that contains `=` needs the parameter's name or position in front of it, as in `-a "filter=a=b"` or `-a '$1=a=b'`. Without one, the text before the first `=` is read as a name.
 
+In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
+
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
 
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.

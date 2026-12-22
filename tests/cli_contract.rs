@@ -12,6 +12,9 @@
 use std::env;
 use std::process::{Command, Output};
 
+#[path = "support/live_tls.rs"]
+mod live_tls;
+
 fn binary() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
     // Never touch the developer's real configuration or local state while
@@ -1267,6 +1270,41 @@ fn a_security_relevant_parameter_is_refused_rather_than_ignored() {
         "{}",
         stderr(&output)
     );
+}
+
+/// The live TLS tests must check the certificate on whatever port the server has.
+#[test]
+fn a_live_tls_address_always_verifies_the_certificate() {
+    let ca = format!("{}/docker/tls/generated/ca.crt", env!("CARGO_MANIFEST_DIR"));
+    for port in [55433, 55443, 5432] {
+        let base = format!("postgres://someone@localhost:{port}/demo");
+        for (address, expected) in [
+            (
+                base.clone(),
+                format!("{base}?sslmode=verify-full&sslrootcert={ca}"),
+            ),
+            (
+                format!("{base}?sslmode=disable"),
+                format!("{base}?sslmode=disable&sslmode=verify-full&sslrootcert={ca}"),
+            ),
+            (
+                format!("{base}?sslrootcert=/&connect_timeout=2"),
+                format!("{base}?sslrootcert=/&connect_timeout=2&sslmode=verify-full"),
+            ),
+        ] {
+            let address = live_tls::verifying_the_certificate(&address);
+            assert_eq!(address, expected);
+            // The mode the client resolves, not just the text it is given.
+            let target = ignatius::connection::resolve(
+                Some(&address),
+                &Default::default(),
+                &Default::default(),
+                &ignatius::config::Config::default().connection,
+            )
+            .expect("the address resolves");
+            assert_eq!(target.sslmode.as_str(), "verify-full", "{address}");
+        }
+    }
 }
 
 // The remaining tests need the disposable PostgreSQL container.
@@ -3632,40 +3670,6 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         }
     }
 
-    fn resolve_live_tls_uri(uri: &str) -> String {
-        let uri = sanitize_live_uri(uri);
-        let manifest = env!("CARGO_MANIFEST_DIR");
-        let fallback_cert = format!("{manifest}/docker/tls/generated/ca.crt");
-        if let Some(idx) = uri.find("sslrootcert=") {
-            let prefix = &uri[..idx + "sslrootcert=".len()];
-            let after = &uri[idx + "sslrootcert=".len()..];
-            let (path_str, rest) = match after.find('&') {
-                Some(amp) => (&after[..amp], &after[amp..]),
-                None => (after, ""),
-            };
-            let resolved_path = if let Some(stripped) = path_str.strip_prefix("./") {
-                format!("{manifest}/{stripped}")
-            } else if !path_str.starts_with('/') {
-                format!("{manifest}/{path_str}")
-            } else {
-                path_str.to_owned()
-            };
-            let actual_path = if !std::path::Path::new(&resolved_path).exists()
-                && std::path::Path::new(&fallback_cert).exists()
-            {
-                fallback_cert
-            } else {
-                resolved_path
-            };
-            format!("{prefix}{actual_path}{rest}")
-        } else if std::path::Path::new(&fallback_cert).exists() && uri.contains("55433") {
-            let delimiter = if uri.contains('?') { "&" } else { "?" };
-            format!("{uri}{delimiter}sslmode=verify-full&sslrootcert={fallback_cert}")
-        } else {
-            uri
-        }
-    }
-
     #[test]
     fn plain_mode_live_tls_verify_full_reports_cipher_and_runs_query() {
         use std::io::Write;
@@ -3678,7 +3682,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
                 return;
             }
         };
-        let tls_uri = resolve_live_tls_uri(&uri);
+        let tls_uri = live_tls::verifying_the_certificate(&sanitize_live_uri(&uri));
 
         let mut child = binary()
             .args(["--plain", "connect", &tls_uri])
@@ -4683,6 +4687,62 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn run_routine_tells_null_an_empty_text_and_the_text_null_apart() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_null_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.three() RETURNS TABLE (a text, b text, c text)
+                         LANGUAGE sql AS $$ VALUES (NULL, '', 'NULL'), ('NULL', NULL, '') $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let run = |format: &str| {
+            let output = binary()
+                .args([
+                    "run-routine",
+                    &uri,
+                    &format!("{schema}.three"),
+                    "--format",
+                    format,
+                ])
+                .output()
+                .expect("run-routine");
+            assert_eq!(code(&output), 0, "{format}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let table = run("table");
+        assert!(
+            table.contains("\n[null] |  | NULL\nNULL | [null] | \n(2 rows)\n"),
+            "{table}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&run("json")).expect("valid JSON");
+        assert_eq!(
+            json["rows"],
+            serde_json::json!([[null, "", "NULL"], ["NULL", null, ""]])
+        );
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()
@@ -5553,6 +5613,61 @@ fn a_routine_argument_given_twice_is_refused_before_connecting() {
         "{}",
         stderr(&output)
     );
+}
+
+#[test]
+fn an_export_that_writes_to_production_is_refused_until_it_is_asked_for() {
+    // Nothing listens on port 1: exit 2 is the refusal, and exit 4 means the
+    // guard let the export through to a connection attempt.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic?connect_timeout=2";
+    let directory = tempfile::tempdir().expect("temp dir");
+    let kept = directory.path().join("kept.csv");
+    std::fs::write(&kept, "kept").expect("existing");
+    let path = kept.to_str().expect("utf-8 path");
+    let export = |argument: &str, extra: &[&str]| {
+        binary()
+            .args(["export", uri, argument, "--output", path, "--force"])
+            .args(extra)
+            .output()
+            .expect("run")
+    };
+    let production = ["--environment", "production"];
+
+    let writes = [
+        "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "/* note */ (with d as (update t set a = 1 returning *) table d)",
+        "WITH d AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM d",
+    ];
+    for argument in writes {
+        let refused = export(argument, &production);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{argument}: {message}");
+        assert!(stdout(&refused).is_empty(), "{argument}");
+        assert!(message.contains("classified as production"), "{message}");
+        assert!(message.contains("--allow-write"), "{message}");
+
+        let allowed = export(argument, &["--environment", "production", "--allow-write"]);
+        assert_eq!(code(&allowed), 4, "{argument}: {}", stderr(&allowed));
+        let elsewhere = export(argument, &["--environment", "staging"]);
+        assert_eq!(code(&elsewhere), 4, "{argument}: {}", stderr(&elsewhere));
+    }
+
+    // Reads and tables are never in the way, whatever they are called.
+    for argument in [
+        "SELECT 1",
+        "((SELECT 1))",
+        "/* note */ (VALUES (1))",
+        "TABLE orders",
+        "WITH d AS (SELECT 1) SELECT * FROM d",
+        "orders",
+        "delete",
+        "public.updates",
+        "\"drop\"",
+    ] {
+        let read = export(argument, &production);
+        assert_eq!(code(&read), 4, "{argument}: {}", stderr(&read));
+    }
+    assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
 }
 
 #[test]

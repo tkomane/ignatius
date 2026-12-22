@@ -2999,6 +2999,11 @@ pub struct ExportArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
+    /// Allow a query that writes when the target is classified as production.
+    ///
+    /// Without it, a production target refuses anything that is not a read.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -3271,6 +3276,21 @@ fn run_export(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+
+    // As for `query`: a `WITH` can change data on its way to the file.
+    if target.environment.is_production()
+        && !args.allow_write
+        && let Some(sql) = crate::transfer::export_query(&query_or_table)
+    {
+        let impact = crate::query::classify_sql(sql);
+        if impact.needs_confirmation() {
+            return Err(production_write_refusal(
+                impact,
+                &target.environment,
+                &[sql],
+            ));
+        }
+    }
     let target = authenticate_target(target, &loaded.config)?;
 
     if let Some(destination) = &args.output {

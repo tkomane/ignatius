@@ -10,6 +10,7 @@
 //! make a value display in an order that does not match its bytes, which is a
 //! spoofing route in a tool where people read values to make decisions.
 
+use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// How a SQL NULL is shown in the interface.
@@ -32,7 +33,11 @@ pub const TRUNCATION_MARKER_ASCII: &str = "...";
 pub const MAX_RETAINED_VALUE_BYTES: usize = 1024 * 1024;
 
 /// One value in a result row.
-#[derive(Clone, PartialEq, Eq)]
+///
+/// In JSON, `NULL` is `null` and every other value is the string the server
+/// sent, so an empty text and the text `NULL` stay strings.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum Cell {
     /// SQL NULL.
     Null,
