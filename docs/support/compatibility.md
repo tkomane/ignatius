@@ -1377,9 +1377,17 @@ The existing `--environment` flag classifies the source.
 from its own address or profile, or from the configuration. With none set, a
 table can take as long as it needs to copy, and a truncation waits for its lock.
 
-`Ctrl+C` ends `ignatius sync` without asking PostgreSQL to cancel. Nothing is
-committed unless the commit was already sent, but the current statement can go
-on, and a truncation stays in the queue for its lock until it gets it.
+`Ctrl+C` asks both servers to cancel, rolls the destination back and waits for
+their answers:
+
+- **Exit `8`**: both confirmed that they stopped, so no lock or queued request is
+  left and nothing was committed. In a dry run only the source has to confirm.
+- **Exit `4`**: a request could not be delivered, a connection failed, or a second
+  `Ctrl+C` ended the wait. The message says where a statement may still be
+  running. Nothing is committed, because the commit was not sent.
+- **After the commit was sent**, it can no longer be cancelled, and the message
+  says so. The sync waits for the answer and reports it as usual. A second
+  `Ctrl+C` ends the wait with exit `4` and says that the outcome is unknown.
 
 If a transfer fails, the destination transaction rolls back. If PostgreSQL
 does not acknowledge rollback or the outcome of commit is unknown, check

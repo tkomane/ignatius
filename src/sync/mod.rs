@@ -213,6 +213,21 @@ impl SyncTableStatus {
     }
 }
 
+/// Which tables a sync covers, and what it may do to the destination.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SyncOptions<'a> {
+    /// Only tables of this schema.
+    pub schema: Option<&'a str>,
+    /// Only tables with these names. Empty means every table.
+    pub tables: &'a [String],
+    /// Truncate the selected destination tables before copying.
+    pub truncate: bool,
+    /// Let the truncation reach foreign-key dependents outside the selection.
+    pub cascade: bool,
+    /// Count the source rows and write nothing.
+    pub dry_run: bool,
+}
+
 /// Live progress telemetry for a single table copy pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncTableProgress {
