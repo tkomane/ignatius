@@ -1,0 +1,323 @@
+name: Release Sign and Attest (Non-Publishing)
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run:
+        description: Completed release.yml workflow run ID on main
+        required: true
+        type: string
+      candidate_attempt:
+        description: Completed release.yml workflow run attempt number
+        required: true
+        type: string
+      source_revision:
+        description: Full 40-character lowercase source revision recorded in the candidate manifest
+        required: true
+        type: string
+      release_tag:
+        description: Optional release tag label for audit metadata (never created or pushed)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  attestations: write
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-sign-${{ inputs.candidate_run }}-${{ inputs.candidate_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  sign_and_attest:
+    name: Sign and attest candidate archives (non-publishing)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CANDIDATE_RUN: ${{ inputs.candidate_run }}
+      CANDIDATE_ATTEMPT: ${{ inputs.candidate_attempt }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Validate candidate run metadata
+        id: candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$CANDIDATE_RUN" =~ ^[1-9][0-9]{0,18}$ ]]; then
+            echo "candidate_run must be a positive integer" >&2
+            exit 1
+          fi
+          if [[ ! "$CANDIDATE_ATTEMPT" =~ ^[1-9][0-9]{0,3}$ ]]; then
+            echo "candidate_attempt must be a positive integer" >&2
+            exit 1
+          fi
+          if [[ ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_revision must be a 40-character lowercase hex SHA" >&2
+            exit 1
+          fi
+          if [[ -n "$RELEASE_TAG" && ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "release_tag must match vMAJOR.MINOR.PATCH[-prerelease]" >&2
+            exit 1
+          fi
+
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANDIDATE_RUN}/attempts/${CANDIDATE_ATTEMPT}")"
+          python3 - "$run_json" "$GITHUB_REPOSITORY" "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" "$SOURCE_REVISION" <<'PY'
+          import json
+          import sys
+
+          run = json.loads(sys.argv[1])
+          repo, run_id, attempt, rev = sys.argv[2:6]
+          checks = {
+              "repository.full_name": (run.get("repository", {}).get("full_name"), repo),
+              "path": (run.get("path"), ".github/workflows/release.yml"),
+              "head_branch": (run.get("head_branch"), "main"),
+              "event": (run.get("event"), "workflow_dispatch"),
+              "status": (run.get("status"), "completed"),
+              "conclusion": (run.get("conclusion"), "success"),
+              "id": (str(run.get("id")), run_id),
+              "run_attempt": (str(run.get("run_attempt")), attempt),
+              "head_sha": (run.get("head_sha"), rev),
+          }
+          for key, (actual, expected) in checks.items():
+              if actual != expected:
+                  raise SystemExit(f"candidate run {key} is {actual!r}, expected {expected!r}")
+          PY
+          echo "aggregate=release-candidate-aggregate-${CANDIDATE_RUN}-${CANDIDATE_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out repository source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.97.1"
+
+      - name: Cache Rust build inputs
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: false
+
+      - name: Download the exact retained candidate aggregate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CANDIDATE_RUN }}
+          name: ${{ steps.candidate.outputs.aggregate }}
+          path: ${{ runner.temp }}/ignatius-candidate
+          digest-mismatch: error
+
+      - name: Re-verify manifest, checksums, and per-target SBOM bindings
+        id: archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/ignatius-candidate"
+          manifest="$candidate/evidence/release-manifest.json"
+          expected_build="ci/${CANDIDATE_RUN}-${CANDIDATE_ATTEMPT}"
+
+          cargo --locked xtask release manifest verify \
+            --record "$candidate/record/release-record.json" \
+            --artefact-dir "$candidate/artefacts" \
+            --manifest "$manifest" \
+            --checksums "$candidate/evidence/SHA256SUMS"
+
+          python3 - "$manifest" "$SOURCE_REVISION" "$expected_build" "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import sys
+
+          manifest_path, expected_rev, expected_build, out_path = sys.argv[1:5]
+          with open(manifest_path, "r", encoding="utf-8") as fh:
+              manifest = json.load(fh)
+          if manifest.get("source_revision") != expected_rev:
+              raise SystemExit(
+                  f"manifest source_revision {manifest.get('source_revision')!r} != {expected_rev!r}"
+              )
+          if manifest.get("build_identity") != expected_build:
+              raise SystemExit(
+                  f"manifest build_identity {manifest.get('build_identity')!r} != {expected_build!r}"
+              )
+          expected_targets = {
+              "aarch64-apple-darwin": "archive_darwin",
+              "x86_64-pc-windows-msvc": "archive_windows",
+              "x86_64-unknown-linux-gnu": "archive_linux",
+          }
+          found = {}
+          for item in manifest.get("artefacts", []):
+              target = item.get("target")
+              name = item.get("name")
+              if target in expected_targets and name:
+                  if "/" in name or "\\" in name or ".." in name:
+                      raise SystemExit(f"unsafe artefact name: {name!r}")
+                  found[target] = name
+          if set(found) != set(expected_targets):
+              raise SystemExit(f"manifest targets {sorted(found)} != {sorted(expected_targets)}")
+          with open(out_path, "a", encoding="utf-8") as out:
+              for target, key in expected_targets.items():
+                  out.write(f"{key}={found[target]}\n")
+          PY
+
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            cargo --locked xtask release sbom candidate bind \
+              "--target=$target" \
+              "--manifest=$manifest" \
+              "--sbom=$candidate/inventory/${target}.cdx.json"
+          done
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign candidate archives with Sigstore keyless OIDC
+        shell: bash
+        env:
+          ARCHIVE_DARWIN: ${{ steps.archives.outputs.archive_darwin }}
+          ARCHIVE_LINUX: ${{ steps.archives.outputs.archive_linux }}
+          ARCHIVE_WINDOWS: ${{ steps.archives.outputs.archive_windows }}
+        run: |
+          set -euo pipefail
+          cosign version
+          archive_dir="$RUNNER_TEMP/ignatius-candidate/artefacts"
+          bundle_dir="$RUNNER_TEMP/ignatius-trust-bundle"
+          mkdir -p "$bundle_dir"
+
+          extra_flags=()
+          if grep -q -- '--new-bundle-format' < <(cosign sign-blob --help 2>&1); then
+            extra_flags+=(--new-bundle-format --use-signing-config=false)
+          fi
+
+          for name in "$ARCHIVE_DARWIN" "$ARCHIVE_LINUX" "$ARCHIVE_WINDOWS"; do
+            cosign sign-blob --yes \
+              "${extra_flags[@]}" \
+              --bundle "$bundle_dir/${name}.sigstore.json" \
+              "$archive_dir/${name}"
+          done
+
+      - name: Attest SLSA v1 provenance for macOS archive
+        id: attest_darwin
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/ignatius-candidate/artefacts/${{ steps.archives.outputs.archive_darwin }}
+
+      - name: Attest SLSA v1 provenance for Linux archive
+        id: attest_linux
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/ignatius-candidate/artefacts/${{ steps.archives.outputs.archive_linux }}
+
+      - name: Attest SLSA v1 provenance for Windows archive
+        id: attest_windows
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/ignatius-candidate/artefacts/${{ steps.archives.outputs.archive_windows }}
+
+      - name: Stage provenance sidecars and verify bindings and cryptography
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_DARWIN: ${{ steps.archives.outputs.archive_darwin }}
+          ARCHIVE_LINUX: ${{ steps.archives.outputs.archive_linux }}
+          ARCHIVE_WINDOWS: ${{ steps.archives.outputs.archive_windows }}
+          BUNDLE_DARWIN: ${{ steps.attest_darwin.outputs.bundle-path }}
+          BUNDLE_LINUX: ${{ steps.attest_linux.outputs.bundle-path }}
+          BUNDLE_WINDOWS: ${{ steps.attest_windows.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/ignatius-candidate"
+          archive_dir="$candidate/artefacts"
+          bundle_dir="$RUNNER_TEMP/ignatius-trust-bundle"
+
+          cp "$BUNDLE_DARWIN" "$bundle_dir/${ARCHIVE_DARWIN}.intoto.jsonl"
+          cp "$BUNDLE_LINUX" "$bundle_dir/${ARCHIVE_LINUX}.intoto.jsonl"
+          cp "$BUNDLE_WINDOWS" "$bundle_dir/${ARCHIVE_WINDOWS}.intoto.jsonl"
+
+          cargo --locked xtask release trust verify \
+            "--manifest-dir=$candidate/evidence" \
+            "--bundle-dir=$bundle_dir"
+
+          cert_identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@${GITHUB_REF}"
+          oidc_issuer="https://token.actions.githubusercontent.com"
+          signer_workflow="${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml"
+
+          for name in "$ARCHIVE_DARWIN" "$ARCHIVE_LINUX" "$ARCHIVE_WINDOWS"; do
+            cosign verify-blob \
+              --bundle "$bundle_dir/${name}.sigstore.json" \
+              --certificate-identity "$cert_identity" \
+              --certificate-oidc-issuer "$oidc_issuer" \
+              "$archive_dir/${name}"
+
+            gh attestation verify "$archive_dir/${name}" \
+              --bundle "$bundle_dir/${name}.intoto.jsonl" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer_workflow" \
+              --source-ref "$GITHUB_REF" \
+              --source-digest "$GITHUB_SHA" \
+              --predicate-type "https://slsa.dev/provenance/v1"
+          done
+
+          cp "$candidate/evidence/release-manifest.json" "$bundle_dir/release-manifest.json"
+          cp "$candidate/evidence/SHA256SUMS" "$bundle_dir/SHA256SUMS"
+          cp "$candidate/record/release-record.json" "$bundle_dir/release-record.json"
+
+          python3 - "$bundle_dir/trust-verification-summary.json" \
+            "$SOURCE_REVISION" "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RELEASE_TAG" \
+            "$cert_identity" "$oidc_issuer" "$signer_workflow" \
+            "$GITHUB_REF" "$GITHUB_SHA" \
+            "$ARCHIVE_DARWIN" "$ARCHIVE_LINUX" "$ARCHIVE_WINDOWS" <<'PY'
+          import json
+          import sys
+
+          (
+              out_path,
+              source_revision,
+              candidate_run,
+              candidate_attempt,
+              signing_run_id,
+              signing_run_attempt,
+              release_tag,
+              cert_identity,
+              oidc_issuer,
+              signer_workflow,
+              signing_ref,
+              signing_sha,
+              archive_darwin,
+              archive_linux,
+              archive_windows,
+          ) = sys.argv[1:16]
+
+          summary = {
+              "schema_version": 1,
+              "mode": "non-publishing-signing-and-attestation",
+              "source_revision": source_revision,
+              "candidate_run": candidate_run,
+              "candidate_attempt": candidate_attempt,
+              "signing_run_id": signing_run_id,
+              "signing_run_attempt": signing_run_attempt,
+              "release_tag": release_tag or None,
+              "signer_identity": cert_identity,
+              "oidc_issuer": oidc_issuer,
+              "slsa_signer_workflow": signer_workflow,
+              "signing_ref": signing_ref,
+              "signing_sha": signing_sha,
+              "predicate_type": "https://slsa.dev/provenance/v1",
+              "archives_verified": [archive_darwin, archive_linux, archive_windows],
+          }
+          with open(out_path, "w", encoding="utf-8") as fh:
+              json.dump(summary, fh, indent=2)
+              fh.write("\n")
+          PY
+
+      - name: Upload verified trust bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-trust-bundle-${{ env.CANDIDATE_RUN }}-${{ env.CANDIDATE_ATTEMPT }}
+          if-no-files-found: error
+          retention-days: 30
+          path: ${{ runner.temp }}/ignatius-trust-bundle
