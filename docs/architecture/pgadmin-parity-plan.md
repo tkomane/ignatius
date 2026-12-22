@@ -270,6 +270,7 @@ listed below are open.
   - Reuses Feature 022's safe parameter boundary to prompt for typed arguments with syntax highlighting and input validation.
 - **Safe Execution Test Harness:**
   - Offers a one-key toggle to run procedures within a temporary `SAVEPOINT` followed by an automatic `ROLLBACK`, enabling developers to test procedures with mutations without persisting side effects.
+  - **Production Confirmation:** On production profiles, a call with rollback off requires typing the database name in the workbench, or `--confirm-production` in the CLI.
   - Captures multi-set tabular returns (`SETOF record`, `TABLE(...)`, or `REFCURSOR`) and renders them directly in the Results grid.
 - **Notice and Profiling Stream:**
   - Captures asynchronous `RAISE NOTICE`, `RAISE WARNING`, and `RAISE INFO` diagnostic messages with exact timestamps and call line numbers.
@@ -302,7 +303,7 @@ listed below are open.
     - `REINDEX TABLE CONCURRENTLY`
   - **Bloat Estimation & Impact Guidance:** Displays estimated dead tuple bloat and warns of lock levels (`AccessExclusiveLock` vs `ShareUpdateExclusiveLock`) before invocation.
   - **Live Progress Telemetry:** Connects to PostgreSQL progress reporting views (`pg_stat_progress_vacuum`, `pg_stat_progress_cluster`, and `pg_stat_progress_create_index`), displaying live phase indicators, completed blocks, and percentage progress bars.
-  - **Production Confirmation:** Maintenance operations on production profiles require explicit confirmation.
+  - **Production Confirmation:** On production profiles, `VACUUM FULL`, `REINDEX` without `CONCURRENTLY` and `CLUSTER` require typing the database name in the workbench, or `--confirm-production` in the CLI. Operations that let readers work run at once.
 - **CLI Commands:**
   - Scriptable event listening and maintenance execution:
     ```bash

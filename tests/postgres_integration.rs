@@ -5328,6 +5328,100 @@ fn postgres_listen_notify_and_maintenance_operations() {
     assert!(res.message.contains("Maintenance completed successfully"));
 }
 
+/// The workbench and the CLI ask before they get here. The session refuses on
+/// its own if a caller did not, and the storage file shows nothing ran.
+#[test]
+fn an_unconfirmed_locking_operation_never_reaches_a_production_table() {
+    use ignatius::ops::{MaintenanceKind, MaintenanceOptions};
+
+    let uri = target_or_skip!();
+    let config = Config::default();
+    let target = resolve(
+        Some(&uri),
+        &ConnectionArgs {
+            environment: Some(ignatius::connection::Environment::Production),
+            ..ConnectionArgs::default()
+        },
+        &EnvSnapshot::from_process(),
+        &config.connection,
+    )
+    .expect("target resolves");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let session = runtime
+        .block_on(session::connect(&target, Duration::ZERO))
+        .expect("connects");
+    let fx = Fixture { runtime, session };
+
+    let table = format!("maintenance_guard_{}", std::process::id());
+    let run = |sql: &str| {
+        let execution = fx.block_on(fx.session.execute(sql, 1, JobId(9701)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{execution:?}"
+        );
+        execution
+    };
+    run(&format!(
+        "CREATE TEMP TABLE {table} (id integer PRIMARY KEY); \
+         INSERT INTO {table} SELECT generate_series(1, 100)"
+    ));
+    let storage = || {
+        let execution = run(&format!(
+            "SELECT pg_relation_filenode('{table}') || '/' || pg_relation_filenode('{table}_pkey')"
+        ));
+        execution.statements[0]
+            .result_set
+            .as_ref()
+            .expect("rows")
+            .rows[0][0]
+            .raw()
+            .expect("a filenode")
+            .to_owned()
+    };
+
+    let full = MaintenanceKind::Vacuum {
+        full: true,
+        freeze: false,
+        verbose: false,
+        analyze: false,
+    };
+    let reindex = MaintenanceKind::Reindex {
+        concurrently: false,
+        scope: ignatius::ops::ReindexScope::Table,
+    };
+    for kind in [full, reindex] {
+        let before = storage();
+        let mut options = MaintenanceOptions {
+            kind,
+            target: Some(table.clone()),
+            confirm_production: false,
+        };
+        let refused = fx
+            .block_on(fx.session.execute_maintenance(&options))
+            .expect_err("an unconfirmed locking operation is refused");
+        assert!(
+            refused.headline.starts_with("refusing "),
+            "{}",
+            refused.headline
+        );
+        assert_eq!(storage(), before, "nothing was rewritten");
+
+        options.confirm_production = true;
+        fx.block_on(fx.session.execute_maintenance(&options))
+            .expect("a confirmed operation runs");
+        assert_ne!(storage(), before, "the confirmed operation rewrote it");
+    }
+
+    // An operation that lets readers work needs no confirmation.
+    fx.block_on(fx.session.execute_maintenance(&MaintenanceOptions {
+        kind: MaintenanceKind::Analyze { verbose: false },
+        target: Some(table.clone()),
+        confirm_production: false,
+    }))
+    .expect("ANALYZE runs without confirmation");
+}
+
 fn open_structured_detail(
     fx: &Fixture,
     source: &str,

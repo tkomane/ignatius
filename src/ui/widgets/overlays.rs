@@ -359,7 +359,9 @@ fn review_sql_row_mask(
                 }
             }
         }
-        crate::ui::review::Kind::Production | crate::ui::review::Kind::Analyze => {
+        crate::ui::review::Kind::Production
+        | crate::ui::review::Kind::Analyze
+        | crate::ui::review::Kind::Operation => {
             for (idx, row) in rows.iter().enumerate() {
                 if row.token == Token::Muted && row.text.starts_with("  ") {
                     mask[idx] = true;
@@ -432,7 +434,8 @@ pub(crate) fn render_sending_review(
         crate::ui::review::Kind::Production
         | crate::ui::review::Kind::Update
         | crate::ui::review::Kind::Analyze
-        | crate::ui::review::Kind::Import => Icon::Warning,
+        | crate::ui::review::Kind::Import
+        | crate::ui::review::Kind::Operation => Icon::Warning,
         crate::ui::review::Kind::Copy | crate::ui::review::Kind::Parameter => Icon::Info,
     };
     let title_line = Line::from(Span::styled(
@@ -3574,8 +3577,12 @@ pub(crate) fn render_import_wizard(
 }
 
 /// Renders the PL/pgSQL Routine Runner and Profiler overlay (`032-plpgsql-routine-runner-and-profiler`).
+///
+/// `production` is the connection's classification, which decides whether a
+/// call with rollback off asks first.
 pub(crate) fn render_routine_runner(
     state: &crate::app::model::RoutineRunnerState,
+    production: bool,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
@@ -3794,6 +3801,11 @@ pub(crate) fn render_routine_runner(
                 Span::styled(
                     "[X] Safe Rollback (Savepoint Protected)",
                     theme.style(Token::Success).add_modifier(Modifier::BOLD),
+                )
+            } else if production {
+                Span::styled(
+                    "[ ] Live Commit (asks first on [PROD])",
+                    theme.style(Token::Warning).add_modifier(Modifier::BOLD),
                 )
             } else {
                 Span::styled(
@@ -4105,8 +4117,12 @@ pub(crate) fn render_routine_runner(
 }
 
 /// Renders the Maintenance Operations & Pub/Sub Monitor overlay (`033-listen-notify-and-maintenance-ops`).
+///
+/// `production` is the connection's classification. The guard line states what
+/// the next run will do, so it is derived here and never stored.
 pub(crate) fn render_maintenance_ops(
     state: &crate::app::model::MaintenanceOpsState,
+    production: bool,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
@@ -4336,17 +4352,8 @@ pub(crate) fn render_maintenance_ops(
             } else {
                 format!("Relation: {}", state.target_relation.trim())
             };
-            let opts = crate::ops::MaintenanceOptions {
-                kind: state.maintenance_kind.clone(),
-                target: if state.target_relation.trim().is_empty() {
-                    None
-                } else {
-                    Some(state.target_relation.trim().to_owned())
-                },
-                confirm_production: state.confirm_production,
-            };
-            let generated_sql =
-                crate::ops::build_maintenance_sql(&opts).unwrap_or_else(|err| format!("-- {err}"));
+            let generated_sql = crate::ops::build_maintenance_sql(&state.options())
+                .unwrap_or_else(|err| format!("-- {err}"));
 
             lines.push(Line::from(vec![
                 Span::styled("Target: ", theme.style(Token::Muted)),
@@ -4377,15 +4384,18 @@ pub(crate) fn render_maintenance_ops(
                     },
                 ),
             ]));
+            let asks = production && state.maintenance_kind.needs_production_confirmation();
             lines.push(Line::from(vec![
                 Span::styled("Production Guard: ", theme.style(Token::Muted)),
                 Span::styled(
-                    if state.confirm_production {
-                        "[X] Confirmed for production"
+                    if asks {
+                        "[PROD] Asks for the database name before it runs"
+                    } else if production {
+                        "[PROD] Runs without asking: reads and writes continue"
                     } else {
-                        "[ ] Confirmation required for locking ops"
+                        "Does not ask: this connection is not marked prod"
                     },
-                    if state.confirm_production {
+                    if asks {
                         theme.style(Token::Warning).add_modifier(Modifier::BOLD)
                     } else {
                         theme.style(Token::Danger).add_modifier(Modifier::BOLD)
@@ -4533,11 +4543,6 @@ pub(crate) fn render_maintenance_ops(
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
         ),
         Span::styled("Kind  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[p] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Prod Guard  ", theme.style(Token::Muted)),
         Span::styled(
             "[l] ",
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
