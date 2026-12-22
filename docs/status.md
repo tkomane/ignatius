@@ -13,7 +13,6 @@ before trusting anything else.
 - **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
 - **Known gaps, not fixed here**:
   - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
-  - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
   - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
 - **Verification**: recorded in the pull request.
 
@@ -207,6 +206,20 @@ before trusting anything else.
 
 - **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## `Ctrl+C` stops `sync` on both servers - 22 December 2026
+
+- **What was wrong**: `Ctrl+C` ended the client only. The current statement went on, and a `TRUNCATE` waiting for its lock stayed in the queue, so new readers of that table waited behind it.
+- **What changed**:
+  - `StatementCancellation` in `src/postgres/session.rs` can hold a statement on each of two servers, and asks both. `sync` goes through `cancel_on_ctrl_c`, as `maintain` and `run-routine` do, with the same exit codes.
+  - The pipeline drops what is still running and sends `ROLLBACK` to the destination and an empty query to the source. PostgreSQL answers those only after the earlier statements ended, so the two answers are the confirmation. Exit `8` needs both.
+  - A dry run and the search for tables can be cancelled too. They use only the source.
+- **The commit**: `admit_commit` settles under one lock whether a cancellation or the `COMMIT` came first. After that no cancel request is sent. One that arrived while the commit waited for a synchronous standby would only end that wait: the commit stays, perhaps not yet replicated. `Ctrl+C` then waits for the answer, and a second one exits `4` with the outcome unknown.
+- **A driver defect found on the way, and fixed**: the vendored driver started `COPY ... FROM STDIN` with a `Sync` of its own and ended it with a second one. When PostgreSQL refused or cancelled the COPY before it asked for data, both were answered, and the driver closed the connection. A `sync` cancelled while its destination COPY waited for a lock could then not be confirmed. A workbench import refused for the same kind of reason lost the session. Each COPY now sends one, as `vendor/README.md` describes.
+- **Limits**:
+  - A commit held up by deferred triggers cannot be cancelled from `sync`. `pg_cancel_backend` can.
+  - While `sync` still connects, `Ctrl+C` ends the client at once, as for `maintain`. No statement of the sync has been sent then.
 - **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026

@@ -58,6 +58,8 @@ Descriptions match each command's `--help`.
 
 `Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running.
 
+`Ctrl+C` during `sync` does the same on the source and the destination, and rolls the destination back. Once the commit was sent it can no longer be cancelled: `sync` waits for the answer, and a second `Ctrl+C` exits `4` with the outcome unknown.
+
 ```bash
 # Setup, configuration, history, snippets, saved queries, and offline result diffs
 ignatius doctor

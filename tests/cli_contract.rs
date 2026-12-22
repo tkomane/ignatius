@@ -5504,6 +5504,349 @@ $$ BEGIN LOCK TABLE public.{name}; PERFORM pg_sleep(60); END $$;",
         address
     }
 
+    /// A source and a destination database of their own, both holding the table
+    /// `public.{name}`. The source has `rows` rows to send, numbered from 1, and
+    /// the destination has row 0, which only a committed sync may touch.
+    #[cfg(unix)]
+    struct SyncPair {
+        name: String,
+        source: String,
+        destination: String,
+        _databases: [SqlFixture; 2],
+    }
+
+    #[cfg(unix)]
+    impl SyncPair {
+        fn new(uri: &str, name: &str, rows: u32, destination_setup: &str) -> Self {
+            let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+            let create = |role: &str, setup: &str| {
+                let database = format!("{name}_{role}");
+                let created = format!("CREATE DATABASE {database}");
+                succeeds_with_config("", "", &["query", uri, "-c", &created]);
+                let fixture = SqlFixture {
+                    uri: uri.to_owned(),
+                    cleanup: format!("DROP DATABASE {database} WITH (FORCE)"),
+                };
+                let database = format!("{server}/{database}");
+                let setup = format!("CREATE TABLE public.{name} (id int, filler text);\n{setup}");
+                succeeds_with_config("", "", &["query", &database, "-c", &setup]);
+                (fixture, database)
+            };
+            let (source_fixture, source) = create(
+                "source",
+                &format!(
+                    "INSERT INTO public.{name}
+SELECT id, repeat('x', 1000) FROM generate_series(1, {rows}) AS id;"
+                ),
+            );
+            let (destination_fixture, destination) = create(
+                "destination",
+                &format!("INSERT INTO public.{name} VALUES (0, 'kept');\n{destination_setup}"),
+            );
+            Self {
+                name: name.to_owned(),
+                source,
+                destination,
+                _databases: [source_fixture, destination_fixture],
+            }
+        }
+
+        fn start(&self, destination: &str, extra: &[&str]) -> std::process::Child {
+            use std::process::Stdio;
+
+            binary()
+                .args(["sync", "--source", &self.source, "--target", destination])
+                .args(extra)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn")
+        }
+
+        /// The rows of the destination table, as a list of their numbers.
+        fn kept(&self) -> String {
+            count(
+                &self.destination,
+                &format!(
+                    "SELECT string_agg(id::text, ' ' ORDER BY id) AS ids FROM public.{}",
+                    self.name
+                ),
+            )
+        }
+
+        /// Sessions in either database that are doing anything, or have a
+        /// transaction open, apart from [`Self::hold`].
+        fn working(&self) -> String {
+            format!(
+                "SELECT count(*) AS n FROM pg_stat_activity WHERE datname LIKE '{}\\_%' \
+                 AND state <> 'idle' AND pid <> pg_backend_pid() \
+                 AND query NOT LIKE 'SELECT /* holder%'",
+                self.name
+            )
+        }
+
+        /// Locks on the table in the database this is asked in.
+        fn locks(&self, condition: &str) -> String {
+            format!(
+                "SELECT count(*) AS n FROM pg_locks WHERE relation = 'public.{}'::regclass \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+                 AND {condition}",
+                self.name
+            )
+        }
+
+        /// Runs `sql` in `database` and keeps its session, and so its locks, for a
+        /// minute or until [`Self::release`].
+        fn hold(&self, uri: &str, database: &str, sql: &str) -> std::process::Child {
+            let sql = format!(
+                "BEGIN; {sql}; SELECT /* holder {} */ pg_sleep(60)",
+                self.name
+            );
+            start_slow_work(uri, &self.name, &["query", database, "-c", &sql])
+        }
+
+        fn release(&self, uri: &str, mut holder: std::process::Child) {
+            let stop = format!(
+                "SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity \
+                 WHERE datname LIKE '{}\\_%' AND wait_event = 'PgSleep'",
+                self.name
+            );
+            assert_eq!(count(uri, &stop), "1", "the holder kept its lock until now");
+            holder.wait().expect("wait for the holder");
+        }
+    }
+
+    /// Asks until the count is `expected`. PostgreSQL reports a stop just before
+    /// it lets go, so even a confirmed one can take a moment to show.
+    #[cfg(unix)]
+    fn wait_for_count(uri: &str, sql: &str, expected: &str, what: &str) {
+        use std::time::{Duration, Instant};
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let found = count(uri, sql);
+            if found == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what}: {found}, not {expected}, after ten seconds"
+            );
+        }
+    }
+
+    /// A trigger that sleeps for a minute on every row the destination receives.
+    #[cfg(unix)]
+    fn slow_rows(name: &str) -> String {
+        format!(
+            "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+$$ BEGIN PERFORM pg_sleep(60); RETURN NEW; END $$;
+CREATE TRIGGER slow BEFORE INSERT ON public.{name}
+FOR EACH ROW EXECUTE FUNCTION public.slow();"
+        )
+    }
+
+    /// Both `COPY` statements of a sync into [`slow_rows`], each stuck: one in the
+    /// trigger, the other because nobody reads its 20 MB any more.
+    #[cfg(unix)]
+    fn stuck_copies(name: &str) -> String {
+        format!(
+            "SELECT count(*) AS n FROM pg_stat_activity WHERE state = 'active' AND \
+             (datname, wait_event) IN (('{name}_source', 'ClientWrite'), \
+             ('{name}_destination', 'PgSleep')) AND query LIKE 'COPY %{name}%'"
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_stops_both_copies_of_a_sync() {
+        let uri = uri_or_skip!();
+        let name = format!("cli_sync_copy_{}", std::process::id());
+        let pair = SyncPair::new(&uri, &name, 20_000, &slow_rows(&name));
+
+        let child = pair.start(&pair.destination, &["--truncate"]);
+        wait_for_count(&uri, &stuck_copies(&name), "2", "both copies run");
+        assert_eq!(count(&uri, &pair.working()), "2");
+        let truncated = pair.locks("granted AND mode = 'AccessExclusiveLock'");
+        assert_eq!(count(&pair.destination, &truncated), "1");
+
+        unsafe_free_interrupt(child.id());
+        let output = child.wait_with_output().expect("wait");
+        let said = stderr(&output);
+        assert_eq!(output.status.code(), Some(8), "{said}");
+        assert!(said.contains("Cancellation requested"), "{said}");
+        assert!(said.contains("nothing was committed"), "{said}");
+        assert_eq!(stdout(&output), "", "no report of a copy that was undone");
+
+        // Most of a minute of sleep was left, and a sleeping backend does not
+        // notice that its client is gone, so only the cancellation explains this.
+        wait_for_count(&uri, &pair.working(), "0", "statements still running");
+        for database in [&pair.source, &pair.destination] {
+            wait_for_count(database, &pair.locks("true"), "0", "locks left behind");
+        }
+        assert_eq!(pair.kept(), "0", "the truncation and the copy were undone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_takes_a_waiting_sync_out_of_the_lock_queue() {
+        let uri = uri_or_skip!();
+        let name = format!("cli_sync_lock_{}", std::process::id());
+        let pair = SyncPair::new(&uri, &name, 1, "");
+        let (source, destination) = (&pair.source, &pair.destination);
+
+        for (extra, blocked, held, waiting) in [
+            (
+                &["--truncate"][..],
+                destination,
+                "ACCESS SHARE",
+                "AccessExclusiveLock",
+            ),
+            (&[], destination, "ACCESS EXCLUSIVE", "RowExclusiveLock"),
+            (&[], source, "ACCESS EXCLUSIVE", "AccessShareLock"),
+            (
+                &["--dry-run"],
+                source,
+                "ACCESS EXCLUSIVE",
+                "AccessShareLock",
+            ),
+        ] {
+            let holder = pair.hold(
+                &uri,
+                blocked,
+                &format!("LOCK TABLE public.{name} IN {held} MODE"),
+            );
+            let child = pair.start(destination, extra);
+            let queued = pair.locks(&format!("NOT granted AND mode = '{waiting}'"));
+            wait_for_count(blocked, &queued, "1", waiting);
+
+            unsafe_free_interrupt(child.id());
+            let output = child.wait_with_output().expect("wait");
+            let said = stderr(&output);
+            assert_eq!(output.status.code(), Some(8), "{waiting}: {said}");
+            assert!(said.contains("nothing was committed"), "{waiting}: {said}");
+
+            let queue = pair.locks("NOT granted");
+            wait_for_count(blocked, &queue, "0", "requests left in the queue");
+            wait_for_count(&uri, &pair.working(), "0", "statements still running");
+            if held == "ACCESS SHARE" {
+                // The harm of a queued truncation: new readers waited behind it.
+                assert_eq!(pair.kept(), "0", "a new reader is served at once");
+            }
+            // Releasing asserts that the lock was held all along, so the sync
+            // did not simply get its turn.
+            pair.release(&uri, holder);
+            assert_eq!(pair.kept(), "0", "{waiting}: nothing was kept");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_whose_commit_was_sent_is_never_reported_as_cancelled() {
+        use std::io::{BufRead as _, BufReader, Read as _};
+
+        let uri = uri_or_skip!();
+        let name = format!("cli_sync_commit_{}", std::process::id());
+        // The deferred trigger runs inside COMMIT, which then waits for the test.
+        let pair = SyncPair::new(
+            &uri,
+            &name,
+            1,
+            &format!(
+                "CREATE FUNCTION public.wait() RETURNS trigger LANGUAGE plpgsql AS
+$$ BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NULL; END $$;
+CREATE CONSTRAINT TRIGGER wait AFTER INSERT ON public.{name} DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION public.wait();"
+            ),
+        );
+        let committing = format!(
+            "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = '{name}_destination' \
+             AND query = 'COMMIT' AND wait_event_type = 'Lock'"
+        );
+
+        for (presses, status, kept) in [(1, 0, "0 1"), (2, 4, "0 1 1")] {
+            let holder = pair.hold(&uri, &pair.destination, "SELECT pg_advisory_xact_lock(1)");
+            let mut child = pair.start(&pair.destination, &[]);
+            wait_for_count(&uri, &committing, "1", "the commit waits");
+
+            unsafe_free_interrupt(child.id());
+            let mut reader = BufReader::new(child.stderr.take().expect("stderr"));
+            let mut said = String::new();
+            reader.read_line(&mut said).expect("the first line");
+            assert!(said.contains("commit was already sent"), "{said}");
+            assert_eq!(count(&uri, &committing), "1", "the commit goes on");
+
+            let mut holder = Some(holder);
+            if presses == 1 {
+                pair.release(&uri, holder.take().expect("held"));
+            } else {
+                unsafe_free_interrupt(child.id());
+            }
+            reader.read_to_string(&mut said).expect("the rest");
+            let output = child.wait_with_output().expect("wait");
+            assert_eq!(output.status.code(), Some(status), "{said}");
+            assert!(!said.contains("Cancel"), "{said}");
+            assert!(!said.contains("nothing was committed"), "{said}");
+            if presses == 1 {
+                assert!(stdout(&output).contains(&name), "it reports the copy");
+            } else {
+                assert!(said.contains("whether it took effect is unknown"), "{said}");
+                pair.release(&uri, holder.take().expect("held"));
+            }
+            // It took effect both times, so "cancelled" would have been untrue.
+            wait_for_count(&uri, &pair.working(), "0", "the commit ends");
+            assert_eq!(pair.kept(), kept);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_whose_cancellation_is_lost_is_not_reported_as_cancelled() {
+        use std::io::{BufRead as _, BufReader, Read as _};
+
+        let uri = uri_or_skip!();
+        let name = format!("cli_sync_lost_{}", std::process::id());
+        let pair = SyncPair::new(&uri, &name, 20_000, &slow_rows(&name));
+        let (scheme_and_user, rest) = pair.destination.split_once('@').expect("userinfo");
+        let (server, _) = rest.split_once('/').expect("a database");
+
+        for (refuse, reason) in [
+            (true, "could not be delivered"),
+            (false, "did not confirm the cancellation"),
+        ] {
+            let relay = relay_without_cancel(server.to_owned(), refuse);
+            let relayed = format!("{scheme_and_user}@{relay}/{name}_destination?sslmode=disable");
+            let mut child = pair.start(&relayed, &[]);
+            wait_for_count(&uri, &stuck_copies(&name), "2", "both copies run");
+
+            unsafe_free_interrupt(child.id());
+            let mut reader = BufReader::new(child.stderr.take().expect("stderr"));
+            let mut said = String::new();
+            if !refuse {
+                // Only a second Ctrl+C ends the wait for an answer.
+                reader.read_line(&mut said).expect("the first line");
+                assert!(said.contains("Cancellation requested"), "{said}");
+                unsafe_free_interrupt(child.id());
+            }
+            reader.read_to_string(&mut said).expect("the rest");
+            let status = child.wait().expect("wait");
+
+            assert_eq!(status.code(), Some(4), "{said}");
+            assert!(said.contains(reason), "{said}");
+            assert!(said.contains("may still be running"), "{said}");
+            assert!(said.contains("destination"), "it says where: {said}");
+            assert!(!said.contains("Cancelled"), "{said}");
+            // The destination never heard of it. The source did, or lost its reader.
+            let stop = format!(
+                "SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity \
+                 WHERE datname = '{name}_destination' AND wait_event = 'PgSleep'"
+            );
+            assert_eq!(count(&uri, &stop), "1", "{said}");
+            wait_for_count(&uri, &pair.working(), "0", "statements still running");
+            assert_eq!(pair.kept(), "0", "nothing was committed");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_cancellation_postgresql_never_confirms_is_not_reported_as_one() {
