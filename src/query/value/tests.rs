@@ -118,7 +118,14 @@ fn truncation_respects_wide_characters_and_never_splits_one() {
     );
     assert!(wide.ends_with('\u{2026}'));
 
+    // From the start, the end is what stays.
+    assert_eq!(truncate_start_to_width("abcdef", 6, true), "abcdef");
+    assert_eq!(truncate_start_to_width("abcdef", 4, true), "\u{2026}def");
+    assert_eq!(truncate_start_to_width("abcdef", 4, false), "...f");
+    assert!(display_width(&truncate_start_to_width("日本語です", 5, true)) <= 5);
+
     // Degenerate widths must not panic.
+    assert_eq!(truncate_start_to_width("abcdef", 0, true), "");
     assert_eq!(display_width(&truncate_to_width("abcdef", 1, true)), 1);
     assert_eq!(truncate_to_width("abcdef", 0, true), "");
 }
