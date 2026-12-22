@@ -14,8 +14,12 @@ which upstream minor version is current.
 
 On 20 November 2026, upstream listed PostgreSQL 14.25 as its final PostgreSQL
 14 release and recorded end of support on 12 November 2026. PostgreSQL 19.0
-was released on 19 November 2026. The declared Ignatius compatibility window
-remains 14 through 18. [PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
+was released on 19 November 2026. For `v0.1.0`, the declared Ignatius
+compatibility window remains **14 through 18** (all five digest-pinned and
+tested in CI). PostgreSQL 14 is carried best-effort through `0.1.x` only and
+is scheduled to be dropped in `0.2.0`; PostgreSQL 19.0 support is planned for
+`0.2.0` once digest-pinned CI fixtures and matrix verification pass.
+[PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/)
 
 **Hosted evidence: 14, 15, 16, 17 and 18**, through plain/TLS integration
 contracts on Linux at source `52872ac` in
