@@ -2006,7 +2006,10 @@ cargo test --locked --workspace --doc --all-features
 
 Run them in that order: the fast gates fail fastest. When the disposable plain
 and TLS services are ready, xtask injects both test URIs into the complete
-suite. Without them the database-backed cases skip and say so. The Unix-socket
+suite. The first line of the output names the servers it used. Two runs at once
+need a pair each, which `IGNATIUS_DEV_PORT` gives them: see
+[local development](local-development.md#servers-for-one-checkout). Without
+running servers the database-backed cases skip and say so. The Unix-socket
 case separately requires `IGNATIUS_TEST_PG_SOCKET_URI`, and the real
 `plpgsql_check` case requires `IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI`. **A skip is
 not a pass.** The verifier lists each missing live boundary after the ordinary

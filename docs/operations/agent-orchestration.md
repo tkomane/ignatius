@@ -25,7 +25,9 @@ Delegation rules:
   (`app/model.rs`, `app/message.rs`, `app/update.rs`, `cli/interactive.rs`,
   `ui/layout.rs`, CI, lockfile, status docs) have one writer at a time.
 - Serialize `cargo xtask db up` and `cargo xtask db down`; one disposable
-  database lifecycle per run.
+  database lifecycle per run. Workers that need a database at the same time each
+  set their own `IGNATIUS_DEV_PORT`, as
+  [local development](local-development.md#servers-for-one-checkout) describes.
 - Every assignment carries the playbook's assignment and return block, a named
   model, and a stopping condition.
 - A substantive change gets an independent reviewer on a different model family
@@ -171,7 +173,9 @@ Desktop-only tooling.
   public images.
 - Do not use a removed `desktop-linux` context or a dangling default socket.
   Stale shells should run `hash -r` and `unset DOCKER_HOST`.
-- `cargo xtask db down` is `docker compose down -v` scoped to this repository's
-  own disposable fixture, which is the prescribed teardown. Never run global
+- `cargo xtask db down` is `docker compose down -v` scoped to one pair of this
+  repository's disposable servers, which is the prescribed teardown. With
+  `IGNATIUS_DEV_PORT` set that is the checkout's own pair. Without it, it is the
+  pair every checkout shares. Never run global
   volume prunes, and never run `down -v` against another project.
 
