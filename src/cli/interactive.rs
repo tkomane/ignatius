@@ -2523,6 +2523,7 @@ fn spawn_connect(
         match reported.value {
             Ok(opened) => {
                 let info = opened.info().clone();
+                let held_back = opened.held_back();
                 let metadata_target = Arc::new(target.for_endpoint(opened.connected_endpoint()));
                 if !connection_generation_is_current(&generation, request) {
                     return;
@@ -2544,6 +2545,9 @@ fn spawn_connect(
                     request,
                     Message::Connected(Box::new(info)),
                 ));
+                if !held_back.is_empty() {
+                    send_connection_message(&tx, request, Message::SettingsHeldBack(held_back));
+                }
                 spawn_metadata_connect(
                     tx,
                     install_tx,
@@ -2687,7 +2691,9 @@ fn spawn_metadata_connect(
     ));
     tokio::spawn(async move {
         let target = target.for_object_tree();
-        let reported = session::connect_reported(&target, timeout).await;
+        // It only reads the catalogue, so its settings are worth nothing to it
+        // that would justify leaving them for another client of a proxy.
+        let reported = session::connect_holding_back(&target, timeout).await;
         send_attempt_notice(
             &tx,
             request,
@@ -4756,21 +4762,22 @@ pub async fn execute_once_with_parameters(
 ) -> Result<Execution, Diagnostic> {
     execute_once_with_parameters_reported(target, config, sql, parameters, row_cap)
         .await
+        .map(|(execution, _)| execution)
         .map_err(|failure| failure.value)
 }
 
 /// Connects and executes while preserving observed notices on connection failure.
+/// Also names the settings that the statement ran without.
 pub async fn execute_once_with_parameters_reported(
     target: ConnectionTarget,
     config: &Config,
     sql: String,
     parameters: Option<crate::query::ParameterBindings>,
     row_cap: usize,
-) -> Result<Execution, Reported<Diagnostic>> {
-    let timeout = Duration::from_millis(config.query.statement_timeout_ms);
-    let connected = session::connect_reported(&target, timeout).await;
-    let session = match connected.value {
-        Ok(session) => session,
+) -> Result<(Execution, Vec<&'static str>), Reported<Diagnostic>> {
+    let connected = connect_for(&target, config, &sql).await;
+    let (session, in_transaction) = match connected.value {
+        Ok(ready) => ready,
         Err(value) => {
             return Err(Reported {
                 value,
@@ -4778,18 +4785,11 @@ pub async fn execute_once_with_parameters_reported(
             });
         }
     };
-    let read_only = target.read_only && crate::query::read_only_session_binds(&sql);
-    if read_only && let Err(value) = session.begin_read_only().await {
-        return Err(Reported {
-            value,
-            notice_report: connected.notice_report,
-        });
-    }
     let mut execution =
         execute_cancellable_with_parameters(&session, &sql, parameters.as_ref(), row_cap, JobId(1))
             .await;
-    if read_only && execution.error.is_none() {
-        match session.commit_read_only().await {
+    if in_transaction && execution.error.is_none() {
+        match session.commit_statement().await {
             Ok(()) => {
                 execution.transaction = crate::query::result::TransactionState::Autocommit;
             }
@@ -4799,7 +4799,43 @@ pub async fn execute_once_with_parameters_reported(
             }
         }
     }
-    Ok(execution)
+    let missing = if in_transaction {
+        Vec::new()
+    } else {
+        session.held_back()
+    };
+    Ok((execution, missing))
+}
+
+/// Connects to run `sql` once, and says whether a transaction was opened for it.
+///
+/// One data statement can have a transaction of its own, which holds it to
+/// read-only and to its settings behind a proxy that pools by transaction too.
+/// Anything else relies on the session.
+async fn connect_for(
+    target: &ConnectionTarget,
+    config: &Config,
+    sql: &str,
+) -> Reported<Result<(session::Session, bool), Diagnostic>> {
+    let timeout = Duration::from_millis(config.query.statement_timeout_ms);
+    if !crate::query::read_only_session_binds(sql) {
+        let connected = session::connect_reported(target, timeout).await;
+        return Reported {
+            value: connected.value.map(|session| (session, false)),
+            notice_report: connected.notice_report,
+        };
+    }
+    let connected = session::connect_holding_back(target, timeout).await;
+    Reported {
+        value: match connected.value {
+            Ok(session) => session
+                .begin_statement(target.read_only)
+                .await
+                .map(|opened| (session, opened)),
+            Err(error) => Err(error),
+        },
+        notice_report: connected.notice_report,
+    }
 }
 
 /// Runs a statement, letting Ctrl+C ask the server to cancel it.
@@ -4915,15 +4951,11 @@ pub(crate) async fn export_once_with_reservation_reported(
     reserve_export: impl FnOnce() -> Result<crate::query::export::Export, Diagnostic>,
     mut writer: crate::cli::output::StreamWriter,
 ) -> Reported<Result<ExportOutcome, Diagnostic>> {
-    let timeout = Duration::from_millis(config.query.statement_timeout_ms);
-    let connected = session::connect_reported(&target, timeout).await;
-    let read_only = target.read_only && crate::query::read_only_session_binds(&sql);
-    let ready = match connected.value {
-        Ok(session) if read_only => session.begin_read_only().await.map(|()| session),
-        other => other,
-    };
-    let reserved = ready.and_then(|session| reserve_export().map(|export| (session, export)));
-    let (session, mut export) = match reserved {
+    let connected = connect_for(&target, config, &sql).await;
+    let reserved = connected
+        .value
+        .and_then(|ready| reserve_export().map(|export| (ready, export)));
+    let ((session, in_transaction), mut export) = match reserved {
         Ok(ready) => ready,
         Err(error) => {
             return Reported {
@@ -4960,9 +4992,9 @@ pub(crate) async fn export_once_with_reservation_reported(
             }
         }
     };
-    if read_only
+    if in_transaction
         && outcome.value.is_ok()
-        && let Err(error) = session.commit_read_only().await
+        && let Err(error) = session.commit_statement().await
     {
         outcome.value = Err(crate::postgres::StreamStop::Server(Box::new(error)));
     }
@@ -5237,6 +5269,14 @@ pub async fn probe_target(
                     info.posture()
                 ),
             ));
+            let held_back = opened.held_back();
+            if !held_back.is_empty() {
+                checks.push(Check::warn(
+                    "session settings",
+                    session::held_back_note(&held_back),
+                    "connect to PostgreSQL directly or through a pool in session mode to have them",
+                ));
+            }
             if let Some(report) = opened.take_connection_notice_report() {
                 add_notice_check(&mut checks, &report);
             }

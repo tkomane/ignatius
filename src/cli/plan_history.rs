@@ -1,6 +1,6 @@
 //! Explicit local recording and offline display of query plan observations.
 
-use super::{ConnectionOptions, catalogue_statement_timeout, connect_and_run, io_diagnostic};
+use super::{ConnectFor, ConnectionOptions, connect_and_run, io_diagnostic};
 use crate::ExitCode;
 use crate::config::Paths;
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
@@ -136,8 +136,9 @@ fn capture(args: &CaptureArgs, paths: &Paths, store: &Store) -> Result<Catalog, 
         None,
         false,
         paths,
-        // The capture holds its own statements to 10 seconds each.
-        catalogue_statement_timeout,
+        // The capture opens its own read-only transaction, and holds each of its
+        // statements to 10 seconds.
+        ConnectFor::Reading,
         |session| async move {
             let info = session.info();
             let binding = digest(&(

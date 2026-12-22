@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/live_tls.rs"]
 mod live_tls;
+#[path = "support/pooler.rs"]
+mod pooler;
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
 #[path = "support/tty_attributes.rs"]
@@ -1068,6 +1070,50 @@ fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Re
     );
     assert_clean_terminal_restoration(&transcript);
     drive.expect("drive the live workbench");
+}
+
+/// The object tree's connection asks for read-only and two time limits without
+/// being told to. Behind a proxy that pools by transaction, the next client got
+/// them, and its writes failed.
+#[test]
+fn live_postgres_pty_object_tree_leaves_a_shared_server_session_alone() {
+    let Some(uri) = resolve_live_uri("IGNATIUS_TEST_PG_URI") else {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    };
+    let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
+    let (server, name) = server_and_name.split_once('/').expect("a database");
+    let name = name.split('?').next().expect("a database");
+    let address = pooler::start(server, 1, 1, pooler::Lends::Transaction);
+    let pooled = format!("{scheme_and_user}@{address}/{name}?sslmode=disable");
+
+    let found = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_ignatius"))
+            .args(["query", &pooled, "--format", "csv", "-c"])
+            .arg(
+                "SELECT current_setting('default_transaction_read_only') AS read_only, \
+                 current_setting('statement_timeout') AS statement, \
+                 current_setting('lock_timeout') AS lock, pg_backend_pid() AS pid",
+            )
+            .output()
+            .expect("run through the pooler");
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    let before = found();
+    assert!(before.contains("\noff,0,0,"), "{before}");
+    run_live_workbench(&pooled, |child, display| {
+        // Only the tree shows this, once its own connection has read the catalogue.
+        // "public" is in the status bar before that.
+        wait_for_pty_screen(child, display, &["extensions", "Ready"])?;
+        // Asked while the client is open. If it quits during a query, the pooler
+        // closes the session, and there is nothing left to look at.
+        let after = found();
+        if after == before {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("before: {before}after: {after}")))
+        }
+    });
 }
 
 #[test]

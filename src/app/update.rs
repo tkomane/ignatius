@@ -363,6 +363,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             clear_error_location(model);
             Vec::new()
         }
+        Message::SettingsHeldBack(names) => {
+            model.buffer_notice = Some(crate::postgres::session::held_back_note(&names));
+            Vec::new()
+        }
         Message::ConnectingStep { step, target } => {
             if !model.banner_played {
                 model.banner_played = true;

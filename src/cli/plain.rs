@@ -302,6 +302,15 @@ pub fn run(
     )
     .ok();
     writeln!(err, "{}", connection_summary(&info)).ok();
+    let held_back = session.held_back();
+    if !held_back.is_empty() {
+        writeln!(
+            err,
+            "{}",
+            crate::postgres::session::held_back_note(&held_back)
+        )
+        .ok();
+    }
     if let Some(provider) = &provider {
         // Which credential route opened this session. With a token there was no
         // password to type, so nothing about connecting recorded the answer to

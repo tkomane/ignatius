@@ -1712,6 +1712,9 @@ pub enum Message {
     Pasted(String),
     /// A connection attempt succeeded.
     Connected(Box<SessionInfo>),
+    /// These settings are not in force, because a proxy lends the server session
+    /// to other clients too.
+    SettingsHeldBack(Vec<&'static str>),
     /// The runtime reports the connecting stage now in progress.
     ///
     /// Stages the runtime cannot honestly observe are never sent; the reducer

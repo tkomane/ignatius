@@ -19,6 +19,7 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
+use crate::postgres::settings::SessionSettings;
 use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
@@ -107,6 +108,8 @@ pub struct Session {
     notifications: Arc<tokio::sync::Mutex<Vec<crate::ops::PubSubNotification>>>,
     notice_privacy: Arc<AtomicBool>,
     connection_lost: Arc<AtomicBool>,
+    /// What was not sent, because a proxy lends the server session to others.
+    held_back: SessionSettings,
 }
 
 /// The revision of user SQL on one backend and whether it still holds the gate.
@@ -2959,28 +2962,42 @@ impl Session {
         }
     }
 
-    /// Opens a read-only transaction for the one statement that follows.
+    /// Names the settings that are not in force, because a proxy lends the server
+    /// session to other clients too.
+    #[must_use]
+    pub fn held_back(&self) -> Vec<&'static str> {
+        self.held_back.names()
+    }
+
+    /// Opens a transaction for the one statement that follows, if it needs one,
+    /// and says whether it did.
     ///
-    /// The read-only setting of a session is sent as a request of its own, and a
-    /// proxy that pools by transaction can answer the next request from another
-    /// server session, which never saw it. One transaction stays on one server
-    /// session, so here PostgreSQL refuses the write wherever it lands.
+    /// It needs one to be held to read-only, or to be given the settings that were
+    /// [held back](connect_holding_back). A setting made for the session is a
+    /// request of its own, and a proxy that pools by transaction can answer the
+    /// next request from another server session, which never saw it. One
+    /// transaction stays on one server session, and its settings end with it.
     ///
     /// Send the statement only once this has succeeded. Without the transaction
     /// nothing would hold it. After an error, closing the connection ends the
     /// transaction.
-    pub(crate) async fn begin_read_only(&self) -> Result<(), Diagnostic> {
-        self.read_only_step("BEGIN READ ONLY", "opening a read-only transaction")
+    pub(crate) async fn begin_statement(&self, read_only: bool) -> Result<bool, Diagnostic> {
+        if !read_only && self.held_back.is_empty() {
+            return Ok(false);
+        }
+        let sql = self.held_back.for_transaction(read_only);
+        self.statement_step(&sql, "opening a transaction for the statement")
+            .await?;
+        Ok(true)
+    }
+
+    /// Ends the transaction that [`Self::begin_statement`] opened.
+    pub(crate) async fn commit_statement(&self) -> Result<(), Diagnostic> {
+        self.statement_step("COMMIT", "ending the statement's transaction")
             .await
     }
 
-    /// Ends the transaction that [`Self::begin_read_only`] opened.
-    pub(crate) async fn commit_read_only(&self) -> Result<(), Diagnostic> {
-        self.read_only_step("COMMIT", "ending the read-only transaction")
-            .await
-    }
-
-    async fn read_only_step(&self, sql: &str, attempted: &str) -> Result<(), Diagnostic> {
+    async fn statement_step(&self, sql: &str, attempted: &str) -> Result<(), Diagnostic> {
         self.client.batch_execute(sql).await.map_err(|error| {
             let mut diagnostic = from_query_error(&error, 0);
             attempted.clone_into(&mut diagnostic.attempted);
@@ -3906,6 +3923,57 @@ pub async fn connect_reported(
     target: &ConnectionTarget,
     statement_timeout: Duration,
 ) -> Reported<Result<Session, Diagnostic>> {
+    connect_with(target, statement_timeout, WhenShared::Refuse).await
+}
+
+/// As [`connect_reported`], for a caller that needs no setting to last.
+///
+/// A proxy that pools by transaction lends one server session to many clients,
+/// and a setting made on it reaches the next of them. Behind such a proxy this
+/// sends none. [`Session::begin_statement`] then gives them to one statement.
+pub(crate) async fn connect_holding_back(
+    target: &ConnectionTarget,
+    statement_timeout: Duration,
+) -> Reported<Result<Session, Diagnostic>> {
+    connect_with(target, statement_timeout, WhenShared::HoldBack).await
+}
+
+/// As [`connect_reported`], for a command that only reads the catalogue or
+/// statistics. Read-only adds nothing to it, so it is no reason to refuse where a
+/// proxy cannot keep it.
+pub(crate) async fn connect_to_read(
+    target: &ConnectionTarget,
+    statement_timeout: Duration,
+) -> Reported<Result<Session, Diagnostic>> {
+    connect_with(target, statement_timeout, WhenShared::Read).await
+}
+
+/// The sentence for settings that [`Session::held_back`] names.
+#[must_use]
+pub fn held_back_note(names: &[&str]) -> String {
+    format!(
+        "{} not set: a proxy may share this server session with other clients.",
+        names.join(", ")
+    )
+}
+
+/// What becomes of the settings asked for when a proxy lends the server session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenShared {
+    /// They have to last. Send them if they do, and refuse to go on if they do not.
+    /// The limit that the caller adds is only left out then.
+    Refuse,
+    /// As `Refuse`, for a caller that never writes and so does without read-only.
+    Read,
+    /// The caller does without, or gives them to one statement.
+    HoldBack,
+}
+
+async fn connect_with(
+    target: &ConnectionTarget,
+    statement_timeout: Duration,
+    when_shared: WhenShared,
+) -> Reported<Result<Session, Diagnostic>> {
     let mut observed = None;
     let value = async {
         // A backstop, not a feature. Every path that opens a connection is supposed
@@ -3929,12 +3997,19 @@ pub async fn connect_reported(
 
         let candidates = target.candidate_targets();
         if candidates.len() == 1 {
-            return connect_candidate(&candidates[0], statement_timeout, &mut observed).await;
+            return connect_candidate(
+                &candidates[0],
+                statement_timeout,
+                when_shared,
+                &mut observed,
+            )
+            .await;
         }
 
         let mut attempts = Vec::with_capacity(candidates.len());
         for candidate in &candidates {
-            match connect_candidate(candidate, statement_timeout, &mut observed).await {
+            match connect_candidate(candidate, statement_timeout, when_shared, &mut observed).await
+            {
                 Ok(session) => return Ok(session),
                 Err(diagnostic) => {
                     let endpoint = format!("{}:{}", candidate.host.display(), candidate.port);
@@ -3961,98 +4036,64 @@ pub async fn connect_reported(
 async fn connect_candidate(
     target: &ConnectionTarget,
     statement_timeout: Duration,
+    when_shared: WhenShared,
     observed: &mut Option<Arc<Notices>>,
 ) -> Result<Session, Diagnostic> {
-    let config = build_config(target);
     let tls = crate::postgres::tls::TlsOptions {
         mode: target.sslmode,
         root_cert: target.root_cert.clone(),
         client_cert: target.client_cert.clone(),
         client_key: target.client_key.clone(),
     };
-    let connector = observed_connector(&tls)?;
     let notice_privacy = Arc::new(AtomicBool::new(false));
-
-    // Read once the connection is open, from the handshake that opened it. With
-    // no TLS configured there is no handshake and so nothing to read.
-    let key_exchange_observer = connector.as_ref().map(|connector| connector.observer());
-    let (client, notices, notifications, connection_lost) = match connector {
-        None => {
-            establish(
-                &config,
-                tokio_postgres::NoTls,
-                target,
-                Arc::clone(&notice_privacy),
-            )
-            .await?
-        }
-        Some(connector) => {
-            establish(&config, connector, target, Arc::clone(&notice_privacy)).await?
-        }
-    };
-    let key_exchange =
-        key_exchange_observer.map_or(KeyExchange::Unknown, |observer| observer.key_exchange());
+    let ((client, notices, notifications, connection_lost), key_exchange) =
+        open(target, &tls, &notice_privacy, None).await?;
 
     *observed = Some(Arc::clone(&notices));
 
-    // Asked for before anything else runs, and enforced by the server rather
-    // than by this client guessing at what a statement does.
-    if target.read_only {
-        client
-            .batch_execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+    // Applied before anything else runs, and enforced by the server rather than
+    // by this client guessing at what a statement does.
+    let mut asked = SessionSettings::asked_by(target);
+    let mut settings = asked.clone();
+    settings.limit_statements(statement_timeout);
+    let mut held_back = SessionSettings::default();
+    if !settings.is_empty() {
+        let own = server_process_id(&client)
             .await
-            .map_err(|err| from_query_error(&err, 0))?;
-    }
-
-    let effective_statement_timeout = match target.statement_timeout {
-        Some(duration) => {
-            let millis = duration.as_millis();
+            .map_err(|err| from_connect_error(&err, target))?
+            == client.process_id();
+        if !own {
+            if when_shared == WhenShared::Read {
+                asked.read_only = false;
+            }
+            let lasts = match when_shared {
+                WhenShared::HoldBack => Some(Lasts::Nothing),
+                WhenShared::Read if asked.is_empty() => Some(Lasts::Nothing),
+                WhenShared::Read | WhenShared::Refuse => what_lasts(&client, target, &tls).await,
+            };
+            let kept = match lasts {
+                Some(Lasts::Everything) => settings.clone(),
+                Some(Lasts::ReadOnly) if asked == SessionSettings::READ_ONLY => asked,
+                // The caller's own limit is not worth refusing to connect for.
+                found if when_shared != WhenShared::HoldBack && !asked.is_empty() => {
+                    return Err(asked.refused_when_shared(target, found.is_some()));
+                }
+                _ => SessionSettings::default(),
+            };
+            held_back = settings.without(&kept);
+            settings = kept;
+        }
+        if !settings.is_empty() {
             client
-                .batch_execute(&format!("SET statement_timeout = {millis}"))
+                .batch_execute(&settings.for_session())
                 .await
                 .map_err(|err| from_connect_error(&err, target))?;
-            Some(duration)
         }
-        None if statement_timeout > Duration::ZERO => {
-            let millis = statement_timeout.as_millis();
-            client
-                .batch_execute(&format!("SET statement_timeout = {millis}"))
-                .await
-                .map_err(|err| from_connect_error(&err, target))?;
-            Some(statement_timeout)
-        }
-        None => None,
-    };
-
-    if let Some(duration) = target.lock_timeout {
-        let millis = duration.as_millis();
-        client
-            .batch_execute(&format!("SET lock_timeout = {millis}"))
-            .await
-            .map_err(|err| from_connect_error(&err, target))?;
     }
 
-    if let Some(duration) = target.idle_in_transaction_session_timeout {
-        let millis = duration.as_millis();
-        client
-            .batch_execute(&format!(
-                "SET idle_in_transaction_session_timeout = {millis}"
-            ))
-            .await
-            .map_err(|err| from_connect_error(&err, target))?;
-    }
-
-    if let Some(schemas) = &target.search_path {
-        let sql = crate::connection::format_set_search_path_sql(schemas);
-        client
-            .batch_execute(&sql)
-            .await
-            .map_err(|err| from_connect_error(&err, target))?;
-    }
-
-    let (info, in_recovery) =
-        bootstrap(&client, target, effective_statement_timeout, key_exchange).await?;
-    if let Err(diagnostic) = verify_target_session_attrs(target, info.read_only, in_recovery) {
+    let (info, in_recovery) = bootstrap(&client, target, &settings, key_exchange).await?;
+    let read_only = info.read_only || held_back.read_only;
+    if let Err(diagnostic) = verify_target_session_attrs(target, read_only, in_recovery) {
         drop(client);
         return Err(diagnostic);
     }
@@ -4069,7 +4110,133 @@ async fn connect_candidate(
         notifications,
         notice_privacy,
         connection_lost,
+        held_back,
     })
+}
+
+/// Opens one connection, and says how its TLS handshake exchanged keys.
+/// `options` go to the server as the connection starts.
+async fn open(
+    target: &ConnectionTarget,
+    tls: &crate::postgres::tls::TlsOptions,
+    notice_privacy: &Arc<AtomicBool>,
+    options: Option<&str>,
+) -> Result<(Established, KeyExchange), Diagnostic> {
+    let mut config = build_config(target);
+    if let Some(options) = options {
+        config.options(options);
+    }
+    let notice_privacy = Arc::clone(notice_privacy);
+    // Read once the connection is open, from the handshake that opened it. With
+    // no TLS configured there is no handshake and so nothing to read.
+    Ok(match observed_connector(tls)? {
+        None => (
+            establish(&config, tokio_postgres::NoTls, target, notice_privacy).await?,
+            KeyExchange::Unknown,
+        ),
+        Some(connector) => {
+            let observer = connector.observer();
+            let opened = establish(&config, connector, target, notice_privacy).await?;
+            (opened, observer.key_exchange())
+        }
+    })
+}
+
+/// What still holds for a client's next transaction behind a proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lasts {
+    /// The client has one server session until it disconnects.
+    Everything,
+    /// Sessions are shared, but the proxy keeps read-only for each client, as
+    /// PgBouncer does from version 1.26.
+    ReadOnly,
+    Nothing,
+}
+
+/// Finds out what lasts for `client`.
+///
+/// PgBouncer renames prepared statements when it pools by transaction, and then
+/// sessions are shared for certain. That can be switched off, and other proxies
+/// need not do it, so a second connection is compared with this one as well. If
+/// the proxy keeps one server session for each client, the two are never answered
+/// by the same one, however often both ask. If it lends sessions out, they meet on
+/// one or are moved about. Each asks twice in a row at first, because a proxy that
+/// goes round two sessions would otherwise give each connection its own.
+///
+/// Where read-only was asked for, the second connection asks for it as it opens.
+/// A proxy that does not keep it for each client refuses or ignores that, so
+/// nothing is left on a server session. One that does shows it to the second
+/// connection alone.
+///
+/// `None` if it could not be found out, for example because the pool has no
+/// session left for the second connection.
+async fn what_lasts(
+    client: &Client,
+    target: &ConnectionTarget,
+    tls: &crate::postgres::tls::TlsOptions,
+) -> Option<Lasts> {
+    const ASK: &str = "SELECT pg_catalog.pg_backend_pid(), \
+         pg_catalog.current_setting('default_transaction_read_only')";
+    let compare = async {
+        let shared = renames_statements(client).await;
+        if shared && !target.read_only {
+            return Some(Lasts::Nothing);
+        }
+        let privacy = Arc::default();
+        let read_only = if target.read_only {
+            let option = Some("-c default_transaction_read_only=on");
+            open(target, tls, &privacy, option).await.ok()
+        } else {
+            None
+        };
+        let mut apart = read_only.is_some();
+        let ((second, ..), _) = match read_only {
+            Some(opened) => opened,
+            None => open(target, tls, &privacy, None).await.ok()?,
+        };
+        let mut answered_by = [None, None];
+        let mut moved = shared;
+        for turn in [0, 0, 1, 1, 0, 1] {
+            let row = single_row([client, &second][turn], ASK).await.ok()??;
+            let process = row.get(0).map(str::to_owned);
+            moved |= answered_by[turn].is_some() && answered_by[turn] != process;
+            answered_by[turn] = process;
+            apart &= row.get(1) == Some(["off", "on"][turn]);
+        }
+        Some(if !moved && answered_by[0] != answered_by[1] {
+            Lasts::Everything
+        } else if apart {
+            Lasts::ReadOnly
+        } else {
+            Lasts::Nothing
+        })
+    };
+    let limit = target.connect_timeout.min(SECOND_CONNECTION_LIMIT);
+    tokio::time::timeout(limit, compare).await.ok().flatten()
+}
+
+/// Whether the server knows a prepared statement by a name that PgBouncer gave it.
+/// If the statement is gone by the time it runs, another session was asked.
+async fn renames_statements(client: &Client) -> bool {
+    const NAMES: &str = "SELECT name::text FROM pg_catalog.pg_prepared_statements \
+         WHERE statement LIKE '%name given by a pooler%'";
+    client.query(NAMES, &[]).await.map_or(true, |rows| {
+        rows.iter()
+            .any(|row| row.get::<_, &str>(0).starts_with("PGBOUNCER_"))
+    })
+}
+
+/// How long [`what_lasts`] may take. A full pool makes it wait.
+const SECOND_CONNECTION_LIMIT: Duration = Duration::from_secs(5);
+
+/// The process of the server session that answers.
+async fn server_process_id(client: &Client) -> Result<i32, tokio_postgres::Error> {
+    let row = single_row(client, "SELECT pg_catalog.pg_backend_pid()").await?;
+    Ok(row
+        .as_ref()
+        .and_then(|row| row.get(0))
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_default())
 }
 
 fn summarize_attempt_error(diagnostic: &Diagnostic) -> String {
@@ -4332,7 +4499,7 @@ fn build_config(target: &ConnectionTarget) -> tokio_postgres::Config {
 async fn bootstrap(
     client: &Client,
     target: &ConnectionTarget,
-    effective_statement_timeout: Option<Duration>,
+    settings: &SessionSettings,
     key_exchange: KeyExchange,
 ) -> Result<(SessionInfo, bool), Diagnostic> {
     const FULL: &str = "SELECT current_setting('server_version') AS server_version, \
@@ -4403,9 +4570,9 @@ async fn bootstrap(
         read_only: matches!(get("read_only").as_str(), "on" | "t" | "true"),
         tls,
         environment: target.environment.clone(),
-        statement_timeout: effective_statement_timeout,
-        lock_timeout: target.lock_timeout,
-        idle_in_transaction_session_timeout: target.idle_in_transaction_session_timeout,
+        statement_timeout: settings.statement_timeout,
+        lock_timeout: settings.lock_timeout,
+        idle_in_transaction_session_timeout: settings.idle_in_transaction_session_timeout,
     };
     let in_recovery = matches!(get("in_recovery").as_str(), "t" | "true");
 

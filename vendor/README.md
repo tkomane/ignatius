@@ -15,6 +15,10 @@ the same query that delivered the text so it can validate the origin of a
 reviewed structured edit. The workspace patch applies to the TLS adapter's
 driver dependency as well.
 
+`Client::process_id` in `src/client.rs` returns the process ID that came with the
+cancellation key. Ignatius compares it with `pg_backend_pid()` to find out whether
+a proxy lends it server sessions.
+
 `src/client.rs` also matches the path import to its Unix-only use so the
 repository dependency compiles on Windows with warnings denied.
 

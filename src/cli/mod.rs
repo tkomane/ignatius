@@ -1959,8 +1959,8 @@ fn query_command(
         row_cap,
     ));
 
-    let execution = match execution {
-        Ok(execution) => execution,
+    let (execution, missing) = match execution {
+        Ok(ran) => ran,
         Err(failure) => {
             return write_query_failure(
                 err,
@@ -1970,6 +1970,14 @@ fn query_command(
             );
         }
     };
+    if !missing.is_empty() {
+        writeln!(
+            err,
+            "Note: {}",
+            crate::postgres::session::held_back_note(&missing)
+        )
+        .map_err(io_diagnostic)?;
+    }
     write_query_execution(out, err, &execution, &request.options)
 }
 
@@ -2467,7 +2475,7 @@ fn diagram_command(
     let target = authenticate_target(target, &loaded.config)?;
 
     let mut graph = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -2575,7 +2583,7 @@ fn ddl_command(
     let target = authenticate_target(target, &loaded.config)?;
 
     let bundle = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -2630,7 +2638,7 @@ fn run_activity(
     let target = authenticate_target(target, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -2693,7 +2701,7 @@ fn run_audit(
     let target = authenticate_target(target, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -2789,7 +2797,7 @@ fn run_diff(
     };
 
     let diff = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -2797,7 +2805,7 @@ fn run_diff(
         .value?;
 
         if let Some(ref t2) = target2_info {
-            let session2 = crate::postgres::session::connect_reported(
+            let session2 = crate::postgres::session::connect_to_read(
                 t2,
                 catalogue_statement_timeout(&loaded.config),
             )
@@ -3324,12 +3332,12 @@ fn run_export(
         escape: b'"',
     };
 
-    let connect = crate::postgres::session::connect_reported(
+    // An export is one `COPY`, so one transaction holds it to read-only and to its
+    // settings.
+    let connect = crate::postgres::session::connect_holding_back(
         &target,
         configured_statement_timeout(&loaded.config),
     );
-
-    // An export is one `COPY`, so one transaction holds it to read-only.
     let read_only = target.read_only;
     if let Some(destination) = &args.output {
         let mut export = None;
@@ -4065,9 +4073,9 @@ async fn until_answered<T>(
 
 /// [`until_answered`] for the one `COPY` of an export.
 ///
-/// With `read_only` it runs in a read-only transaction of its own, for the
-/// reason [`crate::postgres::Session::begin_read_only`] gives. It is sent only
-/// once that transaction is open, and it has worked only once that has ended.
+/// It runs in a transaction of its own when
+/// [`crate::postgres::Session::begin_statement`] says it needs one. It is sent
+/// only once that transaction is open, and it has worked only once that has ended.
 async fn copy_until_answered<T>(
     session: &crate::postgres::Session,
     err: &mut impl Write,
@@ -4076,15 +4084,13 @@ async fn copy_until_answered<T>(
 ) -> Result<T, Diagnostic> {
     let cancellation = crate::postgres::session::StatementCancellation::new();
     cancel_on_ctrl_c(err, &cancellation, "the server", async {
-        if read_only {
-            session
-                .run_cancellable(&cancellation, session.begin_read_only())
-                .await?;
-        }
+        let in_transaction = session
+            .run_cancellable(&cancellation, session.begin_statement(read_only))
+            .await?;
         let copy = async {
             let copied = copy.await?;
-            if read_only {
-                session.commit_read_only().await?;
+            if in_transaction {
+                session.commit_statement().await?;
             }
             Ok(copied)
         };
@@ -4321,6 +4327,35 @@ fn configured_statement_timeout(config: &config::Config) -> std::time::Duration 
 /// not hang. `[query]` is for the user's own SQL, so it has no say here.
 fn catalogue_statement_timeout(_: &config::Config) -> std::time::Duration {
     crate::connection::target::DEFAULT_OBJECT_TREE_STATEMENT_TIMEOUT
+}
+
+/// What a command connects for. It decides the statement limit, and what happens
+/// when a proxy cannot keep the session read-only.
+#[derive(Debug, Clone, Copy)]
+enum ConnectFor {
+    /// The user's own SQL or data: [`configured_statement_timeout`], and a refusal
+    /// if read-only was asked for and cannot be kept.
+    OwnWork,
+    /// Reading the catalogue, statistics or a ledger, or SQL that runs in a
+    /// read-only transaction of its own: [`catalogue_statement_timeout`], and
+    /// read-only on the session adds nothing.
+    Reading,
+}
+
+impl ConnectFor {
+    async fn connect(
+        self,
+        target: &crate::connection::ConnectionTarget,
+        config: &config::Config,
+    ) -> Result<crate::postgres::Session, Diagnostic> {
+        use crate::postgres::session::{connect_reported, connect_to_read};
+
+        match self {
+            Self::OwnWork => connect_reported(target, configured_statement_timeout(config)).await,
+            Self::Reading => connect_to_read(target, catalogue_statement_timeout(config)).await,
+        }
+        .value
+    }
 }
 
 fn run_routine_command(
@@ -5291,10 +5326,12 @@ fn run_index_advisor(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let min_bytes = args.min_size.saturating_mul(1024 * 1024);
     let report = rt.block_on(session.analyze_indexes(min_bytes))?;
@@ -5418,10 +5455,12 @@ fn run_wal_stats(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let report = rt.block_on(session.wal_and_transaction_telemetry())?;
 
@@ -5530,10 +5569,12 @@ fn run_pool_stats(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let report = rt.block_on(session.connection_pool_telemetry())?;
 
@@ -5629,10 +5670,12 @@ fn run_mask_rules(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt
+        .block_on(crate::postgres::session::connect_to_read(
+            &target,
+            std::time::Duration::from_secs(30),
+        ))
+        .value?;
 
     let report = rt.block_on(session.analyze_data_masking(args.schema.as_deref()))?;
 
@@ -6300,7 +6343,7 @@ fn run_docs(
     let target = authenticate_target(resolved, &loaded.config)?;
     let runtime = runtime()?;
     let document = runtime.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -6442,7 +6485,7 @@ fn run_growth(
     .bounded();
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -6586,7 +6629,7 @@ fn run_partition_status(
     let target = authenticate_target(resolved, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -6631,7 +6674,7 @@ fn run_partition_plan(
     let target = authenticate_target(resolved, &loaded.config)?;
 
     let snapshot = runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(
+        let session = crate::postgres::session::connect_to_read(
             &target,
             catalogue_statement_timeout(&loaded.config),
         )
@@ -6821,7 +6864,7 @@ pub enum CliMigrateApplyFormat {
 fn migrate_connect(
     target: &MigrateTargetArgs,
     paths: &Paths,
-    statement_timeout: fn(&config::Config) -> std::time::Duration,
+    purpose: ConnectFor,
 ) -> Result<(tokio::runtime::Runtime, crate::postgres::Session), Diagnostic> {
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -6834,11 +6877,7 @@ fn migrate_connect(
     )?;
     let target = authenticate_target(resolved, &loaded.config)?;
     let runtime = runtime()?;
-    let session = runtime.block_on(async {
-        crate::postgres::session::connect_reported(&target, statement_timeout(&loaded.config))
-            .await
-            .value
-    })?;
+    let session = runtime.block_on(purpose.connect(&target, &loaded.config))?;
     Ok((runtime, session))
 }
 
@@ -6863,7 +6902,7 @@ fn run_migrate(
 ) -> Result<ExitCode, Diagnostic> {
     match &args.action {
         MigrateAction::Status { target, format } => {
-            let (runtime, session) = migrate_connect(target, paths, catalogue_statement_timeout)?;
+            let (runtime, session) = migrate_connect(target, paths, ConnectFor::Reading)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -6889,7 +6928,7 @@ fn run_migrate(
             }
         }
         MigrateAction::Plan { target, to, format } => {
-            let (runtime, session) = migrate_connect(target, paths, catalogue_statement_timeout)?;
+            let (runtime, session) = migrate_connect(target, paths, ConnectFor::Reading)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -6927,12 +6966,12 @@ fn run_migrate(
         } => {
             // A dry run reads the ledger. The migrations themselves may take as
             // long as they need: under a limit, a longer one never applies.
-            let statement_timeout = if *dry_run {
-                catalogue_statement_timeout
+            let purpose = if *dry_run {
+                ConnectFor::Reading
             } else {
-                configured_statement_timeout
+                ConnectFor::OwnWork
             };
-            let (runtime, session) = migrate_connect(target, paths, statement_timeout)?;
+            let (runtime, session) = migrate_connect(target, paths, purpose)?;
             let files = crate::migrate::discover(&target.dir)?;
             if *dry_run {
                 let records = runtime.block_on(session.migration_records())?;
@@ -7004,7 +7043,7 @@ fn run_migrate(
             }
         }
         MigrateAction::Verify(target) => {
-            let (runtime, session) = migrate_connect(target, paths, catalogue_statement_timeout)?;
+            let (runtime, session) = migrate_connect(target, paths, ConnectFor::Reading)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -7569,7 +7608,7 @@ fn connect_and_run<T, F, Fut>(
     output: Option<&std::path::Path>,
     force: bool,
     paths: &Paths,
-    statement_timeout: fn(&config::Config) -> std::time::Duration,
+    purpose: ConnectFor,
     task: F,
 ) -> Result<T, Diagnostic>
 where
@@ -7582,7 +7621,7 @@ where
         output,
         force,
         paths,
-        statement_timeout,
+        purpose,
         |session, _config| task(session),
     )
 }
@@ -7665,7 +7704,7 @@ fn resolve_target_for_run(
 fn connect_and_run_resolved<T, F, Fut>(
     resolved: crate::connection::ConnectionTarget,
     config: config::Config,
-    statement_timeout: fn(&config::Config) -> std::time::Duration,
+    purpose: ConnectFor,
     task: F,
 ) -> Result<T, Diagnostic>
 where
@@ -7673,12 +7712,9 @@ where
     Fut: std::future::Future<Output = Result<T, Diagnostic>>,
 {
     let target = authenticate_target(resolved, &config)?;
-    let timeout = statement_timeout(&config);
 
     runtime()?.block_on(async {
-        let session = crate::postgres::session::connect_reported(&target, timeout)
-            .await
-            .value?;
+        let session = purpose.connect(&target, &config).await?;
         task(session, config).await
     })
 }
@@ -7689,7 +7725,7 @@ fn connect_and_run_with_config<T, F, Fut>(
     output: Option<&std::path::Path>,
     force: bool,
     paths: &Paths,
-    statement_timeout: fn(&config::Config) -> std::time::Duration,
+    purpose: ConnectFor,
     task: F,
 ) -> Result<T, Diagnostic>
 where
@@ -7697,7 +7733,7 @@ where
     Fut: std::future::Future<Output = Result<T, Diagnostic>>,
 {
     let (loaded, resolved) = resolve_target_for_run(target_arg, connection, output, force, paths)?;
-    connect_and_run_resolved(resolved, loaded.config, statement_timeout, task)
+    connect_and_run_resolved(resolved, loaded.config, purpose, task)
 }
 
 fn write_report_output(
@@ -7774,7 +7810,7 @@ fn run_replication(
         args.output.as_deref(),
         args.force,
         paths,
-        catalogue_statement_timeout,
+        ConnectFor::Reading,
         |session| async move {
             let result = session.replication_overview().await;
             drop(session);
@@ -7870,7 +7906,7 @@ fn run_cluster(
         args.output.as_deref(),
         args.force,
         paths,
-        catalogue_statement_timeout,
+        ConnectFor::Reading,
         |session| async move {
             let result = session.cluster_overview().await;
             drop(session);
@@ -8019,7 +8055,7 @@ fn run_browse(
         args.output.as_deref(),
         args.force,
         paths,
-        configured_statement_timeout,
+        ConnectFor::OwnWork,
         |session| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();
             let mut req = crate::crud::BrowseRequest::new(&schema, &table);
@@ -8422,7 +8458,7 @@ fn run_plan_diff(
         args.output.as_deref(),
         args.force,
         paths,
-        configured_statement_timeout,
+        ConnectFor::OwnWork,
         |session| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();
             let explain = |sql, label| {
@@ -8595,7 +8631,7 @@ fn run_analytics(
         args.output.as_deref(),
         args.force,
         paths,
-        configured_statement_timeout,
+        ConnectFor::OwnWork,
         |session, cfg| async move {
             let row_cap = cfg.query.max_buffered_rows;
             let job = crate::query::result::JobId(1);
@@ -8806,7 +8842,7 @@ fn run_bench(
     let report = connect_and_run_resolved(
         resolved,
         loaded.config,
-        configured_statement_timeout,
+        ConnectFor::OwnWork,
         |session, _cfg| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();
             let bench =
@@ -9166,7 +9202,7 @@ fn run_snapshot_capture(
         args.output.as_deref(),
         args.force,
         paths,
-        catalogue_statement_timeout,
+        ConnectFor::Reading,
         |session| async move {
             let result = session.capture_schema_snapshot(schema.as_deref()).await;
             drop(session);
@@ -9208,7 +9244,7 @@ fn run_snapshot_check(
         args.output.as_deref(),
         args.force,
         paths,
-        catalogue_statement_timeout,
+        ConnectFor::Reading,
         |session| async move {
             let result = session
                 .capture_schema_snapshot(effective_schema.as_deref())
@@ -9597,7 +9633,7 @@ fn run_runbook(
         args.output.as_deref(),
         args.force,
         paths,
-        configured_statement_timeout,
+        ConnectFor::OwnWork,
         |session, cfg| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();
             let run = execute_runbook_live(
