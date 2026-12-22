@@ -3294,3 +3294,176 @@ fn a_routine_call_keeps_its_writes_only_with_rollback_off() {
         sql(&format!("DROP SCHEMA {schema} CASCADE")).await;
     });
 }
+
+/// Types values with the keys a user presses, and runs the call the reducer
+/// returns on the executor's own route.
+#[test]
+fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let Some(target) = fixture_target() else {
+        return;
+    };
+    let schema = format!("routine_args_{}", std::process::id());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let connect = |target: &ConnectionTarget| {
+        let opened = runtime.block_on(session::connect(target, Duration::from_secs(5)));
+        notice_installed(opened.unwrap())
+    };
+    let user = connect(&target);
+    let tree = connect(&target.for_object_tree());
+    let sql = |sql: &str| {
+        let done = runtime.block_on(user.execute(sql, 10, JobId(9_960)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        let set = done.statements.last()?.result_set.as_ref()?;
+        match set.rows.first()?.first()? {
+            crate::query::Cell::Text(text) => Some(text.clone()),
+            other => panic!("text, got {other:?}"),
+        }
+    };
+    let press = |model: &mut Model, code: KeyCode| {
+        let key = KeyEvent::new(code, KeyModifiers::NONE);
+        let action = Keymap::new().resolve(&key).expect("a key the screen takes");
+        update(model, Message::Action(action))
+    };
+    let type_value = |model: &mut Model, value: &str| {
+        let typed = value.chars().map(KeyCode::Char);
+        for code in [KeyCode::Char('u'), KeyCode::Char('v')]
+            .into_iter()
+            .chain(typed)
+            .chain([KeyCode::Enter])
+        {
+            assert!(
+                press(model, code).is_empty(),
+                "typing {value:?} sends nothing"
+            );
+        }
+    };
+    let slot = |held: &Arc<InstalledSession>| -> SessionSlot {
+        Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(held))))
+    };
+    let (session_slot, metadata_slot) = (slot(&user), slot(&tree));
+    let run = |model: &mut Model| {
+        let effects = press(model, KeyCode::Char('r'));
+        let Ok(
+            [
+                Effect::ExecuteRoutine {
+                    request,
+                    generation,
+                    call,
+                },
+            ],
+        ) = <[Effect; 1]>::try_from(effects)
+        else {
+            panic!("one routine call");
+        };
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let answer = runtime.block_on(async {
+            spawn_execute_routine(
+                tx,
+                routine_slot(&call.options, &session_slot, &metadata_slot),
+                request,
+                call,
+                ConnectionScope {
+                    generation: Arc::new(std::sync::atomic::AtomicU64::new(generation)),
+                    request: generation,
+                },
+                StatementCancellation::new(),
+            );
+            tokio::time::timeout(Duration::from_secs(10), rx.recv()).await
+        });
+        update(model, answer.expect("in time").expect("one answer"));
+        let runner = model.routine_runner.as_ref().unwrap();
+        assert_eq!(runner.status_message, None);
+        runner.last_result.clone().expect("the call succeeded")
+    };
+
+    let scenario = || {
+        sql(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.kept (note text, code text, n int, tags text[]);
+             CREATE PROCEDURE {schema}.keep(note text, code character, n integer DEFAULT 5,
+                 VARIADIC tags text[] DEFAULT '{{}}') LANGUAGE sql
+                 AS 'INSERT INTO {schema}.kept VALUES (note, code, n, tags)';
+             CREATE FUNCTION {schema}.show(note text) RETURNS text LANGUAGE sql
+                 AS 'SELECT quote_nullable(note)';"
+        ));
+        let take = || {
+            sql(&format!(
+                "WITH gone AS (DELETE FROM {schema}.kept RETURNING *)
+                 SELECT concat_ws(' ', quote_nullable(note), quote_nullable(code), n, tags) FROM gone"
+            ))
+        };
+        let mut model = Model::new(100);
+        model.connection_generation = 1;
+        update(
+            &mut model,
+            Message::Connected(Box::new(user.info().clone())),
+        );
+        update(
+            &mut model,
+            Message::Action(crate::app::Action::RoutineRunner),
+        );
+        let routines = runtime.block_on(tree.discover_routines(Some(&schema), None));
+        let request = model.routine_runner_request;
+        update(
+            &mut model,
+            Message::RoutinesLoaded {
+                request,
+                result: Box::new(routines),
+            },
+        );
+
+        // With rollback off, what the procedure stores is what was typed.
+        press(&mut model, KeyCode::Char('2'));
+        press(&mut model, KeyCode::Char('s'));
+        run(&mut model);
+        assert_eq!(take().as_deref(), Some("NULL NULL 5 {}"), "nothing was set");
+
+        press(&mut model, KeyCode::Down);
+        type_value(&mut model, "abc");
+        press(&mut model, KeyCode::Down);
+        type_value(&mut model, "-42");
+        press(&mut model, KeyCode::Down);
+        type_value(&mut model, "{x,y}");
+        for _ in 0..3 {
+            press(&mut model, KeyCode::Up);
+        }
+        let injection = format!("x'); DROP TABLE {schema}.kept; --");
+        for (typed, stored) in [
+            ("007", "'007'".to_owned()),
+            ("", "''".to_owned()),
+            ("NULL", "'NULL'".to_owned()),
+            ("'tis ", "'''tis '".to_owned()),
+            (r"a\b", r"E'a\\b'".to_owned()),
+            (&injection, format!("'{}'", injection.replace('\'', "''"))),
+        ] {
+            type_value(&mut model, typed);
+            run(&mut model);
+            assert_eq!(
+                take(),
+                Some(format!("{stored} 'abc' -42 {{x,y}}")),
+                "{typed:?}"
+            );
+        }
+        press(&mut model, KeyCode::Char('n'));
+        run(&mut model);
+        assert_eq!(take().as_deref(), Some("NULL 'abc' -42 {x,y}"));
+
+        // With rollback on, a function gets it on the read-only session.
+        press(&mut model, KeyCode::Char('s'));
+        press(&mut model, KeyCode::Char('1'));
+        press(&mut model, KeyCode::Down);
+        press(&mut model, KeyCode::Char('2'));
+        type_value(&mut model, "007");
+        let shown = run(&mut model);
+        assert!(shown.rolled_back);
+        assert_eq!(shown.rows, vec![vec!["'007'".to_owned()]]);
+    };
+    // The fixture is shared, so a failure must not leave the schema behind.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(scenario));
+    sql(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"));
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
