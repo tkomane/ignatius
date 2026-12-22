@@ -640,9 +640,11 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
 
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for path in expected_screenshots {
+        // The README plays recordings; the stills are on the workbench tour.
+        let shown = path.trim_start_matches("docs/");
         assert!(
-            README.contains(path),
-            "README.md must showcase screenshot: {path}"
+            USER_DOCS.contains(shown),
+            "the user documentation (README.md or docs/reference) must show {path}"
         );
         let full_path = repo_root.join(path);
         let metadata = std::fs::metadata(&full_path)
@@ -653,6 +655,64 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
             metadata.len()
         );
     }
+
+    // Each recording the README plays has a still for a reader who prefers
+    // reduced motion, says in words what it shows, and stays small enough for
+    // the page to load.
+    let recordings: Vec<&str> = README
+        .split("docs/assets/motion/")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(".gif\"").map(|(name, _)| name))
+        .filter(|name| !name.contains('"'))
+        .collect();
+    for expected in [
+        "workbench-tour",
+        "query-plan",
+        "error-to-fix",
+        "reviewed-edit",
+        "lock-chains",
+        "schema-drift",
+        "theme-picker",
+        "cancel-query",
+    ] {
+        assert!(
+            recordings.contains(&expected),
+            "README.md must play the {expected} recording, found {recordings:?}"
+        );
+    }
+    let mut total = 0;
+    for name in recordings {
+        let still = format!(
+            "<source media=\"(prefers-reduced-motion: reduce)\" \
+             srcset=\"docs/assets/motion/{name}-still.png\" />\n  \
+             <img src=\"docs/assets/motion/{name}.gif\" alt=\""
+        );
+        let (_, after) = README
+            .split_once(&still)
+            .unwrap_or_else(|| panic!("README.md must offer {name}-still.png beside {name}.gif"));
+        let alt = after.split('"').next().unwrap_or_default();
+        assert!(
+            alt.split_whitespace().count() >= 12,
+            "the alt text of {name}.gif must say what happens: {alt:?}"
+        );
+        for file in [format!("{name}.gif"), format!("{name}-still.png")] {
+            let path = repo_root.join("docs/assets/motion").join(&file);
+            let bytes = std::fs::metadata(&path)
+                .unwrap_or_else(|err| panic!("missing recording {file}: {err}"))
+                .len();
+            assert!(
+                (10_000..4_000_000).contains(&bytes),
+                "{file} is {bytes} bytes"
+            );
+            if file.ends_with(".gif") {
+                total += bytes;
+            }
+        }
+    }
+    assert!(
+        total < 20_000_000,
+        "the README's recordings add up to {total} bytes"
+    );
 
     let required_onboarding_terms = [
         "cargo xtask db up",

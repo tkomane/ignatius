@@ -5,6 +5,8 @@
 mod compact_connection_loss;
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
+#[path = "support/tty_attributes.rs"]
+mod tty_attributes;
 
 use std::fs;
 use std::io::Write;
@@ -61,12 +63,10 @@ impl Workbench {
         let display = NamedTempFile::new_in(root).unwrap();
         let tty = root.join("tty-path");
         let mut command = Command::new("script");
-        // stty runs on the same slave on both sides of the client. The marker
-        // also checks the client exit status on BSD script, which can mask it.
-        const INNER: &str = r#"stty sane rows 32 cols 120 &&
-tty > "$TTY_RECORD" &&
-before=$(stty -g) &&
-{
+        // stty runs on the same slave on both sides of the client.
+        let inner = tty_attributes::script(
+            r#"stty sane rows 32 cols 120 && tty > "$TTY_RECORD""#,
+            r#"{
     if [ -n "$PRELOAD_SQL" ]; then
         set -- --file "$PRELOAD_SQL"
     else
@@ -74,12 +74,12 @@ before=$(stty -g) &&
     fi
     sh -c 'echo "$$" > "$CLIENT_PID" && exec "$CLIENT" "$@"' client \
         --ascii --color never --no-history connect "$CONNECTION_TARGET" "$@"
-} &&
-[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
+}"#,
+        );
         if cfg!(target_os = "linux") {
-            command.args(["-e", "-q", "-c", INNER, "/dev/null"]);
+            command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
         } else {
-            command.args(["-q", "/dev/null", "/bin/sh", "-c", INNER]);
+            command.args(["-q", "/dev/null", "/bin/sh", "-c", &inner]);
         }
         command
             .env_clear()
@@ -255,25 +255,26 @@ before=$(stty -g) &&
     fn quit_with_mouse(&mut self, mouse: bool) {
         self.send(b"\x11"); // Ctrl+Q
         let deadline = Instant::now() + STEP_LIMIT;
-        loop {
+        let status = loop {
             if let Some(status) = self.child.try_wait().unwrap() {
-                assert!(status.success(), "script exited with {status}");
-                break;
+                break status;
             }
             if Instant::now() >= deadline {
                 let transcript = self.transcript();
                 panic!(
-                    "Ctrl+Q did not exit. Alternate screen restored: {}. TTY attributes verified: {}.",
+                    "Ctrl+Q did not exit. Alternate screen restored: {}. TTY attributes: {:?}.",
                     transcript.contains("\x1b[?1049l"),
-                    transcript.contains("PTY-restored")
+                    tty_attributes::check(&transcript)
                 );
             }
             std::thread::sleep(Duration::from_millis(20));
-        }
+        };
         let transcript = self.transcript();
+        let attributes = tty_attributes::check(&transcript);
         assert!(
-            transcript.contains("PTY-restored"),
-            "restore PTY attributes"
+            status.success() && attributes.is_ok(),
+            "script exited with {status}; {}\ntranscript: {transcript:?}",
+            attributes.err().unwrap_or_default()
         );
         for (enter, leave, expected) in [
             ("\x1b[?1049h", "\x1b[?1049l", true),

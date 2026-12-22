@@ -160,6 +160,35 @@ fn unicode_and_ascii_renderers_distinguish_box_glyphs_and_list_edges() {
 }
 
 #[test]
+fn box_renderer_keeps_full_widest_row_without_losing_last_character() {
+    let graph = SchemaGraph {
+        tables: vec![DiagramTable {
+            schema: "public".to_owned(),
+            name: "invoices".to_owned(),
+            columns: vec![DiagramColumn {
+                name: "external_reference_id".to_owned(),
+                data_type: "character varying(64)".to_owned(),
+                is_primary_key: false,
+                is_foreign_key: false,
+                is_unique: false,
+                nullable: false,
+            }],
+        }],
+        edges: Vec::new(),
+        truncated_from: None,
+    };
+
+    let expected = "external_reference_id : character varying(64) NOT NULL";
+    for format in [DiagramFormat::Unicode, DiagramFormat::Ascii] {
+        let rendered = graph.render(format);
+        assert!(
+            rendered.contains(expected),
+            "{format:?} truncated the widest row:\n{rendered}"
+        );
+    }
+}
+
+#[test]
 fn neighborhood_filter_respects_one_hop_and_two_hop_boundaries() {
     let graph = sample_graph();
     let one_hop = graph.filter_neighborhood("customers", DiagramHopDepth::OneHop);

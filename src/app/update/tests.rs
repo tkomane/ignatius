@@ -611,7 +611,8 @@ fn review_viewport_case(family: &str, long: bool) -> Model {
         "operation" => {
             let mut model = maintenance_review_model(Environment::Production, vacuum(true));
             if long {
-                model.maintenance_ops.as_mut().unwrap().target_relation = "t".repeat(1400);
+                model.maintenance_ops.as_mut().unwrap().target =
+                    crate::ops::MaintenanceTarget::Relation("t".repeat(1400));
             }
             assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
             assert!(model.pending_operation.is_some());
@@ -4727,6 +4728,11 @@ fn choosing_an_object_puts_its_quoted_name_in_the_editor() {
 
 /// A tree with one table selected, ready to be asked about.
 fn with_selected_table() -> Model {
+    with_selected_object(crate::postgres::ObjectKind::Table, "orders")
+}
+
+/// A tree with one object of `kind` selected in the first schema.
+fn with_selected_object(kind: crate::postgres::ObjectKind, name: &str) -> Model {
     let mut model = with_tree();
     model.focus = Focus::Objects;
     update(&mut model, Message::Action(Action::Move(Direction::Right)));
@@ -4742,9 +4748,9 @@ fn with_selected_table() -> Model {
             path: path.clone(),
             payload: Box::new(Ok(crate::app::tree::MetadataPayload::Objects(vec![
                 crate::postgres::ObjectSummary {
-                    kind: crate::postgres::ObjectKind::Table,
+                    kind,
                     schema: "public".into(),
-                    name: "orders".into(),
+                    name: name.into(),
                     readable: true,
                     detail: None,
                 },
@@ -14242,6 +14248,71 @@ fn schema_diff_overlay_lifecycle_navigation_and_editor_loading() {
 }
 
 #[test]
+fn schema_diff_multi_schema_selection_and_swap() {
+    let mut model = connected();
+    model.tree.set_schemas(vec![
+        crate::postgres::metadata::SchemaSummary {
+            name: "public".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "reporting".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "staging".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+    ]);
+
+    let effects = update(&mut model, Message::Action(Action::SchemaDiff));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 1,
+            source_schema: "public".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle source schema: public -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('a')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 2,
+            source_schema: "reporting".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle target schema: reporting -> staging
+    let effects = update(&mut model, Message::Action(Action::Insert('b')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 3,
+            source_schema: "reporting".to_owned(),
+            target_schema: "staging".to_owned(),
+        }]
+    );
+
+    // Swap source and target: staging -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('x')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 4,
+            source_schema: "staging".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+}
+
+#[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     let mut model = connected();
 
@@ -14693,6 +14764,7 @@ fn maintenance_review_model(environment: Environment, kind: crate::ops::Maintena
         },
     );
     update(&mut model, Message::Action(Action::Insert('2')));
+    update(&mut model, Message::Action(Action::Insert('d')));
     model.maintenance_ops.as_mut().unwrap().maintenance_kind = kind;
     model
 }
@@ -14761,7 +14833,8 @@ fn production_maintenance_that_locks_readers_out_needs_the_exact_database_name()
     ] {
         for key in RUN_KEYS {
             let mut model = maintenance_review_model(Environment::Production, kind.clone());
-            model.maintenance_ops.as_mut().unwrap().target_relation = "public.orders".into();
+            model.maintenance_ops.as_mut().unwrap().target =
+                crate::ops::MaintenanceTarget::Relation("public.orders".into());
             assert!(
                 update(&mut model, Message::Action(key.clone())).is_empty(),
                 "{kind:?} {key:?}: opening the review must send nothing"
@@ -14815,6 +14888,7 @@ fn production_maintenance_that_lets_readers_work_runs_without_asking() {
         reindex(true),
     ] {
         let mut model = maintenance_review_model(Environment::Production, kind.clone());
+        name_maintenance_target(&mut model, "public.orders");
         let effects = update(&mut model, Message::Action(Action::Activate));
         assert!(
             matches!(effects.as_slice(), [Effect::ExecuteMaintenance { options, .. }]
@@ -15023,10 +15097,13 @@ fn cancelled_or_stale_production_operations_send_nothing() {
                 }
                 "operation" => {
                     if let Some(ops) = &mut model.maintenance_ops {
-                        ops.target_relation = "public.orders".into();
+                        ops.target =
+                            crate::ops::MaintenanceTarget::Relation("public.orders".into());
                     }
                     if let Some(runner) = &mut model.routine_runner {
-                        runner.args.insert("p".into(), "1".into());
+                        runner
+                            .args
+                            .insert("p".into(), crate::routine::RoutineArgument::Null);
                     }
                 }
                 _ => unreachable!(),
@@ -15036,6 +15113,470 @@ fn cancelled_or_stale_production_operations_send_nothing() {
                 "{screen}: {change}"
             );
         }
+    }
+}
+
+/// Opens the maintenance runner over `model`, by the keys that open it.
+fn open_maintenance_runner(model: &mut Model) {
+    update(model, Message::Resized(100, 30));
+    update(model, Message::Action(Action::MaintenanceOps));
+    let request = model.maintenance_ops_request;
+    update(
+        model,
+        Message::MaintenanceProgressLoaded {
+            request,
+            result: Box::new(Ok(Vec::new())),
+        },
+    );
+    update(model, Message::Action(Action::Insert('2')));
+}
+
+/// Replaces whatever the target prompt starts with by `name`, and accepts it.
+fn name_maintenance_target(model: &mut Model, name: &str) {
+    assert!(update(model, Message::Action(Action::Insert('t'))).is_empty());
+    while model
+        .name_prompt
+        .as_ref()
+        .is_some_and(|prompt| !prompt.typed.is_empty())
+    {
+        update(model, Message::Action(Action::Backspace));
+    }
+    type_import_name(model, name);
+    assert!(update(model, Message::Action(Action::Activate)).is_empty());
+}
+
+/// Runs what the screen shows and returns the one command that was sent.
+fn run_maintenance(model: &mut Model) -> crate::ops::MaintenanceOptions {
+    let effects = update(model, Message::Action(Action::Activate));
+    let [Effect::ExecuteMaintenance { options, .. }] = effects.as_slice() else {
+        panic!("one maintenance command, got {effects:?}")
+    };
+    options.clone()
+}
+
+const NO_TARGET: &str = "Not run: choose a table (t) or the whole database (d). Nothing was sent.";
+
+#[test]
+fn a_maintenance_target_starts_from_the_table_selected_in_the_object_tree() {
+    use crate::postgres::ObjectKind;
+
+    for (kind, name, sql) in [
+        (ObjectKind::Table, "orders", r#""public"."orders""#),
+        (
+            ObjectKind::PartitionedTable,
+            "Order Lines",
+            r#""public"."Order Lines""#,
+        ),
+        (
+            ObjectKind::MaterializedView,
+            "odd.na\"me",
+            r#""public"."odd.na""me""#,
+        ),
+    ] {
+        let mut model = with_selected_object(kind, name);
+        open_maintenance_runner(&mut model);
+        let frame = split_frame(&model);
+        assert!(frame.contains(&format!("Relation: {sql}")), "{frame}");
+        let options = run_maintenance(&mut model);
+        assert_eq!(
+            crate::ops::build_maintenance_sql(&options).unwrap(),
+            format!("VACUUM (VERBOSE, ANALYZE) {sql};")
+        );
+    }
+
+    // Nothing else in the tree is something these commands work on, and no
+    // selection may quietly stand for the whole database.
+    for kind in [
+        ObjectKind::View,
+        ObjectKind::Function,
+        ObjectKind::ForeignTable,
+    ] {
+        let mut model = with_selected_object(kind, "orders");
+        open_maintenance_runner(&mut model);
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let frame = split_frame(&model);
+        assert!(frame.contains(NO_TARGET), "{kind:?}\n{frame}");
+    }
+}
+
+#[test]
+fn a_typed_maintenance_target_is_the_one_every_operation_is_sent_with() {
+    for kind in [
+        vacuum(false),
+        vacuum(true),
+        crate::ops::MaintenanceKind::Analyze { verbose: true },
+        reindex(true),
+        reindex(false),
+        crate::ops::MaintenanceKind::Cluster { verbose: true },
+    ] {
+        let mut model = connected();
+        open_maintenance_runner(&mut model);
+        model.maintenance_ops.as_mut().unwrap().maintenance_kind = kind.clone();
+        // Every one of these characters is a key on the screen behind it.
+        name_maintenance_target(&mut model, "vlucpjk.rendt123");
+        let ops = model.maintenance_ops.as_ref().expect("the screen stays");
+        assert_eq!(ops.maintenance_kind, kind);
+        assert_eq!(ops.step, crate::app::model::MaintenanceOpsStep::Maintain);
+
+        let frame = split_frame(&model);
+        assert!(
+            frame.contains(r#""vlucpjk"."rendt123";"#),
+            "the screen shows the SQL it will send\n{frame}"
+        );
+        let options = run_maintenance(&mut model);
+        assert_eq!(options.kind, kind);
+        assert!(
+            crate::ops::build_maintenance_sql(&options)
+                .unwrap()
+                .ends_with(r#" "vlucpjk"."rendt123";"#),
+            "{options:?}"
+        );
+    }
+}
+
+#[test]
+fn the_maintenance_target_prompt_edits_the_current_name_in_place() {
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+    open_maintenance_runner(&mut model);
+    update(&mut model, Message::Action(Action::Insert('t')));
+    // `"public"."orders"` with the caret moved inside the closing quote.
+    update(&mut model, Message::Action(Action::Move(Direction::Left)));
+    type_import_name(&mut model, "_2026");
+    update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        crate::ops::build_maintenance_sql(&run_maintenance(&mut model)).unwrap(),
+        r#"VACUUM (VERBOSE, ANALYZE) "public"."orders_2026";"#
+    );
+
+    let mut model = connected();
+    open_maintenance_runner(&mut model);
+    update(&mut model, Message::Action(Action::Insert('t')));
+    assert!(update(&mut model, Message::Pasted("public.items\n".into())).is_empty());
+    update(&mut model, Message::Action(Action::Activate));
+    assert_eq!(
+        crate::ops::build_maintenance_sql(&run_maintenance(&mut model)).unwrap(),
+        r#"VACUUM (VERBOSE, ANALYZE) "public"."items";"#
+    );
+}
+
+#[test]
+fn clearing_the_maintenance_target_never_widens_it_to_the_whole_database() {
+    for kind in [vacuum(true), reindex(false)] {
+        let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+        open_maintenance_runner(&mut model);
+        model.maintenance_ops.as_mut().unwrap().maintenance_kind = kind;
+        name_maintenance_target(&mut model, "");
+        assert!(model.name_prompt.is_none(), "an empty name clears it");
+        assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+        let frame = split_frame(&model);
+        assert!(frame.contains(NO_TARGET), "{frame}");
+        assert!(frame.contains("Target: Not chosen"), "{frame}");
+    }
+}
+
+#[test]
+fn the_whole_database_is_maintained_only_when_it_is_chosen() {
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+    open_maintenance_runner(&mut model);
+    assert!(update(&mut model, Message::Action(Action::Insert('d'))).is_empty());
+    let frame = split_frame(&model);
+    assert!(frame.contains("Whole database"), "{frame}");
+    let options = run_maintenance(&mut model);
+    assert_eq!(options.target, None);
+    assert_eq!(
+        crate::ops::build_maintenance_sql(&options).unwrap(),
+        "VACUUM (VERBOSE, ANALYZE);"
+    );
+
+    // The key means nothing on the other tabs, where no target is on screen.
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+    open_maintenance_runner(&mut model);
+    for tab in ['1', '3'] {
+        update(&mut model, Message::Action(Action::Insert(tab)));
+        update(&mut model, Message::Action(Action::Insert('d')));
+        update(&mut model, Message::Action(Action::Insert('t')));
+        assert!(model.name_prompt.is_none(), "tab {tab}");
+    }
+    update(&mut model, Message::Action(Action::Insert('2')));
+    assert!(run_maintenance(&mut model).target.is_some());
+}
+
+#[test]
+fn an_unreadable_maintenance_target_is_refused_and_changes_nothing() {
+    for (typed, reason) in [
+        ("\"open", "a quoted name is not closed"),
+        ("public.", "the name or its schema is empty"),
+        (".orders", "the name or its schema is empty"),
+        (
+            "\"public\"orders",
+            "only name or schema.name is accepted after a closing quote",
+        ),
+    ] {
+        let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+        open_maintenance_runner(&mut model);
+        name_maintenance_target(&mut model, typed);
+        let prompt = model.name_prompt.as_ref().expect("the prompt stays open");
+        assert_eq!(prompt.typed, typed, "what was typed can be corrected");
+        let frame = split_frame(&model);
+        assert!(frame.contains(reason), "{typed}\n{frame}");
+
+        // The reason goes with the text it is about.
+        update(&mut model, Message::Action(Action::Backspace));
+        assert!(!split_frame(&model).contains(reason), "{typed}");
+
+        update(&mut model, Message::Action(Action::Dismiss));
+        assert!(model.name_prompt.is_none());
+        assert_eq!(
+            run_maintenance(&mut model).target.as_deref(),
+            Some(r#""public"."orders""#),
+            "{typed}: the earlier target still stands"
+        );
+    }
+}
+
+#[test]
+fn production_reindex_of_a_typed_table_asks_and_drops_the_review_if_the_target_changes() {
+    let mut model = operation_review_model(Environment::Production);
+    open_maintenance_runner(&mut model);
+    model.maintenance_ops.as_mut().unwrap().maintenance_kind = reindex(false);
+    name_maintenance_target(&mut model, "public.orders");
+
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let frame = split_frame(&model);
+    assert!(frame.contains("Confirm production maintenance"), "{frame}");
+    assert!(
+        frame.contains(r#"REINDEX TABLE "public"."orders";"#),
+        "{frame}"
+    );
+    // `t` and `d` are part of the database name here, not keys.
+    type_import_name(&mut model, "td");
+    assert!(model.name_prompt.is_none());
+    for _ in 0..2 {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    type_import_name(&mut model, "review_db");
+    let options = run_maintenance(&mut model);
+    assert!(options.confirm_production);
+    assert_eq!(options.target.as_deref(), Some("public.orders"));
+
+    // `CONCURRENTLY` lets readers work, so it runs at once on a chosen table.
+    let mut model = operation_review_model(Environment::Production);
+    open_maintenance_runner(&mut model);
+    model.maintenance_ops.as_mut().unwrap().maintenance_kind = reindex(true);
+    name_maintenance_target(&mut model, "public.orders");
+    assert!(!run_maintenance(&mut model).confirm_production);
+}
+
+#[test]
+fn a_running_maintenance_command_is_never_repeated_hidden_or_lost() {
+    let mut model = maintenance_review_model(Environment::Local, vacuum(true));
+    run_maintenance(&mut model);
+    let run = model.maintenance_ops.as_ref().unwrap().run.clone().unwrap();
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Running: VACUUM (FULL, VERBOSE, ANALYZE);"),
+        "{frame}"
+    );
+
+    for key in RUN_KEYS {
+        assert!(update(&mut model, Message::Action(key)).is_empty());
+        assert_eq!(
+            model
+                .maintenance_ops
+                .as_ref()
+                .unwrap()
+                .status_message
+                .as_deref(),
+            Some("Not run: the last maintenance command is still running. Nothing was sent.")
+        );
+    }
+    for key in [Action::Dismiss, Action::MaintenanceOps, Action::Insert('e')] {
+        assert!(update(&mut model, Message::Action(key)).is_empty());
+        let ops = model.maintenance_ops.as_ref().expect("the screen stays");
+        assert!(ops.status_message.as_ref().unwrap().contains("Ctrl+C"));
+    }
+
+    // Reading the progress of the run must not make its answer look late.
+    update(&mut model, Message::Action(Action::Insert('3')));
+    let effects = update(&mut model, Message::Action(Action::Insert('r')));
+    let [Effect::LoadMaintenanceProgress { request }] = effects.as_slice() else {
+        panic!("a progress read, got {effects:?}")
+    };
+    assert_ne!(*request, run.request);
+    update(
+        &mut model,
+        Message::MaintenanceExecuted {
+            request: run.request,
+            result: Box::new(Ok(crate::ops::MaintenanceResult {
+                executed_sql: run.sql,
+                success: true,
+                elapsed_ms: 95_000.0,
+                notices: Vec::new(),
+                message: "Maintenance completed successfully in 95000.00 ms".into(),
+            })),
+        },
+    );
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert!(ops.run.is_none());
+    assert!(ops.last_result.is_some());
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(model.maintenance_ops.is_none(), "it closes again");
+}
+
+#[test]
+fn cancelling_maintenance_asks_the_server_and_waits_for_its_answer() {
+    let mut model = maintenance_review_model(Environment::Local, vacuum(true));
+    assert!(update(&mut model, Message::Action(Action::Cancel)).is_empty());
+    run_maintenance(&mut model);
+    let request = model
+        .maintenance_ops
+        .as_ref()
+        .unwrap()
+        .run
+        .as_ref()
+        .unwrap()
+        .request;
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Cancel)),
+        vec![Effect::CancelMaintenance { request }]
+    );
+    let frame = split_frame(&model);
+    assert!(frame.contains("Cancelling: VACUUM"), "{frame}");
+    assert!(frame.contains("Cancellation requested"), "{frame}");
+
+    update(
+        &mut model,
+        Message::MaintenanceCancelFailed {
+            request,
+            reason: "the cancellation request timed out".into(),
+        },
+    );
+    assert!(split_frame(&model).contains("Still running: the cancellation request timed out"));
+
+    update(
+        &mut model,
+        Message::MaintenanceExecuted {
+            request,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "canceling statement due to user request",
+                "running statement 1",
+            ))),
+        },
+    );
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert!(ops.run.is_none());
+    assert_eq!(
+        ops.status_message.as_deref(),
+        Some("Stopped: canceling statement due to user request")
+    );
+}
+
+#[test]
+fn maintenance_waits_for_a_query_connection_that_is_free() {
+    use crate::query::result::TransactionState;
+
+    type Occupy = fn(&mut Model);
+    let cases: [(Occupy, &str); 4] = [
+        (
+            |model| {
+                model.phase = QueryPhase::Running {
+                    job: JobId(7),
+                    statements: 1,
+                };
+            },
+            "the query connection is busy",
+        ),
+        (
+            |model| model.import_in_flight = Some(3),
+            "the query connection is busy",
+        ),
+        (
+            |model| model.transaction = TransactionState::Open,
+            "a transaction is open on the query connection; end it first",
+        ),
+        (
+            |model| model.transaction = TransactionState::Failed,
+            "a transaction is open on the query connection; end it first",
+        ),
+    ];
+    for environment in [Environment::Local, Environment::Production] {
+        for (occupy, reason) in cases {
+            let mut model = maintenance_review_model(environment.clone(), vacuum(true));
+            occupy(&mut model);
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            assert!(model.pending_operation.is_none(), "nobody is asked first");
+            assert_eq!(
+                model.maintenance_ops.as_ref().unwrap().status_message,
+                Some(format!("Not run: {reason}. Nothing was sent."))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_lost_connection_leaves_the_maintenance_outcome_unknown() {
+    let mut model = maintenance_review_model(Environment::Local, vacuum(true));
+    run_maintenance(&mut model);
+    update(&mut model, Message::ConnectionLost);
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert!(ops.run.is_none());
+    assert_eq!(
+        ops.status_message.as_deref(),
+        Some("The connection ended during maintenance; its outcome is unknown.")
+    );
+}
+
+#[test]
+fn the_maintenance_screen_and_review_show_the_time_limits_the_server_reports() {
+    let limits = |statement: &str, lock: &str, transaction: Option<&str>| {
+        Ok(crate::ops::MaintenanceLimits {
+            statement_timeout: statement.into(),
+            lock_timeout: lock.into(),
+            transaction_timeout: transaction.map(str::to_owned),
+        })
+    };
+    for (result, line) in [
+        (
+            limits("0", "0", Some("0")),
+            "Time Limits: statement_timeout none, lock_timeout none",
+        ),
+        (
+            limits("30s", "5s", None),
+            "Time Limits: statement_timeout 30s, lock_timeout 5s",
+        ),
+        (
+            limits("0", "0", Some("10min")),
+            "Time Limits: statement_timeout none, lock_timeout none, transaction_timeout 10min",
+        ),
+        (
+            Err("the query connection is busy".to_owned()),
+            "Time Limits: not read, the query connection is busy; [2] tries again",
+        ),
+    ] {
+        let mut model = maintenance_review_model(Environment::Production, vacuum(true));
+        // Each visit to the tab asks again, and only the last answer counts.
+        let effects = update(&mut model, Message::Action(Action::Insert('2')));
+        let [Effect::LoadMaintenanceLimits { request }] = effects.as_slice() else {
+            panic!("the limits are read, got {effects:?}")
+        };
+        assert!(split_frame(&model).contains("Time Limits: not read yet"));
+        for (request, result) in [
+            (*request, result.clone()),
+            (*request - 1, limits("99s", "99s", None)),
+        ] {
+            update(
+                &mut model,
+                Message::MaintenanceLimitsLoaded { request, result },
+            );
+        }
+        let frame = split_frame(&model);
+        assert!(frame.contains(line), "{line}\n{frame}");
+
+        update(&mut model, Message::Action(Action::Activate));
+        let review = split_frame(&model);
+        assert!(review.contains("Confirm production maintenance"));
+        assert_eq!(review.contains("Time limits: "), result.is_ok(), "{review}");
     }
 }
 
@@ -15351,6 +15892,142 @@ fn losing_the_connection_during_a_live_routine_call_leaves_its_outcome_unknown()
     assert!(model.routine_runner.as_ref().unwrap().last_result.is_none());
 }
 
+/// A routine call with rollback off and a maintenance command, each in flight.
+fn runs_on_the_users_session() -> [(&'static str, Model); 2] {
+    let mut routine = routine_review_model(Environment::Local, false);
+    run_routine(&mut routine);
+    let mut maintenance = maintenance_review_model(Environment::Local, vacuum(true));
+    run_maintenance(&mut maintenance);
+    [("routine", routine), ("maintenance", maintenance)]
+}
+
+#[test]
+fn a_live_routine_call_and_maintenance_keep_each_other_off_the_users_session() {
+    for (running, model) in runs_on_the_users_session() {
+        assert!(model.overlay_holds_session(), "{running}");
+
+        // The other screen cannot be opened, by its action or by its keys, and
+        // neither can a connection switch start underneath the run.
+        let (other, chord) = if running == "routine" {
+            (Action::MaintenanceOps, '>')
+        } else {
+            (Action::RoutineRunner, '(')
+        };
+        for keys in [
+            vec![other.clone()],
+            vec![Action::BeginPrefix, Action::Insert(chord)],
+            vec![Action::OpenConnectionPicker],
+        ] {
+            let mut model = model.clone();
+            for key in &keys {
+                let effects = update(&mut model, Message::Action(key.clone()));
+                assert!(effects.is_empty(), "{running} {keys:?}: {effects:?}");
+            }
+            assert_eq!(model.routine_runner.is_some(), running == "routine");
+            assert_eq!(model.maintenance_ops.is_some(), running == "maintenance");
+            assert!(model.palette.is_none(), "{running} {keys:?}");
+            assert!(model.overlay_holds_session(), "{running} {keys:?}");
+        }
+        let mut switched = model.clone();
+        assert!(begin_connection(&mut switched, None).is_empty());
+        assert_eq!(
+            switched.connection_generation, model.connection_generation,
+            "{running}: the connection it runs on stays"
+        );
+    }
+
+    // The rule holds by itself, and not only because one screen covers the other.
+    let [(_, mut routine), (_, mut maintenance)] = runs_on_the_users_session();
+    let idle = maintenance_review_model(Environment::Local, vacuum(true));
+    routine.maintenance_ops = idle.maintenance_ops;
+    let operation = maintenance_operation(&routine).expect("a command to run");
+    assert!(run_screen_operation(&mut routine, operation).is_empty());
+    assert_eq!(
+        routine
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .status_message
+            .as_deref(),
+        Some("Not run: the query connection is busy. Nothing was sent.")
+    );
+
+    let idle = routine_review_model(Environment::Local, false);
+    maintenance.routine_runner = idle.routine_runner;
+    let operation = routine_operation(&maintenance).expect("a call to run");
+    assert!(run_screen_operation(&mut maintenance, operation).is_empty());
+    assert!(!maintenance.routine_runner.as_ref().unwrap().live_call);
+    // Rolled back, the call stays off that session, so it is not held up.
+    assert_eq!(routine_refusal(&maintenance, true), None);
+}
+
+#[test]
+fn cancelling_and_losing_the_connection_reach_the_run_that_is_there() {
+    let [(_, routine), (_, maintenance)] = runs_on_the_users_session();
+    let request = maintenance
+        .maintenance_ops
+        .as_ref()
+        .and_then(|ops| ops.run.as_ref())
+        .expect("a run")
+        .request;
+    assert_eq!(
+        update(&mut routine.clone(), Message::Action(Action::Cancel)),
+        vec![Effect::CancelRoutine]
+    );
+    assert_eq!(
+        update(&mut maintenance.clone(), Message::Action(Action::Cancel)),
+        vec![Effect::CancelMaintenance { request }]
+    );
+
+    let mut lost = routine;
+    update(&mut lost, Message::ConnectionLost);
+    assert!(routine_status(&lost).contains("whether its changes were kept is unknown"));
+    assert!(!lost.overlay_holds_session());
+
+    let mut lost = maintenance;
+    update(&mut lost, Message::ConnectionLost);
+    assert!(!lost.overlay_holds_session());
+    // A late answer cannot replace that with a claim.
+    update(
+        &mut lost,
+        Message::MaintenanceExecuted {
+            request,
+            result: Box::new(Ok(crate::ops::MaintenanceResult {
+                executed_sql: "VACUUM;".into(),
+                success: true,
+                elapsed_ms: 1.0,
+                notices: Vec::new(),
+                message: "Maintenance completed successfully in 1.00 ms".into(),
+            })),
+        },
+    );
+    let ops = lost.maintenance_ops.as_ref().unwrap();
+    assert!(ops.last_result.is_none());
+    assert_eq!(
+        ops.status_message.as_deref(),
+        Some("The connection ended during maintenance; its outcome is unknown.")
+    );
+}
+
+#[test]
+fn maintenance_accepted_after_the_session_became_busy_is_not_sent() {
+    let mut model = maintenance_review_model(Environment::Production, vacuum(true));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    type_import_name(&mut model, "review_db");
+    // A `\watch` run can start while the review is open.
+    model.phase = QueryPhase::Running {
+        job: JobId(8),
+        statements: 1,
+    };
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert!(ops.run.is_none());
+    assert_eq!(
+        ops.status_message.as_deref(),
+        Some("Not run: the query connection is busy. Nothing was sent.")
+    );
+}
+
 #[test]
 fn the_routine_that_runs_is_the_overload_that_was_shown() {
     let mut model = routine_review_model(Environment::Production, false);
@@ -15371,6 +16048,331 @@ fn the_routine_that_runs_is_the_overload_that_was_shown() {
     assert_eq!(call.routine, overload);
 }
 
+/// The argument tab for a routine that takes `arguments`, listed before
+/// another one that takes the same.
+fn routine_arguments_model(environment: Environment, rollback: bool, arguments: &str) -> Model {
+    let mut model = routine_review_model(environment, rollback);
+    let runner = model.routine_runner.as_mut().unwrap();
+    runner.routines[0].params = crate::routine::parse_routine_arguments(arguments);
+    let mut other = runner.routines[0].clone();
+    other.name = "open_month".into();
+    runner.routines.push(other);
+    update(&mut model, Message::Action(Action::Insert('2')));
+    model
+}
+
+/// Presses keys that must not send anything.
+fn press_quietly(model: &mut Model, keys: impl IntoIterator<Item = Action>) {
+    for key in keys {
+        let effects = update(model, Message::Action(key.clone()));
+        assert!(effects.is_empty(), "{key:?}: {effects:?}");
+    }
+}
+
+/// Types a value for the selected argument and keeps it.
+fn set_routine_value(model: &mut Model, value: &str) {
+    press_quietly(model, [Action::Insert('v')]);
+    press_quietly(model, value.chars().map(Action::Insert));
+    press_quietly(model, [Action::Activate]);
+}
+
+fn typed_routine_value(model: &Model) -> Option<&str> {
+    model.routine_runner.as_ref().unwrap().arg_input.as_deref()
+}
+
+/// The SQL of the call the runner would send.
+fn routine_call_sql(model: &Model) -> String {
+    let call = model.routine_runner.as_ref().unwrap().call().unwrap();
+    crate::routine::build_routine_call_sql(&call.routine, &call.options.args)
+}
+
+#[test]
+fn every_key_typed_into_a_routine_value_belongs_to_it() {
+    let typed = "rspejk123vnuRSPEJKVNU q'";
+    for rollback in [true, false] {
+        let mut model = routine_arguments_model(Environment::Local, rollback, "note text, n int");
+        let editor = model.editor.text().to_owned();
+        press_quietly(&mut model, [Action::Insert('v')]);
+        press_quietly(&mut model, typed.chars().map(Action::Insert));
+        // Keys that act on the screen, or on the workbench, do nothing either.
+        press_quietly(
+            &mut model,
+            [
+                Action::RunBuffer,
+                Action::FocusNext,
+                Action::Move(Direction::Down),
+                Action::RoutineRunner,
+            ],
+        );
+        assert_eq!(typed_routine_value(&model), Some(typed));
+        let frame = split_frame(&model);
+        assert!(frame.contains(typed), "{frame}");
+        assert!(frame.contains("[Enter] Keep value"), "{frame}");
+        assert!(!frame.contains("[r/Enter] Run"), "{frame}");
+
+        press_quietly(&mut model, [Action::Activate]);
+        let runner = model.routine_runner.as_ref().expect("the screen is open");
+        assert_eq!(runner.arg_input, None);
+        assert_eq!(runner.step, crate::app::model::RoutineRunnerStep::Arguments);
+        assert_eq!(runner.rollback_savepoint, rollback);
+        assert_eq!(runner.selected_arg_idx, 0);
+        assert!(!runner.executing);
+        assert_eq!(model.editor.text(), editor);
+
+        // The same keys act again, and the call carries the value.
+        let effects = update(&mut model, Message::Action(Action::Insert('r')));
+        let [Effect::ExecuteRoutine { call, .. }] = effects.as_slice() else {
+            panic!("one call, got {effects:?}")
+        };
+        assert_eq!(
+            crate::routine::build_routine_call_sql(&call.routine, &call.options.args),
+            r#"CALL "public"."close_month"('rspejk123vnuRSPEJKVNU q'''::text, NULL::int);"#
+        );
+    }
+}
+
+#[test]
+fn a_routine_value_can_be_corrected_discarded_and_unset() {
+    let mut model =
+        routine_arguments_model(Environment::Local, true, "note text DEFAULT 'none'::text");
+    set_routine_value(&mut model, "ab");
+    assert!(routine_call_sql(&model).contains("('ab'::text)"));
+
+    // Typing again starts from the value, and Escape keeps the earlier one.
+    press_quietly(&mut model, [Action::Insert('v'), Action::Backspace]);
+    assert_eq!(typed_routine_value(&model), Some("a"));
+    press_quietly(&mut model, [Action::Dismiss]);
+    assert_eq!(typed_routine_value(&model), None);
+    assert!(model.routine_runner.is_some(), "only the typing ended");
+    assert!(routine_call_sql(&model).contains("('ab'::text)"));
+
+    press_quietly(
+        &mut model,
+        [Action::Insert('v'), Action::Backspace, Action::Activate],
+    );
+    assert!(routine_call_sql(&model).contains("('a'::text)"));
+    press_quietly(&mut model, [Action::Insert('n')]);
+    assert!(routine_call_sql(&model).contains("(NULL::text)"));
+    press_quietly(&mut model, [Action::Insert('u')]);
+    assert!(routine_call_sql(&model).contains("('none'::text::text)"));
+
+    // Ctrl+C ends the typing as Escape does.
+    press_quietly(
+        &mut model,
+        [
+            Action::Insert('v'),
+            Action::Insert('x'),
+            Action::Cancel,
+            Action::Backspace,
+        ],
+    );
+    assert!(routine_call_sql(&model).contains("('none'::text::text)"));
+
+    // On the other tabs, and with no argument to set, the keys do nothing.
+    for (step, arguments) in [('1', "note text"), ('3', "note text"), ('2', "")] {
+        let mut model = routine_arguments_model(Environment::Local, true, arguments);
+        press_quietly(&mut model, "2".chars().map(Action::Insert));
+        press_quietly(&mut model, [Action::Insert(step)]);
+        press_quietly(&mut model, "vnu".chars().map(Action::Insert));
+        let runner = model.routine_runner.as_ref().unwrap();
+        assert!(runner.args.is_empty() && runner.arg_input.is_none());
+    }
+}
+
+#[test]
+fn the_routine_screen_tells_null_empty_default_and_unset_apart_without_colour() {
+    for size in [(100, 30), (80, 24)] {
+        let mut model = routine_arguments_model(
+            Environment::Local,
+            true,
+            "a text, b text, c text, d text, e timestamp with time zone DEFAULT now()",
+        );
+        model.presentation = crate::ui::Presentation::new(
+            crate::ui::Theme::new(crate::config::ThemeChoice::Dark, false),
+            crate::ui::Glyphs::new(crate::ui::GlyphTier::Ascii),
+            true,
+        );
+        update(&mut model, Message::Resized(size.0, size.1));
+        let down = || [Action::Move(Direction::Down)];
+        press_quietly(&mut model, down());
+        press_quietly(&mut model, [Action::Insert('n')]);
+        press_quietly(&mut model, down());
+        set_routine_value(&mut model, "");
+        press_quietly(&mut model, down());
+        set_routine_value(&mut model, "NULL");
+        let frame = split_frame(&model);
+        for (name, shown) in [
+            ("a", "(In text) = not set, sends NULL"),
+            ("b", "(In text) = NULL "),
+            ("c", "(In text) = '' (empty text)"),
+            ("d", "(In text) = 'NULL'"),
+            ("e", "now() (default)"),
+        ] {
+            let row = frame
+                .lines()
+                .find(|line| line.contains(&format!(" {name}     ")))
+                .unwrap_or_else(|| panic!("no row for {name}\n{frame}"));
+            assert!(row.contains(shown), "{size:?} {name}: {row}\n{frame}");
+        }
+        for hint in [
+            "Arguments (4 of 5)",
+            "[v] Type value",
+            "[n] Set NULL",
+            "[u] Unset",
+        ] {
+            assert!(frame.contains(hint), "{size:?} {hint}\n{frame}");
+        }
+        press_quietly(&mut model, [Action::Insert('v')]);
+        let frame = split_frame(&model);
+        assert!(frame.contains("(In text) = NULL|"), "{size:?}\n{frame}");
+        assert!(frame.contains("(empty is text, not NULL)"), "{frame}");
+    }
+}
+
+#[test]
+fn the_argument_being_typed_stays_on_screen() {
+    let arguments = (1..=30)
+        .map(|n| format!("p{n:02} timestamp with time zone"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut model = routine_arguments_model(Environment::Local, true, &arguments);
+    update(&mut model, Message::Resized(80, 24));
+    for n in 1..=30 {
+        press_quietly(&mut model, [Action::Insert('v')]);
+        // Longer than the row, so its start gives way and its end does not.
+        press_quietly(
+            &mut model,
+            ["x".repeat(90), format!("end{n:02}")]
+                .concat()
+                .chars()
+                .map(Action::Insert),
+        );
+        let frame = split_frame(&model);
+        let row = frame
+            .lines()
+            .find(|line| line.contains(&format!("> p{n:02}")))
+            .unwrap_or_else(|| panic!("argument {n} is out of view\n{frame}"));
+        assert!(row.contains(&format!("end{n:02}")), "{row}\n{frame}");
+        assert!(frame.contains(&format!("({n} of 30)")), "{frame}");
+        assert!(frame.contains("Generated SQL:"), "{frame}");
+        press_quietly(&mut model, [Action::Dismiss, Action::Move(Direction::Down)]);
+    }
+}
+
+#[test]
+fn routine_values_and_results_belong_to_one_routine() {
+    let mut model = routine_arguments_model(Environment::Local, true, "note text, n int");
+    press_quietly(&mut model, [Action::Move(Direction::Down)]);
+    set_routine_value(&mut model, "7");
+    run_routine(&mut model);
+    finish_routine(&mut model, Ok(routine_result(true)));
+
+    // Moving past the end of the list selects nothing else.
+    press_quietly(
+        &mut model,
+        [Action::Insert('1'), Action::Move(Direction::Up)],
+    );
+    let runner = model.routine_runner.as_ref().unwrap();
+    assert_eq!(runner.args.len(), 1);
+    assert!(runner.last_result.is_some());
+
+    press_quietly(&mut model, [Action::Move(Direction::Down)]);
+    let runner = model.routine_runner.as_ref().unwrap();
+    assert!(runner.args.is_empty() && runner.last_result.is_none());
+    assert_eq!(runner.selected_arg_idx, 0);
+    assert_eq!(
+        routine_call_sql(&model),
+        r#"CALL "public"."open_month"(NULL::text, NULL::int);"#
+    );
+    press_quietly(&mut model, [Action::Move(Direction::Up)]);
+    assert!(model.routine_runner.as_ref().unwrap().args.is_empty());
+
+    // A changed value does not keep the result of the earlier one.
+    press_quietly(&mut model, [Action::Insert('2')]);
+    run_routine(&mut model);
+    finish_routine(&mut model, Ok(routine_result(true)));
+    assert!(split_frame(&model).contains("Execution Succeeded"));
+    set_routine_value(&mut model, "x");
+    assert!(!split_frame(&model).contains("Execution Succeeded"));
+}
+
+#[test]
+fn a_running_call_holds_the_routine_and_values_its_answer_is_for() {
+    for rollback in [true, false] {
+        let mut model = routine_arguments_model(Environment::Local, rollback, "note text");
+        set_routine_value(&mut model, "x");
+        run_routine(&mut model);
+        for keys in ["v", "n", "u", "1j", "1k"] {
+            press_quietly(&mut model, keys.chars().map(Action::Insert));
+            assert!(
+                routine_status(&model).contains("can change once it ends"),
+                "{keys}: {}",
+                routine_status(&model)
+            );
+            press_quietly(&mut model, [Action::Insert('2')]);
+        }
+        assert_eq!(
+            routine_call_sql(&model),
+            r#"CALL "public"."close_month"('x'::text);"#
+        );
+        if !rollback {
+            update(&mut model, Message::Action(Action::Cancel));
+            press_quietly(&mut model, [Action::Insert('v')]);
+            assert!(routine_status(&model).starts_with("Cancellation requested"));
+        }
+        finish_routine(&mut model, Ok(routine_result(rollback)));
+        press_quietly(&mut model, [Action::Insert('v')]);
+        assert_eq!(typed_routine_value(&model), Some("x"));
+    }
+}
+
+#[test]
+fn a_paste_joins_the_routine_value_being_typed_and_nothing_else() {
+    let mut model = routine_arguments_model(Environment::Local, false, "note text");
+    let editor = model.editor.text().to_owned();
+    assert!(update(&mut model, Message::Pasted("r\n".into())).is_empty());
+    assert_eq!(model.paste_notice, Some(PasteNotice::Ignored));
+
+    press_quietly(&mut model, [Action::Insert('v'), Action::Insert('a')]);
+    assert!(update(&mut model, Message::Pasted("r\r\n\u{1b}[2J\n".into())).is_empty());
+    assert_eq!(typed_routine_value(&model), Some("ar\n\u{1b}[2J\n"));
+    assert_eq!(model.paste_notice, None);
+    assert_eq!(model.editor.text(), editor);
+    let frame = split_frame(&model);
+    assert!(frame.contains(r"ar\n\x1B[2J\n"), "{frame}");
+    press_quietly(&mut model, [Action::Activate]);
+    assert!(routine_call_sql(&model).contains("('ar\n\u{1b}[2J\n'::text)"));
+}
+
+#[test]
+fn the_production_review_shows_and_sends_the_typed_values() {
+    let mut model = routine_arguments_model(Environment::Production, false, "note text, n int");
+    set_routine_value(&mut model, "a'b");
+    press_quietly(
+        &mut model,
+        [Action::Move(Direction::Down), Action::Insert('n')],
+    );
+    let sql = r#"CALL "public"."close_month"('a''b'::text, NULL::int);"#;
+    press_quietly(&mut model, [Action::Activate]);
+    let frame = split_frame(&model);
+    assert!(frame.contains("Confirm production routine"), "{frame}");
+    assert!(frame.contains(sql), "{frame}");
+
+    // The keys that set a value type the database name here.
+    type_import_name(&mut model, "vnu");
+    assert_eq!(routine_call_sql(&model), sql);
+    press_quietly(&mut model, [const { Action::Backspace }; 3]);
+    type_import_name(&mut model, "review_db");
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::ExecuteRoutine { call, .. }] = effects.as_slice() else {
+        panic!("one approved call, got {effects:?}")
+    };
+    assert_eq!(
+        crate::routine::build_routine_call_sql(&call.routine, &call.options.args),
+        sql
+    );
+}
+
 #[test]
 fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
     let mut model = routine_review_model(Environment::Local, true);
@@ -15386,18 +16388,25 @@ fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
     };
     assert_eq!(**routine, overload);
 
-    // The report keeps its own name when the selection moves on.
+    // The report names its overload, and is not shown for another one.
     let request = *request;
     let result = Box::new(Ok(routine_profile(overload, None)));
     update(&mut model, Message::RoutineProfiled { request, result });
-    update(&mut model, Message::Action(Action::Insert('1')));
-    update(&mut model, Message::Action(Action::Move(Direction::Up)));
-    update(&mut model, Message::Action(Action::Insert('3')));
     let frame = split_frame(&model);
     assert!(
         frame.contains("Profiling Target: public.close_month(date)"),
         "{frame}"
     );
+    assert!(frame.contains("detected in routine"), "{frame}");
+    update(&mut model, Message::Action(Action::Insert('1')));
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    update(&mut model, Message::Action(Action::Insert('3')));
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Profiling Target: public.close_month()"),
+        "{frame}"
+    );
+    assert!(!frame.contains("detected in routine"), "{frame}");
 }
 
 /// A profile without findings, whose sample call failed if `error` is given.
@@ -15824,7 +16833,8 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
     assert!(update(&mut model, Message::Action(Action::Insert('p'))).is_empty());
     assert_eq!(model.maintenance_ops, before);
 
-    // 7. Execute maintenance
+    // 7. Execute maintenance on the whole database, once it is chosen
+    update(&mut model, Message::Action(Action::Insert('d')));
     let run_effects = update(&mut model, Message::Action(Action::Insert('r')));
     assert!(model.maintenance_ops.as_ref().unwrap().executing);
     assert!(
@@ -18226,6 +19236,24 @@ fn motion_a_complete_successful_statement_settles_once_per_job() {
 }
 
 #[test]
+fn query_bench_loading_activates_busy_animation() {
+    let mut model = connected();
+    assert!(!model.is_busy_animating());
+
+    model.query_bench = Some(crate::app::model::QueryBenchState {
+        loading: true,
+        ..Default::default()
+    });
+    assert!(
+        model.is_busy_animating(),
+        "busy animation ticker must run while a query benchmark is in flight"
+    );
+
+    model.query_bench.as_mut().unwrap().loading = false;
+    assert!(!model.is_busy_animating());
+}
+
+#[test]
 fn motion_failed_cancelled_lost_and_limited_results_keep_their_static_colours() {
     for status in [
         ExecutionStatus::Failed,
@@ -18568,6 +19596,7 @@ fn motion_holds_still_while_a_dashboard_confirmation_is_armed() {
             model.maintenance_ops = Some(MaintenanceOpsState {
                 step: crate::app::model::MaintenanceOpsStep::Maintain,
                 maintenance_kind: vacuum(true),
+                target: crate::ops::MaintenanceTarget::Database,
                 ..MaintenanceOpsState::default()
             });
             assert!(update(model, Message::Action(Action::Activate)).is_empty());

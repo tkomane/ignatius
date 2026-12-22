@@ -61,7 +61,7 @@ pub(super) fn submit_save(
     }
     if let Some(hint) = crate::queries::save_name_hint(&name) {
         if let Some(prompt) = &mut model.name_prompt {
-            prompt.set_save_name_error(Some(hint));
+            prompt.set_name_error(Some(hint));
         }
         return Vec::new();
     }

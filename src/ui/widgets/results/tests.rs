@@ -2262,3 +2262,63 @@ fn error_pane_shows_focused_border_when_results_is_focused() {
     let focus_fg = pres.theme.color(Token::Focus).unwrap();
     assert_eq!(buf[(0, 0)].fg, focus_fg);
 }
+
+#[test]
+fn running_after_failed_execution_without_retained_result_shows_running_not_failed() {
+    let mut model = Model::new(20);
+    model.focus = Focus::Results;
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(1),
+        statements: Vec::new(),
+        status: ExecutionStatus::Failed,
+        elapsed: Duration::from_millis(5),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    model.phase = crate::app::model::QueryPhase::Running {
+        job: JobId(2),
+        statements: 1,
+    };
+    model.running_for = Some(Duration::from_millis(120));
+
+    let text = buffer_to_string(&render(
+        &model,
+        &presentation_at(ColorDepth::TrueColor),
+        Rect::new(0, 0, 80, 12),
+    ));
+    assert!(
+        text.contains("Running"),
+        "expected live Running state while a new query executes after failure:\n{text}"
+    );
+    assert!(
+        !text.contains("Failed"),
+        "stale Failed status must not remain while the next query runs:\n{text}"
+    );
+}
+
+#[test]
+fn running_after_failed_execution_with_retained_result_labels_previous_result() {
+    let mut model = model_with(&["value"], &text_rows(2));
+    if let Some(exec) = model.last_execution.as_mut() {
+        exec.status = ExecutionStatus::Failed;
+    }
+    model.phase = crate::app::model::QueryPhase::Running {
+        job: JobId(2),
+        statements: 1,
+    };
+
+    let text = buffer_to_string(&render(
+        &model,
+        &presentation_at(ColorDepth::TrueColor),
+        Rect::new(0, 0, 80, 12),
+    ));
+    assert!(
+        text.contains("Previous result"),
+        "expected Previous result label when retained rows remain during a new run:\n{text}"
+    );
+    assert!(
+        !text.contains("Failed"),
+        "stale Failed title must not remain while the next query runs:\n{text}"
+    );
+}
