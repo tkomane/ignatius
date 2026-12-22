@@ -4,6 +4,22 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
+
+- **What was wrong**:
+  - The keys of the routine runner stood on one row and were cut where it ended. At 80x24 `[e] Editor` and `[Esc] Close` could not be read, and at 100x30 `[Esc] Close` could not. The third step tab was cut at 80x24.
+  - The arrow keys were drawn as `↑/↓` in ASCII mode, on this screen, the security audit, the schema diff and the import wizard.
+  - The heading of the routine list was one cell wider than its rows, so the column bars did not line up.
+- **What changed**:
+  - `hint_rows` in `src/ui/widgets/overlays.rs` puts the keys on as many rows as they need and never parts a key from its label. All four screens use it, because `Up/Down` is wider than the arrows and would have pushed other keys off their single row.
+  - The step tabs use shorter labels where the long ones do not fit, down to 40 columns.
+- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, the body keeps its rows and the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Six more screens draw `[↑/↓/j/k]` in ASCII mode: index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed. All but WAL observability and connection pool also cut their keys at 80x24.
+  - The import wizard draws its border with box characters in ASCII mode.
+  - On the arguments tab at 80x24, the end of the rollback mode is cut, which on production is the `[PROD]` in `asks first on [PROD]`.
+- **Verification**: recorded in the pull request.
+
 ## The routine list follows the selection, and returned `NULL` is told apart - 22 December 2026
 
 - **What was wrong**:
