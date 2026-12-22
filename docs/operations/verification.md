@@ -2010,9 +2010,25 @@ suite. The first line of the output names the servers it used. Two runs at once
 need a pair each, which `IGNATIUS_DEV_PORT` gives them: see
 [local development](local-development.md#servers-for-one-checkout). Without
 running servers the database-backed cases skip and say so. The Unix-socket
-case separately requires `IGNATIUS_TEST_PG_SOCKET_URI`. **A skip is not a
-pass.** The verifier lists each missing live boundary after the ordinary gate
-results.
+case separately requires `IGNATIUS_TEST_PG_SOCKET_URI`, and the real
+`plpgsql_check` case requires `IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI`. **A skip is
+not a pass.** The verifier lists each missing live boundary after the ordinary
+gate results.
+
+No fixture image and no CI job has the `plpgsql_check` extension. Every
+PostgreSQL job runs the same assertions against a stand-in that returns recorded
+rows. To run them against the real extension, use a container of its own:
+
+```bash
+docker run -d --name ignatius-plpgsql-check --env-file docker/dev.env \
+  -p 127.0.0.1:55434:5432 postgres:18.7-trixie
+docker exec ignatius-plpgsql-check sh -c \
+  'apt-get update && apt-get install -y postgresql-18-plpgsql-check'
+```
+
+Set `IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI` to that server, with the credentials in
+`docker/dev.env`, run `cargo test --test cli_contract real_plpgsql_check`, then
+remove the container with `docker rm -f ignatius-plpgsql-check`.
 
 The workspace gate uses `--no-fail-fast` so a failing test binary does not hide
 later integration binaries. If that gate fails, fixture availability is labelled

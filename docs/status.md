@@ -16,6 +16,36 @@ before trusting anything else.
   - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
 - **Verification**: recorded in the pull request.
 
+## A call never runs another overload than the one chosen - 22 December 2026
+
+- **What was wrong**: a call is SQL text, and PostgreSQL picks the overload from it. For some routines it picked another one, which ran and reported success. With `--rollback false` the wrong routine's changes were kept. The runner, `run-routine` and the sample call of a profile all did it.
+- **Which calls**, tried on PostgreSQL 18.7:
+
+  | Chosen | Beside it | What PostgreSQL did |
+  | --- | --- | --- |
+  | `f(anycompatible)` | `f(text)` | ran the other |
+  | `f(anyelement, anyelement DEFAULT 5)` | `f(integer, integer)` | ran the other |
+  | `f(anycompatible)` | `f(text, integer DEFAULT 1)` | ran the other |
+  | `p(a integer, OUT b text)` | `p(a integer, INOUT b text)` | ran the other, although every value has a type |
+  | `f(a.mood)` | `f(b.mood)`, with a search path that reads `mood` differently from when it was listed | ran the other |
+  | `s.mood(anycompatible)` | a type `s.mood` | read the call as a cast and ran nothing |
+  | `f(anycompatible)` | `f(integer)` | refused it as not unique |
+  | `f(VARIADIC anycompatiblearray)` | `f(VARIADIC text[])` | refused it as not unique |
+  | `f(integer)` | `f(integer, text DEFAULT 'x')` | refused it as not unique |
+  | `f(integer, text DEFAULT 'x')` | `f(integer)` | ran the chosen one |
+  | `f(VARIADIC integer[])` | `f(integer)`, either way round | ran the chosen one |
+  | `f(anycompatible, integer)` | `f(text, boolean)` | ran the chosen one |
+
+- **What changed**: `src/postgres/overload.rs` finds out which routine a call would run, and `Session::call_routine` refuses with exit `2` when it is not the chosen one. All three callers go through it. The refusal names the other routine. `RoutineSignature` now carries the routine's OID, because a type name can mean another type on another connection.
+- **How it is decided**: PostgreSQL's first rule is that a routine with exactly the types of the call wins. When only the chosen one has them, that settles it. Otherwise the server is asked: with `debug_print_parse` on, PostgreSQL sends the client the parse tree, which holds the OID it chose. Parsing runs nothing and works on a read-only connection and for `CALL`. A temporary view would have named the routine too, but needs the right to create one and fires event triggers. `PREPARE` and `EXPLAIN` do not say which overload they chose, and `EXPLAIN` runs an immutable function.
+- **Cost**: two `parse tree` entries in the server's log for each call that is asked about, without the values given. That is a call with a polymorphic parameter, or one of two procedures that differ only in `OUT` against `INOUT`, whose name something else in the schema has too.
+- **Known gaps**:
+  - Before PostgreSQL 16 the parse tree leaves a `CALL` out. There, such a procedure is always refused, even where the call would have reached it.
+  - An overload created between the question and the call is not seen.
+  - On production with rollback off, the workbench asks after the review is approved, because the answer needs the server. Nothing has run by then.
+  - `e` in the runner puts the call into the editor as it is shown. Run from there, it is ordinary SQL and PostgreSQL picks the overload.
+- **Verification**: recorded in the pull request.
+
 ## Routine parameters are read from the catalog - 22 December 2026
 
 - **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
@@ -28,7 +58,7 @@ before trusting anything else.
   - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
   - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
 - **Known gaps**:
-  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first runs the second. A cast to a polymorphic type does not change that.
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first ran the second (refused by the entry above).
   - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
 - **Verification**: recorded in the pull request.
 
@@ -57,6 +87,38 @@ before trusting anything else.
 - **Known gap found on the way**: `ignatius maintain` had a 30 second statement timeout of its own. The entry above fixed it.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
+
+## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
+
+- **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
+- **What changed**:
+  - A trigger function is checked once for each table and set of transition tables that its triggers in `pg_trigger` give, in one statement. A finding names its tables and triggers. Findings that differ only in the table are joined, and the table and the screen name five tables and count the rest.
+  - A partition's trigger is a copy of its parent's, so it is not checked again.
+  - The call is qualified with the schema in `pg_extension.extnamespace`, through the one identifier quoter.
+  - A finding shows the extension's `detail` and `hint`. They often hold the remedy.
+- **Decisions**:
+  - A function that no trigger uses is still sent to the extension, because a comment in it can name the table. When it is refused, the reason adds that no trigger uses it.
+  - When a comment names the table with `relid`, the extension ignores the one it is given. The function is then checked once and its findings name no table, because naming the trigger's would be false.
+  - Each trigger is checked with only its own transition tables. A function that reads `OLD TABLE` rows only for `UPDATE` therefore gets an error for its `INSERT` trigger. Passing the names of all its triggers would hide that, but also a real mistake.
+  - An event trigger function never gets a table.
+- **Limits**:
+  - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
+  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
+- **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
+
+## A profile says which analyzer its findings came from - 22 December 2026
+
+- **What was wrong**:
+  - An error from the `plpgsql_check` extension was dropped. The built-in analyzer's findings were shown instead, still under `Profiler: plpgsql_check`, because that label only meant the extension was installed. The same happened when the extension ran and found nothing.
+  - The code read a column named `stmt`. The extension calls it `statement` (checked in versions 1.16 to 2.12.1), so it was never shown. Its `level` was ignored, so its errors were reported as warnings.
+- **What changed**:
+  - The report has an `analyzer` and a `plpgsql_check_error`. The table and the workbench screen name the analyzer, and add a line when `plpgsql_check` failed or found nothing. `has_plpgsql_check` still means installed.
+  - `level` `error` is an error. The extension's six other levels are kinds of warning and stay warnings.
+  - A failed lookup of the extension now fails the profile. It was read as "not installed".
+- **Limits**:
+  - A routine in another language is refused.
+  - The extension's `query` is not shown, nor which kind of warning a finding is.
+- **Verification**: recorded in the pull request. The fixture servers and CI do not have the extension: they run a stand-in that returns recorded rows. The same tests pass against the real one, 2.12.1 on PostgreSQL 18.7, in a separate container that `docs/operations/verification.md` describes.
 
 ## Overloads are told apart, and a profile says when its call failed - 22 December 2026
 

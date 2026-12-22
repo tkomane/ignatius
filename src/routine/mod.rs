@@ -154,6 +154,9 @@ impl RoutineParam {
 /// Complete metadata and signature of a PostgreSQL routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineSignature {
+    /// The routine's OID, which stays the same whatever the search path is.
+    #[serde(skip)]
+    pub oid: u32,
     /// Database schema containing the routine.
     pub schema: String,
     /// Routine identifier.
@@ -354,9 +357,55 @@ pub struct ProfileFinding {
     pub line: Option<usize>,
     /// Suspect SQL statement or expression fragment if identified.
     pub statement: Option<String>,
+    /// More about the problem, when `plpgsql_check` gave it.
+    pub detail: Option<String>,
+    /// What to do about it, when `plpgsql_check` gave it.
+    pub hint: Option<String>,
+    /// The tables a trigger function was checked against that have this finding.
+    /// Empty for any other routine, and when a comment in it names the table.
+    pub tables: Vec<CheckedTable>,
 }
 
-/// Why a routine call failed.
+/// A table that a trigger function was checked against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedTable {
+    /// Its name with its schema, quoted where PostgreSQL needs it.
+    pub name: String,
+    /// Its triggers that call the function and have the finding.
+    pub triggers: Vec<String>,
+}
+
+impl ProfileFinding {
+    /// How many tables [`remarks`](Self::remarks) names before it counts the rest.
+    const TABLES_NAMED: usize = 5;
+
+    /// The lines that follow the message and the statement, safe to display.
+    #[must_use]
+    pub fn remarks(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (label, text) in [("Detail", &self.detail), ("Hint", &self.hint)] {
+            if let Some(text) = text {
+                lines.push(format!("{label}: {}", sanitize_for_display(text)));
+            }
+        }
+        if !self.tables.is_empty() {
+            let named = self.tables.iter().take(Self::TABLES_NAMED).map(|table| {
+                let plural = if table.triggers.len() == 1 { "" } else { "s" };
+                let triggers = table.triggers.join(", ");
+                sanitize_for_display(&format!("{} (trigger{plural} {triggers})", table.name))
+            });
+            let mut line = named.collect::<Vec<_>>().join(", ");
+            if let Some(rest @ 1..) = self.tables.len().checked_sub(Self::TABLES_NAMED) {
+                line.push_str(&format!(" and {rest} more"));
+            }
+            let plural = if self.tables.len() == 1 { "" } else { "s" };
+            lines.push(format!("Table{plural}: {line}"));
+        }
+        lines
+    }
+}
+
+/// Why a routine call, or its `plpgsql_check`, failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineCallError {
     /// The reason, in the server's words when it gave one.
@@ -388,13 +437,36 @@ impl std::fmt::Display for RoutineCallError {
     }
 }
 
+/// Which analyzer the findings of a profile came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineAnalyzer {
+    /// The server's `plpgsql_check` extension.
+    PlpgsqlCheck,
+    /// [`static_inspect_routine_source`], which reads the source text alone.
+    Builtin,
+}
+
+impl RoutineAnalyzer {
+    /// The name shown to people.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PlpgsqlCheck => "plpgsql_check",
+            Self::Builtin => "builtin static analyzer",
+        }
+    }
+}
+
 /// Full diagnostic performance and static analysis profile of a routine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutineProfileReport {
     /// Routine signature analyzed.
     pub routine: RoutineSignature,
-    /// Diagnostic findings detected by plpgsql_check or static inspection.
+    /// What `analyzer` found.
     pub findings: Vec<ProfileFinding>,
+    /// Which analyzer the findings came from.
+    pub analyzer: RoutineAnalyzer,
     /// Sample invocation SQL used for profiling.
     pub invocation_sql: String,
     /// Notices captured during execution.
@@ -405,8 +477,25 @@ pub struct RoutineProfileReport {
     pub sample_call_error: Option<RoutineCallError>,
     /// Whether the sample call was rolled back, which a failed one is too.
     pub rolled_back: bool,
-    /// Whether the server has `plpgsql_check` extension active.
+    /// Whether the database has the `plpgsql_check` extension. It can still have
+    /// failed, or found nothing, so `analyzer` says whose findings these are.
     pub has_plpgsql_check: bool,
+    /// Why `plpgsql_check` could not check this routine, if it could not.
+    pub plpgsql_check_error: Option<RoutineCallError>,
+}
+
+impl RoutineProfileReport {
+    /// What became of `plpgsql_check` when the findings are not its own.
+    #[must_use]
+    pub fn plpgsql_check_note(&self) -> Option<String> {
+        match (&self.plpgsql_check_error, self.analyzer) {
+            (Some(error), _) => Some(format!("plpgsql_check failed: {error}")),
+            (None, RoutineAnalyzer::Builtin) if self.has_plpgsql_check => {
+                Some("plpgsql_check ran and found nothing.".to_owned())
+            }
+            (None, _) => None,
+        }
+    }
 }
 
 /// The key of an input parameter by its position, counting inputs from zero.
@@ -533,12 +622,33 @@ fn cast_argument(value: &str, data_type: &str) -> String {
     match element {
         "character" => format!("{value}::\"bpchar\"{dimensions}"),
         "bit" => format!("{value}::\"bit\"{dimensions}"),
-        ANY_TYPE => value.to_owned(),
-        _ if ELEMENT_FAMILY.contains(&element) || COMPATIBLE_FAMILY.contains(&element) => {
-            value.to_owned()
-        }
+        _ if is_polymorphic(element) => value.to_owned(),
         _ => format!("{value}::{data_type}"),
     }
+}
+
+fn is_polymorphic(data_type: &str) -> bool {
+    data_type == ANY_TYPE
+        || ELEMENT_FAMILY.contains(&data_type)
+        || COMPATIBLE_FAMILY.contains(&data_type)
+}
+
+/// A `NULL` of the type of each value the call sends, in order, or `None` when
+/// the call leaves one of those types open.
+pub(crate) fn typed_nulls(routine: &RoutineSignature) -> Option<Vec<String>> {
+    routine
+        .params
+        .iter()
+        .filter(|param| match param.mode {
+            ParamMode::In | ParamMode::InOut | ParamMode::Variadic => true,
+            ParamMode::Out => routine.kind == RoutineKind::Procedure,
+            ParamMode::Table => false,
+        })
+        .map(|param| {
+            let element = param.data_type.trim_end_matches("[]");
+            (!is_polymorphic(element)).then(|| cast_argument("NULL", &param.data_type))
+        })
+        .collect()
 }
 
 /// Builds the SQL statement required to execute a routine with given argument values.
@@ -551,9 +661,12 @@ fn cast_argument(value: &str, data_type: &str) -> String {
 /// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
 /// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
 ///
-/// The casts, and `VARIADIC` before a variadic array, also make the call match this
-/// routine and not another overload. A polymorphic parameter has no cast, so an
-/// overload that takes `text` there is still preferred to it.
+/// The casts, and `VARIADIC` before a variadic array, also steer the call to this
+/// routine and not another overload. They cannot do so always: a polymorphic
+/// parameter has no cast, so an overload with an exact type there is preferred
+/// to it, and two procedures can differ only in `OUT` against `INOUT`.
+/// `Session::call_routine` therefore asks the server which routine this SQL
+/// would run, and refuses the call when it is another one.
 #[must_use]
 pub fn build_routine_call_sql(
     routine: &RoutineSignature,
@@ -613,13 +726,118 @@ pub fn build_routine_call_sql(
     }
 }
 
-/// The `plpgsql_check` query for one routine, given its
-/// [`identity`](RoutineSignature::identity). A name alone fails with overloads.
-pub(crate) fn plpgsql_check_sql(identity: &str) -> String {
+/// The `plpgsql_check` query for one routine, given the schema the extension is
+/// installed in and the routine's [`identity`](RoutineSignature::identity). A
+/// name alone fails with overloads.
+///
+/// `per_trigger` checks a trigger function once for each table and set of
+/// transition tables it is used with, because the extension needs them and can
+/// find different things. A trigger on a partition is a copy of its parent's.
+pub(crate) fn plpgsql_check_sql(
+    extension_schema: &str,
+    identity: &str,
+    per_trigger: bool,
+) -> String {
+    let check = format!(
+        "{}.plpgsql_check_function_tb",
+        quote_identifier(extension_schema)
+    );
+    let routine = regprocedure_literal(identity);
+    let columns = "c.lineno, c.statement, c.level, c.message, c.detail, c.hint";
+    if !per_trigger {
+        return format!(
+            "SELECT {columns}, NULL::text AS table_name, NULL::text[] AS triggers \
+             FROM {check}({routine}) AS c;"
+        );
+    }
     format!(
-        "SELECT * FROM plpgsql_check_function_tb({}::pg_catalog.regprocedure);",
+        "SELECT {columns}, t.table_name, t.triggers \
+         FROM (\
+            SELECT g.tgrelid, g.tgoldtable, g.tgnewtable, \
+                pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(r.relname) \
+                    AS table_name, \
+                pg_catalog.array_agg(g.tgname::text ORDER BY g.tgname) AS triggers \
+            FROM pg_catalog.pg_trigger g \
+            JOIN pg_catalog.pg_class r ON r.oid = g.tgrelid \
+            JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace \
+            WHERE g.tgfoid = {routine} AND g.tgparentid = 0 \
+            GROUP BY g.tgrelid, g.tgoldtable, g.tgnewtable, n.nspname, r.relname\
+         ) AS t \
+         CROSS JOIN LATERAL {check}({routine}, t.tgrelid, \
+            oldtable => t.tgoldtable, newtable => t.tgnewtable) WITH ORDINALITY AS c \
+         ORDER BY t.table_name COLLATE \"C\", t.triggers, c.ordinality;"
+    )
+}
+
+/// Whether a trigger that [`plpgsql_check_sql`] would check uses the routine.
+pub(crate) fn has_trigger_sql(identity: &str) -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger \
+         WHERE tgfoid = {} AND tgparentid = 0);",
+        regprocedure_literal(identity)
+    )
+}
+
+fn regprocedure_literal(identity: &str) -> String {
+    format!(
+        "{}::pg_catalog.regprocedure",
         crate::query::identifiers::quote_literal(identity)
     )
+}
+
+/// Whether a comment in the routine tells `plpgsql_check` which table to check a
+/// trigger function against. The extension then ignores the table it is given,
+/// so a finding must not be said to come from that one.
+pub(crate) fn comment_names_checked_table(source: &str) -> bool {
+    source
+        .lines()
+        .filter_map(|line| line.split_once("@plpgsql_check_options:"))
+        .flat_map(|(_, options)| options.split(|c: char| !c.is_alphanumeric() && c != '_'))
+        .any(|word| word.eq_ignore_ascii_case("relid"))
+}
+
+/// The severity of a [`plpgsql_check_sql`] row. The extension has one level for
+/// errors, and its others, such as `warning extra` and `performance`, are kinds
+/// of warning.
+pub(crate) fn plpgsql_check_severity(level: Option<&str>) -> ProfileFindingSeverity {
+    if level == Some("error") {
+        ProfileFindingSeverity::Error
+    } else {
+        ProfileFindingSeverity::Warning
+    }
+}
+
+/// Joins findings that differ only in the table or trigger they came from, so a
+/// function that many of them use does not repeat each one. Two alike from one
+/// trigger stay two.
+pub(crate) fn merge_tables(findings: Vec<ProfileFinding>) -> Vec<ProfileFinding> {
+    let mut merged: Vec<ProfileFinding> = Vec::new();
+    for mut finding in findings {
+        let Some(from) = finding.tables.pop() else {
+            merged.push(finding);
+            continue;
+        };
+        let known = merged.iter().position(|known| {
+            let repeats = known.tables.iter().any(|table| {
+                table.name == from.name && from.triggers.iter().any(|t| table.triggers.contains(t))
+            });
+            let alike = ProfileFinding {
+                tables: Vec::new(),
+                ..known.clone()
+            };
+            !known.tables.is_empty() && !repeats && alike == finding
+        });
+        let at = known.unwrap_or(merged.len());
+        if known.is_none() {
+            merged.push(finding);
+        }
+        let tables = &mut merged[at].tables;
+        match tables.iter_mut().find(|table| table.name == from.name) {
+            Some(table) => table.triggers.extend(from.triggers),
+            None => tables.push(from),
+        }
+    }
+    merged
 }
 
 /// Builds a test harness execution statement wrapping routine invocation in a savepoint rollback.
@@ -666,6 +884,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                     .to_string(),
                 line: Some(line_num),
                 statement: Some(trimmed.to_string()),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
 
@@ -681,6 +902,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                     .to_string(),
                 line: Some(line_num),
                 statement: Some(trimmed.to_string()),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
 
@@ -698,6 +922,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                         .to_string(),
                 line: Some(line_num),
                 statement: Some(trimmed.to_string()),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
     }
@@ -717,6 +944,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                 ),
                 line: None,
                 statement: Some(format!("{} {}", param.name, param.data_type)),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
     }
@@ -799,11 +1029,7 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     ));
     out.push_str(&format!(
         "Profiler: {} | {} | Rollback: {}\n",
-        if report.has_plpgsql_check {
-            "plpgsql_check"
-        } else {
-            "builtin static analyzer"
-        },
+        report.analyzer.label(),
         report
             .elapsed_ms
             .map_or("Sample call: FAILED".to_owned(), |ms| format!(
@@ -811,6 +1037,9 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
             )),
         if report.rolled_back { "YES" } else { "NO" }
     ));
+    if let Some(note) = report.plpgsql_check_note() {
+        out.push_str(&format!("{note}\n"));
+    }
     if let Some(error) = &report.sample_call_error {
         out.push_str(&format!("Sample call failed: {error}\n"));
     }
@@ -838,6 +1067,9 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
             ));
             if let Some(ref stmt) = finding.statement {
                 out.push_str(&format!("  Statement: {stmt}\n"));
+            }
+            for remark in finding.remarks() {
+                out.push_str(&format!("  {remark}\n"));
             }
         }
     }

@@ -2108,6 +2108,8 @@ impl Session {
     ///
     /// A call PostgreSQL could not resolve is refused before anything is sent.
     ///
+    /// One that would run another overload is refused before the call is sent.
+    ///
     /// The call holds the session's SQL gate and refuses to start unless the
     /// server reports the session outside a transaction block. Inside one, the
     /// rollback would end the caller's transaction and discard its work, and a
@@ -2141,6 +2143,10 @@ impl Session {
         let _executing = cancellation
             .admit(self.cancel_handle())
             .ok_or_else(withdrawn)?;
+        super::overload::check(&self.client, &self.notices, routine, &options.args).await?;
+        if cancellation.is_cancelled() {
+            return Err(withdrawn());
+        }
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
         let sql = crate::routine::build_test_harness_sql(
@@ -2223,7 +2229,9 @@ impl Session {
         })
     }
 
-    /// Profiles a PL/pgSQL routine using plpgsql_check if available or built-in static inspection.
+    /// Profiles a PL/pgSQL routine with `plpgsql_check`, or with the built-in
+    /// static inspection when the extension is absent, fails or finds nothing.
+    /// The report says which one its findings came from.
     ///
     /// It also calls the routine once, rolled back, with each default or NULL.
     /// The report says so when that call fails, because the rest still stands.
@@ -2231,32 +2239,32 @@ impl Session {
         &self,
         routine: &crate::routine::RoutineSignature,
     ) -> Result<crate::routine::RoutineProfileReport, Diagnostic> {
-        let ext_check_query = "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'plpgsql_check') AS has_check;";
-        let ext_row = self.client.query_one(ext_check_query, &[]).await;
-        let has_plpgsql_check = ext_row.is_ok_and(|r| r.get("has_check"));
+        let extension_schema: Option<String> = self
+            .client
+            .query_opt(
+                "SELECT n.nspname::text FROM pg_catalog.pg_extension e \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace \
+                 WHERE e.extname = 'plpgsql_check'",
+                &[],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .map(|row| row.get(0));
 
         let mut findings = Vec::new();
-        if has_plpgsql_check {
-            let check_query = crate::routine::plpgsql_check_sql(&routine.identity);
-            if let Ok(check_rows) = self.client.query(&check_query, &[]).await {
-                for row in check_rows {
-                    let msg: String = row.get("message");
-                    let lineno: Option<i32> = row.try_get("lineno").ok();
-                    let stmt: Option<String> = row.try_get("stmt").ok();
-                    findings.push(crate::routine::ProfileFinding {
-                        code: "plpgsql_check".to_string(),
-                        severity: crate::routine::ProfileFindingSeverity::Warning,
-                        message: msg,
-                        line: lineno.map(|l| l as usize),
-                        statement: stmt,
-                    });
-                }
+        let mut plpgsql_check_error = None;
+        if let Some(extension_schema) = &extension_schema {
+            match self.plpgsql_check(extension_schema, routine).await {
+                Ok(checked) => findings = checked,
+                Err(error) => plpgsql_check_error = Some(error),
             }
         }
-
-        if findings.is_empty() {
+        let analyzer = if findings.is_empty() {
             findings = crate::routine::static_inspect_routine_source(routine);
-        }
+            crate::routine::RoutineAnalyzer::Builtin
+        } else {
+            crate::routine::RoutineAnalyzer::PlpgsqlCheck
+        };
 
         let sample = crate::routine::RoutineCall {
             routine: routine.clone(),
@@ -2269,12 +2277,14 @@ impl Session {
         let mut report = crate::routine::RoutineProfileReport {
             routine: routine.clone(),
             findings,
+            analyzer,
             invocation_sql: String::new(),
             notices: Vec::new(),
             elapsed_ms: None,
             sample_call_error: None,
             rolled_back: true,
-            has_plpgsql_check,
+            has_plpgsql_check: extension_schema.is_some(),
+            plpgsql_check_error,
         };
         match self
             .call_routine(&sample, &StatementCancellation::new())
@@ -2293,6 +2303,70 @@ impl Session {
             }
         }
         Ok(report)
+    }
+
+    /// Asks the `plpgsql_check` extension about one routine.
+    ///
+    /// The extension refuses a table trigger function without a table, so it is
+    /// given each one whose triggers use the function. An event trigger function
+    /// has none, and the extension refuses to be given one.
+    async fn plpgsql_check(
+        &self,
+        extension_schema: &str,
+        routine: &crate::routine::RoutineSignature,
+    ) -> Result<Vec<crate::routine::ProfileFinding>, crate::routine::RoutineCallError> {
+        let needs_table =
+            routine.language == "plpgsql" && routine.return_type.as_deref() == Some("trigger");
+        let has_trigger = needs_table
+            && self
+                .client
+                .query_one(&crate::routine::has_trigger_sql(&routine.identity), &[])
+                .await
+                .map_err(|error| from_query_error(&error, 1))?
+                .get(0);
+        let sql = crate::routine::plpgsql_check_sql(
+            extension_schema,
+            &routine.identity,
+            has_trigger && !crate::routine::comment_names_checked_table(&routine.source),
+        );
+        let checked = self.client.query(&sql, &[]).await.and_then(|rows| {
+            rows.iter()
+                .map(|row| {
+                    let table: Option<String> = row.try_get("table_name")?;
+                    let triggers: Option<Vec<String>> = row.try_get("triggers")?;
+                    let line: Option<i32> = row.try_get("lineno")?;
+                    Ok(crate::routine::ProfileFinding {
+                        code: "plpgsql_check".to_owned(),
+                        severity: crate::routine::plpgsql_check_severity(row.try_get("level")?),
+                        message: row.try_get("message")?,
+                        line: line.and_then(|line| usize::try_from(line).ok()),
+                        statement: row.try_get("statement")?,
+                        detail: row.try_get("detail")?,
+                        hint: row.try_get("hint")?,
+                        tables: table
+                            .zip(triggers)
+                            .map(|(name, triggers)| crate::routine::CheckedTable { name, triggers })
+                            .into_iter()
+                            .collect(),
+                    })
+                })
+                .collect()
+        });
+        match checked {
+            Ok(findings) => Ok(crate::routine::merge_tables(findings)),
+            Err(error) => {
+                let refused =
+                    error.code() == Some(&tokio_postgres::error::SqlState::INVALID_PARAMETER_VALUE);
+                let mut error: crate::routine::RoutineCallError =
+                    from_query_error(&error, 1).into();
+                if refused && needs_table && !has_trigger {
+                    error.message.push_str(
+                        ". No trigger uses this function, so there is no table to check it against",
+                    );
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Returns the captured asynchronous notifications received since the connection opened (`033-listen-notify-and-maintenance-ops`).
@@ -4084,6 +4158,12 @@ where
         let mut stream = futures_util::stream::poll_fn(move |cx| connection.poll_message(cx));
         while let Some(message) = stream.next().await {
             match message {
+                Ok(AsyncMessage::Notice(notice))
+                    if task_notices.parsed_call.take(
+                        notice.parsed_severity(),
+                        notice.message(),
+                        notice.detail(),
+                    ) => {}
                 Ok(AsyncMessage::Notice(notice)) => {
                     retain_notice(
                         &task_notices,

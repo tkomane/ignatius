@@ -285,7 +285,7 @@ multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 - `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed. With rollback off it runs on your own session, so it is refused while a statement or transaction is open there, or when the session is read-only.
 - Returned rows are shown like the arguments: each value is in quotes and `NULL` is not, so `NULL`, `''` and `'NULL'` are three different results.
 - `Ctrl+C` cancels a running call that has rollback off. The overlay stays open until that call ends.
-- `p` runs the routine profiler on the selected overload. Its sample call runs with rollback on and uses defaults or `NULL`, not the values set in Step 2. When that call fails, the screen says so and why.
+- `p` runs the routine profiler on the selected overload. Its sample call runs with rollback on and uses defaults or `NULL`, not the values set in Step 2. When that call fails, the screen says so and why. `Engine` names the analyzer the findings came from, and a line below it says when `plpgsql_check` failed or found nothing. A finding on a trigger function names the tables and triggers it came from.
 - `e` loads the routine invocation SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius run-routine` and `ignatius profile-routine` CLI subcommands provide non-interactive parity.
