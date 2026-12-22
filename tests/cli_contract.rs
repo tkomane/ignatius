@@ -5147,7 +5147,8 @@ CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1
     }
 
     /// Profiles one routine for each thing `plpgsql_check` can answer, in a
-    /// database of its own that `extension` prepares.
+    /// database of its own that `extension` prepares, with the extension outside
+    /// the search path in a schema whose name needs quotes.
     fn profiles_say_which_analyzer_answered(uri: &str, name: &str, extension: &str) {
         let name = format!("{name}_{}", std::process::id());
         let output = binary()
@@ -5161,7 +5162,10 @@ CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1
         };
         let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
         let uri = format!("{server}/{name}");
-        let routines = "CREATE TABLE t (a int);
+        let routines = r#"CREATE TABLE t (a int);
+CREATE TABLE "U" (b int);
+CREATE TABLE parted (a int) PARTITION BY RANGE (a);
+CREATE TABLE part PARTITION OF parted FOR VALUES FROM (0) TO (10);
 CREATE FUNCTION wrong() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
 BEGIN
   SELECT missing INTO STRICT n FROM t;
@@ -5178,8 +5182,46 @@ BEGIN
   RETURN n;
 END';
 CREATE FUNCTION clean() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+CREATE FUNCTION advised() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  SELECT 1, 2 INTO n;
+  RETURN n;
+END';
 CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
-CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';";
+CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION shared() RETURNS trigger LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  NEW.a := 1;
+  RETURN NEW;
+END';
+CREATE TRIGGER ins BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE TRIGGER upd BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE TRIGGER ins BEFORE INSERT ON "U" FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE TRIGGER ins BEFORE INSERT ON parted FOR EACH ROW EXECUTE FUNCTION shared();
+CREATE FUNCTION audit() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN
+  IF TG_OP = ''INSERT'' THEN
+    PERFORM a FROM added;
+  ELSE
+    PERFORM a FROM gone;
+  END IF;
+  RETURN NULL;
+END';
+CREATE TRIGGER audit_ins AFTER INSERT ON t REFERENCING NEW TABLE AS added
+  FOR EACH STATEMENT EXECUTE FUNCTION audit();
+CREATE TRIGGER audit_upd AFTER UPDATE ON t REFERENCING OLD TABLE AS gone NEW TABLE AS added
+  FOR EACH STATEMENT EXECUTE FUNCTION audit();
+CREATE FUNCTION commented() RETURNS trigger LANGUAGE plpgsql AS '-- @plpgsql_check_options: relid = "U"
+BEGIN
+  NEW.a := 1;
+  RETURN NEW;
+END';
+CREATE TRIGGER com BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION commented();
+CREATE FUNCTION stamped() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.a := 1; RETURN NEW; END';
+CREATE TRIGGER stamp BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION stamped();
+CREATE FUNCTION evt() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN
+  PERFORM missing;
+END';
+CREATE EVENT TRIGGER evt ON ddl_command_end WHEN TAG IN ('CREATE CAST') EXECUTE FUNCTION evt();"#;
         let setup = format!("{routines} {extension}");
         let output = binary()
             .args(["query", &uri, "-c", &setup])
@@ -5199,47 +5241,144 @@ CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';";
             serde_json::from_str(&profile(routine, "json")).expect("json")
         };
 
-        // Its own findings, with the level and the statement it gave them.
-        for (routine, table, finding) in [
+        // Its own findings, with what it said about each. A trigger function is
+        // checked once for each table and set of transition tables, and the
+        // finding names them. A partition repeats its parent's trigger, so it
+        // is not one of them.
+        let finding =
+            |severity: &str, line: Option<u32>, message: &str, statement: Option<&str>| {
+                serde_json::json!({
+                    "code": "plpgsql_check", "severity": severity, "line": line,
+                    "message": message, "statement": statement,
+                    "detail": null, "hint": null, "tables": [],
+                })
+            };
+        let on = |mut finding: serde_json::Value, tables: serde_json::Value| {
+            finding["tables"] = tables;
+            finding
+        };
+        let no_field = || {
+            let message = "record \"new\" has no field \"a\"";
+            finding("error", Some(3), message, Some("assignment"))
+        };
+        let mut advice = finding(
+            "warning",
+            Some(3),
+            "too many attributes for target variables",
+            Some("SQL statement"),
+        );
+        advice["detail"] = "There are less target variables than output columns in query.".into();
+        advice["hint"] = "Check target variables in SELECT INTO statement".into();
+        for (routine, table, findings) in [
             (
                 "wrong",
                 "[ERROR] plpgsql_check [line 3]: column \"missing\" does not exist\n  \
                  Statement: SQL statement\n",
-                serde_json::json!({
-                    "code": "plpgsql_check", "severity": "error", "line": 3,
-                    "message": "column \"missing\" does not exist", "statement": "SQL statement",
-                }),
+                vec![finding(
+                    "error",
+                    Some(3),
+                    "column \"missing\" does not exist",
+                    Some("SQL statement"),
+                )],
             ),
             (
                 "unused",
                 "[WARNING] plpgsql_check [line 1]: unused variable \"n\"\n  Statement: DECLARE\n",
-                serde_json::json!({
-                    "code": "plpgsql_check", "severity": "warning", "line": 1,
-                    "message": "unused variable \"n\"", "statement": "DECLARE",
-                }),
+                vec![finding(
+                    "warning",
+                    Some(1),
+                    "unused variable \"n\"",
+                    Some("DECLARE"),
+                )],
             ),
             (
                 "param",
                 "[WARNING] plpgsql_check: unused parameter \"p\"\n",
-                serde_json::json!({
-                    "code": "plpgsql_check", "severity": "warning", "line": null,
-                    "message": "unused parameter \"p\"", "statement": null,
-                }),
+                vec![finding("warning", None, "unused parameter \"p\"", None)],
+            ),
+            (
+                "advised",
+                "[WARNING] plpgsql_check [line 3]: too many attributes for target variables\n  \
+                 Statement: SQL statement\n  \
+                 Detail: There are less target variables than output columns in query.\n  \
+                 Hint: Check target variables in SELECT INTO statement\n",
+                vec![advice],
+            ),
+            (
+                "shared",
+                "[ERROR] plpgsql_check [line 3]: record \"new\" has no field \"a\"\n  \
+                 Statement: assignment\n  \
+                 Table: public.\"U\" (trigger ins)\n\
+                 [WARNING] plpgsql_check [line 1]: unused variable \"n\"\n  \
+                 Statement: DECLARE\n  \
+                 Tables: public.parted (trigger ins), public.t (triggers ins, upd)\n",
+                vec![
+                    on(
+                        no_field(),
+                        serde_json::json!([{"name": "public.\"U\"", "triggers": ["ins"]}]),
+                    ),
+                    on(
+                        finding("warning", Some(1), "unused variable \"n\"", Some("DECLARE")),
+                        serde_json::json!([
+                            {"name": "public.parted", "triggers": ["ins"]},
+                            {"name": "public.t", "triggers": ["ins", "upd"]},
+                        ]),
+                    ),
+                ],
+            ),
+            (
+                // Only the insert trigger has no old rows to read.
+                "audit",
+                "[ERROR] plpgsql_check [line 5]: relation \"gone\" does not exist\n  \
+                 Statement: PERFORM\n  \
+                 Table: public.t (trigger audit_ins)\n",
+                vec![on(
+                    finding(
+                        "error",
+                        Some(5),
+                        "relation \"gone\" does not exist",
+                        Some("PERFORM"),
+                    ),
+                    serde_json::json!([{"name": "public.t", "triggers": ["audit_ins"]}]),
+                )],
+            ),
+            (
+                // Its comment names the table, so its trigger's is not the one checked.
+                "commented",
+                "[ERROR] plpgsql_check [line 3]: record \"new\" has no field \"a\"\n  \
+                 Statement: assignment\n",
+                vec![no_field()],
+            ),
+            (
+                "evt",
+                "[ERROR] plpgsql_check [line 2]: column \"missing\" does not exist\n  \
+                 Statement: PERFORM\n",
+                vec![finding(
+                    "error",
+                    Some(2),
+                    "column \"missing\" does not exist",
+                    Some("PERFORM"),
+                )],
             ),
         ] {
             let report = json(routine);
-            assert_eq!(report["findings"], serde_json::json!([finding]));
-            assert_eq!(report["analyzer"], "plpgsql_check", "{report}");
             assert!(report["plpgsql_check_error"].is_null(), "{report}");
+            assert_eq!(report["analyzer"], "plpgsql_check", "{report}");
+            assert_eq!(report["findings"], serde_json::json!(findings));
             let report = profile(routine, "table");
             assert!(report.contains("Profiler: plpgsql_check | "), "{report}");
-            assert!(report.contains(table), "{report}");
+            let count = findings.len();
+            assert!(
+                report.ends_with(&format!("--- Findings ({count} issues) ---\n{table}")),
+                "{report}"
+            );
         }
 
         // It found nothing, so what is shown is not its work.
         for (routine, code) in [
             ("loose", Some("select_into_missing_strict")),
             ("clean", None),
+            ("stamped", None),
         ] {
             let report = json(routine);
             assert_eq!(report["analyzer"], "builtin", "{report}");
@@ -5256,7 +5395,11 @@ CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';";
 
         // It refused the routine.
         for (routine, reason) in [
-            ("trg", "missing trigger relation"),
+            (
+                "trg",
+                "missing trigger relation. No trigger uses this function, so there is no table \
+                 to check it against",
+            ),
             ("plain", "plain() is not a plpgsql function"),
         ] {
             let report = json(routine);
@@ -5284,30 +5427,49 @@ CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';";
         profiles_say_which_analyzer_answered(
             &uri,
             "ign_check_stand_in",
-            r#"UPDATE pg_catalog.pg_extension SET extname = 'plpgsql_check' WHERE extname = 'plpgsql';
-CREATE FUNCTION plpgsql_check_function_tb(funcoid regprocedure)
+            r#"CREATE SCHEMA "Check Tools";
+UPDATE pg_catalog.pg_extension
+SET extname = 'plpgsql_check', extnamespace = '"Check Tools"'::regnamespace WHERE extname = 'plpgsql';
+CREATE FUNCTION "Check Tools".plpgsql_check_function_tb(funcoid regprocedure,
+  relid regclass DEFAULT 0, oldtable name DEFAULT NULL, newtable name DEFAULT NULL)
 RETURNS TABLE(functionid regproc, lineno int, statement text, sqlstate text, message text,
               detail text, hint text, level text, "position" int, query text, context text)
 LANGUAGE plpgsql AS $$
+DECLARE
+  is_trigger boolean := (SELECT prorettype = 'trigger'::regtype FROM pg_proc WHERE oid = funcoid);
 BEGIN
-  CASE funcoid::text
-    WHEN 'trg()' THEN
-      RAISE 'missing trigger relation'
-        USING ERRCODE = '22023', HINT = 'Trigger relation oid must be valid';
-    WHEN 'plain()' THEN
-      RAISE 'plain() is not a plpgsql function' USING ERRCODE = '22023';
-    ELSE
-      RETURN QUERY SELECT funcoid::regproc, r.* FROM (VALUES
-        (3, 'SQL statement', '42703', 'column "missing" does not exist', NULL, NULL, 'error', 8,
-         'SELECT missing               FROM t', NULL),
-        (1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning', NULL, NULL, NULL),
-        (NULL, NULL, '00000', 'unused parameter "p"', NULL, NULL, 'warning extra', NULL, NULL, NULL)
-      ) r WHERE r.column4 = CASE funcoid::text
-        WHEN 'wrong()' THEN 'column "missing" does not exist'
-        WHEN 'unused()' THEN 'unused variable "n"'
-        WHEN 'param(integer)' THEN 'unused parameter "p"'
-      END;
-  END CASE;
+  IF funcoid::text = 'plain()' THEN
+    RAISE 'plain() is not a plpgsql function' USING ERRCODE = '22023';
+  ELSIF funcoid::text = 'commented()' THEN
+    relid := '"U"';
+  END IF;
+  IF is_trigger AND relid = 0::oid THEN
+    RAISE 'missing trigger relation'
+      USING ERRCODE = '22023', HINT = 'Trigger relation oid must be valid';
+  ELSIF NOT is_trigger AND relid <> 0::oid THEN
+    RAISE 'function is not trigger' USING ERRCODE = '22023',
+      HINT = 'Trigger relation oid must not be valid for non dml trigger function.';
+  END IF;
+  RETURN QUERY SELECT funcoid::regproc, r.lineno, r.statement, r.sqlstate, r.message, r.detail,
+    r.hint, r.level, NULL::int, NULL, NULL
+  FROM (VALUES
+    ('wrong()', 3, 'SQL statement', '42703', 'column "missing" does not exist', NULL, NULL, 'error'),
+    ('unused()', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('param(integer)', NULL, NULL, '00000', 'unused parameter "p"', NULL, NULL, 'warning extra'),
+    ('advised()', 3, 'SQL statement', '00000', 'too many attributes for target variables',
+     'There are less target variables than output columns in query.',
+     'Check target variables in SELECT INTO statement', 'warning'),
+    ('shared() on t', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('shared() on parted', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('shared() on part', 1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning'),
+    ('shared() on "U"', 3, 'assignment', '42703', 'record "new" has no field "a"', NULL, NULL, 'error'),
+    ('commented() on "U"', 3, 'assignment', '42703', 'record "new" has no field "a"', NULL, NULL, 'error'),
+    ('audit() on t new added', 5, 'PERFORM', '42P01', 'relation "gone" does not exist', NULL, NULL, 'error'),
+    ('audit() on t', 3, 'PERFORM', '42P01', 'relation "added" does not exist', NULL, NULL, 'error'),
+    ('evt()', 2, 'PERFORM', '42703', 'column "missing" does not exist', NULL, NULL, 'error')
+  ) r (checked, lineno, statement, sqlstate, message, detail, hint, level)
+  WHERE r.checked = concat(funcoid::text, ' on ' || nullif(relid, 0::oid)::regclass::text,
+                           ' old ' || oldtable, ' new ' || newtable);
 END $$;"#,
         );
     }
@@ -5324,7 +5486,7 @@ END $$;"#,
         profiles_say_which_analyzer_answered(
             &uri,
             "ign_check_real",
-            "CREATE EXTENSION plpgsql_check;",
+            r#"CREATE SCHEMA "Check Tools"; CREATE EXTENSION plpgsql_check SCHEMA "Check Tools";"#,
         );
     }
 
@@ -5371,6 +5533,384 @@ END $$;"#,
             .expect("run");
         assert_eq!(code(&output), 0, "{}", stderr(&output));
         assert_ne!(filenode(), before, "the index was not rebuilt");
+    }
+
+    /// Settings that end with a statement limit of one minute, for a live test
+    /// that reads the limit from inside the command it runs.
+    const ONE_MINUTE_FROM_QUERY: &str = "[query]\nstatement-timeout-ms = 60000\n";
+
+    /// Runs a command that has to succeed, with `config` as its configuration.
+    fn succeeds_with_config(config: &str, password: &str, args: &[&str]) -> Output {
+        let root = tempfile::tempdir().expect("private configuration");
+        std::fs::write(root.path().join("config.toml"), config).expect("write configuration");
+        let output = binary()
+            .env("IGNATIUS_CONFIG_DIR", root.path())
+            .env("PGPASSWORD", password)
+            .args(args)
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+        output
+    }
+
+    #[test]
+    fn maintain_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_maintain_limit_{}", std::process::id());
+        // Rebuilding or analyzing the index calls the function, which says what
+        // the limit is there. Nothing has to run for as long as a limit.
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {schema}.t (id int);
+INSERT INTO {schema}.t VALUES (1);
+CREATE FUNCTION {schema}.say_limit(id int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS
+$$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); RETURN id; END $$;
+CREATE INDEX ON {schema}.t ({schema}.say_limit(id));"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let table = format!("{schema}.t");
+        let (_, rest) = uri.split_once("://").expect("a URI");
+        let (userinfo, server) = rest.split_once('@').expect("userinfo");
+        let (user, password) = userinfo.split_once(':').expect("a password");
+        let (host_port, database) = server.split_once('/').expect("a database");
+        let (host, port) = host_port.split_once(':').expect("a port");
+
+        let limit = |config: &str, options: &[&str], action: &[&str]| {
+            let mut args = vec!["maintain"];
+            args.extend(options);
+            args.extend(action);
+            let output = succeeds_with_config(config, password, &args);
+            let said = stderr(&output);
+            let mut limits: Vec<_> = said
+                .lines()
+                .filter_map(|line| Some(line.split_once("limit=")?.1.to_owned()))
+                .collect();
+            limits.dedup();
+            assert_eq!(limits.len(), 1, "{args:?} says one limit: {said}");
+            limits.remove(0)
+        };
+
+        for action in [
+            &["vacuum", "--full", &table][..],
+            &["reindex", &table],
+            &["analyze", &table],
+        ] {
+            assert_eq!(limit("", &[&uri], action), "0", "{action:?}");
+        }
+
+        // Each layer is added to the ones before it and wins over them.
+        let vacuum = ["vacuum", "--full", &table];
+        let mut config = ONE_MINUTE_FROM_QUERY.to_owned();
+        assert_eq!(limit(&config, &[&uri], &vacuum), "1min", "[query]");
+        config.push_str("[connection]\nstatement-timeout-seconds = 120\n");
+        assert_eq!(limit(&config, &[&uri], &vacuum), "2min", "[connection]");
+        config.push_str(&format!(
+            "[profiles.limited]\nhost = \"{host}\"\nport = {port}\ndbname = \"{database}\"\n\
+             user = \"{user}\"\nstatement-timeout = \"3m\"\n"
+        ));
+        assert_eq!(limit(&config, &["@limited"], &vacuum), "3min", "profile");
+        for (flag, expected) in [("4m", "4min"), ("0", "0")] {
+            let options = ["@limited", "--statement-timeout", flag];
+            assert_eq!(limit(&config, &options, &vacuum), expected, "flag {flag}");
+        }
+    }
+
+    #[test]
+    fn run_routine_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_routine_limit_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE FUNCTION {schema}.say_limit() RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); END $$;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let routine = format!("{schema}.say_limit");
+        let notice = |config: &str, command: &str| {
+            let args = [command, &uri, &routine, "--format", "json"];
+            let output = succeeds_with_config(config, "", &args);
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+            report["notices"][0]["message"].clone()
+        };
+
+        assert_eq!(notice("", "run-routine"), "limit=0");
+        assert_eq!(notice(ONE_MINUTE_FROM_QUERY, "run-routine"), "limit=1min");
+        // Nobody chose the arguments of a profile's sample call, so it stays
+        // bounded, and the report says when it was cut off.
+        assert_eq!(notice("", "profile-routine"), "limit=30s");
+    }
+
+    #[test]
+    fn sync_has_no_statement_timeout_unless_one_is_configured() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_sync_limit_{}", std::process::id());
+        let table = format!("{schema}.t");
+        let _source = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {table} (id int, written_under text);
+INSERT INTO {table} VALUES (1, 'source');"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let run = |uri: &str, sql: &str| {
+            stdout(&succeeds_with_config(
+                "",
+                "",
+                &["query", uri, "--format", "csv", "-c", sql],
+            ))
+        };
+        run(&uri, &format!("CREATE DATABASE {schema}"));
+        let _destination = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {schema} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let destination = format!("{server}/{schema}");
+        // The trigger runs inside the destination COPY and keeps what it reads.
+        run(
+            &destination,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE TABLE {table} (id int, written_under text);
+CREATE FUNCTION {schema}.keep_limit() RETURNS trigger LANGUAGE plpgsql AS
+$$ BEGIN NEW.written_under := current_setting('statement_timeout'); RETURN NEW; END $$;
+CREATE TRIGGER keep_limit BEFORE INSERT ON {table}
+FOR EACH ROW EXECUTE FUNCTION {schema}.keep_limit();"
+            ),
+        );
+
+        for (config, expected) in [("", "0"), (ONE_MINUTE_FROM_QUERY, "1min")] {
+            succeeds_with_config(
+                config,
+                "",
+                &[
+                    "sync",
+                    "--source",
+                    &uri,
+                    "--target",
+                    &destination,
+                    "--schema",
+                    &schema,
+                    "--truncate",
+                ],
+            );
+            let copied = run(&destination, &format!("SELECT written_under FROM {table}"));
+            assert_eq!(copied.lines().last(), Some(expected), "{copied}");
+        }
+    }
+
+    /// A database of its own, holding a table whose rebuild sleeps for a minute
+    /// and a routine that locks the table and then sleeps as long.
+    ///
+    /// In the shared database, an `ANALYZE` of everything by another test would
+    /// sleep there too. Dropping it with `FORCE` ends whatever still runs in it.
+    #[cfg(unix)]
+    fn slow_work(uri: &str, name: &str) -> (SqlFixture, String) {
+        let created = succeeds_with_config(
+            "",
+            "",
+            &["query", uri, "-c", &format!("CREATE DATABASE {name}")],
+        );
+        assert_eq!(code(&created), 0);
+        let fixture = SqlFixture {
+            uri: uri.to_owned(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let database = format!("{server}/{name}");
+        let key = |body: &str| {
+            format!(
+                "CREATE OR REPLACE FUNCTION public.key(id int) RETURNS int
+LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN {body} RETURN id; END $$;"
+            )
+        };
+        let setup = format!(
+            "CREATE TABLE public.{name} (id int);
+INSERT INTO public.{name} VALUES (1);
+{quick}
+CREATE INDEX ON public.{name} (public.key(id));
+{slow}
+CREATE FUNCTION public.{name}() RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN LOCK TABLE public.{name}; PERFORM pg_sleep(60); END $$;",
+            quick = key(""),
+            slow = key("PERFORM pg_sleep(60);"),
+        );
+        succeeds_with_config("", "", &["query", &database, "-c", &setup]);
+        (fixture, database)
+    }
+
+    /// Starts a command and returns once PostgreSQL reports it asleep.
+    #[cfg(unix)]
+    fn start_slow_work(uri: &str, name: &str, args: &[&str]) -> std::process::Child {
+        use std::process::Stdio;
+
+        let mut child = binary()
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        wait_for_server_activity(&mut child, uri, name);
+        child
+    }
+
+    #[cfg(unix)]
+    fn count(uri: &str, sql: &str) -> String {
+        let output = succeeds_with_config("", "", &["query", uri, "--format", "csv", "-c", sql]);
+        stdout(&output)
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ctrl_c_stops_maintain_and_run_routine_on_the_server() {
+        use std::time::{Duration, Instant};
+
+        let uri = uri_or_skip!();
+        let name = format!("cli_cancel_{}", std::process::id());
+        let (_fixture, database) = slow_work(&uri, &name);
+        let locks = |mode: &str| {
+            count(
+                &database,
+                &format!(
+                    "SELECT count(*) AS n FROM pg_locks WHERE granted AND mode = '{mode}' \
+                     AND relation = 'public.{name}'::regclass"
+                ),
+            )
+        };
+        let running = || {
+            count(
+                &uri,
+                &format!(
+                    "SELECT count(*) AS n FROM pg_stat_activity WHERE state <> 'idle' \
+                     AND query LIKE '%{name}%' AND pid <> pg_backend_pid()"
+                ),
+            )
+        };
+
+        let table = format!("public.{name}");
+        for (args, mode) in [
+            (
+                vec!["maintain", &database, "vacuum", "--full", &table],
+                "AccessExclusiveLock",
+            ),
+            (vec!["maintain", &database, "reindex", &table], "ShareLock"),
+            (
+                vec!["run-routine", &database, &table],
+                "AccessExclusiveLock",
+            ),
+        ] {
+            let child = start_slow_work(&uri, &name, &args);
+            assert_eq!(locks(mode), "1", "{args:?} holds its lock while it runs");
+            unsafe_free_interrupt(child.id());
+            let output = child.wait_with_output().expect("wait");
+            let said = stderr(&output);
+            assert_eq!(output.status.code(), Some(8), "{args:?}: {said}");
+            assert!(said.contains("Cancellation requested"), "{args:?}: {said}");
+            assert!(
+                said.contains("canceling statement due to user request"),
+                "{args:?} repeats the server's confirmation: {said}"
+            );
+            // PostgreSQL sends its error just before it lets go. A minute of
+            // sleep was left, so nothing but the cancellation explains this.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while (running(), locks(mode)) != ("0".to_owned(), "0".to_owned()) {
+                assert!(Instant::now() < deadline, "{args:?} is still running");
+            }
+        }
+    }
+
+    /// Relays one connection to the server at `server`, and loses the request to
+    /// cancel, which arrives on a second one. It is refused, or it is accepted
+    /// and dropped, as by a proxy that does not know what to do with it.
+    #[cfg(unix)]
+    fn relay_without_cancel(server: String, refuse: bool) -> std::net::SocketAddr {
+        use std::io::Read as _;
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
+        let address = listener.local_addr().expect("relay address");
+        std::thread::spawn(move || {
+            let (client, _) = listener.accept().expect("the command connects");
+            let upstream = TcpStream::connect(server).expect("reach the fixture");
+            for (from, to) in [(&client, &upstream), (&upstream, &client)] {
+                let (mut from, mut to) = (
+                    from.try_clone().expect("relay socket"),
+                    to.try_clone().expect("relay socket"),
+                );
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut from, &mut to);
+                    let _ = to.shutdown(std::net::Shutdown::Write);
+                });
+            }
+            if refuse {
+                return;
+            }
+            while let Ok((mut request, _)) = listener.accept() {
+                let _ = request.read(&mut [0; 16]);
+            }
+        });
+        address
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancellation_postgresql_never_confirms_is_not_reported_as_one() {
+        use std::io::{BufRead as _, BufReader, Read as _};
+
+        let uri = uri_or_skip!();
+        let name = format!("cli_cancel_lost_{}", std::process::id());
+        let (_fixture, database) = slow_work(&uri, &name);
+        let (scheme_and_user, server_and_name) = database.split_once('@').expect("userinfo");
+        let (server, _) = server_and_name.split_once('/').expect("a database");
+        let table = format!("public.{name}");
+
+        for (command, refuse, reason) in [
+            ("maintain", true, "could not be delivered"),
+            ("maintain", false, "did not confirm the cancellation"),
+            ("run-routine", false, "did not confirm the cancellation"),
+        ] {
+            let relay = relay_without_cancel(server.to_owned(), refuse);
+            let relayed = format!("{scheme_and_user}@{relay}/{name}?sslmode=disable");
+            let args = match command {
+                "maintain" => vec!["maintain", &relayed, "vacuum", "--full", &table],
+                _ => vec![command, &relayed, &table],
+            };
+            let mut child = start_slow_work(&uri, &name, &args);
+            unsafe_free_interrupt(child.id());
+            let mut reader = BufReader::new(child.stderr.take().expect("stderr"));
+            let mut said = String::new();
+            if !refuse {
+                // Only a second Ctrl+C ends the wait for an answer.
+                reader.read_line(&mut said).expect("the first line");
+                assert!(said.contains("Cancellation requested"), "{said}");
+                unsafe_free_interrupt(child.id());
+            }
+            reader.read_to_string(&mut said).expect("the rest");
+            let status = child.wait().expect("wait");
+
+            assert_eq!(status.code(), Some(4), "{command}: {said}");
+            assert!(said.contains(reason), "{command}: {said}");
+            assert!(said.contains("may still be running"), "{command}: {said}");
+            assert!(!said.contains("Cancelled"), "{command}: {said}");
+            // And it is, which is why the client must not say otherwise.
+            let stop = format!(
+                "SELECT count(pg_terminate_backend(pid)) AS n FROM pg_stat_activity \
+                 WHERE state = 'active' AND query LIKE '%{name}%' AND pid <> pg_backend_pid()"
+            );
+            assert_eq!(count(&uri, &stop), "1", "{command}");
+        }
     }
 }
 

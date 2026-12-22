@@ -3951,6 +3951,76 @@ fn runtime() -> Result<tokio::runtime::Runtime, Diagnostic> {
         })
 }
 
+/// Every Ctrl+C from the moment this is created.
+#[cfg(unix)]
+type Interrupts = tokio::signal::unix::Signal;
+#[cfg(windows)]
+type Interrupts = tokio::signal::windows::CtrlC;
+
+fn interrupts() -> Result<Interrupts, Diagnostic> {
+    #[cfg(unix)]
+    let listener = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
+    #[cfg(windows)]
+    let listener = tokio::signal::windows::ctrl_c();
+    listener.map_err(|error| {
+        Diagnostic::new(
+            DiagnosticKind::Internal,
+            "could not prepare Ctrl+C handling",
+            "running a command that Ctrl+C can cancel",
+        )
+        .likely_cause(error.to_string())
+    })
+}
+
+/// Runs `work` on the server until PostgreSQL answers. Ctrl+C asks it to cancel.
+///
+/// The answer decides the outcome, so a command that finished first is reported
+/// as finished. When the request cannot be delivered, or a second Ctrl+C ends
+/// the wait, nothing says that the command stopped, and neither does this.
+///
+/// `work` must be admitted through `cancellation`.
+async fn cancel_on_ctrl_c<T>(
+    err: &mut impl Write,
+    cancellation: &crate::postgres::session::StatementCancellation,
+    work: impl Future<Output = Result<T, Diagnostic>>,
+) -> Result<T, Diagnostic> {
+    let mut work = std::pin::pin!(work);
+    // Before the command is sent, so that no Ctrl+C can end the client alone.
+    let mut first = interrupts()?;
+    tokio::select! {
+        biased;
+        answer = &mut work => return answer,
+        _ = first.recv() => {}
+    }
+
+    let delivered = cancellation.request_cancel().await;
+    // Presses made while the request was on its way asked for the same thing.
+    let mut second = interrupts()?;
+    if delivered.is_ok() {
+        let _ = writeln!(
+            err,
+            "Cancellation requested. Press Ctrl+C again to stop waiting for PostgreSQL."
+        );
+    }
+    let unconfirmed = async {
+        if let Err(undelivered) = delivered {
+            return undelivered;
+        }
+        second.recv().await;
+        Diagnostic::new(
+            DiagnosticKind::Connection,
+            "PostgreSQL did not confirm the cancellation, so the command may still be running",
+            "waiting for the command to stop",
+        )
+        .next_action("check with ignatius activity, and stop it with pg_cancel_backend()")
+    };
+    tokio::select! {
+        biased;
+        answer = &mut work => answer,
+        diagnostic = unconfirmed => Err(diagnostic),
+    }
+}
+
 /// The cloud identity providers this run understands, from configuration.
 ///
 /// Built-ins are added by the registry; this is only what the file defined, and
@@ -4131,6 +4201,15 @@ fn parse_cli_routine_value(raw: &str) -> crate::routine::RoutineArgument {
     RoutineArgument::Text(unquoted.unwrap_or_else(|| value.to_owned()))
 }
 
+/// The statement limit for a command that runs the user's own work, for as long
+/// as that takes: maintenance, a routine call, a copy between databases.
+///
+/// It applies when the target names no `statement_timeout`, as it does in the
+/// workbench. Zero, the default, sets nothing, so the server's own limit holds.
+fn configured_statement_timeout(config: &config::Config) -> std::time::Duration {
+    std::time::Duration::from_millis(config.query.statement_timeout_ms)
+}
+
 fn run_routine_command(
     args: &RunRoutineArgs,
     paths: &Paths,
@@ -4201,7 +4280,7 @@ fn run_routine_command(
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
         &target,
-        std::time::Duration::from_secs(30),
+        configured_statement_timeout(&loaded.config),
     ))?;
 
     let call = crate::routine::RoutineCall {
@@ -4209,12 +4288,14 @@ fn run_routine_command(
         options: crate::routine::RoutineExecutionOptions {
             args: parsed_args,
             rollback_savepoint: args.rollback,
-            timeout_ms: Some(30_000),
+            timeout_ms: None,
         },
     };
-    let result = rt.block_on(session.call_routine(
-        &call,
-        &crate::postgres::session::StatementCancellation::new(),
+    let cancellation = crate::postgres::session::StatementCancellation::new();
+    let result = rt.block_on(cancel_on_ctrl_c(
+        err,
+        &cancellation,
+        session.call_routine(&call, &cancellation),
     ))?;
 
     let rendered = match args.format {
@@ -4595,6 +4676,16 @@ fn run_notify(
     Ok(ExitCode::Success)
 }
 
+async fn maintain_until_answered(
+    session: &crate::postgres::Session,
+    options: &crate::ops::MaintenanceOptions,
+    err: &mut impl Write,
+) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
+    let cancellation = crate::postgres::session::StatementCancellation::new();
+    let work = session.execute_maintenance_cancellable(options, &cancellation);
+    cancel_on_ctrl_c(err, &cancellation, work).await
+}
+
 fn run_maintain(
     args: &MaintainArgs,
     paths: &Paths,
@@ -4651,7 +4742,7 @@ fn run_maintain(
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
         &target,
-        std::time::Duration::from_secs(30),
+        configured_statement_timeout(&loaded.config),
     ))?;
 
     match &args.action {
@@ -4702,7 +4793,7 @@ fn run_maintain(
                 confirm_production: args.confirm_production,
             };
 
-            let res = rt.block_on(session.execute_maintenance(&opts))?;
+            let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
             for notice in &res.notices {
                 writeln!(err, "{notice}").map_err(io_diagnostic)?;
             }
@@ -4719,7 +4810,7 @@ fn run_maintain(
                 confirm_production: args.confirm_production,
             };
 
-            let res = rt.block_on(session.execute_maintenance(&opts))?;
+            let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
             for notice in &res.notices {
                 writeln!(err, "{notice}").map_err(io_diagnostic)?;
             }
@@ -4763,7 +4854,7 @@ fn run_maintain(
                 confirm_production: args.confirm_production,
             };
 
-            let res = rt.block_on(session.execute_maintenance(&opts))?;
+            let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
             for notice in &res.notices {
                 writeln!(err, "{notice}").map_err(io_diagnostic)?;
             }
@@ -5562,16 +5653,17 @@ fn run_sync(
 
     let src_target = authenticate_target(src_target, &loaded.config)?;
     let rt = runtime()?;
+    let statement_timeout = configured_statement_timeout(&loaded.config);
     let src_session = rt.block_on(crate::postgres::session::connect(
         &src_target,
-        std::time::Duration::from_secs(30),
+        statement_timeout,
     ))?;
 
     let report = if let Some(tgt_target) = tgt_target {
         let tgt_target = authenticate_target(tgt_target, &loaded.config)?;
         let mut tgt_session = rt.block_on(crate::postgres::session::connect(
             &tgt_target,
-            std::time::Duration::from_secs(30),
+            statement_timeout,
         ))?;
         rt.block_on(src_session.execute_sync_pipeline(
             Some(&mut tgt_session),
