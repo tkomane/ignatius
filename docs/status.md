@@ -88,6 +88,21 @@ before trusting anything else.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
 
+## A profile says which analyzer its findings came from - 22 December 2026
+
+- **What was wrong**:
+  - An error from the `plpgsql_check` extension was dropped. The built-in analyzer's findings were shown instead, still under `Profiler: plpgsql_check`, because that label only meant the extension was installed. The same happened when the extension ran and found nothing.
+  - The code read a column named `stmt`. The extension calls it `statement` (checked in versions 1.16 to 2.12.1), so it was never shown. Its `level` was ignored, so its errors were reported as warnings.
+- **What changed**:
+  - The report has an `analyzer` and a `plpgsql_check_error`. The table and the workbench screen name the analyzer, and add a line when `plpgsql_check` failed or found nothing. `has_plpgsql_check` still means installed.
+  - `level` `error` is an error. The extension's six other levels are kinds of warning and stay warnings.
+  - A failed lookup of the extension now fails the profile. It was read as "not installed".
+- **Limits**:
+  - A table trigger function is always refused with `missing trigger relation`, because Ignatius does not pass the table, unless a comment in the function names it. A routine in another language is refused too.
+  - The extension is called without its schema, so one installed outside the search path fails. That was hidden and is now reported.
+  - The extension's `detail`, `hint` and `query` are not shown, nor which kind of warning a finding is.
+- **Verification**: recorded in the pull request. The fixture servers and CI do not have the extension: they run a stand-in that returns recorded rows. The same tests pass against the real one, 2.12.1 on PostgreSQL 18.7, in a separate container that `docs/operations/verification.md` describes.
+
 ## Overloads are told apart, and a profile says when its call failed - 22 December 2026
 
 - **What was wrong**:
