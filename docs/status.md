@@ -44,7 +44,7 @@ before trusting anything else.
   - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
 - **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
 - **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
-- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them (addressed by the entry above).
+- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them (addressed by "The routine tables escape what the server sends" above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner takes argument values - 22 December 2026
