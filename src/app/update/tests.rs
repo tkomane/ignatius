@@ -15445,17 +15445,27 @@ fn the_profile_screen_says_which_analyzer_answered_and_why() {
         let answered = screen(size, &|report| {
             report.has_plpgsql_check = true;
             report.analyzer = RoutineAnalyzer::PlpgsqlCheck;
-            report.findings = vec![crate::routine::plpgsql_check_finding(
-                Some(3),
-                Some("SQL statement".into()),
-                Some("error"),
-                "column \"missing\" does not exist".into(),
-            )];
+            report.findings = vec![crate::routine::ProfileFinding {
+                code: "plpgsql_check".into(),
+                severity: crate::routine::ProfileFindingSeverity::Error,
+                message: "column \"missing\" does not exist".into(),
+                line: Some(3),
+                statement: Some("SQL statement".into()),
+                detail: Some("what the server knows".into()),
+                hint: Some("what to do".into()),
+                tables: vec![crate::routine::CheckedTable {
+                    name: "public.orders".into(),
+                    triggers: vec!["ins".into(), "upd".into()],
+                }],
+            }];
         });
         for part in [
             "Engine: plpgsql_check  Findings: 1",
             "[Error] plpgsql_check:line 3 column \"missing\" does not exist",
             "Statement: SQL statement",
+            "Detail: what the server knows",
+            "Hint: what to do",
+            "Table: public.orders (triggers ins, upd)",
         ] {
             assert!(answered.contains(part), "{size:?} {part}\n{answered}");
         }

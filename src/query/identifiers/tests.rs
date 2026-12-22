@@ -381,11 +381,19 @@ fn every_builder_quotes_a_hostile_name_as_one_identifier() {
         .filter(|(_, sql)| !sql.contains(escaped))
         .collect();
     assert!(unsafe_sql.is_empty(), "{unsafe_sql:#?}");
-    let check = crate::routine::plpgsql_check_sql(r#"s."a""'); DELETE FROM t; --"(integer)"#);
-    assert!(
-        check.contains(r#"('s."a""''); DELETE FROM t; --"(integer)'::pg_catalog.regprocedure)"#),
-        "{check}"
-    );
+    let identity = r#"s."a""'); DELETE FROM t; --"(integer)"#;
+    let literal = r#"'s."a""''); DELETE FROM t; --"(integer)'::pg_catalog.regprocedure"#;
+    for per_trigger in [false, true] {
+        let check = crate::routine::plpgsql_check_sql(HOSTILE_NAME, identity, per_trigger);
+        assert!(
+            check.contains(&format!(
+                r#""{escaped}".plpgsql_check_function_tb({literal}"#
+            )),
+            "{check}"
+        );
+    }
+    let lookup = crate::routine::has_trigger_sql(identity);
+    assert!(lookup.contains(literal), "{lookup}");
 }
 
 #[test]

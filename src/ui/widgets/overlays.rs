@@ -4065,6 +4065,12 @@ pub(crate) fn render_routine_runner(
                                 theme.style(Token::Muted),
                             )));
                         }
+                        for remark in f.remarks() {
+                            lines.push(Line::from(Span::styled(
+                                format!("     {remark}"),
+                                theme.style(Token::Muted),
+                            )));
+                        }
                     }
                 }
                 if !prof.routine.source.is_empty() {
