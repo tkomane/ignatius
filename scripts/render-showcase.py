@@ -24,14 +24,30 @@ under `docs/assets/motion`:
     python3 scripts/render-showcase.py /private/tmp/ignatius-showcase/motion.jsonl \
         docs/assets/screenshots --motion-output docs/assets/motion \
         --font-dir "$HOME/Library/Fonts" --fallback-font /System/Library/Fonts/Menlo.ttc
+
+The scripted tours are the recordings the README plays. The test
+`tour_showcase` writes one `tours/<name>.jsonl` each; a tour becomes a looping
+GIF, `<name>.gif`, and a still poster, `<name>-still.png`. They are GIFs
+because some of the places a README is read show only the first frame of an
+animated PNG. They have no studio mat, so the text is as large as the page
+allows, and the title bar shows the key that was just pressed:
+
+    IGNATIUS_SHOWCASE_CAPTURE_DIR=/private/tmp/ignatius-showcase \
+        cargo --locked test --lib -- tour_showcase
+    python3 scripts/render-showcase.py \
+        /private/tmp/ignatius-showcase/tours/theme-picker.jsonl \
+        docs/assets/screenshots --gif-output docs/assets/motion \
+        --font-dir "$HOME/Library/Fonts" --fallback-font /System/Library/Fonts/Menlo.ttc
 """
 
 import argparse
 from functools import lru_cache
+import io
 import json
 import math
 from pathlib import Path
 import re
+import struct
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, PngImagePlugin
 
@@ -163,7 +179,15 @@ def load_chrome_fonts(regular_mono: ImageFont.FreeTypeFont):
     return brand_font, ui_font
 
 
-def glyph_masks(fonts, fallback):
+def glyph_masks(fonts, fallback, ink_levels=None):
+    """Rasterized glyphs, optionally with their edges held to `ink_levels`.
+
+    A GIF frame has 256 colours. Six levels of antialiasing per colour pair
+    keep a frame inside that without dithering the text.
+    """
+    if ink_levels:
+        step = 255 / (ink_levels - 1)
+        posterize = [round(round(value / step) * step) for value in range(256)]
     missing = {font: bytes(font.getmask("\U0010ffff")) for font in fonts.values()}
 
     @lru_cache(maxsize=4096)
@@ -195,7 +219,7 @@ def glyph_masks(fonts, fallback):
                 dx = (CELL_WIDTH - nw) // 2
                 dy = (CELL_HEIGHT - nh) // 2
                 tile.paste(glyph_img, (dx, dy))
-            return tile, 0
+            return tile.point(posterize) if ink_levels else tile, 0
 
         adv = round(font.getlength(symbol))
         tile_w = max(CELL_WIDTH, adv + 2)
@@ -204,7 +228,7 @@ def glyph_masks(fonts, fallback):
         ImageDraw.Draw(tile).text(
             (draw_x, BASELINE), symbol, font=font, fill=255, anchor="ls"
         )
-        return tile, 0
+        return tile.point(posterize) if ink_levels else tile, 0
 
     return mask
 
@@ -454,7 +478,22 @@ def draw_buffer(image, scene, mask, buf_x0, buf_y0):
                 )
 
 
-def render_scene(scene, fonts, chrome_fonts, mask, frame_spec=None):
+def draw_keycap(draw, right, middle, label, font, spec):
+    """The key a tour has just pressed, at the right of the title bar."""
+    text_w = draw.textlength(label, font=font)
+    pad_x, half_h = 9 * SCALE, 12 * SCALE
+    box = (right - text_w - pad_x * 2, middle - half_h, right, middle + half_h)
+    draw.rounded_rectangle(
+        box,
+        radius=6 * SCALE,
+        fill=lerp_rgb(spec["title_bg"], spec["title_accent"], 0.16),
+        outline=lerp_rgb(spec["title_bg"], spec["title_accent"], 0.62),
+        width=SCALE,
+    )
+    draw.text((box[0] + pad_x, middle), label, font=font, fill=spec["title_accent"], anchor="lm")
+
+
+def render_scene(scene, fonts, chrome_fonts, mask, frame_spec=None, mat=True):
     cols, rows = scene["width"], scene["height"]
     surface_bg = scene_surface_bg(scene)
     spec = frame_spec or studio_palette(scene.get("studio", scene["scene"]), surface_bg)
@@ -463,35 +502,37 @@ def render_scene(scene, fonts, chrome_fonts, mask, frame_spec=None):
     buf_h = rows * CELL_HEIGHT
     win_w = buf_w + WIN_PAD_X * 2
     win_h = TITLEBAR_H + WIN_PAD_Y + buf_h + WIN_PAD_Y
-    canvas_w = win_w + MAT_PAD_X * 2
-    canvas_h = win_h + MAT_PAD_TOP + MAT_PAD_BOTTOM
+    pad_x, pad_top, pad_bottom = (MAT_PAD_X, MAT_PAD_TOP, MAT_PAD_BOTTOM) if mat else (0, 0, 0)
+    canvas_w = win_w + pad_x * 2
+    canvas_h = win_h + pad_top + pad_bottom
 
-    wx0, wy0 = MAT_PAD_X, MAT_PAD_TOP
+    wx0, wy0 = pad_x, pad_top
     wx1, wy1 = wx0 + win_w - 1, wy0 + win_h - 1
 
-    # 1. Studio ambient mat
-    backdrop = make_studio_backdrop(canvas_w, canvas_h, spec).convert("RGBA")
+    if mat:
+        # 1. Studio ambient mat
+        backdrop = make_studio_backdrop(canvas_w, canvas_h, spec).convert("RGBA")
 
-    # 2. Multi-stage macOS ambient + contact drop shadow
-    ambient = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-    a_draw = ImageDraw.Draw(ambient)
-    a_draw.rounded_rectangle(
-        (wx0, wy0 + 14 * SCALE, wx1, wy1 + 14 * SCALE),
-        radius=WINDOW_RADIUS,
-        fill=(0, 0, 0, spec["shadow_alpha"]),
-    )
-    ambient = ambient.filter(ImageFilter.GaussianBlur(radius=22 * SCALE))
-    backdrop = Image.alpha_composite(backdrop, ambient)
+        # 2. Multi-stage macOS ambient + contact drop shadow
+        ambient = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        a_draw = ImageDraw.Draw(ambient)
+        a_draw.rounded_rectangle(
+            (wx0, wy0 + 14 * SCALE, wx1, wy1 + 14 * SCALE),
+            radius=WINDOW_RADIUS,
+            fill=(0, 0, 0, spec["shadow_alpha"]),
+        )
+        ambient = ambient.filter(ImageFilter.GaussianBlur(radius=22 * SCALE))
+        backdrop = Image.alpha_composite(backdrop, ambient)
 
-    contact = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-    c_draw = ImageDraw.Draw(contact)
-    c_draw.rounded_rectangle(
-        (wx0, wy0 + 3 * SCALE, wx1, wy1 + 3 * SCALE),
-        radius=WINDOW_RADIUS,
-        fill=(0, 0, 0, spec["shadow_alpha"] // 2),
-    )
-    contact = contact.filter(ImageFilter.GaussianBlur(radius=5 * SCALE))
-    backdrop = Image.alpha_composite(backdrop, contact)
+        contact = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+        c_draw = ImageDraw.Draw(contact)
+        c_draw.rounded_rectangle(
+            (wx0, wy0 + 3 * SCALE, wx1, wy1 + 3 * SCALE),
+            radius=WINDOW_RADIUS,
+            fill=(0, 0, 0, spec["shadow_alpha"] // 2),
+        )
+        contact = contact.filter(ImageFilter.GaussianBlur(radius=5 * SCALE))
+        backdrop = Image.alpha_composite(backdrop, contact)
 
     # 3. Rounded floating terminal window interior
     win_layer = Image.new("RGB", (canvas_w, canvas_h), surface_bg)
@@ -543,6 +584,8 @@ def render_scene(scene, fonts, chrome_fonts, mask, frame_spec=None):
         fill=spec["title_muted"],
         anchor="lm",
     )
+    if keys := scene.get("keys"):
+        draw_keycap(w_draw, wx1 - 14 * SCALE, dot_y, keys, ui_font, spec)
 
     # Paint live Ratatui buffer inside the padded window viewport
     draw_buffer(win_layer, scene, mask, buf_x0, buf_y0)
@@ -551,7 +594,7 @@ def render_scene(scene, fonts, chrome_fonts, mask, frame_spec=None):
     win_mask = Image.new("L", (canvas_w, canvas_h), 0)
     m_draw = ImageDraw.Draw(win_mask)
     m_draw.rounded_rectangle((wx0, wy0, wx1, wy1), radius=WINDOW_RADIUS, fill=255)
-    composed = Image.composite(win_layer, backdrop.convert("RGB"), win_mask)
+    composed = Image.composite(win_layer, backdrop.convert("RGB"), win_mask) if mat else win_layer
 
     # Crisp 1px outer window border and subtle inner glass highlight
     rim_draw = ImageDraw.Draw(composed)
@@ -574,7 +617,75 @@ def render_scene(scene, fonts, chrome_fonts, mask, frame_spec=None):
         "Description",
         f"{scene['subtitle']}. Synthetic Ratatui buffer ({cols}x{rows}) at 2x Retina studio resolution.",
     )
+    if not mat:
+        composed.putalpha(win_mask)
     return composed, meta
+
+
+def gif_image_data(indexed):
+    """The LZW image data Pillow writes for one indexed frame."""
+    stream = io.BytesIO()
+    indexed.save(stream, "GIF", optimize=False, interlace=False)
+    data = stream.getvalue()
+    at = 13 + (3 << ((data[10] & 7) + 1) if data[10] & 0x80 else 0)
+    while data[at] == 0x21:  # extension blocks
+        at += 2
+        while data[at]:
+            at += data[at] + 1
+        at += 1
+    assert data[at] == 0x2C, "an image descriptor"
+    flags = data[at + 9]
+    at += 10 + (3 << ((flags & 7) + 1) if flags & 0x80 else 0)
+    end = at + 1
+    while data[end]:
+        end += data[end] + 1
+    return data[at : end + 1]
+
+
+def write_gif(path, images, durations):
+    """Write a looping GIF whose frames hold only the pixels that changed.
+
+    Each frame has its own palette. Up to 255 colours are stored exactly;
+    beyond that the nearest 255 are used, without dithering.
+    """
+    clear = 255
+    width, height = images[0].size
+    out = bytearray(b"GIF89a" + struct.pack("<HHBBB", width, height, 0x70, 0, 0))
+    out += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    window = images[0].getchannel("A").point(lambda value: 255 if value >= 128 else 0)
+    previous, clock, written = None, 0, 0
+    for image, duration in zip(images, durations):
+        frame = image.convert("RGB")
+        if previous is None:
+            box, changed = (0, 0, width, height), window
+        else:
+            r, g, b = ImageChops.difference(frame, previous).split()
+            changed = ImageChops.lighter(ImageChops.lighter(r, g), b).point(
+                lambda value: 255 if value else 0
+            )
+            changed = ImageChops.multiply(changed, window)
+            box = changed.getbbox() or (0, 0, 1, 1)
+        crop, keep = frame.crop(box), changed.crop(box)
+        # Pixels that will be transparent must not spend the palette.
+        flat = Image.new("RGB", crop.size, (0, 0, 0))
+        flat.paste(crop, (0, 0), keep)
+        indexed = flat.quantize(clear, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        palette = (indexed.getpalette() or [])[: clear * 3]
+        indexed.paste(clear, (0, 0), keep.point(lambda value: 255 - value))
+        table = bytes(palette).ljust(768, b"\0")
+        indexed.putpalette(table)
+        # A GIF counts in hundredths of a second; carry what rounding drops.
+        clock += duration
+        delay = max(2, round(clock / 10) - written)
+        written += delay
+        out += struct.pack("<BBBBHBB", 0x21, 0xF9, 4, (1 << 2) | 1, delay, clear, 0)
+        out += struct.pack(
+            "<BHHHHB", 0x2C, box[0], box[1], box[2] - box[0], box[3] - box[1], 0x80 | 7
+        )
+        out += table + gif_image_data(indexed)
+        previous = frame
+    out += b"\x3b"
+    path.write_bytes(out)
 
 
 def delta_frames(images):
@@ -597,14 +708,15 @@ def delta_frames(images):
     return frames
 
 
-def render_sequence(name, frames, fonts, chrome_fonts, mask, out_dir):
+def render_sequence(name, frames, fonts, chrome_fonts, mask, out_dir, gif=False):
     """Assemble one captured sequence into an animated PNG and a still poster.
 
     Every frame is a real widget buffer captured at an explicit motion time by
     the acceptance harness; nothing is tweened here. The window chrome and the
     studio mat come from the first frame so only the terminal content moves.
     The poster is the frame marked `poster`, or the last frame, and is what a
-    reader who prefers reduced motion sees instead.
+    reader who prefers reduced motion sees instead. A tour is written as a GIF
+    of the bare window.
     """
     if not re.fullmatch(r"[a-z0-9-]+", name):
         raise ValueError(f"Invalid sequence name {name!r}")
@@ -616,7 +728,9 @@ def render_sequence(name, frames, fonts, chrome_fonts, mask, out_dir):
     spec = studio_palette(first.get("studio", name), scene_surface_bg(first))
     images, durations, poster = [], [], None
     for scene in frames:
-        image, meta = render_scene(scene, fonts, chrome_fonts, mask, frame_spec=spec)
+        image, meta = render_scene(
+            scene, fonts, chrome_fonts, mask, frame_spec=spec, mat=not gif
+        )
         delay = int(scene["delay_ms"])
         if not 10 <= delay <= 10_000:
             raise ValueError(f"{name}: frame {scene['frame']} delay {delay} ms is out of range")
@@ -625,6 +739,11 @@ def render_sequence(name, frames, fonts, chrome_fonts, mask, out_dir):
         if scene.get("poster"):
             poster = (image, meta)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if gif:
+        write_gif(out_dir / f"{name}.gif", images, durations)
+        still, meta = poster or (images[-1], meta)
+        still.save(out_dir / f"{name}-still.png", optimize=True, pnginfo=meta)
+        return
     encoded = delta_frames(images)
     encoded[0].save(
         out_dir / f"{name}.png",
@@ -655,6 +774,12 @@ def main():
         default=None,
         help="Directory for animated sequences (defaults to the output directory)",
     )
+    parser.add_argument(
+        "--gif-output",
+        type=Path,
+        default=None,
+        help="Write the sequences in this capture as GIFs of the bare window, here",
+    )
     args = parser.parse_args()
 
     fonts = {
@@ -669,7 +794,11 @@ def main():
         ]
     }
     chrome_fonts = load_chrome_fonts(fonts[False, False])
-    mask = glyph_masks(fonts, ImageFont.truetype(args.fallback_font, FONT_SIZE))
+    mask = glyph_masks(
+        fonts,
+        ImageFont.truetype(args.fallback_font, FONT_SIZE),
+        ink_levels=6 if args.gif_output else None,
+    )
     scenes = set()
     sequences = {}
     args.output.mkdir(parents=True, exist_ok=True)
@@ -685,9 +814,11 @@ def main():
             scenes.add(name)
             image, meta = render_scene(scene, fonts, chrome_fonts, mask)
             image.save(args.output / f"{name}.png", optimize=True, pnginfo=meta)
-    motion_dir = args.motion_output or args.output
+    motion_dir = args.gif_output or args.motion_output or args.output
     for name, frames in sequences.items():
-        render_sequence(name, frames, fonts, chrome_fonts, mask, motion_dir)
+        render_sequence(
+            name, frames, fonts, chrome_fonts, mask, motion_dir, gif=args.gif_output is not None
+        )
 
 
 if __name__ == "__main__":

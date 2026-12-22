@@ -15,6 +15,19 @@ before trusting anything else.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## README rebuilt around recordings - 22 December 2026
+
+- **What changed**: the README leads with what Ignatius is, plays eight recordings, corrects claims the source does not support, and says where the product is going. The banner drops its feature matrix.
+- **Recordings**: `tour_showcase` in `src/ui/acceptance/tests.rs` presses real keys through `Keymap::resolve` and the reducer, and captures the drawn buffers. `scripts/render-showcase.py --gif-output` turns them into GIFs. Server answers are scripted, timings included, and the README says so.
+- **Contract**: `readme_showcase_and_workflow_guide_matches_the_build` requires each recording, its reduced-motion still, alt text and a size limit. The stills may now be on the workbench tour page.
+- **Product problems found on the way, not fixed here**:
+  - The maintenance screen shows a `Production Guard`, but nothing reads it: `Enter` runs `VACUUM FULL` or `REINDEX` on a production profile without asking. The README says the screen does not ask yet.
+  - The workbench schema diff always compares `public` with `public`.
+  - ER diagram cards lose the last character of their widest row, because `src/diagram/mod.rs` counts the three-character separator as two.
+  - After a failed run, the Results pane still says `Failed` while the next statement runs.
+  - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks.
+- **Verification**: recorded in the pull request.
+
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 
 - **What was wrong**: crossterm 0.29.0's default Unix reader waits for keys and resize signals together, edge-triggered. When both were ready and it handled the signal first, it returned without reading the key, which then waited for the next one ([crossterm issue 1126](https://github.com/crossterm-rs/crossterm/issues/1126)). It was found after `a_named_parameter_draft_offers_only_standalone_watch_in_prepare` timed out waiting for Ctrl+Q on hosted Linux. That run fits this cause, but its log cannot prove it.
