@@ -14242,6 +14242,71 @@ fn schema_diff_overlay_lifecycle_navigation_and_editor_loading() {
 }
 
 #[test]
+fn schema_diff_multi_schema_selection_and_swap() {
+    let mut model = connected();
+    model.tree.set_schemas(vec![
+        crate::postgres::metadata::SchemaSummary {
+            name: "public".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "reporting".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "staging".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+    ]);
+
+    let effects = update(&mut model, Message::Action(Action::SchemaDiff));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 1,
+            source_schema: "public".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle source schema: public -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('a')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 2,
+            source_schema: "reporting".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle target schema: reporting -> staging
+    let effects = update(&mut model, Message::Action(Action::Insert('b')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 3,
+            source_schema: "reporting".to_owned(),
+            target_schema: "staging".to_owned(),
+        }]
+    );
+
+    // Swap source and target: staging -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('x')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 4,
+            source_schema: "staging".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+}
+
+#[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     let mut model = connected();
 
@@ -18048,6 +18113,24 @@ fn motion_a_complete_successful_statement_settles_once_per_job() {
         Some((second, 0.0)),
         "a new job retriggers from the start"
     );
+}
+
+#[test]
+fn query_bench_loading_activates_busy_animation() {
+    let mut model = connected();
+    assert!(!model.is_busy_animating());
+
+    model.query_bench = Some(crate::app::model::QueryBenchState {
+        loading: true,
+        ..Default::default()
+    });
+    assert!(
+        model.is_busy_animating(),
+        "busy animation ticker must run while a query benchmark is in flight"
+    );
+
+    model.query_bench.as_mut().unwrap().loading = false;
+    assert!(!model.is_busy_animating());
 }
 
 #[test]
