@@ -672,11 +672,7 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             })
             .collect();
 
-        assert!(
-            !job_starts.is_empty(),
-            "{} has no jobs",
-            path.display()
-        );
+        assert!(!job_starts.is_empty(), "{} has no jobs", path.display());
         for (position, (start, name)) in job_starts.iter().enumerate() {
             let end = job_starts
                 .get(position + 1)

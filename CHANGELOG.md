@@ -8,7 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: The Maintenance Runner tab in the interactive workbench now enforces its production guard before executing `VACUUM FULL`, non-concurrent `REINDEX` or `CLUSTER` on a production profile, requiring explicit `[p]` confirmation for a single run and clearing confirmation whenever the operation cycles or runs. Previously the checkbox was displayed without blocking execution.
+- New: Added root `THIRD_PARTY_NOTICES.md` covering `aws-lc-rs` 1.20.0 / `aws-lc-sys` 0.48.0 (including BoringSSL, OpenSSL/SSLeay, `mlkem-native`, `mldsa-native`, Fiat Cryptography, `s2n-bignum`, Jitter Entropy RNG, and CC0 notices), bundled `SymbolsNerdFontMono-Regular.ttf` v3.5.1, and vendored `tokio-postgres` 0.7.18 ([ADR-0004](docs/architecture/decisions/0004-tls-and-trust.md)).
+- New: Added non-publishing `.github/workflows/release-sign.yml` (`workflow_dispatch`-only, pinned commit SHAs, no `contents: write`) implementing owner-delegated ADR-0008 Sigstore keyless signing, GitHub SLSA v1 provenance attestation, structural binding checks, and independent cryptographic verification ([ADR-0008](docs/architecture/decisions/0008-packaging-and-release.md)).
 - Fixed: The Results pane now displays the live `Running` status (or `Previous result` when retained rows remain) instead of leaving `Failed` in the title while a new query executes after a failed run outside a failed transaction.
 - Fixed: The Query Benchmark overlay now animates its running marker while a benchmark is executing.
 - Fixed: Unicode and ASCII ER diagram cards no longer clip the last character of their widest column row.

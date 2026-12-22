@@ -4107,7 +4107,6 @@ pub(crate) fn render_routine_runner(
 /// Renders the Maintenance Operations & Pub/Sub Monitor overlay (`033-listen-notify-and-maintenance-ops`).
 pub(crate) fn render_maintenance_ops(
     state: &crate::app::model::MaintenanceOpsState,
-    is_production: bool,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
@@ -4378,35 +4377,20 @@ pub(crate) fn render_maintenance_ops(
                     },
                 ),
             ]));
-            let (guard_text, guard_style, guard_hint) = if !is_production {
-                (
-                    "Not active (non-production connection)",
-                    theme.style(Token::Muted),
-                    "",
-                )
-            } else if !state.maintenance_kind.requires_production_confirmation() {
-                (
-                    "Not required (non-locking operation)",
-                    theme.style(Token::Muted),
-                    "",
-                )
-            } else if state.confirm_production {
-                (
-                    "[X] Confirmed for production (single run)",
-                    theme.style(Token::Warning).add_modifier(Modifier::BOLD),
-                    "  (Press [p] to revoke)",
-                )
-            } else {
-                (
-                    "[ ] Confirmation required on [PROD] for AccessExclusiveLock",
-                    theme.style(Token::Danger).add_modifier(Modifier::BOLD),
-                    "  (Press [p] to confirm)",
-                )
-            };
             lines.push(Line::from(vec![
                 Span::styled("Production Guard: ", theme.style(Token::Muted)),
-                Span::styled(guard_text, guard_style),
-                Span::styled(guard_hint, theme.style(Token::Muted)),
+                Span::styled(
+                    if state.confirm_production {
+                        "[X] Confirmed for production"
+                    } else {
+                        "[ ] Confirmation required for locking ops"
+                    },
+                    if state.confirm_production {
+                        theme.style(Token::Warning).add_modifier(Modifier::BOLD)
+                    } else {
+                        theme.style(Token::Danger).add_modifier(Modifier::BOLD)
+                    },
+                ),
             ]));
             lines.push(Line::from(Span::styled(
                 hairline_rule(presentation).repeat(usize::from(body_area.width)),

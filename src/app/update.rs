@@ -6753,20 +6753,8 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') | Action::Activate => {
-            let is_production = model.environment().is_production();
             if let Some(ops) = &mut model.maintenance_ops {
-                if ops.step == crate::app::model::MaintenanceOpsStep::Maintain
-                    && is_production
-                    && ops.maintenance_kind.requires_production_confirmation()
-                    && !ops.confirm_production
-                {
-                    ops.status_message = Some(
-                        "Production guard: press [p] to confirm this AccessExclusiveLock operation, or [e] to review SQL in the editor.".to_owned(),
-                    );
-                    return Vec::new();
-                }
                 ops.executing = true;
-                ops.status_message = None;
                 model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
                 let request = model.maintenance_ops_request;
                 match ops.step {
@@ -6781,8 +6769,6 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
                             target,
                             confirm_production: ops.confirm_production,
                         };
-                        // Confirmation applies to a single execution only.
-                        ops.confirm_production = false;
                         return vec![Effect::ExecuteMaintenance { request, options }];
                     }
                     crate::app::model::MaintenanceOpsStep::Progress => {

@@ -1371,8 +1371,6 @@ impl MaintenanceOpsState {
                 analyze: true,
             },
         };
-        // Never carry a production confirmation across different maintenance operations.
-        self.confirm_production = false;
         self.status_message = None;
     }
 }
