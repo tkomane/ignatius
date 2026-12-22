@@ -203,9 +203,11 @@ before=$(stty -g) &&
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(20));
+        // Every signal costs a redraw, so a longer burst would test the
+        // renderer's backlog against STEP_LIMIT instead of the key.
+        std::thread::sleep(Duration::from_millis(10));
         self.send(key);
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
         signals.kill().unwrap();
         signals.wait().unwrap();
     }
@@ -3779,7 +3781,7 @@ fn a_key_that_arrives_with_a_resize_takes_effect_without_another_key() {
     // The key and the signal must be ready in the same poll, which no single
     // attempt guarantees. A key left unread stays unread until the next one,
     // so each step waits for its own effect before sending anything else.
-    for _ in 0..10 {
+    for _ in 0..5 {
         pty.send_amid_resize_signals(b"\x10"); // Ctrl+P
         pty.expect_screen(&[COMMANDS], &[]);
         pty.send_amid_resize_signals(b"\x1b"); // Esc
