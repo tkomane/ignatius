@@ -1015,9 +1015,22 @@ keyword check mistakes for a write, such as a `WITH` query with `update` in a
 string. Everything else still needs `--allow-write`: a script can switch
 read-only off, `DO` and `CALL` can commit and start a writable transaction, and
 PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
-session. `bench` does not accept it, because its runs share one session. Do not
-rely on it through a proxy that pools by transaction, where the setting and the
-statement can reach different server sessions.
+session. `bench` does not accept it, because its runs share one session.
+
+Behind a proxy that pools by transaction, such as PgBouncer with
+`pool_mode = transaction`, each transaction can reach another server session:
+
+- **`query` and `export`** run that one statement in a read-only transaction of
+  its own, which the proxy keeps on one server session. A write is refused there
+  too. A proxy that pools by statement allows no transactions, so with
+  `--read-only` the statement fails before it is sent.
+- **Everything else** sets read-only for the session, and that setting can miss
+  the statement it is meant for. Do not rely on `--read-only` for a script, the
+  client or another command behind such a proxy.
+- **Other clients of the proxy** can get the server session that `--read-only` was
+  set on. Their writes then fail with SQLSTATE `25006` until the proxy closes that
+  session. The client's object tree sets read-only as well, with or without the
+  option. Connect to PostgreSQL directly, or through a pool in session mode.
 
 The classification reads leading keywords. It handles comments and writes hidden
 in a common table expression, and it treats anything it does not recognise as a
@@ -1173,7 +1186,8 @@ pressed while a statement waits behind it cancels whatever the server is
 running at that moment, which may be the comparison.
 
 `--read-only` is the real control: it asks the server to refuse writes for the
-session, and PostgreSQL enforces it.
+session, and PostgreSQL enforces it. A proxy that pools by transaction
+[weakens that](#production-safety).
 
 ## Query plans
 

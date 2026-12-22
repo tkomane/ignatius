@@ -4778,10 +4778,28 @@ pub async fn execute_once_with_parameters_reported(
             });
         }
     };
-    Ok(
+    let read_only = target.read_only && crate::query::read_only_session_binds(&sql);
+    if read_only && let Err(value) = session.begin_read_only().await {
+        return Err(Reported {
+            value,
+            notice_report: connected.notice_report,
+        });
+    }
+    let mut execution =
         execute_cancellable_with_parameters(&session, &sql, parameters.as_ref(), row_cap, JobId(1))
-            .await,
-    )
+            .await;
+    if read_only && execution.error.is_none() {
+        match session.commit_read_only().await {
+            Ok(()) => {
+                execution.transaction = crate::query::result::TransactionState::Autocommit;
+            }
+            Err(error) => {
+                execution.status = crate::query::result::ExecutionStatus::Failed;
+                execution.error = Some(error);
+            }
+        }
+    }
+    Ok(execution)
 }
 
 /// Runs a statement, letting Ctrl+C ask the server to cancel it.
@@ -4899,9 +4917,12 @@ pub(crate) async fn export_once_with_reservation_reported(
 ) -> Reported<Result<ExportOutcome, Diagnostic>> {
     let timeout = Duration::from_millis(config.query.statement_timeout_ms);
     let connected = session::connect_reported(&target, timeout).await;
-    let reserved = connected
-        .value
-        .and_then(|session| reserve_export().map(|export| (session, export)));
+    let read_only = target.read_only && crate::query::read_only_session_binds(&sql);
+    let ready = match connected.value {
+        Ok(session) if read_only => session.begin_read_only().await.map(|()| session),
+        other => other,
+    };
+    let reserved = ready.and_then(|session| reserve_export().map(|export| (session, export)));
     let (session, mut export) = match reserved {
         Ok(ready) => ready,
         Err(error) => {
@@ -4913,7 +4934,7 @@ pub(crate) async fn export_once_with_reservation_reported(
     };
     let cancel = session.cancel_handle();
 
-    let outcome = {
+    let mut outcome = {
         let mut sink = |event: crate::postgres::StreamEvent| -> std::io::Result<()> {
             write_export_event(&mut export, &mut writer, event)
         };
@@ -4939,6 +4960,12 @@ pub(crate) async fn export_once_with_reservation_reported(
             }
         }
     };
+    if read_only
+        && outcome.value.is_ok()
+        && let Err(error) = session.commit_read_only().await
+    {
+        outcome.value = Err(crate::postgres::StreamStop::Server(Box::new(error)));
+    }
 
     finish_stream_export(outcome, export, crate::query::export::Export::finish)
 }

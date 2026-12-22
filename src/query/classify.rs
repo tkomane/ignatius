@@ -165,9 +165,11 @@ pub fn classify_sql(sql: &str) -> Impact {
     classify_all(&split(sql)).max(legacy_impact(sql))
 }
 
-/// Whether a read-only session keeps `sql`, run once, from changing data.
+/// Whether read-only keeps `sql`, run once, from changing data.
 ///
-/// Read-only is only a session's default. A script can switch it off, a `DO` or
+/// `query` and `export` run such a statement in a read-only transaction of its
+/// own, which also holds behind a proxy that pools by transaction. For the rest,
+/// read-only is only a session's default. A script can switch it off, a `DO` or
 /// `CALL` can commit and start a writable transaction, and PostgreSQL runs
 /// `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` under it. One data statement can
 /// do none of that, so only those are listed, and anything else is `false`.

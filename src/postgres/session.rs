@@ -2768,6 +2768,35 @@ impl Session {
         }
     }
 
+    /// Opens a read-only transaction for the one statement that follows.
+    ///
+    /// The read-only setting of a session is sent as a request of its own, and a
+    /// proxy that pools by transaction can answer the next request from another
+    /// server session, which never saw it. One transaction stays on one server
+    /// session, so here PostgreSQL refuses the write wherever it lands.
+    ///
+    /// Send the statement only once this has succeeded. Without the transaction
+    /// nothing would hold it. After an error, closing the connection ends the
+    /// transaction.
+    pub(crate) async fn begin_read_only(&self) -> Result<(), Diagnostic> {
+        self.read_only_step("BEGIN READ ONLY", "opening a read-only transaction")
+            .await
+    }
+
+    /// Ends the transaction that [`Self::begin_read_only`] opened.
+    pub(crate) async fn commit_read_only(&self) -> Result<(), Diagnostic> {
+        self.read_only_step("COMMIT", "ending the read-only transaction")
+            .await
+    }
+
+    async fn read_only_step(&self, sql: &str, attempted: &str) -> Result<(), Diagnostic> {
+        self.client.batch_execute(sql).await.map_err(|error| {
+            let mut diagnostic = from_query_error(&error, 0);
+            attempted.clone_into(&mut diagnostic.attempted);
+            diagnostic
+        })
+    }
+
     async fn wait_for_user_sql(
         &self,
         cancellation: &StatementCancellation,

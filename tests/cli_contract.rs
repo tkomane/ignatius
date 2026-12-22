@@ -1499,6 +1499,172 @@ mod with_server {
         assert_eq!(remaining(), "id\n3\n4\n5\n");
     }
 
+    /// Relays each connection to `server` as a proxy that pools by transaction
+    /// does: a transaction keeps its server session, and the next request after
+    /// it finds none of the settings made before. `RESET ALL` between the two
+    /// stands in for the other server session.
+    fn relay_pooling_by_transaction(server: String) -> std::net::SocketAddr {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        /// One message with its type byte and length, or `None` at the end.
+        fn message(from: &mut impl Read) -> Option<Vec<u8>> {
+            let mut whole = vec![0; 5];
+            from.read_exact(&mut whole).ok()?;
+            let length = u32::from_be_bytes(whole[1..5].try_into().expect("four bytes"));
+            whole.resize(1 + length as usize, 0);
+            from.read_exact(&mut whole[5..]).ok()?;
+            Some(whole)
+        }
+
+        /// Passes on answers until the server is ready, and says whether it is idle.
+        fn answers(server: &mut impl Read, client: &mut impl Write) -> Option<bool> {
+            loop {
+                let answer = message(server)?;
+                client.write_all(&answer).ok()?;
+                if answer[0] == b'Z' {
+                    return Some(answer[5] == b'I');
+                }
+            }
+        }
+
+        fn relay(mut client: TcpStream, mut server: TcpStream) -> Option<()> {
+            // The first message has a length and no type byte.
+            let mut startup = vec![0; 4];
+            client.read_exact(&mut startup).ok()?;
+            let length = u32::from_be_bytes(startup[..].try_into().expect("four bytes"));
+            startup.resize(length as usize, 0);
+            client.read_exact(&mut startup[4..]).ok()?;
+            server.write_all(&startup).ok()?;
+            loop {
+                let answer = message(&mut server)?;
+                client.write_all(&answer).ok()?;
+                match answer[0] {
+                    b'Z' => break,
+                    // Every authentication request but "ok" (0) and the last SASL
+                    // message (12) waits for the client.
+                    b'R' if !matches!(answer[8], 0 | 12) => {
+                        server.write_all(&message(&mut client)?).ok()?;
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut idle = true;
+            loop {
+                let mut request = message(&mut client)?;
+                if idle && request[0] != b'X' {
+                    server.write_all(b"Q\0\0\0\x0eRESET ALL\0").ok()?;
+                    answers(&mut server, &mut std::io::sink())?;
+                }
+                // The server answers a query or a sync with "ready".
+                while !matches!(request[0], b'Q' | b'S') {
+                    server.write_all(&request).ok()?;
+                    request = message(&mut client)?;
+                }
+                server.write_all(&request).ok()?;
+                idle = answers(&mut server, &mut client)?;
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
+        let address = listener.local_addr().expect("relay address");
+        std::thread::spawn(move || {
+            while let Ok((client, _)) = listener.accept() {
+                let server = TcpStream::connect(&server).expect("reach the fixture");
+                std::thread::spawn(move || relay(client, server));
+            }
+        });
+        address
+    }
+
+    /// The session's own read-only setting does not survive such a proxy, so
+    /// `--read-only` must not answer the production check on the strength of it.
+    #[test]
+    fn a_read_only_production_write_is_refused_behind_a_transaction_pooler() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        let schema = format!("read_only_pooler_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.t AS SELECT g AS id FROM generate_series(1, 3) g;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
+        let (server, name) = server_and_name.split_once('/').expect("a database");
+        let relay = relay_pooling_by_transaction(server.to_owned());
+        let pooled = format!("{scheme_and_user}@{relay}/{name}?sslmode=disable");
+        let run = |command: &str, sql: &str, output: Option<&std::path::Path>| {
+            let mut run = binary();
+            run.args(["--verbose", command, &pooled]);
+            if command == "query" {
+                run.arg("-c");
+            }
+            run.arg(sql)
+                .args(["--read-only", "--environment", "production"])
+                .args(["--format", "csv"]);
+            if let Some(file) = output {
+                run.arg("--output").arg(file);
+            }
+            run.output().expect("run through the relay")
+        };
+
+        // The relay does what it is here for: the session setting is gone.
+        let setting = run("query", "SHOW default_transaction_read_only", None);
+        assert_eq!(code(&setting), 0, "{}", stderr(&setting));
+        assert_eq!(stdout(&setting), "default_transaction_read_only\noff\n");
+
+        let delete = format!("DELETE FROM {schema}.t WHERE id = 1 RETURNING id");
+        let insert = format!("INSERT INTO {schema}.t VALUES (9) RETURNING id");
+        let with = |write: &str| format!("WITH w AS ({write}) SELECT id FROM w");
+        for (number, (command, sql)) in [
+            ("query", delete.clone()),
+            ("query", with(&delete)),
+            ("query", insert.clone()),
+            ("export", with(&delete)),
+            ("export", with(&insert)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let file = state.path().join(format!("refused-{number}.csv"));
+            for output in [None, Some(file.as_path())] {
+                let refused = run(command, &sql, output);
+                let said = stderr(&refused);
+                assert_ne!(code(&refused), 0, "{command} {output:?} {sql}: {said}");
+                assert!(
+                    said.contains("25006") || said.contains("read-only transaction"),
+                    "{command} {output:?} {sql}: {said}"
+                );
+                assert!(!file.exists(), "{command} {sql} published a file");
+                let rows = binary()
+                    .args(["query", &uri, "--format", "csv", "-c"])
+                    .arg(format!("SELECT id FROM {schema}.t ORDER BY id"))
+                    .output()
+                    .expect("read the table");
+                assert_eq!(stdout(&rows), "id\n1\n2\n3\n", "{command} {sql}");
+            }
+        }
+
+        // A read the keyword check takes for a write is what the option is for.
+        let read = format!(
+            "WITH r AS (SELECT id, 'update' AS word FROM {schema}.t) SELECT id FROM r ORDER BY id"
+        );
+        for command in ["query", "export"] {
+            let printed = run(command, &read, None);
+            assert_eq!(code(&printed), 0, "{command}: {}", stderr(&printed));
+            assert_eq!(stdout(&printed), "id\n1\n2\n3\n", "{command}");
+            let file = state.path().join(format!("{command}.csv"));
+            let written = run(command, &read, Some(&file));
+            assert_eq!(code(&written), 0, "{command}: {}", stderr(&written));
+            let rows = std::fs::read_to_string(&file).expect("the output file");
+            assert_eq!(rows, "id\n1\n2\n3\n", "{command}");
+        }
+    }
+
     #[test]
     fn streamed_export_publishes_only_after_copy_completion_and_keeps_prior_final() {
         let uri = uri_or_skip!();
