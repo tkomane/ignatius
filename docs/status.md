@@ -76,6 +76,24 @@ before trusting anything else.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
 
+## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
+
+- **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
+- **What changed**:
+  - A trigger function is checked once for each table and set of transition tables that its triggers in `pg_trigger` give, in one statement. A finding names its tables and triggers. Findings that differ only in the table are joined, and the table and the screen name five tables and count the rest.
+  - A partition's trigger is a copy of its parent's, so it is not checked again.
+  - The call is qualified with the schema in `pg_extension.extnamespace`, through the one identifier quoter.
+  - A finding shows the extension's `detail` and `hint`. They often hold the remedy.
+- **Decisions**:
+  - A function that no trigger uses is still sent to the extension, because a comment in it can name the table. When it is refused, the reason adds that no trigger uses it.
+  - When a comment names the table with `relid`, the extension ignores the one it is given. The function is then checked once and its findings name no table, because naming the trigger's would be false.
+  - Each trigger is checked with only its own transition tables. A function that reads `OLD TABLE` rows only for `UPDATE` therefore gets an error for its `INSERT` trigger. Passing the names of all its triggers would hide that, but also a real mistake.
+  - An event trigger function never gets a table.
+- **Limits**:
+  - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
+  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
+- **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
+
 ## A profile says which analyzer its findings came from - 22 December 2026
 
 - **What was wrong**:
@@ -86,9 +104,8 @@ before trusting anything else.
   - `level` `error` is an error. The extension's six other levels are kinds of warning and stay warnings.
   - A failed lookup of the extension now fails the profile. It was read as "not installed".
 - **Limits**:
-  - A table trigger function is always refused with `missing trigger relation`, because Ignatius does not pass the table, unless a comment in the function names it. A routine in another language is refused too.
-  - The extension is called without its schema, so one installed outside the search path fails. That was hidden and is now reported.
-  - The extension's `detail`, `hint` and `query` are not shown, nor which kind of warning a finding is.
+  - A routine in another language is refused.
+  - The extension's `query` is not shown, nor which kind of warning a finding is.
 - **Verification**: recorded in the pull request. The fixture servers and CI do not have the extension: they run a stand-in that returns recorded rows. The same tests pass against the real one, 2.12.1 on PostgreSQL 18.7, in a separate container that `docs/operations/verification.md` describes.
 
 ## Overloads are told apart, and a profile says when its call failed - 22 December 2026
