@@ -14,7 +14,7 @@ before trusting anything else.
   - Both commands accept a signature such as `public.f(integer, text)`. The server's `regprocedure` reads the types. The name keeps the meaning it has without a signature: no case folding, and `public` when no schema is typed.
   - Without quotes, `f(integer)` can also be a routine's whole name, as before. Both readings are looked up, and the text is refused if both exist.
   - The table, the JSON and the workbench profile screen give the reason a sample call failed. `elapsed_ms` is then `null`, and the new `sample_call_error` holds the message and SQLSTATE. The exit status stays `0`, because the rest of the report stands.
-- **Also fixed, because a chosen signature could not be called**: a `VARIADIC` array was passed without the keyword, so `f(integer[])` could reach an `anyarray` overload. An unnamed parameter of a type such as `double precision` was read as a parameter named `double`.
+- **Also fixed, because a chosen signature could not be called**: an unnamed parameter of a type such as `double precision` was read as a parameter named `double`.
 - **Behaviour change for the owner to accept**: a script that passes an overloaded name now fails with exit `2` until it passes a signature.
 - **Limits**: the sample call passes each default, or NULL, so a routine that needs a value can fail for that reason alone. `plpgsql_check` is now asked about the exact overload, but no test server has that extension, so only the SQL is checked.
 - **Verification**: recorded in the pull request.
@@ -33,6 +33,24 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## The routine runner takes argument values - 22 December 2026
+
+- **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
+- **What changed**:
+  - On the arguments tab, `v` types a value, `n` sets `NULL` and `u` unsets it. While a value is typed, every printable key and any paste goes into it. `Enter` keeps it and never runs the routine.
+  - `NULL` is a value of its own (`RoutineArgument`), so the text `NULL` can be sent too. `bound_argument` in `src/routine/mod.rs` decides what a parameter gets, for the SQL and the screen alike. Set text is shown in quotes, and a parameter with neither a value nor a default reads `not set, sends NULL`.
+  - Values are held by position, because an unnamed parameter is listed as `arg<N>` and another can really have that name.
+  - Values, the last result and the last profile are cleared when another routine is selected. None of them can change while a request runs, so an answer is never shown beside values it did not come from.
+- **The SQL a value becomes**: every value is now one string literal, for the CLI too. Before, a value that began with a quote was sent as raw SQL and could end the call and start another statement. A number was sent bare, so `007` reached a `text` parameter as `7`. A cast to `character` or `bit` kept only the first character. A `VARIADIC` routine could not be called at all.
+- **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
+- **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
+- **Known gaps**:
+  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
+  - `p` profiles with defaults or `NULL`, not with the values set.
+  - The routine list does not scroll, so a routine below the last row can be selected but not seen.
+  - A returned `NULL` and a returned empty text look the same in the result rows.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner works with procedures and writes - 22 December 2026
 
 - **What was wrong**:
@@ -48,7 +66,7 @@ before trusting anything else.
   - The workbench calls the overload it shows. It used to look the name up again and take the first match.
 - **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
 - **Known gaps**:
-  - The workbench has no way to type an argument. A call uses each default, or NULL.
+  - The workbench has no way to type an argument. A call uses each default, or NULL (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
 ## The maintenance screen and routine runner ask on production - 22 December 2026

@@ -1124,9 +1124,9 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
     let schema = format!("a0_routine_pty_{}", std::process::id());
     sql(&format!(
         "CREATE SCHEMA {schema};
-         CREATE TABLE {schema}.log (n int);
-         CREATE PROCEDURE {schema}.record_write() LANGUAGE sql
-             AS 'INSERT INTO {schema}.log VALUES (1)';"
+         CREATE TABLE {schema}.log (note text);
+         CREATE PROCEDURE {schema}.record_write(note text) LANGUAGE sql
+             AS 'INSERT INTO {schema}.log VALUES (note)';"
     ));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_live_workbench(&uri, |child, display| {
@@ -1135,7 +1135,16 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
             send_pty_input(child, b"\x0b(")?; // Ctrl+K, then (
             wait_for_pty_screen(child, display, &["> a0_rout", "record_write", "PROCEDURE"])?;
             send_pty_input(child, b"2s")?;
-            wait_for_pty_screen(child, display, &["Live Commit", "record_write"])?;
+            wait_for_pty_screen(child, display, &["Live Commit", "not set, sends NULL"])?;
+            // The value holds the screen's own keys, and Enter only keeps it.
+            send_pty_input(child, b"vr s'1")?;
+            wait_for_pty_screen(child, display, &["= r s'1", "Keep value"])?;
+            send_pty_input(child, b"\r")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &["= 'r s'1'", "Live Commit", "[v] Type value"],
+            )?;
             send_pty_input(child, b"r")?;
             wait_for_pty_screen(child, display, &["Execution Succeeded", "[Committed]"])?;
             send_pty_input(child, b"s")?;
@@ -1152,7 +1161,7 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                 child,
                 display,
                 &[
-                    ".record_write()",
+                    ".record_write(text)",
                     "Sample call failed: cannot execute INSERT in a read-only transaction",
                     "ignatius profile-routine",
                 ],
@@ -1160,14 +1169,14 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
             send_pty_input(child, b"\x05") // The isolated dismiss binding.
         });
     }));
-    let written = sql(&format!("SELECT count(*) FROM {schema}.log"));
+    let written = sql(&format!("SELECT string_agg(note, '|') FROM {schema}.log"));
     sql(&format!("DROP SCHEMA {schema} CASCADE"));
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
     assert_eq!(
         written.statements[0].result_set.as_ref().unwrap().rows[0][0],
-        ignatius::query::Cell::Text("1".into()),
-        "the call with rollback off is kept, and the other one is not"
+        ignatius::query::Cell::Text("r s'1".into()),
+        "the call with rollback off is kept with its value, and the other one is not"
     );
 }

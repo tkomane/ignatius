@@ -271,16 +271,19 @@ The scriptable `ignatius import`, `ignatius export`, `ignatius backup`, and `ign
 
 With the workbench active, `Ctrl+K (` (`routine-runner`) opens the PL/pgSQL
 Routine Runner and Profiler overlay, providing routine signature discovery from
-`pg_proc`, typed parameter binding and validation, safe test harness execution
-inside transactional savepoint rollback (`BEGIN; SAVEPOINT ...; ROLLBACK;`),
+`pg_proc`, argument values that PostgreSQL checks against each parameter's type,
+safe test harness execution inside transactional savepoint rollback (`BEGIN; SAVEPOINT ...; ROLLBACK;`),
 multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 `plpgsql_check` / static analysis profiling. Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between `Routines` (`1`), `Arguments & Run` (`2`), and `Profiler` (`3`).
 - `Up` / `Down` or `k` / `j` navigates routines in Step 1, arguments in Step 2, or scrolls profiling findings in Step 3.
+- `v` types a value for the selected argument in Step 2, starting from the text it already has. Every printable key then goes into the value, and so does a paste. `Enter` keeps the value and `Esc` discards what was typed; neither runs the routine. The value is sent exactly as typed, so quotes are part of it, and an empty value is an empty text.
+- `n` sets the selected argument to `NULL`. `u` unsets it, so the parameter's default applies. An argument with neither a value nor a default reads `not set, sends NULL`.
+- Selecting another routine clears the values. The routine and its values cannot change while a request is running.
 - `s` toggles savepoint rollback protection.
 - `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed. With rollback off it runs on your own session, so it is refused while a statement or transaction is open there, or when the session is read-only.
 - `Ctrl+C` cancels a running call that has rollback off. The overlay stays open until that call ends.
-- `p` runs the routine profiler on the selected overload. It calls the routine once with rollback on, and says so with the reason when that call fails.
+- `p` runs the routine profiler on the selected overload. Its sample call runs with rollback on and uses defaults or `NULL`, not the values set in Step 2. When that call fails, the screen says so and why.
 - `e` loads the routine invocation SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius run-routine` and `ignatius profile-routine` CLI subcommands provide non-interactive parity.

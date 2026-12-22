@@ -407,6 +407,17 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
     if model.overlay_holds_session() {
         return Some(vec![(Action::Cancel, "Cancel"), (Action::Quit, "Quit")]);
     }
+    // Escape drops the value being typed and leaves the screen open.
+    if model
+        .routine_runner
+        .as_ref()
+        .is_some_and(|runner| runner.arg_input.is_some())
+    {
+        return Some(vec![
+            (Action::Activate, "Keep"),
+            (Action::Dismiss, "Discard"),
+        ]);
+    }
     let dashboard = model.inspector.is_some()
         || model.definition.is_some()
         || model.schema_diagram.is_some()

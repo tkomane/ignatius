@@ -5203,9 +5203,12 @@ fn plpgsql_routine_runner_and_profiler_integration() {
     assert!(routine.params[1].has_default);
 
     // 3. Execute routine in safe savepoint harness with arguments and notice capture
-    let mut args = std::collections::BTreeMap::new();
-    args.insert("amount".to_string(), "200.0".to_string());
-    args.insert("rate".to_string(), "0.10".to_string());
+    let args = [("amount", "200.0"), ("rate", "0.10")]
+        .map(|(name, value)| {
+            let value = ignatius::routine::RoutineArgument::Text(value.to_owned());
+            (name.to_owned(), value)
+        })
+        .into();
 
     let call = ignatius::routine::RoutineCall {
         routine: routine.clone(),
@@ -5304,7 +5307,10 @@ fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
             routine: routines.iter().find(|r| r.name == name).unwrap().clone(),
             options: ignatius::routine::RoutineExecutionOptions {
                 args: value
-                    .map(|value| ("$1".to_owned(), value.to_owned()))
+                    .map(|value| {
+                        let value = ignatius::routine::RoutineArgument::Text(value.to_owned());
+                        ("$1".to_owned(), value)
+                    })
                     .into_iter()
                     .collect(),
                 rollback_savepoint: rollback,

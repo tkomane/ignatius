@@ -4063,16 +4063,39 @@ fn parse_typed_routine(
     })
 }
 
-fn parse_cli_routine_args(param_entries: &[String]) -> std::collections::BTreeMap<String, String> {
-    let mut args = std::collections::BTreeMap::new();
-    for (idx, entry) in param_entries.iter().enumerate() {
-        if let Some((k, v)) = entry.split_once('=') {
-            args.insert(k.trim().to_string(), v.trim().to_string());
-        } else {
-            args.insert(format!("${}", idx + 1), entry.trim().to_string());
-        }
+fn parse_cli_routine_args(
+    param_entries: &[String],
+) -> std::collections::BTreeMap<String, crate::routine::RoutineArgument> {
+    param_entries
+        .iter()
+        .enumerate()
+        .map(|(idx, entry)| match entry.split_once('=') {
+            Some((name, value)) => (name.trim().to_owned(), parse_cli_routine_value(value)),
+            None => (
+                crate::routine::argument_key(idx),
+                parse_cli_routine_value(entry),
+            ),
+        })
+        .collect()
+}
+
+/// Reads one `--param` value: `null` in any case is SQL `NULL`, and a value
+/// that is one whole SQL string literal stands for its contents. Anything else
+/// is the text itself, so nothing in it can run as SQL.
+fn parse_cli_routine_value(raw: &str) -> crate::routine::RoutineArgument {
+    use crate::routine::RoutineArgument;
+
+    let value = raw.trim();
+    if value.eq_ignore_ascii_case("null") {
+        return RoutineArgument::Null;
     }
-    args
+    let unquoted = value
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+        .map(|inner| inner.split("''").collect::<Vec<_>>())
+        .filter(|parts| parts.iter().all(|part| !part.contains('\'')))
+        .map(|parts| parts.join("'"));
+    RoutineArgument::Text(unquoted.unwrap_or_else(|| value.to_owned()))
 }
 
 fn run_routine_command(

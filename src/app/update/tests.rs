@@ -15091,7 +15091,9 @@ fn cancelled_or_stale_production_operations_send_nothing() {
                         ops.target_relation = "public.orders".into();
                     }
                     if let Some(runner) = &mut model.routine_runner {
-                        runner.args.insert("p".into(), "1".into());
+                        runner
+                            .args
+                            .insert("p".into(), crate::routine::RoutineArgument::Null);
                     }
                 }
                 _ => unreachable!(),
@@ -15436,6 +15438,331 @@ fn the_routine_that_runs_is_the_overload_that_was_shown() {
     assert_eq!(call.routine, overload);
 }
 
+/// The argument tab for a routine that takes `arguments`, listed before
+/// another one that takes the same.
+fn routine_arguments_model(environment: Environment, rollback: bool, arguments: &str) -> Model {
+    let mut model = routine_review_model(environment, rollback);
+    let runner = model.routine_runner.as_mut().unwrap();
+    runner.routines[0].params = crate::routine::parse_routine_arguments(arguments);
+    let mut other = runner.routines[0].clone();
+    other.name = "open_month".into();
+    runner.routines.push(other);
+    update(&mut model, Message::Action(Action::Insert('2')));
+    model
+}
+
+/// Presses keys that must not send anything.
+fn press_quietly(model: &mut Model, keys: impl IntoIterator<Item = Action>) {
+    for key in keys {
+        let effects = update(model, Message::Action(key.clone()));
+        assert!(effects.is_empty(), "{key:?}: {effects:?}");
+    }
+}
+
+/// Types a value for the selected argument and keeps it.
+fn set_routine_value(model: &mut Model, value: &str) {
+    press_quietly(model, [Action::Insert('v')]);
+    press_quietly(model, value.chars().map(Action::Insert));
+    press_quietly(model, [Action::Activate]);
+}
+
+fn typed_routine_value(model: &Model) -> Option<&str> {
+    model.routine_runner.as_ref().unwrap().arg_input.as_deref()
+}
+
+/// The SQL of the call the runner would send.
+fn routine_call_sql(model: &Model) -> String {
+    let call = model.routine_runner.as_ref().unwrap().call().unwrap();
+    crate::routine::build_routine_call_sql(&call.routine, &call.options.args)
+}
+
+#[test]
+fn every_key_typed_into_a_routine_value_belongs_to_it() {
+    let typed = "rspejk123vnuRSPEJKVNU q'";
+    for rollback in [true, false] {
+        let mut model = routine_arguments_model(Environment::Local, rollback, "note text, n int");
+        let editor = model.editor.text().to_owned();
+        press_quietly(&mut model, [Action::Insert('v')]);
+        press_quietly(&mut model, typed.chars().map(Action::Insert));
+        // Keys that act on the screen, or on the workbench, do nothing either.
+        press_quietly(
+            &mut model,
+            [
+                Action::RunBuffer,
+                Action::FocusNext,
+                Action::Move(Direction::Down),
+                Action::RoutineRunner,
+            ],
+        );
+        assert_eq!(typed_routine_value(&model), Some(typed));
+        let frame = split_frame(&model);
+        assert!(frame.contains(typed), "{frame}");
+        assert!(frame.contains("[Enter] Keep value"), "{frame}");
+        assert!(!frame.contains("[r/Enter] Run"), "{frame}");
+
+        press_quietly(&mut model, [Action::Activate]);
+        let runner = model.routine_runner.as_ref().expect("the screen is open");
+        assert_eq!(runner.arg_input, None);
+        assert_eq!(runner.step, crate::app::model::RoutineRunnerStep::Arguments);
+        assert_eq!(runner.rollback_savepoint, rollback);
+        assert_eq!(runner.selected_arg_idx, 0);
+        assert!(!runner.executing);
+        assert_eq!(model.editor.text(), editor);
+
+        // The same keys act again, and the call carries the value.
+        let effects = update(&mut model, Message::Action(Action::Insert('r')));
+        let [Effect::ExecuteRoutine { call, .. }] = effects.as_slice() else {
+            panic!("one call, got {effects:?}")
+        };
+        assert_eq!(
+            crate::routine::build_routine_call_sql(&call.routine, &call.options.args),
+            r#"CALL "public"."close_month"('rspejk123vnuRSPEJKVNU q'''::text, NULL::int);"#
+        );
+    }
+}
+
+#[test]
+fn a_routine_value_can_be_corrected_discarded_and_unset() {
+    let mut model =
+        routine_arguments_model(Environment::Local, true, "note text DEFAULT 'none'::text");
+    set_routine_value(&mut model, "ab");
+    assert!(routine_call_sql(&model).contains("('ab'::text)"));
+
+    // Typing again starts from the value, and Escape keeps the earlier one.
+    press_quietly(&mut model, [Action::Insert('v'), Action::Backspace]);
+    assert_eq!(typed_routine_value(&model), Some("a"));
+    press_quietly(&mut model, [Action::Dismiss]);
+    assert_eq!(typed_routine_value(&model), None);
+    assert!(model.routine_runner.is_some(), "only the typing ended");
+    assert!(routine_call_sql(&model).contains("('ab'::text)"));
+
+    press_quietly(
+        &mut model,
+        [Action::Insert('v'), Action::Backspace, Action::Activate],
+    );
+    assert!(routine_call_sql(&model).contains("('a'::text)"));
+    press_quietly(&mut model, [Action::Insert('n')]);
+    assert!(routine_call_sql(&model).contains("(NULL::text)"));
+    press_quietly(&mut model, [Action::Insert('u')]);
+    assert!(routine_call_sql(&model).contains("('none'::text::text)"));
+
+    // Ctrl+C ends the typing as Escape does.
+    press_quietly(
+        &mut model,
+        [
+            Action::Insert('v'),
+            Action::Insert('x'),
+            Action::Cancel,
+            Action::Backspace,
+        ],
+    );
+    assert!(routine_call_sql(&model).contains("('none'::text::text)"));
+
+    // On the other tabs, and with no argument to set, the keys do nothing.
+    for (step, arguments) in [('1', "note text"), ('3', "note text"), ('2', "")] {
+        let mut model = routine_arguments_model(Environment::Local, true, arguments);
+        press_quietly(&mut model, "2".chars().map(Action::Insert));
+        press_quietly(&mut model, [Action::Insert(step)]);
+        press_quietly(&mut model, "vnu".chars().map(Action::Insert));
+        let runner = model.routine_runner.as_ref().unwrap();
+        assert!(runner.args.is_empty() && runner.arg_input.is_none());
+    }
+}
+
+#[test]
+fn the_routine_screen_tells_null_empty_default_and_unset_apart_without_colour() {
+    for size in [(100, 30), (80, 24)] {
+        let mut model = routine_arguments_model(
+            Environment::Local,
+            true,
+            "a text, b text, c text, d text, e timestamp with time zone DEFAULT now()",
+        );
+        model.presentation = crate::ui::Presentation::new(
+            crate::ui::Theme::new(crate::config::ThemeChoice::Dark, false),
+            crate::ui::Glyphs::new(crate::ui::GlyphTier::Ascii),
+            true,
+        );
+        update(&mut model, Message::Resized(size.0, size.1));
+        let down = || [Action::Move(Direction::Down)];
+        press_quietly(&mut model, down());
+        press_quietly(&mut model, [Action::Insert('n')]);
+        press_quietly(&mut model, down());
+        set_routine_value(&mut model, "");
+        press_quietly(&mut model, down());
+        set_routine_value(&mut model, "NULL");
+        let frame = split_frame(&model);
+        for (name, shown) in [
+            ("a", "(In text) = not set, sends NULL"),
+            ("b", "(In text) = NULL "),
+            ("c", "(In text) = '' (empty text)"),
+            ("d", "(In text) = 'NULL'"),
+            ("e", "now() (default)"),
+        ] {
+            let row = frame
+                .lines()
+                .find(|line| line.contains(&format!(" {name}     ")))
+                .unwrap_or_else(|| panic!("no row for {name}\n{frame}"));
+            assert!(row.contains(shown), "{size:?} {name}: {row}\n{frame}");
+        }
+        for hint in [
+            "Arguments (4 of 5)",
+            "[v] Type value",
+            "[n] Set NULL",
+            "[u] Unset",
+        ] {
+            assert!(frame.contains(hint), "{size:?} {hint}\n{frame}");
+        }
+        press_quietly(&mut model, [Action::Insert('v')]);
+        let frame = split_frame(&model);
+        assert!(frame.contains("(In text) = NULL|"), "{size:?}\n{frame}");
+        assert!(frame.contains("(empty is text, not NULL)"), "{frame}");
+    }
+}
+
+#[test]
+fn the_argument_being_typed_stays_on_screen() {
+    let arguments = (1..=30)
+        .map(|n| format!("p{n:02} timestamp with time zone"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut model = routine_arguments_model(Environment::Local, true, &arguments);
+    update(&mut model, Message::Resized(80, 24));
+    for n in 1..=30 {
+        press_quietly(&mut model, [Action::Insert('v')]);
+        // Longer than the row, so its start gives way and its end does not.
+        press_quietly(
+            &mut model,
+            ["x".repeat(90), format!("end{n:02}")]
+                .concat()
+                .chars()
+                .map(Action::Insert),
+        );
+        let frame = split_frame(&model);
+        let row = frame
+            .lines()
+            .find(|line| line.contains(&format!("> p{n:02}")))
+            .unwrap_or_else(|| panic!("argument {n} is out of view\n{frame}"));
+        assert!(row.contains(&format!("end{n:02}")), "{row}\n{frame}");
+        assert!(frame.contains(&format!("({n} of 30)")), "{frame}");
+        assert!(frame.contains("Generated SQL:"), "{frame}");
+        press_quietly(&mut model, [Action::Dismiss, Action::Move(Direction::Down)]);
+    }
+}
+
+#[test]
+fn routine_values_and_results_belong_to_one_routine() {
+    let mut model = routine_arguments_model(Environment::Local, true, "note text, n int");
+    press_quietly(&mut model, [Action::Move(Direction::Down)]);
+    set_routine_value(&mut model, "7");
+    run_routine(&mut model);
+    finish_routine(&mut model, Ok(routine_result(true)));
+
+    // Moving past the end of the list selects nothing else.
+    press_quietly(
+        &mut model,
+        [Action::Insert('1'), Action::Move(Direction::Up)],
+    );
+    let runner = model.routine_runner.as_ref().unwrap();
+    assert_eq!(runner.args.len(), 1);
+    assert!(runner.last_result.is_some());
+
+    press_quietly(&mut model, [Action::Move(Direction::Down)]);
+    let runner = model.routine_runner.as_ref().unwrap();
+    assert!(runner.args.is_empty() && runner.last_result.is_none());
+    assert_eq!(runner.selected_arg_idx, 0);
+    assert_eq!(
+        routine_call_sql(&model),
+        r#"CALL "public"."open_month"(NULL::text, NULL::int);"#
+    );
+    press_quietly(&mut model, [Action::Move(Direction::Up)]);
+    assert!(model.routine_runner.as_ref().unwrap().args.is_empty());
+
+    // A changed value does not keep the result of the earlier one.
+    press_quietly(&mut model, [Action::Insert('2')]);
+    run_routine(&mut model);
+    finish_routine(&mut model, Ok(routine_result(true)));
+    assert!(split_frame(&model).contains("Execution Succeeded"));
+    set_routine_value(&mut model, "x");
+    assert!(!split_frame(&model).contains("Execution Succeeded"));
+}
+
+#[test]
+fn a_running_call_holds_the_routine_and_values_its_answer_is_for() {
+    for rollback in [true, false] {
+        let mut model = routine_arguments_model(Environment::Local, rollback, "note text");
+        set_routine_value(&mut model, "x");
+        run_routine(&mut model);
+        for keys in ["v", "n", "u", "1j", "1k"] {
+            press_quietly(&mut model, keys.chars().map(Action::Insert));
+            assert!(
+                routine_status(&model).contains("can change once it ends"),
+                "{keys}: {}",
+                routine_status(&model)
+            );
+            press_quietly(&mut model, [Action::Insert('2')]);
+        }
+        assert_eq!(
+            routine_call_sql(&model),
+            r#"CALL "public"."close_month"('x'::text);"#
+        );
+        if !rollback {
+            update(&mut model, Message::Action(Action::Cancel));
+            press_quietly(&mut model, [Action::Insert('v')]);
+            assert!(routine_status(&model).starts_with("Cancellation requested"));
+        }
+        finish_routine(&mut model, Ok(routine_result(rollback)));
+        press_quietly(&mut model, [Action::Insert('v')]);
+        assert_eq!(typed_routine_value(&model), Some("x"));
+    }
+}
+
+#[test]
+fn a_paste_joins_the_routine_value_being_typed_and_nothing_else() {
+    let mut model = routine_arguments_model(Environment::Local, false, "note text");
+    let editor = model.editor.text().to_owned();
+    assert!(update(&mut model, Message::Pasted("r\n".into())).is_empty());
+    assert_eq!(model.paste_notice, Some(PasteNotice::Ignored));
+
+    press_quietly(&mut model, [Action::Insert('v'), Action::Insert('a')]);
+    assert!(update(&mut model, Message::Pasted("r\r\n\u{1b}[2J\n".into())).is_empty());
+    assert_eq!(typed_routine_value(&model), Some("ar\n\u{1b}[2J\n"));
+    assert_eq!(model.paste_notice, None);
+    assert_eq!(model.editor.text(), editor);
+    let frame = split_frame(&model);
+    assert!(frame.contains(r"ar\n\x1B[2J\n"), "{frame}");
+    press_quietly(&mut model, [Action::Activate]);
+    assert!(routine_call_sql(&model).contains("('ar\n\u{1b}[2J\n'::text)"));
+}
+
+#[test]
+fn the_production_review_shows_and_sends_the_typed_values() {
+    let mut model = routine_arguments_model(Environment::Production, false, "note text, n int");
+    set_routine_value(&mut model, "a'b");
+    press_quietly(
+        &mut model,
+        [Action::Move(Direction::Down), Action::Insert('n')],
+    );
+    let sql = r#"CALL "public"."close_month"('a''b'::text, NULL::int);"#;
+    press_quietly(&mut model, [Action::Activate]);
+    let frame = split_frame(&model);
+    assert!(frame.contains("Confirm production routine"), "{frame}");
+    assert!(frame.contains(sql), "{frame}");
+
+    // The keys that set a value type the database name here.
+    type_import_name(&mut model, "vnu");
+    assert_eq!(routine_call_sql(&model), sql);
+    press_quietly(&mut model, [const { Action::Backspace }; 3]);
+    type_import_name(&mut model, "review_db");
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::ExecuteRoutine { call, .. }] = effects.as_slice() else {
+        panic!("one approved call, got {effects:?}")
+    };
+    assert_eq!(
+        crate::routine::build_routine_call_sql(&call.routine, &call.options.args),
+        sql
+    );
+}
+
 #[test]
 fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
     let mut model = routine_review_model(Environment::Local, true);
@@ -15451,18 +15778,25 @@ fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
     };
     assert_eq!(**routine, overload);
 
-    // The report keeps its own name when the selection moves on.
+    // The report names its overload, and is not shown for another one.
     let request = *request;
     let result = Box::new(Ok(routine_profile(overload, None)));
     update(&mut model, Message::RoutineProfiled { request, result });
-    update(&mut model, Message::Action(Action::Insert('1')));
-    update(&mut model, Message::Action(Action::Move(Direction::Up)));
-    update(&mut model, Message::Action(Action::Insert('3')));
     let frame = split_frame(&model);
     assert!(
         frame.contains("Profiling Target: public.close_month(date)"),
         "{frame}"
     );
+    assert!(frame.contains("detected in routine"), "{frame}");
+    update(&mut model, Message::Action(Action::Insert('1')));
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    update(&mut model, Message::Action(Action::Insert('3')));
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Profiling Target: public.close_month()"),
+        "{frame}"
+    );
+    assert!(!frame.contains("detected in routine"), "{frame}");
 }
 
 /// A profile without findings, whose sample call failed if `error` is given.
