@@ -17,10 +17,15 @@ use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/live_tls.rs"]
+mod live_tls;
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
 #[path = "support/tty_attributes.rs"]
 mod tty_attributes;
+
+/// Holds the address of the server that speaks TLS.
+const TLS_URI: &str = "IGNATIUS_TEST_PG_TLS_URI";
 
 /// A target that is refused immediately, so the client draws and then sits.
 const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
@@ -584,40 +589,13 @@ fn resolve_live_uri(env_var: &str) -> Option<String> {
     } else {
         uri
     };
-    Some(resolve_sslrootcert(&uri))
-}
-
-fn resolve_sslrootcert(uri: &str) -> String {
-    let manifest = env!("CARGO_MANIFEST_DIR");
-    let fallback_cert = format!("{manifest}/docker/tls/generated/ca.crt");
-    if let Some(idx) = uri.find("sslrootcert=") {
-        let prefix = &uri[..idx + "sslrootcert=".len()];
-        let after = &uri[idx + "sslrootcert=".len()..];
-        let (path_str, rest) = match after.find('&') {
-            Some(amp) => (&after[..amp], &after[amp..]),
-            None => (after, ""),
-        };
-        let resolved_path = if let Some(stripped) = path_str.strip_prefix("./") {
-            format!("{manifest}/{stripped}")
-        } else if !path_str.starts_with('/') {
-            format!("{manifest}/{path_str}")
-        } else {
-            path_str.to_owned()
-        };
-        let actual_path = if !std::path::Path::new(&resolved_path).exists()
-            && std::path::Path::new(&fallback_cert).exists()
-        {
-            fallback_cert
-        } else {
-            resolved_path
-        };
-        format!("{prefix}{actual_path}{rest}")
-    } else if std::path::Path::new(&fallback_cert).exists() && uri.contains("55433") {
-        let delimiter = if uri.contains('?') { "&" } else { "?" };
-        format!("{uri}{delimiter}sslmode=verify-full&sslrootcert={fallback_cert}")
+    // Only the TLS server has a certificate to check. The variable says which
+    // server this is; its port does not.
+    Some(if env_var == TLS_URI {
+        live_tls::verifying_the_certificate(&uri)
     } else {
-        uri.to_owned()
-    }
+        live_tls::with_absolute_root_certificate(&uri)
+    })
 }
 
 fn run_live_pty(
@@ -750,7 +728,7 @@ fn live_postgres_pty_workbench_connects_queries_and_restores_across_viewport_mat
 
 #[test]
 fn live_postgres_tls_verify_full_pty_renders_trust_badge_and_restores_cleanly() {
-    let Some(tls_uri) = resolve_live_uri("IGNATIUS_TEST_PG_TLS_URI") else {
+    let Some(tls_uri) = resolve_live_uri(TLS_URI) else {
         eprintln!("skipping: IGNATIUS_TEST_PG_TLS_URI is not set");
         return;
     };

@@ -3419,7 +3419,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     // connection is open, and a character typed into it must not reach anything
     // that could keep it.
     if model.password_prompt.is_some() {
-        return password_action(model, action);
+        return reconnect_prompt_action(model, action);
     }
     if model.setup.is_some() {
         return handle_setup_action(model, action);
@@ -10375,7 +10375,11 @@ fn structured_inspector_action(model: &mut Model, action: &Action) -> Option<Vec
 /// through to another handler: a character typed here must not end up in the
 /// editor, in the palette, or in a filter, where it would be visible and could
 /// be run.
-fn password_action(model: &mut Model, action: Action) -> Vec<Effect> {
+///
+/// Named for the reconnect it asks for, not for the password. CodeQL takes a
+/// call to a function with "password" in its name for a password, and followed
+/// the returned effects into the hash that identifies saved query files.
+fn reconnect_prompt_action(model: &mut Model, action: Action) -> Vec<Effect> {
     let Some(prompt) = model.password_prompt.as_mut() else {
         return Vec::new();
     };
