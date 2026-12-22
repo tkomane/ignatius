@@ -1195,8 +1195,9 @@ pub struct RoutineRunnerState {
     pub cancelling: bool,
     /// What happened to the last request, when the result itself does not say.
     pub status_message: Option<String>,
-    /// Scroll offset for viewing long reports or source code.
-    pub scroll_y: u16,
+    /// Rows of the profile report scrolled past. The routine list has no
+    /// offset of its own: it follows `selected_routine_idx`.
+    pub profile_scroll: u16,
     /// Filter string for fuzzy-matching routine names.
     pub filter: String,
 }
@@ -1266,9 +1267,22 @@ impl RoutineRunnerState {
             self.selected_arg_idx = 0;
             self.last_result = None;
             self.last_profile = None;
+            self.profile_scroll = 0;
             self.status_message = None;
         }
         self.selected_routine_idx = new_idx as usize;
+    }
+
+    /// Scrolls the profile report, and nothing else, by one row.
+    ///
+    /// `last_page` is the furthest row it can start at on this screen.
+    pub(crate) fn scroll_profile(&mut self, down: bool, last_page: u16) {
+        let first = self.profile_scroll.min(last_page);
+        self.profile_scroll = if down {
+            first.saturating_add(1).min(last_page)
+        } else {
+            first.saturating_sub(1)
+        };
     }
 
     /// Starts typing a value for the selected argument, from the text it has.
