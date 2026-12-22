@@ -52,6 +52,13 @@ Concurrent runners serialize on a PostgreSQL advisory lock. The ledger is read
 again after the lock is acquired, so two pipelines cannot apply the same
 version.
 
+`migrate apply` sets no limit on how long a migration, or the wait for another
+runner, may take. `--statement-timeout` limits both, and `--lock-timeout` limits
+the wait for the other runner. Inside a migration each wait for a lock is always
+limited to 5 seconds, so a migration that waits for a busy table holds up other
+sessions no longer than that. Once it has its locks, it keeps them until it ends.
+`Ctrl+C` rolls back the migration that is running and starts no other.
+
 ## Ledger
 
 The table is `ignatius_schema_migrations`:

@@ -2469,7 +2469,7 @@ fn diagram_command(
     let mut graph = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -2577,7 +2577,7 @@ fn ddl_command(
     let bundle = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -2632,7 +2632,7 @@ fn run_activity(
     let snapshot = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -2695,7 +2695,7 @@ fn run_audit(
     let snapshot = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -2791,7 +2791,7 @@ fn run_diff(
     let diff = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -2799,7 +2799,7 @@ fn run_diff(
         if let Some(ref t2) = target2_info {
             let session2 = crate::postgres::session::connect_reported(
                 t2,
-                std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+                catalogue_statement_timeout(&loaded.config),
             )
             .await
             .value?;
@@ -3200,11 +3200,11 @@ fn run_import(
     let result = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            configured_statement_timeout(&loaded.config),
         )
         .await
         .value?;
-        let res = session.execute_import(&options, &data).await;
+        let res = until_answered(&session, err, session.execute_import(&options, &data)).await;
         drop(session);
         res
     })?;
@@ -3326,7 +3326,7 @@ fn run_export(
 
     let connect = crate::postgres::session::connect_reported(
         &target,
-        std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+        configured_statement_timeout(&loaded.config),
     );
 
     // An export is one `COPY`, so one transaction holds it to read-only.
@@ -3335,25 +3335,17 @@ fn run_export(
         let mut export = None;
         let copied = runtime()?.block_on(async {
             let session = connect.await.value?;
-            if read_only {
-                session.begin_read_only().await?;
-            }
-            let bytes = session
-                .execute_export_to(&options, |chunk| {
-                    let active = match &mut export {
-                        Some(active) => active,
-                        slot @ None => slot.insert(Export::create(destination, args.force)?),
-                    };
-                    active
-                        .writer()
-                        .write_all(chunk)
-                        .map_err(|error| active.write_failure(&error))
-                })
-                .await?;
-            if read_only {
-                session.commit_read_only().await?;
-            }
-            Ok::<_, Diagnostic>(bytes)
+            let copy = session.execute_export_to(&options, |chunk| {
+                let active = match &mut export {
+                    Some(active) => active,
+                    slot @ None => slot.insert(Export::create(destination, args.force)?),
+                };
+                active
+                    .writer()
+                    .write_all(chunk)
+                    .map_err(|error| active.write_failure(&error))
+            });
+            copy_until_answered(&session, err, read_only, copy).await
         });
         let bytes = match copied {
             Ok(bytes) => bytes,
@@ -3387,18 +3379,12 @@ fn run_export(
         writeln!(err, "Exported {bytes} bytes to {}", destination.display())
             .map_err(io_diagnostic)?;
     } else {
-        let bytes = runtime()?.block_on(async {
+        runtime()?.block_on(async {
             let session = connect.await.value?;
-            if read_only {
-                session.begin_read_only().await?;
-            }
-            let bytes = session.execute_export(&options).await?;
-            if read_only {
-                session.commit_read_only().await?;
-            }
-            Ok::<_, Diagnostic>(bytes)
+            let copy = session.execute_export(&options);
+            let bytes = copy_until_answered(&session, err, read_only, copy).await?;
+            print_until_ctrl_c(out, &bytes).await
         })?;
-        out.write_all(&bytes).map_err(io_diagnostic)?;
     }
 
     Ok(ExitCode::Success)
@@ -3735,7 +3721,9 @@ fn run_restore_drill(
 
     let started = std::time::Instant::now();
     let runtime = runtime()?;
-    let timeout = std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds);
+    // The scratch database is the user's own work: creating and dropping it can
+    // wait for a checkpoint, and measuring it takes longer the larger it is.
+    let timeout = configured_statement_timeout(&loaded.config);
     let source_relations = runtime.block_on(async {
         let session = crate::postgres::session::connect_reported(&target, timeout)
             .await
@@ -4064,6 +4052,72 @@ async fn cancel_on_ctrl_c<T>(
     }
 }
 
+/// [`cancel_on_ctrl_c`] for a command whose `work` on `session` is one step.
+async fn until_answered<T>(
+    session: &crate::postgres::Session,
+    err: &mut impl Write,
+    work: impl Future<Output = Result<T, Diagnostic>>,
+) -> Result<T, Diagnostic> {
+    let cancellation = crate::postgres::session::StatementCancellation::new();
+    let work = session.run_cancellable(&cancellation, work);
+    cancel_on_ctrl_c(err, &cancellation, "the server", work).await
+}
+
+/// [`until_answered`] for the one `COPY` of an export.
+///
+/// With `read_only` it runs in a read-only transaction of its own, for the
+/// reason [`crate::postgres::Session::begin_read_only`] gives. It is sent only
+/// once that transaction is open, and it has worked only once that has ended.
+async fn copy_until_answered<T>(
+    session: &crate::postgres::Session,
+    err: &mut impl Write,
+    read_only: bool,
+    copy: impl Future<Output = Result<T, Diagnostic>>,
+) -> Result<T, Diagnostic> {
+    let cancellation = crate::postgres::session::StatementCancellation::new();
+    cancel_on_ctrl_c(err, &cancellation, "the server", async {
+        if read_only {
+            session
+                .run_cancellable(&cancellation, session.begin_read_only())
+                .await?;
+        }
+        let copy = async {
+            let copied = copy.await?;
+            if read_only {
+                session.commit_read_only().await?;
+            }
+            Ok(copied)
+        };
+        session.run_cancellable(&cancellation, copy).await
+    })
+    .await
+}
+
+/// Writes a result of any size to standard output, which Ctrl+C can end.
+///
+/// Once a command has listened for Ctrl+C, the key no longer ends the client by
+/// itself, and printing an export can take longer than the query did.
+async fn print_until_ctrl_c(out: &mut impl Write, bytes: &[u8]) -> Result<(), Diagnostic> {
+    let mut stop = interrupts()?;
+    for chunk in bytes.chunks(64 * 1024) {
+        let stopped = tokio::select! {
+            biased;
+            _ = stop.recv() => true,
+            () = std::future::ready(()) => false,
+        };
+        if stopped {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "only part of the result was written to standard output",
+                "writing output",
+            )
+            .next_action("use --output to keep a result of this size in a file"));
+        }
+        out.write_all(chunk).map_err(io_diagnostic)?;
+    }
+    Ok(())
+}
+
 /// The cloud identity providers this run understands, from configuration.
 ///
 /// Built-ins are added by the registry; this is only what the file defined, and
@@ -4252,12 +4306,21 @@ fn parse_cli_routine_value(raw: &str) -> crate::routine::RoutineArgument {
 }
 
 /// The statement limit for a command that runs the user's own work, for as long
-/// as that takes: maintenance, a routine call, a copy between databases.
+/// as that takes: maintenance, a migration, an import, a query of theirs.
 ///
 /// It applies when the target names no `statement_timeout`, as it does in the
 /// workbench. Zero, the default, sets nothing, so the server's own limit holds.
 fn configured_statement_timeout(config: &config::Config) -> std::time::Duration {
     std::time::Duration::from_millis(config.query.statement_timeout_ms)
+}
+
+/// The statement limit for a command that only reads the catalogue, statistics
+/// or its own ledger, as the object tree does.
+///
+/// Such a read is quick unless it waits for a lock, and then it should fail and
+/// not hang. `[query]` is for the user's own SQL, so it has no say here.
+fn catalogue_statement_timeout(_: &config::Config) -> std::time::Duration {
+    crate::connection::target::DEFAULT_OBJECT_TREE_STATEMENT_TIMEOUT
 }
 
 fn run_routine_command(
@@ -6239,7 +6302,7 @@ fn run_docs(
     let document = runtime.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -6381,7 +6444,7 @@ fn run_growth(
     let snapshot = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -6525,7 +6588,7 @@ fn run_partition_status(
     let snapshot = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -6570,7 +6633,7 @@ fn run_partition_plan(
     let snapshot = runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(
             &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
+            catalogue_statement_timeout(&loaded.config),
         )
         .await
         .value?;
@@ -6758,6 +6821,7 @@ pub enum CliMigrateApplyFormat {
 fn migrate_connect(
     target: &MigrateTargetArgs,
     paths: &Paths,
+    statement_timeout: fn(&config::Config) -> std::time::Duration,
 ) -> Result<(tokio::runtime::Runtime, crate::postgres::Session), Diagnostic> {
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -6771,12 +6835,9 @@ fn migrate_connect(
     let target = authenticate_target(resolved, &loaded.config)?;
     let runtime = runtime()?;
     let session = runtime.block_on(async {
-        crate::postgres::session::connect_reported(
-            &target,
-            std::time::Duration::from_secs(loaded.config.connection.connect_timeout_seconds),
-        )
-        .await
-        .value
+        crate::postgres::session::connect_reported(&target, statement_timeout(&loaded.config))
+            .await
+            .value
     })?;
     Ok((runtime, session))
 }
@@ -6802,7 +6863,7 @@ fn run_migrate(
 ) -> Result<ExitCode, Diagnostic> {
     match &args.action {
         MigrateAction::Status { target, format } => {
-            let (runtime, session) = migrate_connect(target, paths)?;
+            let (runtime, session) = migrate_connect(target, paths, catalogue_statement_timeout)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -6828,7 +6889,7 @@ fn run_migrate(
             }
         }
         MigrateAction::Plan { target, to, format } => {
-            let (runtime, session) = migrate_connect(target, paths)?;
+            let (runtime, session) = migrate_connect(target, paths, catalogue_statement_timeout)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -6864,7 +6925,14 @@ fn run_migrate(
             allow_production,
             format,
         } => {
-            let (runtime, session) = migrate_connect(target, paths)?;
+            // A dry run reads the ledger. The migrations themselves may take as
+            // long as they need: under a limit, a longer one never applies.
+            let statement_timeout = if *dry_run {
+                catalogue_statement_timeout
+            } else {
+                configured_statement_timeout
+            };
+            let (runtime, session) = migrate_connect(target, paths, statement_timeout)?;
             let files = crate::migrate::discover(&target.dir)?;
             if *dry_run {
                 let records = runtime.block_on(session.migration_records())?;
@@ -6886,8 +6954,14 @@ fn run_migrate(
                 writeln!(err, "Dry run: nothing was applied.").map_err(io_diagnostic)?;
                 return Ok(ExitCode::Success);
             }
-            let report =
-                runtime.block_on(session.apply_migrations(files, *to, *allow_production))?;
+            let cancellation = crate::postgres::session::StatementCancellation::new();
+            let apply = session.apply_migrations(files, *to, *allow_production, &cancellation);
+            let report = runtime.block_on(cancel_on_ctrl_c(
+                err,
+                &cancellation,
+                "the server",
+                session.run_cancellable(&cancellation, apply),
+            ))?;
             match format {
                 CliMigrateApplyFormat::Table => {
                     if report.applied.is_empty() {
@@ -6930,7 +7004,7 @@ fn run_migrate(
             }
         }
         MigrateAction::Verify(target) => {
-            let (runtime, session) = migrate_connect(target, paths)?;
+            let (runtime, session) = migrate_connect(target, paths, catalogue_statement_timeout)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
@@ -7495,6 +7569,7 @@ fn connect_and_run<T, F, Fut>(
     output: Option<&std::path::Path>,
     force: bool,
     paths: &Paths,
+    statement_timeout: fn(&config::Config) -> std::time::Duration,
     task: F,
 ) -> Result<T, Diagnostic>
 where
@@ -7507,6 +7582,7 @@ where
         output,
         force,
         paths,
+        statement_timeout,
         |session, _config| task(session),
     )
 }
@@ -7589,6 +7665,7 @@ fn resolve_target_for_run(
 fn connect_and_run_resolved<T, F, Fut>(
     resolved: crate::connection::ConnectionTarget,
     config: config::Config,
+    statement_timeout: fn(&config::Config) -> std::time::Duration,
     task: F,
 ) -> Result<T, Diagnostic>
 where
@@ -7596,7 +7673,7 @@ where
     Fut: std::future::Future<Output = Result<T, Diagnostic>>,
 {
     let target = authenticate_target(resolved, &config)?;
-    let timeout = std::time::Duration::from_secs(config.connection.connect_timeout_seconds);
+    let timeout = statement_timeout(&config);
 
     runtime()?.block_on(async {
         let session = crate::postgres::session::connect_reported(&target, timeout)
@@ -7612,6 +7689,7 @@ fn connect_and_run_with_config<T, F, Fut>(
     output: Option<&std::path::Path>,
     force: bool,
     paths: &Paths,
+    statement_timeout: fn(&config::Config) -> std::time::Duration,
     task: F,
 ) -> Result<T, Diagnostic>
 where
@@ -7619,7 +7697,7 @@ where
     Fut: std::future::Future<Output = Result<T, Diagnostic>>,
 {
     let (loaded, resolved) = resolve_target_for_run(target_arg, connection, output, force, paths)?;
-    connect_and_run_resolved(resolved, loaded.config, task)
+    connect_and_run_resolved(resolved, loaded.config, statement_timeout, task)
 }
 
 fn write_report_output(
@@ -7696,6 +7774,7 @@ fn run_replication(
         args.output.as_deref(),
         args.force,
         paths,
+        catalogue_statement_timeout,
         |session| async move {
             let result = session.replication_overview().await;
             drop(session);
@@ -7791,6 +7870,7 @@ fn run_cluster(
         args.output.as_deref(),
         args.force,
         paths,
+        catalogue_statement_timeout,
         |session| async move {
             let result = session.cluster_overview().await;
             drop(session);
@@ -7932,13 +8012,16 @@ fn run_browse(
         crate::crud::PageDirection::Next
     };
 
+    let progress = &mut *err;
     let result = connect_and_run(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+        configured_statement_timeout,
         |session| async move {
+            let cancellation = crate::postgres::session::StatementCancellation::new();
             let mut req = crate::crud::BrowseRequest::new(&schema, &table);
             req.sort_column = args.sort.clone();
             req.sort_order = sort_order;
@@ -7946,21 +8029,26 @@ fn run_browse(
             req.direction = direction;
             req.filter_predicate = args.filter.clone();
 
-            if !args.after.is_empty() {
-                let mut probe = crate::crud::BrowseRequest::new(&schema, &table);
-                probe.page_size = 1;
-                let probe_res = session.browse_table_page(&probe).await?;
-                req.columns = probe_res.page.columns;
-                req.pk_columns = probe_res.page.pk_columns.clone();
-                req.cursor = Some(crate::crud::KeysetCursor {
-                    pk_columns: probe_res.page.pk_columns,
-                    pk_values: args.after.iter().cloned().map(Some).collect(),
-                });
-            }
+            cancel_on_ctrl_c(progress, &cancellation, "the server", async {
+                if !args.after.is_empty() {
+                    let mut probe = crate::crud::BrowseRequest::new(&schema, &table);
+                    probe.page_size = 1;
+                    let probe_res = session
+                        .run_cancellable(&cancellation, session.browse_table_page(&probe))
+                        .await?;
+                    req.columns = probe_res.page.columns;
+                    req.pk_columns = probe_res.page.pk_columns.clone();
+                    req.cursor = Some(crate::crud::KeysetCursor {
+                        pk_columns: probe_res.page.pk_columns,
+                        pk_values: args.after.iter().cloned().map(Some).collect(),
+                    });
+                }
 
-            let res = session.browse_table_page(&req).await;
-            drop(session);
-            res
+                session
+                    .run_cancellable(&cancellation, session.browse_table_page(&req))
+                    .await
+            })
+            .await
         },
     )?;
 
@@ -8327,27 +8415,31 @@ fn run_plan_diff(
     let (base_sql, cand_sql) = resolve_plan_diff_inputs(args)?;
     let analyze = args.analyze;
 
+    let progress = &mut *err;
     let outcome = connect_and_run(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+        configured_statement_timeout,
         |session| async move {
-            let base = session
-                .explain_extended(&base_sql, analyze, "Baseline (A)")
-                .await?;
-            let result = match cand_sql {
-                Some(cand_sql) => {
-                    let cand = session
-                        .explain_extended(&cand_sql, analyze, "Candidate (B)")
-                        .await?;
-                    PlanDiffOutput::Diff(Box::new(crate::plandiff::diff_plans(base, cand)))
-                }
-                None => PlanDiffOutput::Single(Box::new(base)),
+            let cancellation = crate::postgres::session::StatementCancellation::new();
+            let explain = |sql, label| {
+                let plan = session.explain_extended(sql, analyze, label);
+                session.run_cancellable(&cancellation, plan)
             };
-            drop(session);
-            Ok(result)
+            cancel_on_ctrl_c(progress, &cancellation, "the server", async {
+                let base = explain(&base_sql, "Baseline (A)").await?;
+                Ok(match &cand_sql {
+                    Some(cand_sql) => {
+                        let cand = explain(cand_sql, "Candidate (B)").await?;
+                        PlanDiffOutput::Diff(Box::new(crate::plandiff::diff_plans(base, cand)))
+                    }
+                    None => PlanDiffOutput::Single(Box::new(base)),
+                })
+            })
+            .await
         },
     )?;
 
@@ -8496,22 +8588,21 @@ fn run_analytics(
 ) -> Result<ExitCode, Diagnostic> {
     let sql = resolve_analytics_sql(args.command.as_deref(), args.file.as_deref())?;
 
+    let progress = &mut *err;
     let execution = connect_and_run_with_config(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+        configured_statement_timeout,
         |session, cfg| async move {
-            let execution = session
-                .execute(
-                    &sql,
-                    cfg.query.max_buffered_rows,
-                    crate::query::result::JobId(1),
-                )
-                .await;
-            drop(session);
-            Ok(execution)
+            let row_cap = cfg.query.max_buffered_rows;
+            let job = crate::query::result::JobId(1);
+            until_answered(&session, progress, async {
+                Ok(session.execute(&sql, row_cap, job).await)
+            })
+            .await
         },
     )?;
 
@@ -8711,21 +8802,30 @@ fn run_bench(
         cand_sql.as_deref(),
     )?;
 
-    let report = connect_and_run_resolved(resolved, loaded.config, |session, _cfg| async move {
-        let baseline = session
-            .run_benchmark(&base_sql, &config, "Baseline (A)")
-            .await?;
-        let candidate = match cand_sql {
-            Some(ref sql) => Some(session.run_benchmark(sql, &config, "Candidate (B)").await?),
-            None => None,
-        };
-        drop(session);
-        Ok(crate::bench::compare_benchmarks(
-            baseline,
-            candidate,
-            threshold_pct,
-        ))
-    })?;
+    let progress = &mut *err;
+    let report = connect_and_run_resolved(
+        resolved,
+        loaded.config,
+        configured_statement_timeout,
+        |session, _cfg| async move {
+            let cancellation = crate::postgres::session::StatementCancellation::new();
+            let bench =
+                |sql, label| session.run_benchmark_cancellable(sql, &config, label, &cancellation);
+            cancel_on_ctrl_c(progress, &cancellation, "the server", async {
+                let baseline = bench(&base_sql, "Baseline (A)").await?;
+                let candidate = match &cand_sql {
+                    Some(sql) => Some(bench(sql, "Candidate (B)").await?),
+                    None => None,
+                };
+                Ok(crate::bench::compare_benchmarks(
+                    baseline,
+                    candidate,
+                    threshold_pct,
+                ))
+            })
+            .await
+        },
+    )?;
 
     let rendered = match args.format {
         CliTelemetryFormat::Table => report.render_table(),
@@ -9066,6 +9166,7 @@ fn run_snapshot_capture(
         args.output.as_deref(),
         args.force,
         paths,
+        catalogue_statement_timeout,
         |session| async move {
             let result = session.capture_schema_snapshot(schema.as_deref()).await;
             drop(session);
@@ -9107,6 +9208,7 @@ fn run_snapshot_check(
         args.output.as_deref(),
         args.force,
         paths,
+        catalogue_statement_timeout,
         |session| async move {
             let result = session
                 .capture_schema_snapshot(effective_schema.as_deref())
@@ -9355,6 +9457,8 @@ fn evaluate_runbook_cell_execution(
     }
 }
 
+/// Runs the cells in order. The flag says whether `cancellation` stopped one, or
+/// kept one from starting: a runbook that finished first was not cancelled.
 async fn execute_runbook_live(
     session: &crate::postgres::Session,
     runbook: &crate::runbook::SqlRunbook,
@@ -9362,12 +9466,14 @@ async fn execute_runbook_live(
     allow_writes: bool,
     stop_on_error: bool,
     selected_cell: Option<&str>,
-) -> crate::runbook::RunbookReport {
+    cancellation: &crate::postgres::session::StatementCancellation,
+) -> (crate::runbook::RunbookReport, bool) {
     use crate::query::result::{ExecutionStatus, JobId};
     use crate::runbook::{CellExecutionRecord, CellStatus, summarize_report};
 
     let mut records = Vec::with_capacity(runbook.cells.len());
     let mut aborted_reason: Option<&'static str> = None;
+    let mut cancelled = false;
 
     for cell in &runbook.cells {
         if let Some(target) = selected_cell
@@ -9390,6 +9496,10 @@ async fn execute_runbook_live(
             continue;
         }
 
+        if aborted_reason.is_none() && cancellation.is_cancelled() {
+            cancelled = true;
+            aborted_reason = Some("skipped (cancelled)");
+        }
         if let Some(reason) = aborted_reason {
             records.push(CellExecutionRecord {
                 index: cell.index,
@@ -9425,6 +9535,8 @@ async fn execute_runbook_live(
         let duration_ms = u64::try_from(execution.elapsed.as_millis()).unwrap_or(u64::MAX);
         let record = evaluate_runbook_cell_execution(cell, &execution, duration_ms);
 
+        // A statement timeout ends a cell in the same way, and the next one runs.
+        cancelled |= execution.status == ExecutionStatus::Cancelled && cancellation.is_cancelled();
         if execution.status == ExecutionStatus::ConnectionLost {
             aborted_reason = Some("skipped (connection lost)");
         } else if stop_on_error && record.status == CellStatus::Failed {
@@ -9434,7 +9546,8 @@ async fn execute_runbook_live(
         records.push(record);
     }
 
-    summarize_report(runbook.title.clone(), false, allow_writes, records)
+    let report = summarize_report(runbook.title.clone(), false, allow_writes, records);
+    (report, cancelled)
 }
 
 fn render_runbook_report(
@@ -9477,24 +9590,27 @@ fn run_runbook(
     let stop_on_error = args.stop_on_error;
     let selected_cell = args.cell.clone();
 
-    let report = connect_and_run_with_config(
+    let progress = &mut *err;
+    let (report, cancelled) = connect_and_run_with_config(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+        configured_statement_timeout,
         |session, cfg| async move {
-            let report = execute_runbook_live(
+            let cancellation = crate::postgres::session::StatementCancellation::new();
+            let run = execute_runbook_live(
                 &session,
                 &runbook,
                 cfg.query.max_buffered_rows,
                 allow_writes,
                 stop_on_error,
                 selected_cell.as_deref(),
-            )
-            .await;
-            drop(session);
-            Ok(report)
+                &cancellation,
+            );
+            let run = session.run_cancellable(&cancellation, async { Ok(run.await) });
+            cancel_on_ctrl_c(progress, &cancellation, "the server", run).await
         },
     )?;
 
@@ -9508,17 +9624,23 @@ fn run_runbook(
         err,
     )?;
 
-    if report.has_failures() {
+    let failed = report.has_failures();
+    if failed {
         writeln!(
             err,
             "Runbook '{}': {} failed, {} blocked by write guard.",
             report.title, report.failed_count, report.blocked_count
         )
         .map_err(io_diagnostic)?;
-        return Ok(ExitCode::Findings);
     }
 
-    Ok(ExitCode::Success)
+    Ok(if cancelled {
+        ExitCode::Cancelled
+    } else if failed {
+        ExitCode::Findings
+    } else {
+        ExitCode::Success
+    })
 }
 
 /// Output format for offline `ignatius result-diff`.
