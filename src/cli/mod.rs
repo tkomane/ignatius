@@ -206,6 +206,8 @@ pub enum Command {
         /// production.
         ///
         /// Without it, a production target refuses anything that is not a read.
+        /// With `--read-only` instead, a single data statement runs and the
+        /// server refuses the write.
         #[arg(long)]
         allow_write: bool,
         #[command(flatten)]
@@ -1888,11 +1890,13 @@ fn query_command(
     // a copied command line.
     if target.environment.is_production() && !request.allow_write {
         let impact = crate::query::classify_sql(&sql);
-        if impact.needs_confirmation() {
+        let held = crate::query::read_only_session_binds(&sql);
+        if impact.needs_confirmation() && !(target.read_only && held) {
             return Err(production_write_refusal(
                 impact,
                 &target.environment,
                 &[&sql],
+                read_only_advice(held),
             ));
         }
     }
@@ -3002,6 +3006,8 @@ pub struct ExportArgs {
     /// Allow a query that writes when the target is classified as production.
     ///
     /// Without it, a production target refuses anything that is not a read.
+    /// With `--read-only` instead, a single query runs and the server refuses
+    /// the write.
     #[arg(long)]
     pub allow_write: bool,
     #[command(flatten)]
@@ -3283,11 +3289,13 @@ fn run_export(
         && let Some(sql) = crate::transfer::export_query(&query_or_table)
     {
         let impact = crate::query::classify_sql(sql);
-        if impact.needs_confirmation() {
+        let held = crate::query::read_only_session_binds(sql);
+        if impact.needs_confirmation() && !(target.read_only && held) {
             return Err(production_write_refusal(
                 impact,
                 &target.environment,
                 &[sql],
+                read_only_advice(held),
             ));
         }
     }
@@ -7343,10 +7351,21 @@ fn ensure_output_writable(output: Option<&Path>, force: bool) -> Result<(), Diag
     Ok(())
 }
 
+/// How a production refusal goes on after naming `--allow-write`.
+const fn read_only_advice(held: bool) -> &'static str {
+    if held {
+        ", or --read-only to have the server refuse writes itself."
+    } else {
+        ". --read-only is not enough for this one: a script can switch it off, and \
+         PostgreSQL runs some commands that change a server under it."
+    }
+}
+
 fn production_write_refusal(
     impact: crate::query::Impact,
     environment: &crate::connection::Environment,
     sqls: &[&str],
+    read_only: &str,
 ) -> Diagnostic {
     let note =
         crate::query::legacy_only_note(sqls).map_or_else(String::new, |note| format!(". {note}"));
@@ -7362,11 +7381,10 @@ fn production_write_refusal(
         "the connection was given --environment production, which refuses anything \
          that is not a read",
     )
-    .next_action(
-        "pass --allow-write if that is what you meant, or --read-only to have the \
-         server refuse writes itself. This check reads leading keywords only and is \
-         not a security boundary: database permissions are.",
-    )
+    .next_action(format!(
+        "pass --allow-write if that is what you meant{read_only} This check reads \
+             leading keywords only and is not a security boundary: database permissions are."
+    ))
     .technical("Impact", impact.label())
     .technical("Environment", environment.label())
 }
@@ -8486,7 +8504,9 @@ fn check_bench_production_write_guard(
     let impact = baseline_impact.max(candidate_impact);
     if impact.needs_confirmation() {
         let sqls = [baseline_sql, candidate_sql.unwrap_or_default()];
-        return Err(production_write_refusal(impact, environment, &sqls));
+        // Each run follows the last in one session, so an earlier one could have
+        // switched read-only off: it is not offered here.
+        return Err(production_write_refusal(impact, environment, &sqls, "."));
     }
     Ok(())
 }

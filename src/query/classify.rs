@@ -21,7 +21,9 @@
 //! The classification is deliberately blunt: it looks at leading keywords only.
 //! A cleverer version would be wrong in subtler ways, which is worse.
 
-use crate::query::statements::{Statement, Strings, legacy_reading, split, strip_comments_in};
+use crate::query::statements::{
+    Statement, Strings, legacy_reading, single_statement, split, strip_comments_in,
+};
 
 /// What a statement appears to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -161,6 +163,33 @@ pub fn classify_all(statements: &[Statement]) -> Impact {
 #[must_use]
 pub fn classify_sql(sql: &str) -> Impact {
     classify_all(&split(sql)).max(legacy_impact(sql))
+}
+
+/// Whether a read-only session keeps `sql`, run once, from changing data.
+///
+/// Read-only is only a session's default. A script can switch it off, a `DO` or
+/// `CALL` can commit and start a writable transaction, and PostgreSQL runs
+/// `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` under it. One data statement can
+/// do none of that, so only those are listed, and anything else is `false`.
+#[must_use]
+pub fn read_only_session_binds(sql: &str) -> bool {
+    single_statement(sql).is_some_and(|statement| {
+        leading_words(&statement.text, Strings::Standard)
+            .first()
+            .is_some_and(|first| {
+                matches!(
+                    first.as_str(),
+                    "with"
+                        | "select"
+                        | "table"
+                        | "values"
+                        | "insert"
+                        | "update"
+                        | "delete"
+                        | "merge"
+                )
+            })
+    })
 }
 
 /// The sentence a review or refusal of `sqls` adds when only the reading with

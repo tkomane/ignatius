@@ -36,7 +36,7 @@ In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An e
 
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
 
-Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
+Against a production-classified target, `ignatius query`, `ignatius export` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed. In `query` and `export`, `--read-only` also lets a single data statement run, and the server refuses the write.
 
 ## Exit Codes
 

@@ -1307,6 +1307,64 @@ fn a_live_tls_address_always_verifies_the_certificate() {
     }
 }
 
+/// The refusal suggests `--read-only`, so it must work where it is suggested and
+/// must not be a way past the check where the server would not hold the write.
+#[test]
+fn read_only_answers_the_production_check_only_where_the_server_enforces_it() {
+    // Nothing listens on port 1: exit 2 is the refusal, and exit 4 means the
+    // guard let the statement through to a connection attempt.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic?connect_timeout=2";
+    let run = |command: &str, sql: &str, extra: &[&str]| {
+        let mut run = binary();
+        run.args([command, uri]);
+        if command == "query" {
+            run.arg("-c");
+        }
+        run.arg(sql)
+            .args(["--environment", "production"])
+            .args(extra)
+            .output()
+            .expect("run")
+    };
+
+    let held = "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d";
+    for command in ["query", "export"] {
+        let refused = run(command, held, &[]);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{command}: {message}");
+        assert!(message.contains("or --read-only to have"), "{message}");
+        let read_only = run(command, held, &["--read-only"]);
+        assert_eq!(code(&read_only), 4, "{command}: {}", stderr(&read_only));
+    }
+
+    for sql in [
+        "BEGIN READ WRITE; DELETE FROM t; COMMIT",
+        "SET default_transaction_read_only = off; DELETE FROM t",
+        "DO $$ BEGIN COMMIT; SET TRANSACTION READ WRITE; DELETE FROM t; END $$",
+        "VACUUM FULL t",
+    ] {
+        let refused = run("query", sql, &["--read-only"]);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{sql}: {message}");
+        assert!(message.contains("--read-only is not enough"), "{message}");
+        let allowed = run("query", sql, &["--read-only", "--allow-write"]);
+        assert_eq!(code(&allowed), 4, "{sql}: {}", stderr(&allowed));
+    }
+
+    // Runs share a session, so the first could switch it off for the next.
+    let bench = binary()
+        .args(["bench", uri, "--baseline", held, "--read-only"])
+        .args(["--environment", "production"])
+        .output()
+        .expect("run");
+    assert_eq!(code(&bench), 2, "{}", stderr(&bench));
+    assert!(
+        !stderr(&bench).contains("--read-only"),
+        "{}",
+        stderr(&bench)
+    );
+}
+
 // The remaining tests need the disposable PostgreSQL container.
 mod with_server {
     use super::*;
@@ -1424,16 +1482,15 @@ mod with_server {
         assert!(!destination.exists(), "a refused export left a file");
         assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
 
-        // The flag answers our question, not the server's.
-        let read_only = export(&["--allow-write", "--read-only"]);
-        assert_eq!(code(&read_only), 7, "{}", stderr(&read_only));
-        assert!(
-            stderr(&read_only).contains("25006"),
-            "SQLSTATE missing: {}",
-            stderr(&read_only)
-        );
-        assert!(!destination.exists(), "a failed export published a file");
-        assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+        // Either way through, the server still refuses a read-only write.
+        for flags in [&["--read-only"][..], &["--allow-write", "--read-only"][..]] {
+            let read_only = export(flags);
+            let message = stderr(&read_only);
+            assert_eq!(code(&read_only), 7, "{flags:?}: {message}");
+            assert!(message.contains("25006"), "SQLSTATE missing: {message}");
+            assert!(!destination.exists(), "a failed export published a file");
+            assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+        }
 
         let allowed = export(&["--allow-write"]);
         assert_eq!(code(&allowed), 0, "{}", stderr(&allowed));

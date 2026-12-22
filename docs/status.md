@@ -168,6 +168,19 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## `--read-only` answers the production check - 22 December 2026
+
+- **What was wrong**: the refusal in `query`, `export` and `bench` suggested `--read-only`, but the check ignored it, so following the advice gave the same refusal.
+- **What changed**: `query` and `export` accept it for one data statement (`query::read_only_session_binds`). The message says when it is not enough. `bench` stays strict and no longer suggests it.
+- **Why not for everything**: with `--read-only` on PostgreSQL 18.7, `BEGIN READ WRITE; DELETE ...`, `SET default_transaction_read_only = off; DELETE ...` and a `DO` block that commits first each deleted a row, and `VACUUM FULL` and `REINDEX` ran.
+- **Behaviour change**: with `--read-only`, or a profile that sets `read_only`, one write statement now reaches the server and fails with exit `7`, where it was refused with exit `2` before connecting.
+- **Limit**: through a proxy that pools by transaction, the setting and the statement can reach different server sessions. This was not tested.
+- **Verification**:
+  - Focused: `read_only_answers_the_production_check_only_where_the_server_enforces_it` and `a_read_only_session_binds_only_a_single_data_statement`.
+  - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` covers `export --read-only`.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## Export asks before a query changes production - 22 December 2026
 
 - **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
@@ -176,7 +189,7 @@ before trusting anything else.
 - **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
 - **Verification**:
   - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
-  - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` runs a delete against the disposable server. Refused, or with `--allow-write --read-only`, no row changes and no file is written. With `--allow-write` alone, the rows are exported and gone.
+  - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` runs a delete against the disposable server. Refused, or with `--read-only`, no row changes and no file is written. With `--allow-write` alone, the rows are exported and gone.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
