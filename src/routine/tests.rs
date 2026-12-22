@@ -166,12 +166,14 @@ fn a_profile_report_says_whether_its_sample_call_failed() {
     let mut report = RoutineProfileReport {
         routine: sample_function(),
         findings: Vec::new(),
+        analyzer: RoutineAnalyzer::Builtin,
         invocation_sql: "SELECT 1;".to_string(),
         notices: Vec::new(),
         elapsed_ms: Some(1.5),
         sample_call_error: None,
         rolled_back: true,
         has_plpgsql_check: false,
+        plpgsql_check_error: None,
     };
     let table = render_routine_profile_table(&report);
     assert!(
@@ -207,6 +209,24 @@ fn a_profile_report_says_whether_its_sample_call_failed() {
     // A failure the server did not report has no SQLSTATE to show.
     report.sample_call_error = Some(failure.into());
     assert!(!render_routine_profile_table(&report).contains("SQLSTATE"));
+}
+
+#[test]
+fn a_plpgsql_check_finding_is_an_error_only_when_the_extension_says_so() {
+    // Every level in the extension's `error_level_str`, version 2.12.1.
+    for (level, severity) in [
+        (Some("error"), ProfileFindingSeverity::Error),
+        (Some("warning"), ProfileFindingSeverity::Warning),
+        (Some("warning extra"), ProfileFindingSeverity::Warning),
+        (Some("performance"), ProfileFindingSeverity::Warning),
+        (Some("security"), ProfileFindingSeverity::Warning),
+        (Some("security extra"), ProfileFindingSeverity::Warning),
+        (Some("compatibility"), ProfileFindingSeverity::Warning),
+        (None, ProfileFindingSeverity::Warning),
+    ] {
+        let finding = plpgsql_check_finding(Some(3), None, level, "m".to_owned());
+        assert_eq!(finding.severity, severity, "{level:?}");
+    }
 }
 
 #[test]

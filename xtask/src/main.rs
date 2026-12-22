@@ -482,6 +482,9 @@ fn verify() -> Result<(), String> {
         .ok()
         .filter(|value| !value.is_empty());
     let socket_available = cfg!(unix) && socket_uri.is_some();
+    // The suite inherits this one. No fixture server has the extension.
+    let plpgsql_check_available =
+        std::env::var("IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI").is_ok_and(|value| !value.is_empty());
     let xtask_binary = current_xtask_binary()?;
 
     let mut results: Vec<(&str, Result<(), String>)> = Vec::new();
@@ -587,9 +590,16 @@ fn verify() -> Result<(), String> {
     } else {
         println!("  info  Unix socket configured; inspect failed workspace test results");
     }
+    if !plpgsql_check_available {
+        println!("  skip  real plpgsql_check (IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI is not set)");
+    } else if workspace_passed {
+        println!("  pass  real plpgsql_check");
+    } else {
+        println!("  info  plpgsql_check configured; inspect failed workspace test results");
+    }
 
     if failures.is_empty() {
-        if database_available && socket_available {
+        if database_available && socket_available && plpgsql_check_available {
             println!("\nEverything passed.");
         } else {
             println!("\nEverything that ran passed. The skips above remain evidence gaps.");
