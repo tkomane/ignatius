@@ -4,12 +4,24 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Export reads its argument as a query or a table - 21 December 2026
+
+- **What was wrong**: `ignatius export` took text for a query only if it began with `select`, `SELECT`, `with` or `WITH`, with no word boundary. `Select ...`, `(SELECT ...)`, `TABLE t`, `VALUES ...`, a leading or trailing comment, a table named like `withdrawals` and a quoted name without a schema all failed. A trailing `--` comment could also swallow the wrapper's closing parenthesis, so `SELECT 1) TO STDOUT --` ran as typed.
+- **What changed**: `export_source` in `src/transfer/mod.rs` reads the opening word past comments and parentheses, and checks what follows it. It uses the shared statement scanner, so an unclosed quote or a second statement is refused with exit `2` before connecting. The closing parenthesis goes on its own line after a trailing comment.
+- **Kept on purpose**: an unqualified name is matched exactly, and a dotted name is folded by PostgreSQL and may carry a column list, as before.
+- **Limits**: an unquoted table name that reads as a query, such as `table list`, now needs quotes. `INSERT`, `UPDATE` and `DELETE ... RETURNING` are still not accepted. A `WITH` that modifies data still is, as before, with no production confirmation.
+- **Verification**:
+  - Live PostgreSQL 18.7: 39 arguments were run through the old and new binaries. Everything that worked before gives the same result, except `SELECT 1) TO STDOUT --`, which is now a syntax error. `an_export_reads_queries_and_table_names_as_postgresql_does` covers twelve shapes.
+  - Focused: unit tests for both readings and the refusals, and `an_unreadable_export_argument_is_refused_before_connecting` in `tests/cli_contract.rs`.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## Import and export refuse formats they never supported - 21 December 2026
 
 - **What was wrong**: `ignatius import` and `ignatius export` listed `jsonl` and `sql` as formats, but both were sent to PostgreSQL as CSV `COPY`. Nothing tested them. On PostgreSQL 18.7, a JSON lines import into a one-column table dropped the first row, stored the second as `{note:y}` and reported success. A file of `INSERT` statements imported `0` rows with exit `0`. Both export formats wrote CSV.
 - **What changed**: both formats are refused with exit `2` before the file is read, a connection is made or an output file is created, and the message names the command to use instead. They are gone from `--help` and from `TransferFormat`, so no `COPY` builder can produce them. The import wizard only ever used CSV and is unaffected.
 - **Limits**: there is no JSON lines import. `docs/architecture/pgadmin-parity-plan.md` lists both formats as open; implementing them is an owner decision. Data already imported this way is not detected or repaired.
-- **Known gaps found on the way**: `import --format tsv` stores the header line as a data row unless it is removed first, and `export --format tsv` never writes a header, though `--no-header` implies both do otherwise. `ignatius export` also reads its argument by prefix, so `Select ...`, `(SELECT ...)`, `TABLE t`, `VALUES ...` and an unqualified table named like `withdrawals` fail with a syntax or missing-relation error.
+- **Known gaps found on the way**: `import --format tsv` stores the header line as a data row unless it is removed first, and `export --format tsv` never writes a header, though `--no-header` implies both do otherwise. `ignatius export` also read its argument by prefix (addressed by the entry above).
 - **Verification**:
   - Focused: `import_and_export_refuse_formats_copy_cannot_carry` in `tests/cli_contract.rs` checks the refusals against an address nothing listens on, that no output file is created, that an existing one is kept under `--force`, and that `--help` no longer offers either format.
   - Live PostgreSQL 18.7: the old and new binaries were run side by side. The old one gave the results above and the new one refused all four. CSV import and export and binary export still work.
@@ -57,7 +69,7 @@ The row-lock, `NOWAIT`, `SKIP LOCKED` and `UNION`, `INTERSECT` and `EXCEPT` `ALL
 
 - **Quoted names**: `maintain`, `ddl`, `run-routine` and `profile-routine` split a typed name at the first dot and ignored quotes. `"my.schema".t` could not be reached, and `ddl` and the routine commands rejected every quoted name. They now share `parse_object_name` in `src/query/identifiers.rs`. A malformed quoted name or an empty part is refused with exit `2` before connecting. Names typed without quotes mean what they did before.
 - **`maintain reindex --database`** always failed: it sent `REINDEX DATABASE current_database();`, which is a syntax error. The session now asks the server for the database name and quotes it. PostgreSQL 14 and 15 require the name; it is optional from 16 (PostgreSQL documentation, checked 21 December 2026).
-- **Limits**: `partition plan` and `browse` keep their own name parsers, and a typed `COPY` source containing a dot is still passed through as typed.
+- **Limits**: `partition plan` and `browse` keep their own name parsers (both read quoted names correctly, checked on PostgreSQL 18.7), and a typed `COPY` source containing a dot is still passed through as typed.
 - **Verification**:
   - Live PostgreSQL 18.7: the old and new binaries were run side by side on names holding dots. The old one failed on every quoted form and the new one reached the right object. New tests in `tests/cli_contract.rs` cover this, the refusals, and a rebuilt index after `reindex --database --concurrently` in a scratch database. The plain form was run by hand only.
   - Full suite (`cargo xtask verify`, pre-push hook, on `f56c033d`): `3,471` tests passed, `0` failed, `0` ignored, including the real-PTY tests and plain and TLS PostgreSQL 18.7. Unix socket integration was an expected skip (`IGNATIUS_TEST_PG_SOCKET_URI` unset).

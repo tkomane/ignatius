@@ -5137,6 +5137,30 @@ fn import_and_export_refuse_formats_copy_cannot_carry() {
 }
 
 #[test]
+fn an_unreadable_export_argument_is_refused_before_connecting() {
+    // Nothing listens on port 1, so exit 4 would mean a connection was tried.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic";
+    let directory = tempfile::tempdir().expect("temp dir");
+    let kept = directory.path().join("kept.csv");
+    std::fs::write(&kept, "kept").expect("existing");
+    let path = kept.to_str().expect("utf-8 path");
+    for argument in ["\"open", "SELECT 'open", "SELECT 1; SELECT 2"] {
+        let output = binary()
+            .args(["export", uri, argument, "--output", path, "--force"])
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 2, "{argument}: {}", stderr(&output));
+        assert!(stdout(&output).is_empty(), "{argument}");
+        assert!(
+            stderr(&output).contains("nothing was sent"),
+            "{argument}: {}",
+            stderr(&output)
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
+}
+
+#[test]
 fn a_malformed_object_name_is_refused_before_connecting() {
     // Nothing listens on port 1, so exit 4 would mean a connection was tried.
     let uri = "postgres://synthetic@127.0.0.1:1/synthetic";

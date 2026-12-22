@@ -3230,21 +3230,6 @@ fn run_export(
         ));
     };
 
-    let loaded = config::load(paths)?;
-    let (requested, conn_args) =
-        resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
-    let target = crate::connection::resolve(
-        requested,
-        &conn_args,
-        &EnvSnapshot::from_process(),
-        &loaded.config.connection,
-    )?;
-    let target = authenticate_target(target, &loaded.config)?;
-
-    if let Some(destination) = &args.output {
-        Export::check_destination(destination, args.force)?;
-    }
-
     let query_or_table = match args
         .query
         .as_deref()
@@ -3263,6 +3248,23 @@ fn run_export(
             ));
         }
     };
+    // Refuse an argument COPY cannot read before connecting.
+    crate::transfer::export_source(&query_or_table)?;
+
+    let loaded = config::load(paths)?;
+    let (requested, conn_args) =
+        resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
+    let target = crate::connection::resolve(
+        requested,
+        &conn_args,
+        &EnvSnapshot::from_process(),
+        &loaded.config.connection,
+    )?;
+    let target = authenticate_target(target, &loaded.config)?;
+
+    if let Some(destination) = &args.output {
+        Export::check_destination(destination, args.force)?;
+    }
 
     let delimiter = if let Some(ref d) = args.delimiter {
         d.as_bytes().first().copied().unwrap_or(b',')

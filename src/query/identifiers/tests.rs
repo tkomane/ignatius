@@ -131,7 +131,7 @@ fn built_from_a_hostile_value() -> Vec<(&'static str, String)> {
         ),
         (
             "export null marker",
-            crate::transfer::build_copy_to_sql(&export),
+            crate::transfer::build_copy_to_sql(&export).expect("export SQL"),
         ),
     ]
 }
@@ -347,7 +347,10 @@ fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
         ("COPY FROM table", import("", HOSTILE_NAME, Vec::new())),
         ("COPY FROM schema", import(HOSTILE_NAME, "t", Vec::new())),
         ("COPY FROM column", import("s", "t", vec![name.clone()])),
-        ("COPY TO table", crate::transfer::build_copy_to_sql(&export)),
+        (
+            "COPY TO table",
+            crate::transfer::build_copy_to_sql(&export).expect("export SQL"),
+        ),
         ("drop index", redundant.suggested_drop_sql()),
         ("reindex index", bloat.suggested_reindex_sql()),
         ("create index", foreign_key.suggested_create_sql()),

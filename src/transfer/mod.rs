@@ -4,7 +4,11 @@
 //! and `COPY ... TO STDOUT`, CSV/TSV delimiter detection and sample parsing,
 //! column type inference, and command-line generators for `pg_dump` and `pg_restore`.
 
+use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::{quote_identifier, quote_literal};
+use crate::query::statements::{
+    Strings, ends_in_line_comment, legacy_count_refusal, scan, single_statement, strip_comments,
+};
 use std::fmt;
 
 #[cfg(test)]
@@ -343,26 +347,83 @@ pub fn build_copy_from_sql(options: &ImportOptions) -> String {
     }
 }
 
-/// Builds the PostgreSQL `COPY ... TO STDOUT` SQL statement.
-#[must_use]
-pub fn build_copy_to_sql(options: &ExportOptions) -> String {
-    let trimmed = options.query.trim();
-    let is_select = trimmed.starts_with("select")
-        || trimmed.starts_with("SELECT")
-        || trimmed.starts_with("with")
-        || trimmed.starts_with("WITH");
-
-    let source = if is_select {
-        // Strip trailing semicolon if present
-        let clean = trimmed.strip_suffix(';').unwrap_or(trimmed);
-        format!("({clean})")
-    } else if trimmed.contains('.') {
-        trimmed.to_owned()
-    } else {
-        quote_identifier(trimmed)
+/// What `COPY ... TO` reads for a typed export argument: a query in parentheses,
+/// or a table.
+///
+/// `SELECT`, `WITH`, `VALUES` and `TABLE` open a query in any case, behind
+/// comments or opening parentheses, when what follows fits. Otherwise the text
+/// names a table: used as typed when it opens with `"` or holds a dot, so
+/// PostgreSQL reads its quotes, case and column list, and quoted whole when not.
+///
+/// # Errors
+///
+/// Refuses a query or qualified name that is not exactly one closed statement,
+/// before anything is sent.
+pub fn export_source(raw: &str) -> Result<String, Diagnostic> {
+    let text = raw.trim();
+    let query = opens_query(text);
+    if !query && !text.starts_with('"') && !text.contains('.') {
+        return Ok(quote_identifier(text));
+    }
+    let attempted = "reading the export argument";
+    if !scan(text, Strings::Standard).closed {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "the export argument has a quote or comment that is not closed; nothing was sent",
+            attempted,
+        )
+        .next_action("close the quote or comment, then run the export again"));
+    }
+    if let Some(refusal) = legacy_count_refusal(text, attempted) {
+        return Err(refusal);
+    }
+    let Some(statement) = single_statement(text) else {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "export takes one query or one table; nothing was sent",
+            attempted,
+        )
+        .next_action("export each query with its own command"));
     };
+    let body = statement.text;
+    // A trailing `--` comment must not swallow what follows it.
+    let end = if ends_in_line_comment(&body) {
+        "\n"
+    } else {
+        ""
+    };
+    Ok(if query {
+        format!("({body}{end})")
+    } else {
+        format!("{body}{end}")
+    })
+}
 
-    match options.format {
+/// Whether `text` opens a query rather than naming a table such as `values` or
+/// `withdrawals`.
+fn opens_query(text: &str) -> bool {
+    let text = strip_comments(text);
+    let text = text.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+    let in_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii();
+    let (word, rest) = text.split_at(text.find(|c| !in_word(c)).unwrap_or(text.len()));
+    let rest = rest.trim_start();
+    match word.to_ascii_uppercase().as_str() {
+        "SELECT" => true,
+        "VALUES" => rest.starts_with('('),
+        "WITH" | "TABLE" => rest.starts_with(|c| c == '"' || in_word(c)),
+        _ => false,
+    }
+}
+
+/// Builds the PostgreSQL `COPY ... TO STDOUT` SQL statement.
+///
+/// # Errors
+///
+/// Returns the refusal from [`export_source`].
+pub fn build_copy_to_sql(options: &ExportOptions) -> Result<String, Diagnostic> {
+    let source = export_source(&options.query)?;
+
+    Ok(match options.format {
         TransferFormat::Binary => {
             format!("COPY {source} TO STDOUT WITH (FORMAT binary)")
         }
@@ -385,7 +446,7 @@ pub fn build_copy_to_sql(options: &ExportOptions) -> String {
                 quote_literal(&options.null_string)
             )
         }
-    }
+    })
 }
 
 /// Automatically detects the CSV/TSV delimiter by analyzing candidate characters outside quotes.

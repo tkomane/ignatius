@@ -50,18 +50,94 @@ fn copy_to_sql_builder_formats_select_query_and_table_sources() {
         escape: b'"',
     };
 
-    let sql = build_copy_to_sql(&options);
+    let sql = build_copy_to_sql(&options).expect("export SQL");
     assert_eq!(
         sql,
         "COPY (SELECT id, title, price FROM products WHERE active = true) TO STDOUT WITH (FORMAT csv, DELIMITER ',', HEADER true, NULL '', QUOTE '\"', ESCAPE '\"')"
     );
 
     options.query = "reporting.quarterly_summary".to_owned();
-    let sql_table = build_copy_to_sql(&options);
+    let sql_table = build_copy_to_sql(&options).expect("export SQL");
     assert_eq!(
         sql_table,
         "COPY reporting.quarterly_summary TO STDOUT WITH (FORMAT csv, DELIMITER ',', HEADER true, NULL '', QUOTE '\"', ESCAPE '\"')"
     );
+}
+
+#[test]
+fn an_export_argument_is_read_as_a_query_or_as_a_table() {
+    let source = |raw| export_source(raw).expect("readable export argument");
+    for query in [
+        "Select 1 AS a",
+        "SELECT .5",
+        "select -1",
+        "(SELECT 1) UNION (SELECT 2)",
+        "TABLE withdrawals",
+        "table only s.t",
+        "VALUES (1), (2)",
+        "values(1)",
+        "With x AS (SELECT 1) SELECT * FROM x",
+        "-- note\nSELECT 1",
+        "/* note */ SELECT 1",
+    ] {
+        assert_eq!(source(query), format!("({query})"), "{query}");
+    }
+    assert_eq!(source(" SELECT 1; "), "(SELECT 1)");
+    assert_eq!(source("SELECT 1; -- note"), "(SELECT 1)");
+    // The closing parenthesis must not end up inside the comment.
+    assert_eq!(source("SELECT 1 -- note"), "(SELECT 1 -- note\n)");
+    assert_eq!(
+        source("SELECT 1) TO STDOUT --"),
+        "(SELECT 1) TO STDOUT --\n)"
+    );
+
+    // An unqualified name is matched exactly, even when it opens like a query.
+    for table in [
+        "withdrawals",
+        "Selections",
+        "values",
+        "table",
+        "with",
+        "my table",
+    ] {
+        assert_eq!(source(table), format!("\"{table}\""), "{table}");
+    }
+    // Text with its own quotes or a dot is left for PostgreSQL to read.
+    for table in [
+        "\"withdrawals\"",
+        "\"Orders\" (id)",
+        "PUBLIC.ORDERS",
+        "public.orders (id, note)",
+        "values.t",
+        "\"a.b\".\"c;d\"",
+    ] {
+        assert_eq!(source(table), table, "{table}");
+    }
+    assert_eq!(source("public.orders;"), "public.orders");
+}
+
+#[test]
+fn an_export_argument_that_is_not_one_closed_statement_is_refused() {
+    for (raw, expected) in [
+        ("\"open", "not closed"),
+        ("s.\"open", "not closed"),
+        ("SELECT 'open", "not closed"),
+        ("SELECT 1 /* open", "not closed"),
+        ("SELECT 1; SELECT 2", "one query or one table"),
+        ("s.a; DROP TABLE s.a", "one query or one table"),
+        (
+            r"SELECT 'x\', '; DELETE FROM t; --'",
+            "standard_conforming_strings",
+        ),
+    ] {
+        let refused = export_source(raw).expect_err(raw);
+        assert_eq!(refused.kind, DiagnosticKind::Usage, "{raw}");
+        assert!(
+            refused.headline.contains(expected),
+            "{raw}: {}",
+            refused.headline
+        );
+    }
 }
 
 #[test]

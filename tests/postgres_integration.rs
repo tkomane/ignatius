@@ -4007,6 +4007,50 @@ fn execute_export_csv_preserves_header_for_success_and_empty_results() {
 }
 
 #[test]
+fn an_export_reads_queries_and_table_names_as_postgresql_does() {
+    use ignatius::transfer::ExportOptions;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE withdrawals (id integer, note text); \
+         INSERT INTO withdrawals VALUES (7, 'seven'); \
+         CREATE TEMP TABLE \"values\" (id integer); \
+         INSERT INTO \"values\" VALUES (8)",
+        10,
+        JobId(9513),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let export = |query: &str| {
+        fx.block_on(fx.session.execute_export(&ExportOptions {
+            query: query.to_owned(),
+            ..ExportOptions::default()
+        }))
+        .map(|bytes| String::from_utf8(bytes).expect("utf-8 export"))
+    };
+    for (argument, expected) in [
+        ("withdrawals", "id,note\n7,seven\n"),
+        ("\"withdrawals\"", "id,note\n7,seven\n"),
+        ("\"withdrawals\" (note)", "note\nseven\n"),
+        ("PG_TEMP.WITHDRAWALS (id)", "id\n7\n"),
+        ("values", "id\n8\n"),
+        ("TABLE withdrawals", "id,note\n7,seven\n"),
+        ("Select w.id FROM withdrawals w", "id\n7\n"),
+        ("(SELECT 1 AS a) UNION ALL (SELECT 2)", "a\n1\n2\n"),
+        ("VALUES (1), (2)", "column1\n1\n2\n"),
+        ("With x AS (SELECT 1 AS a) TABLE x", "a\n1\n"),
+        ("/* note */ SELECT 1 AS a -- note", "a\n1\n"),
+        ("SELECT 1 AS a; -- note", "a\n1\n"),
+    ] {
+        assert_eq!(export(argument).expect(argument), expected, "{argument}");
+    }
+    // The wrapper cannot be closed early from inside the argument.
+    let escaped = export("SELECT 1) TO STDOUT --").expect_err("syntax error");
+    assert_eq!(sqlstate(&escaped), "42601");
+}
+
+#[test]
 fn execute_export_missing_column_is_private_query_error() {
     use ignatius::transfer::ExportOptions;
 

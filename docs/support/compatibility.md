@@ -1164,6 +1164,14 @@ For JSON lines or `INSERT` output use `ignatius query --format ndjson` or
 `--format insert`. To run a file of `INSERT` statements use
 `ignatius query --file`. There is no JSON lines import.
 
+`ignatius export` takes one query or one table. Text that opens with `SELECT`,
+`WITH`, `VALUES (` or `TABLE name`, in any case and behind comments or
+parentheses, is a query. Anything else names a table. A name that opens with
+`"` or holds a dot is read by PostgreSQL as typed, with its case folding and an
+optional column list. Any other name is matched exactly, including its case. An
+unclosed quote or comment, or a second statement, is refused with exit `2`
+before a connection is made.
+
 For production-classified targets, the wizard shows the database,
 destination and commit or rollback intent. Type the exact database name and
 accept to run either mode. Each approval is specific to one import and one
