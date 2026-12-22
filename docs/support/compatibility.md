@@ -221,6 +221,19 @@ connections apply their own bounded metadata timeouts (`30s` statement timeout
 and `5s` lock timeout) without inheriting user
 `idle_in_transaction_session_timeout`.
 
+Some commands set a statement limit of their own when the flag, connection string,
+profile and `[connection]` give none. They do not read `[query]`:
+
+- **30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`,
+  `wal-stats`, `pool-stats`, `mask-rules` and `seed` read the catalogue or
+  statistics, or send short statements. `profile-routine` also calls the routine
+  once, and its report says when that call was cut off.
+- **`connect-timeout-seconds`, 10 seconds by default**: this is a known defect.
+  It cuts off long work in `import`, `export`, `migrate apply`, `bench` and
+  `analytics`, among others.
+
+`--statement-timeout` replaces either limit, and `0` means no limit.
+
 **Multi-host failover**: `host` and `port` accept libpq-style comma-separated
 lists (`host1,host2` and `port1,port2`, or `postgres://user@h1:5432,h2:5433/db`,
 including bracketed IPv6 `[::1]:5432,[::1]:5433`) across URIs, keyword/value
@@ -1093,9 +1106,19 @@ session's `search_path` and the command runs as its current role:
 - **Stopping early.** A cancelled or timed-out `REINDEX CONCURRENTLY` can leave an
   invalid index behind. PostgreSQL's `REINDEX` page says how to remove it.
 
-`ignatius maintain` applies a 30 second statement timeout unless
-`--statement-timeout`, the profile or `[connection]` in the configuration sets
-one. Use `--statement-timeout 0` for no limit.
+`ignatius maintain` also sets no limit of its own. A `statement_timeout` from any
+level under [Connection parameters](#connection-parameters) applies, including
+`[query] statement-timeout-ms`. With none, the limit of the server, database or
+role applies. `ignatius run-routine` and `ignatius sync` follow the same rule.
+
+`Ctrl+C` during `ignatius maintain` or `ignatius run-routine` asks PostgreSQL to
+cancel the command, then waits for its answer:
+
+- **Exit `8`**: PostgreSQL confirmed that it stopped, which also releases its
+  locks. A command that finished first is reported as finished, with exit `0`.
+- **Exit `4`**: the request could not be delivered, or a second `Ctrl+C` ended the
+  wait before PostgreSQL confirmed. The message says that the command may still be
+  running. `pg_cancel_backend` stops it.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run
@@ -1310,6 +1333,14 @@ source or destination authenticates or connects. Dry runs are available
 without that confirmation. `--target @profile` uses the profile's
 environment. For a literal destination, use `--target-environment`.
 The existing `--environment` flag classifies the source.
+
+`--statement-timeout` limits only the source. The destination takes its limit
+from its own address or profile, or from the configuration. With none set, a
+table can take as long as it needs to copy, and a truncation waits for its lock.
+
+`Ctrl+C` ends `ignatius sync` without asking PostgreSQL to cancel. Nothing is
+committed unless the commit was already sent, but the current statement can go
+on, and a truncation stays in the queue for its lock until it gets it.
 
 If a transfer fails, the destination transaction rolls back. If PostgreSQL
 does not acknowledge rollback or the outcome of commit is unknown, check

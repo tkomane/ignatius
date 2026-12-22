@@ -4,6 +4,19 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
+
+- **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.
+- **What changed**: those three commands pass `configured_statement_timeout`, which is `[query] statement-timeout-ms`, as the workbench and plain mode do. It is zero by default, and then nothing is set, so a limit of the server, database or role applies. A flag, connection string, profile or `[connection]` still comes first.
+- **Why `[query]` counts**: `docs/support/compatibility.md` already promised that fallback for every connection.
+- **`Ctrl+C`**: it used to end `maintain` and `run-routine` but not the command on the server, which the 30 second limit then ended. Without that limit, a `VACUUM FULL` could have kept its lock for hours. `cancel_on_ctrl_c` in `src/cli/mod.rs` now asks PostgreSQL to cancel and waits for its answer. Exit `8` means PostgreSQL confirmed the stop. Exit `4` means it did not, and the message says that the command may still be running. The owner asked for this on 22 December 2026.
+- **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
+- **Known gaps, not fixed here**:
+  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
+  - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
+  - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
+- **Verification**: recorded in the pull request.
+
 ## A call never runs another overload than the one chosen - 22 December 2026
 
 - **What was wrong**: a call is SQL text, and PostgreSQL picks the overload from it. For some routines it picked another one, which ran and reported success. With `--rollback false` the wrong routine's changes were kept. The runner, `run-routine` and the sample call of a profile all did it.
@@ -72,9 +85,27 @@ before trusting anything else.
 - **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
 - **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
 - **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
-- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Known gap found on the way**: `ignatius maintain` had a 30 second statement timeout of its own. The entry above fixed it.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
+
+## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
+
+- **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
+- **What changed**:
+  - A trigger function is checked once for each table and set of transition tables that its triggers in `pg_trigger` give, in one statement. A finding names its tables and triggers. Findings that differ only in the table are joined, and the table and the screen name five tables and count the rest.
+  - A partition's trigger is a copy of its parent's, so it is not checked again.
+  - The call is qualified with the schema in `pg_extension.extnamespace`, through the one identifier quoter.
+  - A finding shows the extension's `detail` and `hint`. They often hold the remedy.
+- **Decisions**:
+  - A function that no trigger uses is still sent to the extension, because a comment in it can name the table. When it is refused, the reason adds that no trigger uses it.
+  - When a comment names the table with `relid`, the extension ignores the one it is given. The function is then checked once and its findings name no table, because naming the trigger's would be false.
+  - Each trigger is checked with only its own transition tables. A function that reads `OLD TABLE` rows only for `UPDATE` therefore gets an error for its `INSERT` trigger. Passing the names of all its triggers would hide that, but also a real mistake.
+  - An event trigger function never gets a table.
+- **Limits**:
+  - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
+  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
+- **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
 
 ## A profile says which analyzer its findings came from - 22 December 2026
 
@@ -86,9 +117,8 @@ before trusting anything else.
   - `level` `error` is an error. The extension's six other levels are kinds of warning and stay warnings.
   - A failed lookup of the extension now fails the profile. It was read as "not installed".
 - **Limits**:
-  - A table trigger function is always refused with `missing trigger relation`, because Ignatius does not pass the table, unless a comment in the function names it. A routine in another language is refused too.
-  - The extension is called without its schema, so one installed outside the search path fails. That was hidden and is now reported.
-  - The extension's `detail`, `hint` and `query` are not shown, nor which kind of warning a finding is.
+  - A routine in another language is refused.
+  - The extension's `query` is not shown, nor which kind of warning a finding is.
 - **Verification**: recorded in the pull request. The fixture servers and CI do not have the extension: they run a stand-in that returns recorded rows. The same tests pass against the real one, 2.12.1 on PostgreSQL 18.7, in a separate container that `docs/operations/verification.md` describes.
 
 ## Overloads are told apart, and a profile says when its call failed - 22 December 2026
@@ -119,6 +149,40 @@ before trusting anything else.
   - Full suite and hosted CI: recorded in the pull request.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## Six more report screens show every key in ASCII and at 80x24 - 22 December 2026
+
+- **What was wrong**:
+  - The index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed screens drew `[↑/↓/j/k]` in ASCII mode. All but WAL observability and connection pool also cut their keys at 80x24.
+  - WAL observability drew its column divider, and the import wizard its whole border, with box characters in ASCII mode.
+  - On the arguments tab of the routine runner at 80x24, the rollback mode was cut inside `asks first on [PROD]`. A long routine name cut it at any size.
+- **What changed**:
+  - The six screens lay their keys out with `hint_rows`, as the routine runner does, and name the arrow keys `Up/Down/j/k` in ASCII.
+  - The import wizard uses `overlay_block`, as the other overlays do. In Unicode mode its border is now the heavy one they have.
+  - The rollback mode has a row of its own. At 40 columns it drops its `Mode:` label, so `[PROD]` still fits. When a long status leaves fewer than ten rows, the rule under the signature goes, not the outcome of a call.
+- **Limits**: as below, a second row of keys takes one row from the body, and in a terminal too short for both the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time.
+  - The tab titles of the index advisor, WAL observability and connection pool are cut at 80x24, so the third tab is partly or wholly out of view. `[1/2/3]` still opens it.
+  - Maintenance and query performance mark the selected row with `▶` in ASCII mode.
+  - An empty data sync telemetry tab says to press `[s]`, which does nothing.
+- **Verification**: recorded in the pull request.
+
+## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
+
+- **What was wrong**:
+  - The keys of the routine runner stood on one row and were cut where it ended. At 80x24 `[e] Editor` and `[Esc] Close` could not be read, and at 100x30 `[Esc] Close` could not. The third step tab was cut at 80x24.
+  - The arrow keys were drawn as `↑/↓` in ASCII mode, on this screen, the security audit, the schema diff and the import wizard.
+  - The heading of the routine list was one cell wider than its rows, so the column bars did not line up.
+- **What changed**:
+  - `hint_rows` in `src/ui/widgets/overlays.rs` puts the keys on as many rows as they need and never parts a key from its label. All four screens use it, because `Up/Down` is wider than the arrows and would have pushed other keys off their single row.
+  - The step tabs use shorter labels where the long ones do not fit, down to 40 columns.
+- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, the body keeps its rows and the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Six more screens draw `[↑/↓/j/k]` in ASCII mode: index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed. All but WAL observability and connection pool also cut their keys at 80x24.
+  - The import wizard draws its border with box characters in ASCII mode.
+  - On the arguments tab at 80x24, the end of the rollback mode is cut, which on production is the `[PROD]` in `asks first on [PROD]`.
+- **Verification**: recorded in the pull request.
 
 ## The routine list follows the selection, and returned `NULL` is told apart - 22 December 2026
 
@@ -241,38 +305,10 @@ before trusting anything else.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
 - **Verification**: recorded in the pull request.
 
-## Six more report screens show every key in ASCII and at 80x24 - 22 December 2026
+## CodeQL blocks a merge to main - 22 December 2026
 
-- **What was wrong**:
-  - The index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed screens drew `[↑/↓/j/k]` in ASCII mode. All but WAL observability and connection pool also cut their keys at 80x24.
-  - WAL observability drew its column divider, and the import wizard its whole border, with box characters in ASCII mode.
-  - On the arguments tab of the routine runner at 80x24, the rollback mode was cut inside `asks first on [PROD]`. A long routine name cut it at any size.
-- **What changed**:
-  - The six screens lay their keys out with `hint_rows`, as the routine runner does, and name the arrow keys `Up/Down/j/k` in ASCII.
-  - The import wizard uses `overlay_block`, as the other overlays do. In Unicode mode its border is now the heavy one they have.
-  - The rollback mode has a row of its own. At 40 columns it drops its `Mode:` label, so `[PROD]` still fits. When a long status leaves fewer than ten rows, the rule under the signature goes, not the outcome of a call.
-- **Limits**: as below, a second row of keys takes one row from the body, and in a terminal too short for both the last keys are not shown.
-- **Known gaps found on the way, not fixed here**:
-  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time.
-  - The tab titles of the index advisor, WAL observability and connection pool are cut at 80x24, so the third tab is partly or wholly out of view. `[1/2/3]` still opens it.
-  - Maintenance and query performance mark the selected row with `▶` in ASCII mode.
-  - An empty data sync telemetry tab says to press `[s]`, which does nothing.
-- **Verification**: recorded in the pull request.
-
-## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
-
-- **What was wrong**:
-  - The keys of the routine runner stood on one row and were cut where it ended. At 80x24 `[e] Editor` and `[Esc] Close` could not be read, and at 100x30 `[Esc] Close` could not. The third step tab was cut at 80x24.
-  - The arrow keys were drawn as `↑/↓` in ASCII mode, on this screen, the security audit, the schema diff and the import wizard.
-  - The heading of the routine list was one cell wider than its rows, so the column bars did not line up.
-- **What changed**:
-  - `hint_rows` in `src/ui/widgets/overlays.rs` puts the keys on as many rows as they need and never parts a key from its label. All four screens use it, because `Up/Down` is wider than the arrows and would have pushed other keys off their single row.
-  - The step tabs use shorter labels where the long ones do not fit, down to 40 columns.
-- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, the body keeps its rows and the last keys are not shown.
-- **Known gaps found on the way, not fixed here**:
-  - Six more screens draw `[↑/↓/j/k]` in ASCII mode: index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed. All but WAL observability and connection pool also cut their keys at 80x24.
-  - The import wizard draws its border with box characters in ASCII mode.
-  - On the arguments tab at 80x24, the end of the rollback mode is cut, which on production is the `[PROD]` in `asks first on [PROD]`.
+- **What changed**: the owner asked for CodeQL to be required, and the `main` ruleset (`22835887`) now lists `CodeQL` and the three `Analyze (...)` checks, 17 contexts in all. Before, auto-merge could merge a pull request while CodeQL was running or had failed. [Verification](operations/verification.md) says why all four are needed.
+- **Limits**: a stacked pull request gets no CodeQL result until it targets `main` and has a new push. `PostgreSQL 15`/`16`/`17` and `GitHub Actions security audit` are still not required.
 - **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
