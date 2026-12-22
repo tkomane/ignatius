@@ -176,6 +176,7 @@ before trusting anything else.
 - **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
 - **Verification**:
   - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` runs a delete against the disposable server. Refused, or with `--allow-write --read-only`, no row changes and no file is written. With `--allow-write` alone, the rows are exported and gone.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 

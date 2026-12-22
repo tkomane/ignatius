@@ -1373,6 +1373,75 @@ mod with_server {
         }
     }
 
+    /// The offline test proves the guard; this proves what reaches the server.
+    #[test]
+    fn an_export_that_writes_to_production_changes_data_only_when_asked() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        let suffix: String = state
+            .path()
+            .file_name()
+            .expect("tempdir basename")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let schema = format!("export_allow_write_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.t AS SELECT g AS id FROM generate_series(1, 5) g;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        let destination = state.path().join("deleted.csv");
+        let export = |flags: &[&str]| {
+            binary()
+                .args(["--verbose", "export", &uri])
+                .arg(format!(
+                    "WITH d AS (DELETE FROM {schema}.t WHERE id <= 2 RETURNING id) \
+                     SELECT id FROM d ORDER BY id"
+                ))
+                .args(["--environment", "production", "--output"])
+                .arg(&destination)
+                .args(flags)
+                .output()
+                .expect("run export")
+        };
+        let remaining = || {
+            let rows = binary()
+                .args(["query", &uri, "--format", "csv", "-c"])
+                .arg(format!("SELECT id FROM {schema}.t ORDER BY id"))
+                .output()
+                .expect("read the table");
+            assert_eq!(code(&rows), 0, "{}", stderr(&rows));
+            stdout(&rows)
+        };
+
+        let refused = export(&[]);
+        assert_eq!(code(&refused), 2, "{}", stderr(&refused));
+        assert!(!destination.exists(), "a refused export left a file");
+        assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+
+        // The flag answers our question, not the server's.
+        let read_only = export(&["--allow-write", "--read-only"]);
+        assert_eq!(code(&read_only), 7, "{}", stderr(&read_only));
+        assert!(
+            stderr(&read_only).contains("25006"),
+            "SQLSTATE missing: {}",
+            stderr(&read_only)
+        );
+        assert!(!destination.exists(), "a failed export published a file");
+        assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+
+        let allowed = export(&["--allow-write"]);
+        assert_eq!(code(&allowed), 0, "{}", stderr(&allowed));
+        let exported = std::fs::read_to_string(&destination).expect("read the export");
+        assert_eq!(exported, "id\n1\n2\n");
+        assert_eq!(remaining(), "id\n3\n4\n5\n");
+    }
+
     #[test]
     fn streamed_export_publishes_only_after_copy_completion_and_keeps_prior_final() {
         let uri = uri_or_skip!();
