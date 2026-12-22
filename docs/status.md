@@ -148,6 +148,12 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## A password hashing alert was a function name - 22 December 2026
+
+- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
+- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
 ## TSV files have a header unless told otherwise - 21 December 2026
 
 - **What was wrong**: `--no-header` says a file has a header by default, but TSV ignored it. On PostgreSQL 18.7, `import --format tsv` committed the header line as a row in a table of text columns, and `export --format tsv` wrote no header.
