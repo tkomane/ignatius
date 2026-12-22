@@ -1307,6 +1307,64 @@ fn a_live_tls_address_always_verifies_the_certificate() {
     }
 }
 
+/// The refusal suggests `--read-only`, so it must work where it is suggested and
+/// must not be a way past the check where the server would not hold the write.
+#[test]
+fn read_only_answers_the_production_check_only_where_the_server_enforces_it() {
+    // Nothing listens on port 1: exit 2 is the refusal, and exit 4 means the
+    // guard let the statement through to a connection attempt.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic?connect_timeout=2";
+    let run = |command: &str, sql: &str, extra: &[&str]| {
+        let mut run = binary();
+        run.args([command, uri]);
+        if command == "query" {
+            run.arg("-c");
+        }
+        run.arg(sql)
+            .args(["--environment", "production"])
+            .args(extra)
+            .output()
+            .expect("run")
+    };
+
+    let held = "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d";
+    for command in ["query", "export"] {
+        let refused = run(command, held, &[]);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{command}: {message}");
+        assert!(message.contains("or --read-only to have"), "{message}");
+        let read_only = run(command, held, &["--read-only"]);
+        assert_eq!(code(&read_only), 4, "{command}: {}", stderr(&read_only));
+    }
+
+    for sql in [
+        "BEGIN READ WRITE; DELETE FROM t; COMMIT",
+        "SET default_transaction_read_only = off; DELETE FROM t",
+        "DO $$ BEGIN COMMIT; SET TRANSACTION READ WRITE; DELETE FROM t; END $$",
+        "VACUUM FULL t",
+    ] {
+        let refused = run("query", sql, &["--read-only"]);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{sql}: {message}");
+        assert!(message.contains("--read-only is not enough"), "{message}");
+        let allowed = run("query", sql, &["--read-only", "--allow-write"]);
+        assert_eq!(code(&allowed), 4, "{sql}: {}", stderr(&allowed));
+    }
+
+    // Runs share a session, so the first could switch it off for the next.
+    let bench = binary()
+        .args(["bench", uri, "--baseline", held, "--read-only"])
+        .args(["--environment", "production"])
+        .output()
+        .expect("run");
+    assert_eq!(code(&bench), 2, "{}", stderr(&bench));
+    assert!(
+        !stderr(&bench).contains("--read-only"),
+        "{}",
+        stderr(&bench)
+    );
+}
+
 // The remaining tests need the disposable PostgreSQL container.
 mod with_server {
     use super::*;
@@ -1371,6 +1429,74 @@ mod with_server {
                 Err(_) => {}
             }
         }
+    }
+
+    /// The offline test proves the guard; this proves what reaches the server.
+    #[test]
+    fn an_export_that_writes_to_production_changes_data_only_when_asked() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        let suffix: String = state
+            .path()
+            .file_name()
+            .expect("tempdir basename")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let schema = format!("export_allow_write_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.t AS SELECT g AS id FROM generate_series(1, 5) g;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        let destination = state.path().join("deleted.csv");
+        let export = |flags: &[&str]| {
+            binary()
+                .args(["--verbose", "export", &uri])
+                .arg(format!(
+                    "WITH d AS (DELETE FROM {schema}.t WHERE id <= 2 RETURNING id) \
+                     SELECT id FROM d ORDER BY id"
+                ))
+                .args(["--environment", "production", "--output"])
+                .arg(&destination)
+                .args(flags)
+                .output()
+                .expect("run export")
+        };
+        let remaining = || {
+            let rows = binary()
+                .args(["query", &uri, "--format", "csv", "-c"])
+                .arg(format!("SELECT id FROM {schema}.t ORDER BY id"))
+                .output()
+                .expect("read the table");
+            assert_eq!(code(&rows), 0, "{}", stderr(&rows));
+            stdout(&rows)
+        };
+
+        let refused = export(&[]);
+        assert_eq!(code(&refused), 2, "{}", stderr(&refused));
+        assert!(!destination.exists(), "a refused export left a file");
+        assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+
+        // Either way through, the server still refuses a read-only write.
+        for flags in [&["--read-only"][..], &["--allow-write", "--read-only"][..]] {
+            let read_only = export(flags);
+            let message = stderr(&read_only);
+            assert_eq!(code(&read_only), 7, "{flags:?}: {message}");
+            assert!(message.contains("25006"), "SQLSTATE missing: {message}");
+            assert!(!destination.exists(), "a failed export published a file");
+            assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+        }
+
+        let allowed = export(&["--allow-write"]);
+        assert_eq!(code(&allowed), 0, "{}", stderr(&allowed));
+        let exported = std::fs::read_to_string(&destination).expect("read the export");
+        assert_eq!(exported, "id\n1\n2\n");
+        assert_eq!(remaining(), "id\n3\n4\n5\n");
     }
 
     #[test]

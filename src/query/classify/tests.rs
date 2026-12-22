@@ -359,3 +359,33 @@ fn a_hex_string_does_not_hide_a_write_behind_the_string_setting() {
         assert_eq!(classify_sql(sql), Impact::Destructive, "{sql}");
     }
 }
+
+#[test]
+fn a_read_only_session_binds_only_a_single_data_statement() {
+    for sql in [
+        "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+        "with d as (select 1) select * from d for update;",
+        "/* note */ DELETE FROM t",
+        "INSERT INTO t VALUES (';')",
+        "MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE",
+        "SELECT 1",
+    ] {
+        assert!(read_only_session_binds(sql), "{sql}");
+    }
+    // Each of these can change a server from a read-only session.
+    for sql in [
+        "BEGIN READ WRITE; DELETE FROM t; COMMIT",
+        "SET default_transaction_read_only = off; DELETE FROM t",
+        "SELECT 1; DELETE FROM t",
+        r"SELECT '\''; DELETE FROM t; --'",
+        "DO $$ BEGIN COMMIT; SET TRANSACTION READ WRITE; DELETE FROM t; END $$",
+        "CALL p()",
+        "VACUUM FULL t",
+        "REINDEX TABLE t",
+        "ALTER SYSTEM SET work_mem = '1GB'",
+        "EXPLAIN ANALYZE DELETE FROM t",
+        "",
+    ] {
+        assert!(!read_only_session_binds(sql), "{sql}");
+    }
+}

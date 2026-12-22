@@ -1008,6 +1008,17 @@ back: refused in `query` and `export` unless `--allow-write` is given, and held
 for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
+In `query` and `export`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
+`VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement run, because
+PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
+keyword check mistakes for a write, such as a `WITH` query with `update` in a
+string. Everything else still needs `--allow-write`: a script can switch
+read-only off, `DO` and `CALL` can commit and start a writable transaction, and
+PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
+session. `bench` does not accept it, because its runs share one session. Do not
+rely on it through a proxy that pools by transaction, where the setting and the
+statement can reach different server sessions.
+
 The classification reads leading keywords. It handles comments and writes hidden
 in a common table expression, and it treats anything it does not recognise as a
 write. `EXPLAIN` is a read, but `EXPLAIN ANALYZE` (in either the word form or the
@@ -1315,7 +1326,7 @@ parentheses, is a query. Anything else names a table. A name that opens with
 optional column list. Any other name is matched exactly, including its case. An
 unclosed quote or comment, or a second statement, is refused with exit `2`
 before a connection is made. On a production-classified target, so is a query
-that does not read as a read, unless `--allow-write` is given
+that does not read as a read, unless `--allow-write` or `--read-only` is given
 ([production safety](#production-safety)). A table is always a read.
 
 For production-classified targets, the wizard shows the database,
