@@ -14211,6 +14211,71 @@ fn schema_diff_overlay_lifecycle_navigation_and_editor_loading() {
 }
 
 #[test]
+fn schema_diff_multi_schema_selection_and_swap() {
+    let mut model = connected();
+    model.tree.set_schemas(vec![
+        crate::postgres::metadata::SchemaSummary {
+            name: "public".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "reporting".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+        crate::postgres::metadata::SchemaSummary {
+            name: "staging".to_owned(),
+            usable: true,
+            counts: std::collections::BTreeMap::new(),
+        },
+    ]);
+
+    let effects = update(&mut model, Message::Action(Action::SchemaDiff));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 1,
+            source_schema: "public".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle source schema: public -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('a')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 2,
+            source_schema: "reporting".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+
+    // Cycle target schema: reporting -> staging
+    let effects = update(&mut model, Message::Action(Action::Insert('b')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 3,
+            source_schema: "reporting".to_owned(),
+            target_schema: "staging".to_owned(),
+        }]
+    );
+
+    // Swap source and target: staging -> reporting
+    let effects = update(&mut model, Message::Action(Action::Insert('x')));
+    assert_eq!(
+        effects,
+        vec![Effect::LoadSchemaDiff {
+            request: 4,
+            source_schema: "staging".to_owned(),
+            target_schema: "reporting".to_owned(),
+        }]
+    );
+}
+
+#[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     let mut model = connected();
 
@@ -14963,6 +15028,95 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
     assert!(model.maintenance_ops.is_some());
     update(&mut model, Message::Action(Action::Dismiss));
     assert!(model.maintenance_ops.is_none());
+}
+
+#[test]
+fn maintenance_ops_production_guard_blocks_locking_ops_and_consumes_confirmation() {
+    let mut model = connected();
+    if let ConnectionState::Connected(ref mut info) = model.connection {
+        info.environment = Environment::Production;
+    }
+
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    update(&mut model, Message::Action(Action::Insert('2')));
+
+    // Default Vacuum (non-FULL) is allowed without confirmation.
+    let non_locking = update(&mut model, Message::Action(Action::Insert('r')));
+    assert!(
+        non_locking
+            .iter()
+            .any(|e| matches!(e, Effect::ExecuteMaintenance { .. })),
+        "non-locking VACUUM should run without AccessExclusiveLock confirmation"
+    );
+    let req = model.maintenance_ops_request;
+    update(
+        &mut model,
+        Message::MaintenanceExecuted {
+            request: req,
+            result: Box::new(Ok(crate::ops::MaintenanceResult {
+                executed_sql: "VACUUM (VERBOSE, ANALYZE);".to_owned(),
+                success: true,
+                elapsed_ms: 1.0,
+                notices: Vec::new(),
+                message: "done".to_owned(),
+            })),
+        },
+    );
+
+    // Cycle to VACUUM FULL (AccessExclusiveLock).
+    update(&mut model, Message::Action(Action::Insert('v')));
+    assert!(
+        model
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .maintenance_kind
+            .requires_production_confirmation()
+    );
+
+    // Blocked when unconfirmed.
+    let blocked = update(&mut model, Message::Action(Action::Insert('r')));
+    assert!(
+        blocked.is_empty(),
+        "VACUUM FULL on PROD must emit no effect without confirmation"
+    );
+    assert!(!model.maintenance_ops.as_ref().unwrap().executing);
+    assert!(
+        model
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .status_message
+            .as_deref()
+            .is_some_and(|msg| msg.contains("Production guard"))
+    );
+
+    // Confirming with [p] and cycling [v] clears confirmation.
+    update(&mut model, Message::Action(Action::Insert('p')));
+    assert!(model.maintenance_ops.as_ref().unwrap().confirm_production);
+    update(&mut model, Message::Action(Action::Insert('v')));
+    assert!(!model.maintenance_ops.as_ref().unwrap().confirm_production);
+
+    // Advance to non-concurrent REINDEX TABLE (AccessExclusiveLock).
+    update(&mut model, Message::Action(Action::Insert('v'))); // REINDEX CONCURRENTLY
+    update(&mut model, Message::Action(Action::Insert('v'))); // REINDEX (blocking)
+    let blocked_reindex = update(&mut model, Message::Action(Action::Activate));
+    assert!(
+        blocked_reindex.is_empty(),
+        "non-concurrent REINDEX on PROD must be blocked without confirmation"
+    );
+
+    // Confirm and execute once; confirmation must reset immediately after dispatch.
+    update(&mut model, Message::Action(Action::Insert('p')));
+    let allowed = update(&mut model, Message::Action(Action::Activate));
+    assert!(allowed.iter().any(|e| matches!(
+        e,
+        Effect::ExecuteMaintenance { options, .. } if options.confirm_production
+    )));
+    assert!(
+        !model.maintenance_ops.as_ref().unwrap().confirm_production,
+        "confirmation must be single-use"
+    );
 }
 
 fn seed_recovery_journal(recovery_dir: &std::path::Path) -> crate::recovery::RecoveryJournal {
@@ -17308,6 +17462,24 @@ fn motion_a_complete_successful_statement_settles_once_per_job() {
         Some((second, 0.0)),
         "a new job retriggers from the start"
     );
+}
+
+#[test]
+fn query_bench_loading_activates_busy_animation() {
+    let mut model = connected();
+    assert!(!model.is_busy_animating());
+
+    model.query_bench = Some(crate::app::model::QueryBenchState {
+        loading: true,
+        ..Default::default()
+    });
+    assert!(
+        model.is_busy_animating(),
+        "busy animation ticker must run while a query benchmark is in flight"
+    );
+
+    model.query_bench.as_mut().unwrap().loading = false;
+    assert!(!model.is_busy_animating());
 }
 
 #[test]

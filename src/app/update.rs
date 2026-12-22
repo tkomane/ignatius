@@ -6024,6 +6024,21 @@ fn security_audit_action(model: &mut Model, action: Action) -> Vec<Effect> {
     Vec::new()
 }
 
+fn available_diff_schemas(model: &Model) -> Vec<String> {
+    let mut schemas = Vec::new();
+    for root in &model.tree.roots {
+        if let crate::app::tree::NodeKind::Schema(summary) = &root.kind
+            && !schemas.contains(&summary.name)
+        {
+            schemas.push(summary.name.clone());
+        }
+    }
+    if schemas.is_empty() {
+        schemas.push("public".to_owned());
+    }
+    schemas
+}
+
 fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
     if model.schema_diff.is_some() {
         model.schema_diff = None;
@@ -6033,20 +6048,45 @@ fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let unicode = !model.presentation.glyphs.is_ascii();
+    let schemas = available_diff_schemas(model);
+    let selected_schema = model
+        .tree
+        .selected_row()
+        .and_then(|row| row.path.first().copied())
+        .and_then(|idx| model.tree.roots.get(idx))
+        .and_then(|node| match &node.kind {
+            crate::app::tree::NodeKind::Schema(summary) => Some(summary.name.as_str()),
+            _ => None,
+        });
+    let source_schema = selected_schema
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            schemas
+                .iter()
+                .find(|name| name.as_str() == "public")
+                .cloned()
+        })
+        .unwrap_or_else(|| schemas[0].clone());
+    let target_schema = schemas
+        .iter()
+        .find(|name| name.as_str() != source_schema.as_str())
+        .cloned()
+        .unwrap_or_else(|| source_schema.clone());
     model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
     let request = model.schema_diff_request;
     let mut state = crate::app::model::SchemaDiffState::new(
         None,
-        "public".to_owned(),
-        "public".to_owned(),
+        source_schema.clone(),
+        target_schema.clone(),
         unicode,
-    );
+    )
+    .with_available_schemas(schemas);
     state.loading = true;
     model.schema_diff = Some(state);
     vec![Effect::LoadSchemaDiff {
         request,
-        source_schema: "public".to_owned(),
-        target_schema: "public".to_owned(),
+        source_schema,
+        target_schema,
     }]
 }
 
@@ -6117,6 +6157,59 @@ fn schema_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('3') => {
             if let Some(diff) = &mut model.schema_diff {
                 diff.set_tab(crate::app::model::SchemaDiffTab::MigrationSql, unicode);
+            }
+        }
+        Action::Insert('a' | 'A') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.cycle_source_schema()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                diff.scroll_y = 0;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
+            }
+        }
+        Action::Insert('b' | 'B') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.cycle_target_schema()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                diff.scroll_y = 0;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
+            }
+        }
+        Action::Insert('x' | 'X') => {
+            if let Some(diff) = &mut model.schema_diff
+                && diff.swap_schemas()
+                && model.connection.is_ready()
+            {
+                diff.loading = true;
+                diff.error = None;
+                let (src, tgt) = (diff.source_schema.clone(), diff.target_schema.clone());
+                model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+                let request = model.schema_diff_request;
+                return vec![Effect::LoadSchemaDiff {
+                    request,
+                    source_schema: src,
+                    target_schema: tgt,
+                }];
             }
         }
         Action::Insert('r' | 'R') | Action::ReloadObjects | Action::RefreshResult => {
@@ -6660,8 +6753,20 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') | Action::Activate => {
+            let is_production = model.environment().is_production();
             if let Some(ops) = &mut model.maintenance_ops {
+                if ops.step == crate::app::model::MaintenanceOpsStep::Maintain
+                    && is_production
+                    && ops.maintenance_kind.requires_production_confirmation()
+                    && !ops.confirm_production
+                {
+                    ops.status_message = Some(
+                        "Production guard: press [p] to confirm this AccessExclusiveLock operation, or [e] to review SQL in the editor.".to_owned(),
+                    );
+                    return Vec::new();
+                }
                 ops.executing = true;
+                ops.status_message = None;
                 model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
                 let request = model.maintenance_ops_request;
                 match ops.step {
@@ -6676,6 +6781,8 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
                             target,
                             confirm_production: ops.confirm_production,
                         };
+                        // Confirmation applies to a single execution only.
+                        ops.confirm_production = false;
                         return vec![Effect::ExecuteMaintenance { request, options }];
                     }
                     crate::app::model::MaintenanceOpsStep::Progress => {

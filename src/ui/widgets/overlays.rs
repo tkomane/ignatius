@@ -2959,6 +2959,37 @@ pub(crate) fn render_schema_diff(
     match state.active_tab {
         crate::app::model::SchemaDiffTab::DiffTree => {
             let mut lines = Vec::new();
+            let arrow = if presentation.glyphs.is_ascii() {
+                "->"
+            } else {
+                "→"
+            };
+            let mut compare_spans = vec![
+                Span::styled("Compare: ", theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(&state.source_schema),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!(" {arrow} "), theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(&state.target_schema),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+            ];
+            if state.source_schema == state.target_schema {
+                let note = if state.available_schemas.len() < 2 {
+                    "  (same schema; only one schema loaded)"
+                } else {
+                    "  (same schema; press [a]/[b] to choose another)"
+                };
+                compare_spans.push(Span::styled(note, theme.style(Token::Warning)));
+            }
+            lines.push(Line::from(compare_spans));
+            lines.push(Line::from(Span::styled(
+                hairline_rule(presentation).repeat(usize::from(body_area.width)),
+                theme.style(Token::Border),
+            )));
+            let content_rows = visible_rows.saturating_sub(2);
             if let Some(error) = &state.error {
                 lines.push(Line::from(Span::styled(
                     format!("Error reading schema diff: {error}"),
@@ -2974,7 +3005,7 @@ pub(crate) fn render_schema_diff(
                     .tree_lines
                     .iter()
                     .skip(state.scroll_y)
-                    .take(visible_rows)
+                    .take(content_rows)
                 {
                     let scrolled: String = raw_line.chars().skip(state.scroll_x).collect();
                     let trimmed = scrolled.trim_start();
@@ -3116,6 +3147,21 @@ pub(crate) fn render_schema_diff(
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
         ),
         Span::styled("Navigate  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[a] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Source  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[b] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Target  ", theme.style(Token::Muted)),
+        Span::styled(
+            "[x] ",
+            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("Swap  ", theme.style(Token::Muted)),
         Span::styled(
             "[r] ",
             theme.style(Token::Focus).add_modifier(Modifier::BOLD),
@@ -4061,6 +4107,7 @@ pub(crate) fn render_routine_runner(
 /// Renders the Maintenance Operations & Pub/Sub Monitor overlay (`033-listen-notify-and-maintenance-ops`).
 pub(crate) fn render_maintenance_ops(
     state: &crate::app::model::MaintenanceOpsState,
+    is_production: bool,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
@@ -4331,21 +4378,35 @@ pub(crate) fn render_maintenance_ops(
                     },
                 ),
             ]));
+            let (guard_text, guard_style, guard_hint) = if !is_production {
+                (
+                    "Not active (non-production connection)",
+                    theme.style(Token::Muted),
+                    "",
+                )
+            } else if !state.maintenance_kind.requires_production_confirmation() {
+                (
+                    "Not required (non-locking operation)",
+                    theme.style(Token::Muted),
+                    "",
+                )
+            } else if state.confirm_production {
+                (
+                    "[X] Confirmed for production (single run)",
+                    theme.style(Token::Warning).add_modifier(Modifier::BOLD),
+                    "  (Press [p] to revoke)",
+                )
+            } else {
+                (
+                    "[ ] Confirmation required on [PROD] for AccessExclusiveLock",
+                    theme.style(Token::Danger).add_modifier(Modifier::BOLD),
+                    "  (Press [p] to confirm)",
+                )
+            };
             lines.push(Line::from(vec![
                 Span::styled("Production Guard: ", theme.style(Token::Muted)),
-                Span::styled(
-                    if state.confirm_production {
-                        "[X] Confirmed for production"
-                    } else {
-                        "[ ] Confirmation required for locking ops"
-                    },
-                    if state.confirm_production {
-                        theme.style(Token::Warning).add_modifier(Modifier::BOLD)
-                    } else {
-                        theme.style(Token::Muted)
-                    },
-                ),
-                Span::styled("  (Press [p] to toggle)", theme.style(Token::Muted)),
+                Span::styled(guard_text, guard_style),
+                Span::styled(guard_hint, theme.style(Token::Muted)),
             ]));
             lines.push(Line::from(Span::styled(
                 hairline_rule(presentation).repeat(usize::from(body_area.width)),

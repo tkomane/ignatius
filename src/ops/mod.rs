@@ -93,6 +93,21 @@ impl MaintenanceKind {
         }
     }
 
+    /// Returns whether this operation acquires `AccessExclusiveLock` and
+    /// requires explicit confirmation before running on a production target.
+    #[must_use]
+    pub const fn requires_production_confirmation(&self) -> bool {
+        matches!(
+            self,
+            Self::Vacuum { full: true, .. }
+                | Self::Reindex {
+                    concurrently: false,
+                    ..
+                }
+                | Self::Cluster { .. }
+        )
+    }
+
     /// Returns human-readable operation summary with options.
     #[must_use]
     pub fn display_name(&self) -> String {

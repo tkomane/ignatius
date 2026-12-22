@@ -389,8 +389,9 @@ fn render_overlays(
         });
     }
     if let Some(ops) = &model.maintenance_ops {
+        let is_production = model.environment().is_production();
         render_layer(false, &mut |b| {
-            render_maintenance_ops(ops, presentation, area, b);
+            render_maintenance_ops(ops, is_production, presentation, area, b);
         });
     }
     if let Some(perf) = &model.query_performance {
