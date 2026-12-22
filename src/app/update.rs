@@ -67,6 +67,19 @@ fn connection_lost_cleanup(model: &mut Model) {
             "The connection was lost during the benchmark; its outcome is unknown.".to_owned(),
         );
     }
+    // The routine runner's answer may not arrive either. A late one is no
+    // longer this request's, so it cannot replace what is said here.
+    if let Some(runner) = &mut model.routine_runner
+        && runner.executing
+    {
+        model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
+        let status = if runner.live_call {
+            "The connection was lost during the routine call, so whether its changes were kept is unknown. Check the data before calling it again."
+        } else {
+            "The connection was lost before the routine runner got an answer."
+        };
+        runner.finish(Some(status.to_owned()));
+    }
     model.phase = QueryPhase::Idle;
     model.running_for = None;
     model.transaction = crate::query::result::TransactionState::Unknown;
@@ -1178,9 +1191,17 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 return Vec::new();
             }
             if let Some(runner) = &mut model.routine_runner {
-                runner.executing = false;
-                if let Ok(routines) = *result {
-                    runner.routines = routines;
+                match *result {
+                    Ok(routines) => {
+                        runner.routines = routines;
+                        runner.finish(None);
+                    }
+                    Err(diagnostic) => {
+                        runner.finish(Some(format!(
+                            "Could not load the routines: {}. Close this screen and open it again to retry.",
+                            diagnostic.headline
+                        )));
+                    }
                 }
             }
             Vec::new()
@@ -1190,11 +1211,32 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 return Vec::new();
             }
             if let Some(runner) = &mut model.routine_runner {
-                runner.executing = false;
-                if let Ok(res) = *result {
-                    runner.last_result = Some(res);
-                    runner.step = crate::app::model::RoutineRunnerStep::Arguments;
+                match *result {
+                    Ok(res) => {
+                        let status = runner.cancelling.then(|| {
+                            "The routine finished before the cancellation reached it.".to_owned()
+                        });
+                        runner.finish(status);
+                        runner.last_result = Some(res);
+                        runner.step = crate::app::model::RoutineRunnerStep::Arguments;
+                    }
+                    Err(diagnostic) => {
+                        let status = routine_failure(&diagnostic, runner.live_call);
+                        runner.finish(Some(status));
+                    }
                 }
+            }
+            Vec::new()
+        }
+        Message::RoutineCancelFailed { request, detail } => {
+            if request == model.routine_runner_request
+                && let Some(runner) = &mut model.routine_runner
+                && runner.live_call
+                && runner.cancelling
+            {
+                runner.status_message = Some(format!(
+                    "Could not deliver the cancellation: {detail}. The routine may still be running; press Ctrl+C to retry."
+                ));
             }
             Vec::new()
         }
@@ -1203,10 +1245,15 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 return Vec::new();
             }
             if let Some(runner) = &mut model.routine_runner {
-                runner.executing = false;
-                if let Ok(report) = *result {
-                    runner.last_profile = Some(report);
-                    runner.step = crate::app::model::RoutineRunnerStep::Profile;
+                match *result {
+                    Ok(report) => {
+                        runner.finish(None);
+                        runner.last_profile = Some(report);
+                        runner.step = crate::app::model::RoutineRunnerStep::Profile;
+                    }
+                    Err(diagnostic) => {
+                        runner.finish(Some(format!("Profiling failed: {}", diagnostic.headline)));
+                    }
                 }
             }
             Vec::new()
@@ -6484,8 +6531,60 @@ fn routine_operation(model: &Model) -> Option<ScreenOperation> {
     model
         .routine_runner
         .as_ref()?
-        .options()
-        .map(ScreenOperation::Routine)
+        .call()
+        .map(|call| ScreenOperation::Routine(Box::new(call)))
+}
+
+/// Why the routine runner may not send a request now, if it may not.
+///
+/// One request runs at a time, or the answer to the first would be dropped as
+/// late. A call with rollback off runs on the user's own session, so it must
+/// not join a transaction or a statement that is already there. The session
+/// asks the server the same question under its SQL gate, and that answer is
+/// the authority when the state here is unknown.
+fn routine_refusal(model: &Model, rollback: bool) -> Option<&'static str> {
+    use crate::query::result::TransactionState;
+
+    if model
+        .routine_runner
+        .as_ref()
+        .is_some_and(|runner| runner.executing)
+    {
+        return Some("the last request is still running");
+    }
+    if rollback {
+        return None;
+    }
+    if model.phase.is_busy() {
+        return Some("a statement is running in the workbench, on the session this call would use");
+    }
+    if model.connection.info().is_some_and(|info| info.read_only) {
+        return Some("this session is read-only, so nothing the routine changes could be kept");
+    }
+    match model.transaction {
+        TransactionState::Autocommit | TransactionState::Unknown => None,
+        TransactionState::Open => Some(
+            "a transaction is open in this session, and the call would only be kept if it committed. Commit or roll back first",
+        ),
+        TransactionState::Failed => {
+            Some("the transaction in this session has failed. Roll it back first")
+        }
+    }
+}
+
+/// What the routine runner says about a call that failed.
+fn routine_failure(diagnostic: &crate::diagnostics::Diagnostic, live_call: bool) -> String {
+    let mut status = format!("Routine call failed: {}", diagnostic.headline);
+    let read_only = diagnostic
+        .technical
+        .iter()
+        .any(|field| field.label == "SQLSTATE" && field.value == "25006");
+    if read_only && !live_call {
+        status.push_str(
+            ". With rollback on, calls use a read-only connection, so only a call with rollback off can write, and its changes are kept",
+        );
+    }
+    status
 }
 
 /// The maintenance command the runner step would send now.
@@ -6506,21 +6605,25 @@ fn run_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<Ef
         refuse_screen_operation(model, "there is no live connection");
         return Vec::new();
     }
+    if let ScreenOperation::Routine(call) = &operation
+        && let Some(reason) = routine_refusal(model, call.options.rollback_savepoint)
+    {
+        refuse_screen_operation(model, reason);
+        return Vec::new();
+    }
     let needs_confirmation = match &operation {
         ScreenOperation::Maintenance(options) => options.kind.needs_production_confirmation(),
-        ScreenOperation::Routine(options) => !options.rollback_savepoint,
+        ScreenOperation::Routine(call) => !call.options.rollback_savepoint,
     };
     if !needs_confirmation || !model.environment().is_production() {
         return start_screen_operation(model, operation);
     }
     let sql = match &operation {
         ScreenOperation::Maintenance(options) => crate::ops::build_maintenance_sql(options),
-        ScreenOperation::Routine(options) => model
-            .routine_runner
-            .as_ref()
-            .and_then(crate::app::model::RoutineRunnerState::selected_routine)
-            .map(|routine| crate::routine::build_routine_call_sql(routine, &options.args))
-            .ok_or_else(|| "no routine is selected".to_owned()),
+        ScreenOperation::Routine(call) => Ok(crate::routine::build_routine_call_sql(
+            &call.routine,
+            &call.options.args,
+        )),
     };
     let sql = match sql {
         Ok(sql) => sql,
@@ -6544,10 +6647,13 @@ fn run_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<Ef
     Vec::new()
 }
 
-/// Says why nothing was sent, on the screen that has a line for it.
+/// Says why nothing was sent, on the screen that asked.
 fn refuse_screen_operation(model: &mut Model, reason: &str) {
+    let status = format!("Not run: {reason}. Nothing was sent.");
     if let Some(ops) = &mut model.maintenance_ops {
-        ops.status_message = Some(format!("Not run: {reason}. Nothing was sent."));
+        ops.status_message = Some(status);
+    } else if let Some(runner) = &mut model.routine_runner {
+        runner.status_message = Some(status);
     }
 }
 
@@ -6565,15 +6671,25 @@ fn start_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<
                 options,
             }]
         }
-        ScreenOperation::Routine(options) => {
+        ScreenOperation::Routine(call) => {
+            // The session may have changed while the review was open.
+            if let Some(reason) = routine_refusal(model, call.options.rollback_savepoint) {
+                refuse_screen_operation(model, reason);
+                return Vec::new();
+            }
             let Some(runner) = &mut model.routine_runner else {
                 return Vec::new();
             };
             runner.executing = true;
+            runner.live_call = !call.options.rollback_savepoint;
+            runner.status_message = None;
+            // A new call never shows the last one's result beside it.
+            runner.last_result = None;
             model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
             vec![Effect::ExecuteRoutine {
                 request: model.routine_runner_request,
-                options,
+                generation: model.connection_generation,
+                call,
             }]
         }
     }
@@ -6663,6 +6779,34 @@ fn routine_runner_open(model: &mut Model) -> Vec<Effect> {
 
 /// Handles input while the PL/pgSQL routine runner and profiler overlay is on screen.
 fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    if let Some(runner) = &mut model.routine_runner
+        && runner.live_call
+    {
+        match action {
+            Action::Cancel => {
+                runner.cancelling = true;
+                runner.status_message = Some(
+                    "Cancellation requested. The routine may still be running on the server."
+                        .to_owned(),
+                );
+                return vec![Effect::CancelRoutine];
+            }
+            // The screen stays open while a live call runs, so nothing holds
+            // the user's session unseen.
+            Action::Dismiss | Action::RoutineRunner | Action::Insert('e' | 'E') => {
+                runner.status_message = Some(
+                    if runner.cancelling {
+                        "Cancellation requested. Esc closes this once the server stops or finishes."
+                    } else {
+                        "The routine is running on your session. Press Ctrl+C to cancel it, or Esc once it finishes."
+                    }
+                    .to_owned(),
+                );
+                return Vec::new();
+            }
+            _ => {}
+        }
+    }
     match action {
         Action::Dismiss | Action::RoutineRunner => {
             model.routine_runner = None;
@@ -6736,8 +6880,15 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 r.selected_routine()
                     .map(|s| (s.schema.clone(), s.name.clone()))
             }) {
+                // Profiling calls the routine with rollback on.
+                if let Some(reason) = routine_refusal(model, true) {
+                    refuse_screen_operation(model, reason);
+                    return Vec::new();
+                }
                 if let Some(runner) = &mut model.routine_runner {
                     runner.executing = true;
+                    runner.status_message = None;
+                    runner.last_profile = None;
                 }
                 model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
                 let request = model.routine_runner_request;
@@ -17040,10 +17191,7 @@ fn connection_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
 /// selected profile name and owns those values outside the model.
 fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     if model.phase.is_busy()
-        || model
-            .query_bench
-            .as_ref()
-            .is_some_and(|bench| bench.loading)
+        || model.overlay_holds_session()
         || matches!(model.connection, ConnectionState::Connecting { .. })
     {
         return Vec::new();

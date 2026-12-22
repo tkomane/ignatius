@@ -1714,7 +1714,7 @@ fn notice_runtime_fixture() -> Option<(tokio::runtime::Runtime, Session)> {
 }
 
 #[allow(clippy::print_stderr)]
-fn runtime_fixture(read_only: bool) -> Option<(tokio::runtime::Runtime, Session)> {
+fn fixture_target() -> Option<ConnectionTarget> {
     let Ok(uri) = std::env::var("IGNATIUS_TEST_PG_URI") else {
         eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
         return None;
@@ -1723,13 +1723,19 @@ fn runtime_fixture(read_only: bool) -> Option<(tokio::runtime::Runtime, Session)
         eprintln!("skipping: IGNATIUS_TEST_PG_URI is empty");
         return None;
     }
-    let mut target = crate::connection::resolve(
-        Some(&uri),
-        &crate::connection::ConnectionArgs::default(),
-        &EnvSnapshot::default(),
-        &Config::default().connection,
+    Some(
+        crate::connection::resolve(
+            Some(&uri),
+            &crate::connection::ConnectionArgs::default(),
+            &EnvSnapshot::default(),
+            &Config::default().connection,
+        )
+        .unwrap(),
     )
-    .unwrap();
+}
+
+fn runtime_fixture(read_only: bool) -> Option<(tokio::runtime::Runtime, Session)> {
+    let mut target = fixture_target()?;
     target.read_only = read_only;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let opened = runtime
@@ -3154,4 +3160,137 @@ async fn doctor_probe_target_lists_multi_host_endpoints_and_skips_when_all_unrea
         .find(|c| c.name == "postgres")
         .expect("postgres check must be present");
     assert_eq!(postgres_check.status, CheckStatus::Skipped);
+}
+
+#[test]
+fn a_routine_answer_is_sent_once_even_when_the_task_ends_without_one() {
+    let answer = |tx| RoutineAnswer {
+        tx: Some(tx),
+        request: 7,
+        message: |request, result| Message::RoutineExecuted { request, result },
+    };
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    drop(answer(tx));
+    let Ok(Message::RoutineExecuted { request, result }) = rx.try_recv() else {
+        panic!("a dropped answer still answers");
+    };
+    assert_eq!(request, 7);
+    assert!(result.unwrap_err().headline.contains("outcome is unknown"));
+    assert!(rx.try_recv().is_err(), "exactly one answer");
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    answer(tx).send(Err(Diagnostic::new(
+        DiagnosticKind::Query,
+        "fixture",
+        "fixture",
+    )));
+    let Ok(Message::RoutineExecuted { result, .. }) = rx.try_recv() else {
+        panic!("the answer arrives");
+    };
+    assert_eq!(result.unwrap_err().headline, "fixture");
+    assert!(rx.try_recv().is_err(), "a sent answer is not repeated");
+}
+
+/// Drives the executor's own route with both workbench connections open: the
+/// user's session, and the object tree's read-only one.
+#[test]
+fn a_routine_call_keeps_its_writes_only_with_rollback_off() {
+    let Some(target) = fixture_target() else {
+        return;
+    };
+    let schema = format!("routine_route_{}", std::process::id());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let connect = async |target: &ConnectionTarget| {
+            notice_installed(
+                session::connect(target, Duration::from_secs(5))
+                    .await
+                    .unwrap(),
+            )
+        };
+        let user = connect(&target).await;
+        let tree = connect(&target.for_object_tree()).await;
+        let session: SessionSlot = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&user))));
+        let metadata: SessionSlot = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&tree))));
+        let sql = async |sql: &str| {
+            let done = user.execute(sql, 10, JobId(9_950)).await;
+            assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+            done.statements
+                .last()
+                .and_then(|statement| statement.result_set.as_ref())
+                .and_then(|set| set.rows.first())
+                .map(|row| row[0].clone())
+        };
+        sql(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.log (n int);
+             CREATE PROCEDURE {schema}.record_write() LANGUAGE sql
+                 AS 'INSERT INTO {schema}.log VALUES (1)';
+             CREATE PROCEDURE {schema}.slow() LANGUAGE sql AS 'SELECT pg_sleep(30)';"
+        ))
+        .await;
+        let written = async || sql(&format!("SELECT count(*) FROM {schema}.log")).await;
+        let count = |n: &str| Some(crate::query::Cell::Text(n.into()));
+
+        let routines = tree.discover_routines(Some(&schema), None).await.unwrap();
+        let generation = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let start = |name: &str, rollback: bool, accepted_on: u64| {
+            let routine = routines.iter().find(|r| r.name == name).unwrap().clone();
+            let options = crate::routine::RoutineExecutionOptions {
+                schema: routine.schema.clone(),
+                name: routine.name.clone(),
+                args: std::collections::BTreeMap::new(),
+                rollback_savepoint: rollback,
+                timeout_ms: None,
+            };
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let cancellation = StatementCancellation::new();
+            spawn_execute_routine(
+                tx,
+                routine_slot(&options, &session, &metadata),
+                1,
+                Box::new(crate::routine::RoutineCall { routine, options }),
+                ConnectionScope {
+                    generation: Arc::clone(&generation),
+                    request: accepted_on,
+                },
+                cancellation.clone(),
+            );
+            (cancellation, async move {
+                let answer = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await;
+                let Ok(Some(Message::RoutineExecuted { result, .. })) = answer else {
+                    panic!("one answer in time, got {answer:?}");
+                };
+                *result
+            })
+        };
+
+        let kept = start("record_write", false, 1).1.await.unwrap();
+        assert!(!kept.rolled_back);
+        assert_eq!(written().await, count("1"), "rollback off keeps the write");
+
+        // Twice: a failure must not leave the shared session in a transaction
+        // that refuses everything after it.
+        for _ in 0..2 {
+            let refused = start("record_write", true, 1).1.await.unwrap_err();
+            assert!(
+                refused.headline.contains("read-only transaction"),
+                "{}",
+                refused.headline
+            );
+        }
+        assert_eq!(written().await, count("1"), "rollback on keeps nothing");
+
+        // Accepted on a connection that has since been replaced.
+        let stale = start("record_write", false, 2).1.await.unwrap_err();
+        assert!(stale.headline.contains("nothing was sent"), "{stale:?}");
+        assert_eq!(written().await, count("1"));
+
+        let (cancellation, answer) = start("slow", false, 1);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancellation.request_cancel().await.unwrap();
+        assert_eq!(answer.await.unwrap_err().kind, DiagnosticKind::Cancelled);
+
+        sql(&format!("DROP SCHEMA {schema} CASCADE")).await;
+    });
 }
