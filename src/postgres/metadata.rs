@@ -2115,10 +2115,42 @@ pub async fn discover_routines(
     schema_filter: Option<&str>,
     routine_name: Option<&str>,
 ) -> Result<Vec<crate::routine::RoutineSignature>, Diagnostic> {
+    routines_matching(client, schema_filter, routine_name, None).await
+}
+
+/// The routine whose argument types `signature` gives, as `regprocedure` reads
+/// it, or `None` when no routine has them.
+pub(crate) async fn routine_by_signature(
+    client: &Client,
+    signature: &str,
+) -> Result<Option<crate::routine::RoutineSignature>, Diagnostic> {
+    let sql = "SELECT $1::text::pg_catalog.regprocedure::pg_catalog.oid";
+    let oid: u32 = match client.query_one(sql, &[&signature]).await {
+        Ok(row) => row.get(0),
+        Err(error)
+            if error.code() == Some(&tokio_postgres::error::SqlState::UNDEFINED_FUNCTION) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(from_query_error(&error, 1)),
+    };
+    Ok(routines_matching(client, None, None, Some(oid))
+        .await?
+        .pop())
+}
+
+async fn routines_matching(
+    client: &Client,
+    schema_filter: Option<&str>,
+    routine_name: Option<&str>,
+    oid: Option<u32>,
+) -> Result<Vec<crate::routine::RoutineSignature>, Diagnostic> {
     let query = "\
         SELECT \
             n.nspname::text AS schema_name, \
             p.proname::text AS routine_name, \
+            pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(p.proname) \
+                || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS identity, \
             p.prokind::text AS prokind, \
             l.lanname::text AS language_name, \
             pg_catalog.pg_get_function_result(p.oid)::text AS return_type, \
@@ -2133,10 +2165,11 @@ pub async fn discover_routines(
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') \
           AND ($1::text IS NULL OR n.nspname = $1::text) \
           AND ($2::text IS NULL OR p.proname = $2::text) \
-        ORDER BY n.nspname, p.proname;";
+          AND ($3::oid IS NULL OR p.oid = $3::oid) \
+        ORDER BY n.nspname, p.proname, identity;";
 
     let rows = client
-        .query(query, &[&schema_filter, &routine_name])
+        .query(query, &[&schema_filter, &routine_name, &oid])
         .await
         .map_err(|e| from_query_error(&e, 1))?;
 
@@ -2169,6 +2202,7 @@ pub async fn discover_routines(
         routines.push(crate::routine::RoutineSignature {
             schema,
             name,
+            identity: row.get("identity"),
             kind,
             language,
             return_type,

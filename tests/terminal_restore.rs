@@ -1157,6 +1157,17 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                 display,
                 &["Status: Routine call failed", "read-only transaction"],
             )?;
+            // A profile samples the routine on that connection too.
+            send_pty_input(child, b"p")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &[
+                    ".record_write(text)",
+                    "Sample call failed: cannot execute INSERT in a read-only transaction",
+                    "ignatius profile-routine",
+                ],
+            )?;
             // The next routine, whose three values must not look the same.
             send_pty_input(child, b"1j")?;
             wait_for_pty_screen(child, display, &["> a0_rout", "Routines (2 of "])?;
@@ -1175,4 +1186,138 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
         ignatius::query::Cell::Text("r s'1".into()),
         "the call with rollback off is kept with its value, and the other one is not"
     );
+}
+
+/// Drops a table made in the shared fixture, even when a test panics.
+struct SharedTable<'a> {
+    runtime: &'a tokio::runtime::Runtime,
+    owner: &'a ignatius::postgres::Session,
+    name: &'a str,
+}
+
+impl Drop for SharedTable<'_> {
+    fn drop(&mut self) {
+        let job = ignatius::query::result::JobId(9901);
+        self.runtime.block_on(async {
+            self.owner.execute("ROLLBACK", 10, job).await;
+            let drop = format!("DROP TABLE IF EXISTS public.{}", self.name);
+            self.owner.execute(&drop, 10, job).await;
+        });
+    }
+}
+
+/// The object tree's session stops waiting for a lock after five seconds, and
+/// maintenance used to run there. It now waits as long as the query connection
+/// allows, and the tree's session stays free to answer the progress tab.
+#[test]
+fn live_postgres_pty_maintenance_outlasts_the_object_tree_limits() {
+    use ignatius::connection::target::DEFAULT_OBJECT_TREE_LOCK_TIMEOUT;
+    use ignatius::query::result::{ExecutionStatus, JobId};
+
+    let Some(uri) = resolve_live_uri("IGNATIUS_TEST_PG_URI") else {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    };
+    let target = ignatius::connection::resolve(
+        Some(&uri),
+        &ignatius::connection::ConnectionArgs::default(),
+        &ignatius::connection::EnvSnapshot::default(),
+        &ignatius::config::Config::default().connection,
+    )
+    .expect("synthetic fixture target resolves");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let open = || {
+        runtime
+            .block_on(ignatius::postgres::connect(&target, Duration::ZERO))
+            .expect("disposable fixture connects")
+    };
+    let (holder, watcher) = (open(), open());
+    let run = |session: &ignatius::postgres::Session, sql: &str| {
+        let execution = runtime.block_on(session.execute(sql, 10, JobId(9900)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{execution:?}"
+        );
+        let rows = &execution.statements.last()?.result_set.as_ref()?.rows;
+        rows.first()?.first()?.raw().map(str::to_owned)
+    };
+
+    let table = format!("maintenance_pty_{}", std::process::id());
+    let _cleanup = SharedTable {
+        runtime: &runtime,
+        owner: &holder,
+        name: &table,
+    };
+    run(
+        &holder,
+        &format!(
+            "CREATE TABLE public.{table} (id integer); \
+             INSERT INTO public.{table} SELECT generate_series(1, 10)"
+        ),
+    );
+    let file = format!("SELECT pg_relation_filenode('public.{table}')");
+    let before = run(&watcher, &file);
+    run(
+        &holder,
+        &format!("BEGIN; LOCK TABLE public.{table} IN ACCESS SHARE MODE"),
+    );
+
+    run_live_workbench(&uri, |child, display| {
+        wait_for_pty_screen(
+            child,
+            display,
+            &["SELECT current_database()", "public", "Ready"],
+        )?;
+        send_pty_input(child, b"\x0b>")?; // Ctrl+K, then >
+        wait_for_pty_screen(child, display, &["[1] Pub/Sub Monitor"])?;
+        send_pty_input(child, b"2")?;
+        wait_for_pty_screen(
+            child,
+            display,
+            &[
+                "Target: Not chosen",
+                "Time Limits: statement_timeout none, lock_timeout none",
+            ],
+        )?;
+        send_pty_input(child, b"v")?;
+        wait_for_pty_screen(child, display, &["Operation: VACUUM (FULL"])?;
+        send_pty_input(child, b"t")?;
+        wait_for_pty_screen(child, display, &["Maintenance target"])?;
+        send_pty_input(child, format!("public.{table}\r").as_bytes())?;
+        wait_for_pty_screen(child, display, &[&format!(r#""public"."{table}";"#)])?;
+        send_pty_input(child, b"\r")?;
+        wait_for_pty_screen(child, display, &["Running: VACUUM (FULL"])?;
+        let sent = Instant::now();
+
+        // The server's own view of which connection is waiting for the lock.
+        let waiting = format!(
+            "SELECT application_name || ' ' || coalesce(wait_event_type, '-') \
+             FROM pg_catalog.pg_stat_activity \
+             WHERE query LIKE 'VACUUM%{table}%' AND pid <> pg_backend_pid()"
+        );
+        let mut seen = None;
+        while seen.as_deref() != Some("ignatius Lock") && sent.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(100));
+            seen = run(&watcher, &waiting);
+        }
+        if seen.as_deref() != Some("ignatius Lock") {
+            return Err(io::Error::other(format!("waiting backend: {seen:?}")));
+        }
+
+        send_pty_input(child, b"3r")?;
+        wait_for_pty_screen(child, display, &["Status: Progress updated"])?;
+        send_pty_input(child, b"2")?;
+        std::thread::sleep(
+            (DEFAULT_OBJECT_TREE_LOCK_TIMEOUT + Duration::from_secs(1))
+                .saturating_sub(sent.elapsed()),
+        );
+        wait_for_pty_screen(child, display, &["Running: VACUUM (FULL"])?;
+        run(&holder, "ROLLBACK");
+        wait_for_pty_screen(child, display, &["Maintenance completed successfully"])?;
+        if run(&watcher, &file) == before {
+            return Err(io::Error::other("VACUUM FULL did not rewrite the table"));
+        }
+        Ok(())
+    });
 }

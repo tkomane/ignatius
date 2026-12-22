@@ -4,6 +4,33 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
+
+- **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
+- **Target**: it starts from the table, partitioned table or materialized view selected in the Object Tree. `t` edits it in the name prompt, through `parse_object_name`. `d` chooses the whole database. `MaintenanceTarget` in `src/ops/mod.rs` keeps "nothing chosen" apart from "whole database", so a cleared name runs nothing.
+- **Behaviour changes, accepted by the owner on 22 December 2026**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database, and now needs a table or `d` first. Maintenance runs on the query connection, so its screen stays open until the run ends or `Ctrl+C` stops it.
+- **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
+- **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
+- **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
+- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
+- **Verification**: recorded in the pull request.
+
+## Overloads are told apart, and a profile says when its call failed - 22 December 2026
+
+- **What was wrong**:
+  - `ignatius run-routine` and `profile-routine` called the first routine with the typed name. With several overloads the wrong one could run, and `--rollback false` kept its changes. `p` in the workbench did the same.
+  - A profile dropped the error of its sample call and showed `0.00ms` and `Rollback: YES`, as if the call had worked.
+- **What changed**:
+  - `Session::find_routine` turns the typed text into one routine or refuses it with exit `2`, listing the signatures, before anything is called. Calls and profiles now take that routine, so nothing looks one up by name again.
+  - Both commands accept a signature such as `public.f(integer, text)`. The server's `regprocedure` reads the types. The name keeps the meaning it has without a signature: no case folding, and `public` when no schema is typed.
+  - Without quotes, `f(integer)` can also be a routine's whole name, as before. Both readings are looked up, and the text is refused if both exist.
+  - The table, the JSON and the workbench profile screen give the reason a sample call failed. `elapsed_ms` is then `null`, and the new `sample_call_error` holds the message and SQLSTATE. The exit status stays `0`, because the rest of the report stands.
+- **Also fixed, because a chosen signature could not be called**: an unnamed parameter of a type such as `double precision` was read as a parameter named `double`.
+- **Behaviour change for the owner to accept**: a script that passes an overloaded name now fails with exit `2` until it passes a signature.
+- **Limits**: the sample call passes each default, or NULL, so a routine that needs a value can fail for that reason alone. `plpgsql_check` is now asked about the exact overload, but no test server has that extension, so only the SQL is checked.
+- **Verification**: recorded in the pull request.
+
 ## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
 
 - **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
@@ -26,6 +53,7 @@ before trusting anything else.
   - `Session::call_routine` turned a returned `NULL` into an empty text. The screen, the `run-routine` table and its JSON showed both the same, against constitution principle VI.
 - **What changed**:
   - The list is drawn from the selected routine, as the arguments tab already was, and shows its position and the total. `RoutineRunnerState::profile_scroll` belongs to the profile tab alone, and starts at the top for each new report.
+  - A profile row that wraps counts as the rows it takes. The renderer works out the last page and the reducer asks it, so a long report can be read to its end and no key past it is counted.
   - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
 - **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
 - **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
@@ -44,7 +72,6 @@ before trusting anything else.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
 - **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
-  - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails.
   - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
   - `p` profiles with defaults or `NULL`, not with the values set.
   - The routine list does not scroll, so a routine below the last row can be selected but not seen (addressed by the entry above).
@@ -66,8 +93,6 @@ before trusting anything else.
   - The workbench calls the overload it shows. It used to look the name up again and take the first match.
 - **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
 - **Known gaps**:
-  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
-  - A profile does not say when its sample call failed.
   - The workbench has no way to type an argument. A call uses each default, or NULL (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
@@ -77,9 +102,7 @@ before trusting anything else.
 - **What changed**: both open the review the import wizard uses, and need the exact database name typed. `MaintenanceKind::needs_production_confirmation` in `src/ops/mod.rs` is the one rule, read by the CLI, the workbench and `Session::execute_maintenance`, which refuses an unconfirmed locking operation by itself. The `p` toggle is gone, because a confirmation that can be left on authorizes runs nobody reviewed.
 - **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
 - **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
-- **Known gaps found on the way, not fixed here**:
-  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
-  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
+- **Known gaps found on the way**: two about maintenance and two about the routine runner. The two entries above fixed all four.
 - **Verification**: recorded in the pull request.
 
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026
