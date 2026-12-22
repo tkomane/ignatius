@@ -1105,6 +1105,8 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
          CREATE TABLE {schema}.log (note text);
          CREATE PROCEDURE {schema}.record_write(note text) LANGUAGE sql
              AS 'INSERT INTO {schema}.log VALUES (note)';
+         CREATE FUNCTION {schema}.stamp() RETURNS trigger LANGUAGE plpgsql
+             AS 'BEGIN RETURN NEW; END';
          CREATE FUNCTION {schema}.three() RETURNS TABLE (a text, b text, c text)
              LANGUAGE sql AS $$ VALUES (NULL, '', 'NULL') $$;"
     ));
@@ -1146,9 +1148,22 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                     "ignatius profile-routine",
                 ],
             )?;
-            // The next routine, whose three values must not look the same.
+            // The next routine is a trigger function, which is not sampled at all.
             send_pty_input(child, b"1j")?;
             wait_for_pty_screen(child, display, &["> a0_rout", "Routines (2 of "])?;
+            send_pty_input(child, b"p")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &[
+                    ".stamp()",
+                    "Sample call not made: only a trigger can run this function",
+                    "The code checks found no issues.",
+                ],
+            )?;
+            // The next routine, whose three values must not look the same.
+            send_pty_input(child, b"1j")?;
+            wait_for_pty_screen(child, display, &["> a0_rout", "Routines (3 of "])?;
             send_pty_input(child, b"2r")?;
             wait_for_pty_screen(child, display, &["ROW: NULL ", " '' ", " 'NULL'"])?;
             send_pty_input(child, b"\x05") // The isolated dismiss binding.
