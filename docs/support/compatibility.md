@@ -234,6 +234,9 @@ profile and `[connection]` give none. They do not read `[query]`:
 
 `--statement-timeout` replaces either limit, and `0` means no limit.
 
+Behind a [connection pooler](#connection-poolers) that shares server sessions, none
+of these limits is set for the session.
+
 **Multi-host failover**: `host` and `port` accept libpq-style comma-separated
 lists (`host1,host2` and `port1,port2`, or `postgres://user@h1:5432,h2:5433/db`,
 including bracketed IPv6 `[::1]:5432,[::1]:5433`) across URIs, keyword/value
@@ -1000,6 +1003,55 @@ before sending `COMMIT`, while `rollback-transaction` and `rollback-to-savepoint
 remain directly available to recover failed transactions. No automatic rollback
 or retry is performed.
 
+## Connection poolers
+
+A direct connection, or a pool in session mode, is the safest choice. Settings work
+there as described in this document. Only the client's object tree and `fleet` go
+without their own limits behind any pooler.
+
+A proxy that pools by transaction, such as PgBouncer with
+`pool_mode = transaction`, gives a server session to another client after each
+transaction. A setting that one client makes for its session then reaches the
+next: read-only makes its writes fail with SQLSTATE `25006`, and a time limit
+cancels its statements. So behind such a proxy Ignatius leaves the server session
+as it found it:
+
+- **One data statement in `query` or `export`** gets `--read-only`, the time limits
+  and the search path inside a transaction of its own, which stays on one server
+  session. A proxy that pools by statement allows no transactions, so with such a
+  setting the statement fails before it is sent.
+- **The client, scripts and every other command** need a setting to last. When
+  `--read-only`, a time limit or a search path was asked for, by an option, the
+  connection string, a profile or `[connection]`, and the proxy cannot keep it,
+  Ignatius stops with exit `4` before anything runs.
+- **`[query] statement-timeout-ms`** and the limits that Ignatius sets by itself are
+  no reason to stop. They are not set, and the client, `query` and
+  `connect --check` say so when the first is not in force.
+
+What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
+18.7 on 22 December 2026:
+
+| Setting | PgBouncer 1.25.2 | PgBouncer 1.26.2 |
+| --- | --- | --- |
+| read-only | reaches other clients | kept, so `--read-only` works everywhere |
+| `search_path` | reaches other clients | kept, but Ignatius does not rely on it |
+| `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` | reach other clients | reach other clients |
+
+**Use PgBouncer 1.26 or later.** Older versions of Ignatius left read-only behind on
+1.25. According to [its changelog](https://www.pgbouncer.org/changelog.html), read on
+22 December 2026, version 1.26.0 keeps read-only from PostgreSQL 14 and the search
+path from PostgreSQL 18. It keeps no time limit, so a `SET` that you type, or a
+setting that you change in the client, can still reach other clients.
+
+Ignatius recognises a proxy by the process ID in the connection handshake, which
+is not that of the server session. To find out what lasts, it opens a second
+connection for a moment, and only when there is a setting that has to last. If the
+pool has no session free for it, Ignatius cannot tell after 5 seconds and treats the
+session as shared. A pooler that runs as several processes, or behind a load
+balancer, can be taken for one in session mode if it does not rename prepared
+statements. PgBouncer does so by default in both versions above, and not with
+`max_prepared_statements = 0`. No proxy other than PgBouncer was tried.
+
 ## Production safety
 
 A connection is classified only by `--environment`, never inferred from a host
@@ -1017,20 +1069,8 @@ read-only off, `DO` and `CALL` can commit and start a writable transaction, and
 PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
 session. `bench` does not accept it, because its runs share one session.
 
-Behind a proxy that pools by transaction, such as PgBouncer with
-`pool_mode = transaction`, each transaction can reach another server session:
-
-- **`query` and `export`** run that one statement in a read-only transaction of
-  its own, which the proxy keeps on one server session. A write is refused there
-  too. A proxy that pools by statement allows no transactions, so with
-  `--read-only` the statement fails before it is sent.
-- **Everything else** sets read-only for the session, and that setting can miss
-  the statement it is meant for. Do not rely on `--read-only` for a script, the
-  client or another command behind such a proxy.
-- **Other clients of the proxy** can get the server session that `--read-only` was
-  set on. Their writes then fail with SQLSTATE `25006` until the proxy closes that
-  session. The client's object tree sets read-only as well, with or without the
-  option. Connect to PostgreSQL directly, or through a pool in session mode.
+Behind a proxy that pools by transaction, `--read-only` works as described in
+[connection poolers](#connection-poolers).
 
 The classification reads leading keywords. It handles comments and writes hidden
 in a common table expression, and it treats anything it does not recognise as a
@@ -1186,8 +1226,8 @@ pressed while a statement waits behind it cancels whatever the server is
 running at that moment, which may be the comparison.
 
 `--read-only` is the real control: it asks the server to refuse writes for the
-session, and PostgreSQL enforces it. A proxy that pools by transaction
-[weakens that](#production-safety).
+session, and PostgreSQL enforces it. Where a [connection
+pooler](#connection-poolers) cannot keep it, Ignatius refuses to connect.
 
 ## Query plans
 

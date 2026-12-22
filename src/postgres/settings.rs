@@ -47,6 +47,23 @@ impl SessionSettings {
         }
     }
 
+    /// Those that `kept` does not have.
+    pub(super) fn without(self, kept: &Self) -> Self {
+        fn unless<T>(kept: bool, setting: Option<T>) -> Option<T> {
+            setting.filter(|_| !kept)
+        }
+        Self {
+            read_only: self.read_only && !kept.read_only,
+            statement_timeout: unless(kept.statement_timeout.is_some(), self.statement_timeout),
+            lock_timeout: unless(kept.lock_timeout.is_some(), self.lock_timeout),
+            idle_in_transaction_session_timeout: unless(
+                kept.idle_in_transaction_session_timeout.is_some(),
+                self.idle_in_transaction_session_timeout,
+            ),
+            search_path: unless(kept.search_path.is_some(), self.search_path),
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         *self == Self::default()
     }

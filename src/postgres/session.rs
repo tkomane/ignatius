@@ -3750,7 +3750,7 @@ pub(crate) async fn connect_holding_back(
 #[must_use]
 pub fn held_back_note(names: &[&str]) -> String {
     format!(
-        "{} not set: a proxy shares this server session with other clients.",
+        "{} not set: a proxy may share this server session with other clients.",
         names.join(", ")
     )
 }
@@ -3759,6 +3759,7 @@ pub fn held_back_note(names: &[&str]) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WhenShared {
     /// They have to last. Send them if they do, and refuse to go on if they do not.
+    /// The limit that the caller adds is only left out then.
     Refuse,
     /// The caller does without, or gives them to one statement.
     HoldBack,
@@ -3858,18 +3859,21 @@ async fn connect_candidate(
             .map_err(|err| from_connect_error(&err, target))?
             == client.process_id();
         if !own {
-            if asked.is_empty() || when_shared == WhenShared::HoldBack {
-                held_back = std::mem::take(&mut settings);
-            } else {
-                match what_lasts(&client, target, &tls).await {
-                    Some(Lasts::Everything) => {}
-                    Some(Lasts::ReadOnly) if asked == SessionSettings::READ_ONLY => {
-                        held_back = std::mem::replace(&mut settings, asked);
-                        held_back.read_only = false;
-                    }
-                    found => return Err(asked.refused_when_shared(target, found.is_some())),
+            let lasts = match when_shared {
+                WhenShared::Refuse => what_lasts(&client, target, &tls).await,
+                WhenShared::HoldBack => Some(Lasts::Nothing),
+            };
+            let kept = match lasts {
+                Some(Lasts::Everything) => settings.clone(),
+                Some(Lasts::ReadOnly) if asked == SessionSettings::READ_ONLY => asked,
+                // The caller's own limit is not worth refusing to connect for.
+                found if when_shared == WhenShared::Refuse && !asked.is_empty() => {
+                    return Err(asked.refused_when_shared(target, found.is_some()));
                 }
-            }
+                _ => SessionSettings::default(),
+            };
+            held_back = settings.without(&kept);
+            settings = kept;
         }
         if !settings.is_empty() {
             client
@@ -3941,13 +3945,15 @@ enum Lasts {
     Nothing,
 }
 
-/// Finds out what lasts for `client`, by comparing it with a second connection.
+/// Finds out what lasts for `client`.
 ///
-/// If the proxy keeps one server session for each client, the two are never
-/// answered by the same one, however often both ask. If it lends sessions out per
-/// transaction, they meet on one or are moved about. Each asks twice in a row at
-/// first, because a proxy that goes round two sessions would otherwise give each
-/// connection its own.
+/// PgBouncer renames prepared statements when it pools by transaction, and then
+/// sessions are shared for certain. That can be switched off, and other proxies
+/// need not do it, so a second connection is compared with this one as well. If
+/// the proxy keeps one server session for each client, the two are never answered
+/// by the same one, however often both ask. If it lends sessions out, they meet on
+/// one or are moved about. Each asks twice in a row at first, because a proxy that
+/// goes round two sessions would otherwise give each connection its own.
 ///
 /// Where read-only was asked for, the second connection asks for it as it opens.
 /// A proxy that does not keep it for each client refuses or ignores that, so
@@ -3964,6 +3970,10 @@ async fn what_lasts(
     const ASK: &str = "SELECT pg_catalog.pg_backend_pid(), \
          pg_catalog.current_setting('default_transaction_read_only')";
     let compare = async {
+        let shared = renames_statements(client).await;
+        if shared && !target.read_only {
+            return Some(Lasts::Nothing);
+        }
         let privacy = Arc::default();
         let read_only = if target.read_only {
             let option = Some("-c default_transaction_read_only=on");
@@ -3977,7 +3987,7 @@ async fn what_lasts(
             None => open(target, tls, &privacy, None).await.ok()?,
         };
         let mut answered_by = [None, None];
-        let mut moved = false;
+        let mut moved = shared;
         for turn in [0, 0, 1, 1, 0, 1] {
             let row = single_row([client, &second][turn], ASK).await.ok()??;
             let process = row.get(0).map(str::to_owned);
@@ -3995,6 +4005,17 @@ async fn what_lasts(
     };
     let limit = target.connect_timeout.min(SECOND_CONNECTION_LIMIT);
     tokio::time::timeout(limit, compare).await.ok().flatten()
+}
+
+/// Whether the server knows a prepared statement by a name that PgBouncer gave it.
+/// If the statement is gone by the time it runs, another session was asked.
+async fn renames_statements(client: &Client) -> bool {
+    const NAMES: &str = "SELECT name::text FROM pg_catalog.pg_prepared_statements \
+         WHERE statement LIKE '%name given by a pooler%'";
+    client.query(NAMES, &[]).await.map_or(true, |rows| {
+        rows.iter()
+            .any(|row| row.get::<_, &str>(0).starts_with("PGBOUNCER_"))
+    })
 }
 
 /// How long [`what_lasts`] may take. A full pool makes it wait.

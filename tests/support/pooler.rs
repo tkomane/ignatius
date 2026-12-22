@@ -12,13 +12,13 @@ use std::sync::{Arc, Condvar, Mutex};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lends {
     /// `pool_mode = transaction`: until its transaction ends.
-    PerTransaction,
+    Transaction,
     /// The same from version 1.26, which keeps read-only for each client.
     #[allow(dead_code)] // Not every test file that includes this one needs it.
-    PerTransactionKeepingReadOnly,
+    TransactionReadOnlyApart,
     /// `pool_mode = session`: until it disconnects, and then it is reset.
     #[allow(dead_code)] // As above.
-    PerClient,
+    Connection,
 }
 
 struct Pool {
@@ -91,21 +91,29 @@ impl Drop for Lent<'_> {
     }
 }
 
-/// Starts a pooler of at most `sessions` server sessions in front of `server`.
-pub(crate) fn start(server: &str, sessions: usize, lends: Lends) -> SocketAddr {
-    let pool = Arc::new(Pool {
-        lends,
-        limit: sessions,
-        state: Mutex::default(),
-        returned: Condvar::new(),
+/// Starts a pooler in front of `server`: `processes` that take turns to accept a
+/// client, each with a pool of at most `sessions` server sessions.
+pub(crate) fn start(server: &str, processes: usize, sessions: usize, lends: Lends) -> SocketAddr {
+    let pools = std::iter::repeat_with(|| {
+        Arc::new(Pool {
+            lends,
+            limit: sessions,
+            state: Mutex::default(),
+            returned: Condvar::new(),
+        })
     });
+    let mut pools = pools
+        .take(processes)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .cycle();
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind the pooler");
     let address = listener.local_addr().expect("pooler address");
     let server = server.to_owned();
     std::thread::spawn(move || {
         while let Ok((client, _)) = listener.accept() {
             let session = TcpStream::connect(&server).expect("reach the fixture");
-            let pool = Arc::clone(&pool);
+            let pool = pools.next().expect("at least one process");
             std::thread::spawn(move || serve(client, session, &pool));
         }
     });
@@ -119,7 +127,7 @@ fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<(
     let mut idle = true;
     while let Some(mut request) = message(&mut client).filter(|request| request[0] != b'X') {
         let mut current = lent.take().unwrap_or_else(|| pool.lend());
-        if idle && pool.lends == Lends::PerTransactionKeepingReadOnly {
+        if idle && pool.lends == Lends::TransactionReadOnlyApart {
             let value = if read_only { "on" } else { "off" };
             query(
                 current.session(),
@@ -128,12 +136,15 @@ fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<(
         }
         // The server answers a query or a sync with "ready".
         while !matches!(request[0], b'Q' | b'S') {
+            if pool.lends != Lends::Connection {
+                rename_statement(&mut request);
+            }
             current.session().write_all(&request).ok()?;
             request = message(&mut client)?;
         }
         current.session().write_all(&request).ok()?;
         idle = answers(current.session(), &mut client, &mut read_only)?;
-        if idle && pool.lends != Lends::PerClient {
+        if idle && pool.lends != Lends::Connection {
             current.give_back();
         } else {
             lent = Some(current);
@@ -144,6 +155,28 @@ fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<(
         last.give_back();
     }
     Some(())
+}
+
+/// Gives a prepared statement a name of the pooler's own, as PgBouncer does so that
+/// clients on one server session do not use the same.
+fn rename_statement(request: &mut Vec<u8>) {
+    let name = match (request[0], request.get(5)) {
+        (b'P', _) => 5,
+        // After the name of the portal.
+        (b'B', _) => {
+            6 + request[5..]
+                .iter()
+                .position(|byte| *byte == 0)
+                .expect("a name")
+        }
+        (b'D' | b'C', Some(b'S')) => 6,
+        _ => return,
+    };
+    if request[name] != 0 {
+        request.splice(name..name, *b"PGBOUNCER_");
+        let length = u32::try_from(request.len() - 1).expect("a short request");
+        request[1..5].copy_from_slice(&length.to_be_bytes());
+    }
 }
 
 /// Runs `sql` on a session for the pooler itself.
@@ -169,7 +202,7 @@ fn log_in(client: &mut TcpStream, session: &mut TcpStream, lends: Lends) -> Opti
     let read_only = startup
         .windows(READ_ONLY.len())
         .any(|part| part == READ_ONLY);
-    if read_only && lends != Lends::PerTransactionKeepingReadOnly {
+    if read_only && lends != Lends::TransactionReadOnlyApart {
         let fields = b"SFATAL\0VFATAL\0C08P01\0Munsupported startup parameter in options\0\0";
         let length = u32::try_from(4 + fields.len()).expect("a short refusal");
         let refusal = [b"E", &length.to_be_bytes()[..], fields].concat();
@@ -203,7 +236,8 @@ fn answers(session: &mut impl Read, client: &mut impl Write, read_only: &mut boo
         if answer[0] == b'S' && answer[5..].starts_with(READ_ONLY) {
             *read_only = answer.ends_with(b"\0on\0");
         }
-        client.write_all(&answer).ok()?;
+        // A client that has left early leaves its session behind all the same.
+        let _ = client.write_all(&answer);
         if answer[0] == b'Z' {
             return Some(answer[5] == b'I');
         }

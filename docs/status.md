@@ -318,6 +318,37 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## Nothing is left on a pooler's shared server sessions - 22 December 2026
+
+- **What was wrong**: a session setting outlives the client on a proxy that pools by transaction. Read-only and time limits that Ignatius set reached the next client. Opening the client was enough, because its object tree sets them without being asked.
+- **Reproduced** with PostgreSQL 18.7 and PgBouncer in transaction mode with four server sessions. Left behind by one run of the old binary:
+
+  | Run | 1.25.2 | 1.26.2 |
+  | --- | --- | --- |
+  | the client, no options | read-only, 30 s statement limit, 5 s lock limit | both limits |
+  | `query --read-only` | read-only | nothing |
+  | `query` with three time limits | all three | all three |
+  | `query --search-path` | the search path | nothing |
+  | `export --read-only` | read-only, 10 s limit | 10 s limit |
+  | `pool-stats` | 30 s limit | 30 s limit |
+
+  With `server_round_robin = 1` the client changed three of the four sessions on 1.25.2. In session mode nothing stayed. A session left read-only refused another client's `INSERT`.
+- **What changed**: `connect_candidate` in `src/postgres/session.rs` compares the process ID of the connection handshake with `pg_backend_pid()` before it sets anything. PgBouncer makes the first one up, in every pool mode. If they match, the session is Ignatius's own and gets the same `SET` statements as before, in one request. If not:
+  - One data statement in `query` and `export` gets its settings through `Session::begin_statement`, with `SET LOCAL`.
+  - The object tree and `fleet` set nothing.
+  - Anything else finds out what lasts (`what_lasts`). If the proxy keeps a session for each client, all settings are sent. If it keeps only read-only for each client, `--read-only` alone is accepted. Otherwise a setting that was asked for stops the command with exit `4`, and a limit of `[query]` or of the command itself is left out.
+- **How it finds out**: PgBouncer renames prepared statements when it pools by transaction, which one connection can see. A second connection is compared as well, because that can be switched off. The comparison alone was not enough: with two PgBouncer processes on one port, each connection had a session that never changed, and 27 of 60 runs took transaction mode for session mode. With the names, 240 of 240 runs were right, two processes and session mode included.
+- **Why the second connection asks for read-only in its startup options**: a proxy that does not keep it for each client refuses or ignores that, so nothing is left behind. Setting it to see what happens would cause the very fault. PgBouncer refuses the time limits there on both versions, so the settings themselves cannot go that way.
+- **After it**: 32 runs of eight kinds, on both versions and with and without rotation, left nothing. Scripts with `--read-only` whose write got through on rotating sessions: 24 of 48 on 1.25.2 before and none since, because they are refused; none of 48 on 1.26.2, before and since. On busy pools the check was right in 180 of 180 runs on each version.
+- **Cost on a direct connection**: one request more when a single setting is asked for, none for two, and fewer from three on.
+- **Known gaps**:
+  - A setting changed in the client while it runs (`toggle-read-only`, `set-statement-timeout` and the like), or typed as `SET`, still reaches other clients.
+  - Behind PgBouncer 1.26 with PostgreSQL 18 the proxy could keep a search path, but Ignatius still refuses it.
+  - On a session-mode pool with no session free, a setting that has to last is refused after 5 seconds.
+  - Several PgBouncer processes with `max_prepared_statements = 0`, or a version that does not rename prepared statements, can still be taken for session mode.
+  - Only PgBouncer was tried. A proxy that passes the server's own process ID on would be taken for a direct connection.
+- **Verification**: recorded in the pull request. CI has no PgBouncer: `tests/support/pooler.rs` lends server sessions out in the three ways that matter here, and the runs above were by hand.
+
 ## `--read-only` holds behind a transaction pooler in `query` and `export` - 22 December 2026
 
 - **What was wrong**: the read-only setting is one request and the statement the next. A proxy that pools by transaction can send them to different server sessions, and then nothing refused the write. PR #436 had just let `--read-only` answer the production check, so the write reached production.
@@ -336,8 +367,8 @@ before trusting anything else.
 - **What changed**: `query` and `export` send `BEGIN READ ONLY`, wait for it, then send the one statement and `COMMIT` (`Session::begin_read_only`). The same runs then let no write through. This applies with `--read-only` on any target, not only production, and costs two round trips.
 - **Unchanged against a direct server**, old and new binary side by side: output, exit codes and messages of 27 reads, refusals, timeouts and exports, `Ctrl+C`, a failed file write, and time, memory and bytes of a 118 MiB export.
 - **Known gaps, not fixed here**:
-  - Every other use of `--read-only`, a script included, still relies on the session setting, so a transaction pooler can defeat it.
-  - The setting stays on the pooled server session. After one `ignatius query --read-only`, inserts by another client of the same pool failed with SQLSTATE `25006`. `statement_timeout` stays there as well. The object tree of the client sets both on every connection.
+  - Every other use of `--read-only`, a script included, still relies on the session setting, so a transaction pooler can defeat it (fixed above).
+  - The setting stays on the pooled server session. After one `ignatius query --read-only`, inserts by another client of the same pool failed with SQLSTATE `25006`. `statement_timeout` stays there as well. The object tree of the client sets both on every connection (fixed above).
 - **Verification**:
   - Live, in CI too: `a_read_only_production_write_is_refused_behind_a_transaction_pooler` puts a relay before the server that forgets session settings between transactions. It fails without the fix. CI has no PgBouncer, so the runs above were by hand.
   - Full suite and hosted CI: recorded in the pull request.

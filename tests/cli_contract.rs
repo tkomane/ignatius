@@ -1503,9 +1503,14 @@ mod with_server {
 
     /// The address of `uri` behind a pooler of its own.
     fn pooled(uri: &str, sessions: usize, lends: pooler::Lends) -> String {
+        pooled_by(uri, 1, sessions, lends)
+    }
+
+    /// The same for several pooler processes on one address.
+    fn pooled_by(uri: &str, processes: usize, sessions: usize, lends: pooler::Lends) -> String {
         let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
         let (server, name) = server_and_name.split_once('/').expect("a database");
-        let address = pooler::start(server, sessions, lends);
+        let address = pooler::start(server, processes, sessions, lends);
         format!("{scheme_and_user}@{address}/{name}?sslmode=disable")
     }
 
@@ -1525,7 +1530,7 @@ mod with_server {
             format!("DROP SCHEMA {schema} CASCADE"),
         );
         // Two sessions in turn: a setting and the request after it never meet.
-        let pooled = pooled(&uri, 2, pooler::Lends::PerTransaction);
+        let pooled = pooled(&uri, 2, pooler::Lends::Transaction);
         let run = |command: &str, sql: &str, output: Option<&std::path::Path>| {
             let mut run = binary();
             run.args(["--verbose", command, &pooled]);
@@ -1607,7 +1612,7 @@ mod with_server {
             format!("DROP SCHEMA {schema} CASCADE"),
         );
         // One session, so the next client is sure to get the one just used.
-        let pooled = pooled(&uri, 1, pooler::Lends::PerTransaction);
+        let pooled = pooled(&uri, 1, pooler::Lends::Transaction);
         let run = |arguments: &[&str]| {
             let output = binary()
                 .args(arguments)
@@ -1674,7 +1679,7 @@ mod with_server {
     #[test]
     fn a_pool_that_keeps_a_session_for_each_client_gets_the_settings() {
         let uri = uri_or_skip!();
-        let pooled = pooled(&uri, 2, pooler::Lends::PerClient);
+        let pooled = pooled(&uri, 2, pooler::Lends::Connection);
         let run = |arguments: &[&str]| {
             let output = binary()
                 .args(["query", &pooled, "--format", "csv"])
@@ -1693,13 +1698,46 @@ mod with_server {
         assert!(run(&["-c", LEFT_BEHIND]).contains("\nnothing,"));
     }
 
+    /// `[query]` is no reason to refuse a connection, but nobody should believe in a
+    /// limit that is not there.
+    #[test]
+    fn a_configured_limit_is_set_where_it_lasts_and_named_where_it_does_not() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        std::fs::write(
+            state.path().join("config.toml"),
+            "[query]\nstatement-timeout-ms = 50000\n",
+        )
+        .expect("write the configuration");
+        for (lends, value, note) in [
+            (pooler::Lends::Connection, "50s", ""),
+            (
+                pooler::Lends::Transaction,
+                "0",
+                "Note: statement_timeout not set: a proxy may share this server session with \
+                 other clients.\n",
+            ),
+        ] {
+            let shown = binary()
+                .arg("--config-dir")
+                .arg(state.path())
+                .args(["query", &pooled(&uri, 2, lends), "--format", "csv"])
+                .args(["-c", "SHOW statement_timeout"])
+                .output()
+                .expect("run through the pooler");
+            assert_eq!(code(&shown), 0, "{lends:?}: {}", stderr(&shown));
+            assert_eq!(stdout(&shown), format!("statement_timeout\n{value}\n"));
+            assert_eq!(stderr(&shown), note, "{lends:?}");
+        }
+    }
+
     /// PgBouncer keeps read-only for each client from version 1.26, so it need not be
     /// refused there. It keeps no time limit, on any version.
     #[test]
     fn read_only_is_accepted_where_the_pooler_keeps_it_for_each_client() {
         let uri = uri_or_skip!();
         for sessions in [1, 2] {
-            let pooled = pooled(&uri, sessions, pooler::Lends::PerTransactionKeepingReadOnly);
+            let pooled = pooled(&uri, sessions, pooler::Lends::TransactionReadOnlyApart);
             let run = |arguments: &[&str]| {
                 binary()
                     .args(["query", &pooled, "--format", "csv", "-c"])
@@ -1733,9 +1771,10 @@ mod with_server {
     fn settings_that_a_shared_session_cannot_keep_are_refused() {
         let uri = uri_or_skip!();
         // With one session both connections of the check meet on it. With two, each
-        // is moved about.
-        for sessions in [1, 2] {
-            let pooled = pooled(&uri, sessions, pooler::Lends::PerTransaction);
+        // is moved about. With two processes each has a session that never changes,
+        // and only the name of a prepared statement gives the pooler away.
+        for (processes, sessions) in [(1, 1), (1, 2), (2, 1)] {
+            let pooled = pooled_by(&uri, processes, sessions, pooler::Lends::Transaction);
             let run = |arguments: &[&str]| {
                 binary()
                     .args(["query", &pooled, "--format", "csv", "-c"])
@@ -1752,9 +1791,16 @@ mod with_server {
             ] {
                 let refused = run(&[&["SELECT 1; SELECT 2"], asked].concat());
                 let said = stderr(&refused);
-                assert_eq!(code(&refused), 4, "{sessions} {asked:?}: {said}");
-                assert!(said.contains(named), "{sessions} {asked:?}: {said}");
-                assert_eq!(stdout(&refused), "", "{sessions} {asked:?}");
+                assert_eq!(
+                    code(&refused),
+                    4,
+                    "{processes} {sessions} {asked:?}: {said}"
+                );
+                assert!(
+                    said.contains(named),
+                    "{processes} {sessions} {asked:?}: {said}"
+                );
+                assert_eq!(stdout(&refused), "", "{processes} {sessions} {asked:?}");
             }
             let found = run(&[LEFT_BEHIND]);
             assert_eq!(code(&found), 0, "{}", stderr(&found));

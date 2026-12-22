@@ -1084,7 +1084,7 @@ fn live_postgres_pty_object_tree_leaves_a_shared_server_session_alone() {
     let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
     let (server, name) = server_and_name.split_once('/').expect("a database");
     let name = name.split('?').next().expect("a database");
-    let address = pooler::start(server, 1, pooler::Lends::PerTransaction);
+    let address = pooler::start(server, 1, 1, pooler::Lends::Transaction);
     let pooled = format!("{scheme_and_user}@{address}/{name}?sslmode=disable");
 
     let found = || {
@@ -1104,9 +1104,16 @@ fn live_postgres_pty_object_tree_leaves_a_shared_server_session_alone() {
     run_live_workbench(&pooled, |child, display| {
         // Only the tree shows this, once its own connection has read the catalogue.
         // "public" is in the status bar before that.
-        wait_for_pty_screen(child, display, &["extensions", "Ready"]).map(drop)
+        wait_for_pty_screen(child, display, &["extensions", "Ready"])?;
+        // Asked while the client is open. If it quits during a query, the pooler
+        // closes the session, and there is nothing left to look at.
+        let after = found();
+        if after == before {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("before: {before}after: {after}")))
+        }
     });
-    assert_eq!(found(), before);
 }
 
 #[test]

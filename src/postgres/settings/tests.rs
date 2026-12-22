@@ -35,6 +35,24 @@ fn a_transaction_takes_every_setting_with_it_when_it_ends() {
 }
 
 #[test]
+fn what_is_kept_is_not_held_back() {
+    let all = everything();
+    assert_eq!(all.clone().without(&SessionSettings::default()), all);
+    assert!(all.clone().without(&all).is_empty());
+
+    let rest = all.without(&SessionSettings::READ_ONLY);
+    assert_eq!(
+        rest.names(),
+        [
+            "statement_timeout",
+            "lock_timeout",
+            "idle_in_transaction_session_timeout",
+            "search_path"
+        ]
+    );
+}
+
+#[test]
 fn the_callers_limit_only_fills_a_gap() {
     let mut settings = SessionSettings::default();
     settings.limit_statements(Duration::ZERO);
