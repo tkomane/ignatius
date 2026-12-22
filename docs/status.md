@@ -12,7 +12,7 @@ before trusting anything else.
 - **`Ctrl+C`**: it used to end `maintain` and `run-routine` but not the command on the server, which the 30 second limit then ended. Without that limit, a `VACUUM FULL` could have kept its lock for hours. `cancel_on_ctrl_c` in `src/cli/mod.rs` now asks PostgreSQL to cancel and waits for its answer. Exit `8` means PostgreSQL confirmed the stop. Exit `4` means it did not, and the message says that the command may still be running. The owner asked for this on 22 December 2026.
 - **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
 - **Known gaps, not fixed here**:
-  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
+  - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10 (fixed by the entry on the connect timeout below).
   - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
   - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
 - **Verification**: recorded in the pull request.
@@ -207,6 +207,19 @@ before trusting anything else.
 
 - **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## The connect timeout no longer limits statements - 22 December 2026
+
+- **What was wrong**: the callers of `session::connect_reported` in `src/cli/mod.rs` passed `connect_timeout_seconds`, 10 by default, as the statement timeout. A migration, import or export that needed longer could never finish.
+- **What changed**: each caller now names one of two limits, and none of them is the connect timeout.
+  - `configured_statement_timeout`, which is none by default, for the user's own work: `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse`, `plan-diff` and `restore-drill`.
+  - `catalogue_statement_timeout`, 30 seconds as for the object tree, for commands that read the catalogue: `activity`, `audit`, `cluster`, `ddl`, `diagram`, `diff`, `docs`, `growth`, `partition`, `replication`, `snapshot`, the other `migrate` actions and `plan-history capture`, which holds its own statements to 10 seconds.
+- **`migrate apply`**: each lock wait inside a migration stays limited to 5 seconds. A migration that has its locks now keeps them for as long as it runs. The wait for another runner's advisory lock has no limit now. `--lock-timeout` sets one.
+- **`Ctrl+C`**: the commands that lost their limit now go through `cancel_on_ctrl_c`, except `restore-drill`. `Session::run_cancellable` admits one step at a time, so nothing starts after a request. A cancelled runbook writes its report and exits `8`. Printing an export can still be interrupted, which listening for `Ctrl+C` would otherwise have prevented.
+- **Known gaps, not fixed here**:
+  - `Ctrl+C` on `restore-drill` ends the client and `pg_restore`. PostgreSQL finishes a `CREATE DATABASE` or `DROP DATABASE` that is running, and the scratch database can stay behind.
+  - `ignatius growth` fails with exit `70` when the database has a table without a TOAST relation, such as one with only integer columns. `pg_total_relation_size` returns `NULL` for it and `src/postgres/growth.rs` reads a number.
 - **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
