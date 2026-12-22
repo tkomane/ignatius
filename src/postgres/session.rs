@@ -1945,7 +1945,8 @@ impl Session {
 
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
     ///
-    /// A call PostgreSQL could not resolve is refused before anything is sent.
+    /// A call with an argument that no parameter takes, or one PostgreSQL could
+    /// not resolve, is refused before anything is sent.
     ///
     /// One that would run another overload is refused before the call is sent.
     ///
@@ -1959,6 +1960,14 @@ impl Session {
         cancellation: &StatementCancellation,
     ) -> Result<crate::routine::RoutineExecutionResult, Diagnostic> {
         let crate::routine::RoutineCall { routine, options } = call;
+        if let Some(reason) = crate::routine::unused_argument(routine, &options.args) {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("the routine was not called: {reason}"),
+                "executing routine",
+            )
+            .next_action(crate::routine::accepted_arguments(routine)));
+        }
         if let Some(reason) = crate::routine::call_refusal(routine, &options.args) {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,

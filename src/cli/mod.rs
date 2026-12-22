@@ -4161,23 +4161,30 @@ fn parse_typed_routine(
     })
 }
 
+/// Reads every `--param` into the value it gives, by name or by position.
+///
+/// Two values for one name or position are refused, because only one of them
+/// could reach the routine.
 fn parse_cli_routine_args(
     param_entries: &[String],
-) -> std::collections::BTreeMap<String, crate::routine::RoutineArgument> {
-    param_entries
-        .iter()
-        .enumerate()
-        .map(|(idx, entry)| match entry.split_once('=') {
-            Some((name, value)) => (
-                parse_cli_parameter_name(name),
-                parse_cli_routine_value(value),
-            ),
-            None => (
-                crate::routine::argument_key(idx),
-                parse_cli_routine_value(entry),
-            ),
-        })
-        .collect()
+) -> Result<std::collections::BTreeMap<String, crate::routine::RoutineArgument>, Diagnostic> {
+    let mut args = std::collections::BTreeMap::new();
+    for (idx, entry) in param_entries.iter().enumerate() {
+        let (key, value) = match entry.split_once('=') {
+            Some((name, value)) => (parse_cli_parameter_name(name), value),
+            None => (crate::routine::argument_key(idx), entry.as_str()),
+        };
+        let shown = crate::routine::describe_argument_key(&key);
+        if args.insert(key, parse_cli_routine_value(value)).is_some() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("the routine was not called: {shown} is given twice"),
+                "reading the arguments of ignatius run-routine",
+            )
+            .next_action("give each parameter one value"));
+        }
+    }
+    Ok(args)
 }
 
 /// Reads the name in `--param name=value`. In double quotes it is a quoted
@@ -4283,7 +4290,7 @@ fn run_routine_command(
         .next_action("pass --confirm-production or keep rollback enabled"));
     }
 
-    let parsed_args = parse_cli_routine_args(&args.params);
+    let parsed_args = parse_cli_routine_args(&args.params)?;
 
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
