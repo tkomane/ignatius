@@ -956,7 +956,7 @@ pub(crate) enum ScreenOperation {
     /// One maintenance command from the maintenance screen.
     Maintenance(crate::ops::MaintenanceOptions),
     /// One routine call from the routine runner.
-    Routine(crate::routine::RoutineExecutionOptions),
+    Routine(Box<crate::routine::RoutineCall>),
 }
 
 /// One production screen operation waiting for its exact database name.
@@ -1188,6 +1188,13 @@ pub struct RoutineRunnerState {
     pub last_profile: Option<crate::routine::RoutineProfileReport>,
     /// Whether a background operation is currently running.
     pub executing: bool,
+    /// Whether that operation is a call with rollback off, which holds the
+    /// user's own session until it ends.
+    pub live_call: bool,
+    /// Whether cancellation was requested for the live call.
+    pub cancelling: bool,
+    /// What happened to the last request, when the result itself does not say.
+    pub status_message: Option<String>,
     /// Scroll offset for viewing long reports or source code.
     pub scroll_y: u16,
     /// Filter string for fuzzy-matching routine names.
@@ -1197,15 +1204,26 @@ pub struct RoutineRunnerState {
 impl RoutineRunnerState {
     /// The call the screen describes, when a routine is selected.
     #[must_use]
-    pub fn options(&self) -> Option<crate::routine::RoutineExecutionOptions> {
+    pub fn call(&self) -> Option<crate::routine::RoutineCall> {
         self.selected_routine()
-            .map(|routine| crate::routine::RoutineExecutionOptions {
-                schema: routine.schema.clone(),
-                name: routine.name.clone(),
-                args: self.args.clone(),
-                rollback_savepoint: self.rollback_savepoint,
-                timeout_ms: Some(30_000),
+            .map(|routine| crate::routine::RoutineCall {
+                routine: routine.clone(),
+                options: crate::routine::RoutineExecutionOptions {
+                    schema: routine.schema.clone(),
+                    name: routine.name.clone(),
+                    args: self.args.clone(),
+                    rollback_savepoint: self.rollback_savepoint,
+                    timeout_ms: Some(30_000),
+                },
             })
+    }
+
+    /// Records that the running request ended, with what to say about it.
+    pub(crate) fn finish(&mut self, status: Option<String>) {
+        self.executing = false;
+        self.live_call = false;
+        self.cancelling = false;
+        self.status_message = status;
     }
 
     /// Selected routine signature if available.
@@ -5627,6 +5645,18 @@ impl Model {
             database: info.database.clone(),
             environment: info.environment.clone(),
         })
+    }
+
+    /// Whether an open overlay is running something on the user's session: a
+    /// benchmark, or a routine call with rollback off. The overlay cannot be
+    /// closed and the connection cannot be changed until it ends.
+    #[must_use]
+    pub(crate) fn overlay_holds_session(&self) -> bool {
+        self.query_bench.as_ref().is_some_and(|bench| bench.loading)
+            || self
+                .routine_runner
+                .as_ref()
+                .is_some_and(|runner| runner.live_call)
     }
 
     /// The environment classification of the current connection.

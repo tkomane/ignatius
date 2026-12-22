@@ -4,6 +4,26 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The routine runner works with procedures and writes - 22 December 2026
+
+- **What was wrong**:
+  - One stored procedure in the database broke the runner. `pg_get_function_result` is NULL for a procedure and was read as text, so `ignatius run-routine` panicked and the workbench list stayed on "Loading routine signatures from pg_proc...".
+  - A failed list, call or profile showed nothing on the screen.
+  - With rollback off, the workbench sent the call on the object tree's read-only session, so no ordinary write could be kept.
+- **What changed**:
+  - A procedure has no return type, and `CALL` gets a placeholder for each `OUT` parameter, without which PostgreSQL does not find the procedure.
+  - The screen has a status line, and every request is answered once, even when no session is open.
+  - A call with rollback off runs on the user's own session. `routine_refusal` in `src/app/update.rs` refuses it beside a running statement, inside an open or failed transaction, and in a read-only session. The production review still comes first. `Ctrl+C` cancels it, and the screen stays open until it ends.
+  - `Session::call_routine` holds the SQL gate and asks the server whether a transaction is open, for both modes. With no object tree connection, a rolled back call uses the user's session, and its `ROLLBACK` would have ended the user's transaction.
+  - A failed call with rollback on no longer leaves its session in an aborted transaction, which refused everything after it.
+  - The workbench calls the overload it shows. It used to look the name up again and take the first match.
+- **Decision for the owner**: a call with rollback on stays on the read-only session, so the workbench cannot try out a routine that writes. Moving it to the user's session would allow that, but on `prod` such a call would then take locks and advance sequences with no review.
+- **Known gaps**:
+  - `run-routine` and `profile-routine` take a name only, so with overloads they still call the first match.
+  - A profile does not say when its sample call failed.
+  - The workbench has no way to type an argument. A call uses each default, or NULL.
+- **Verification**: recorded in the pull request.
+
 ## The maintenance screen and routine runner ask on production - 22 December 2026
 
 - **What was wrong**: the maintenance screen showed a `Production Guard` and `p` ticked it, but nothing read it. `Enter` sent `VACUUM FULL` or `CLUSTER` to a production connection at once. The routine runner did the same for a call with rollback off, which `ignatius run-routine` refuses.
@@ -13,8 +33,6 @@ before trusting anything else.
 - **Known gaps found on the way, not fixed here**:
   - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
   - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
-  - The routine runner sends calls on the object tree's read-only session when it is open. With rollback off, PostgreSQL refuses an ordinary write there, and the screen shows nothing, because `Message::RoutineExecuted` drops the error.
-  - One stored procedure in the database stops the routine list from loading, and `ignatius run-routine` panics on it. `pg_get_function_result` is NULL for a procedure, and `discover_routines` in `src/postgres/metadata.rs` reads it as text.
 - **Verification**: recorded in the pull request.
 
 ## Production readiness fixes, ADR-0008 trust pipeline, notices and README hero redesign - 22 December 2026

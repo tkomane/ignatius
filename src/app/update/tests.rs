@@ -14776,7 +14776,7 @@ fn routine_review_model(environment: Environment, rollback: bool) -> Model {
                 name: "close_month".into(),
                 kind: crate::routine::RoutineKind::Procedure,
                 language: "plpgsql".into(),
-                return_type: "void".into(),
+                return_type: None,
                 is_set_returning: false,
                 params: Vec::new(),
                 source: "BEGIN DELETE FROM open_items; END;".into(),
@@ -14942,15 +14942,25 @@ fn production_routine_without_rollback_needs_the_exact_database_name() {
         update(&mut model, Message::Action(Action::Backspace));
         type_import_name(&mut model, "b");
         let effects = update(&mut model, Message::Action(Action::Activate));
-        let [Effect::ExecuteRoutine { request, options }] = effects.as_slice() else {
+        let [
+            Effect::ExecuteRoutine {
+                request,
+                generation,
+                call,
+            },
+        ] = effects.as_slice()
+        else {
             panic!("one approved routine, got {effects:?}")
         };
         assert_eq!(*request, model.routine_runner_request);
-        assert_eq!(options.name, "close_month");
-        assert!(!options.rollback_savepoint);
+        assert_eq!(*generation, model.connection_generation);
+        assert_eq!(call.routine.name, "close_month");
+        assert!(!call.options.rollback_savepoint);
         assert!(model.routine_runner.as_ref().unwrap().executing);
+        finish_routine(&mut model, Ok(routine_result(false)));
         assert!(
-            update(&mut model, Message::Action(key)).is_empty(),
+            update(&mut model, Message::Action(key)).is_empty()
+                && model.pending_operation.is_some(),
             "the next run asks again"
         );
     }
@@ -14964,8 +14974,8 @@ fn routine_with_rollback_or_outside_production_runs_without_asking() {
         let mut model = routine_review_model(environment.clone(), rollback);
         let effects = update(&mut model, Message::Action(Action::Activate));
         assert!(
-            matches!(effects.as_slice(), [Effect::ExecuteRoutine { options, .. }]
-                if options.rollback_savepoint == rollback),
+            matches!(effects.as_slice(), [Effect::ExecuteRoutine { call, .. }]
+                if call.options.rollback_savepoint == rollback),
             "{environment:?} rollback {rollback}: {effects:?}"
         );
     }
@@ -15002,6 +15012,10 @@ fn a_screen_operation_without_a_live_connection_sends_nothing() {
         model.connection = connection;
         assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
         assert!(model.pending_operation.is_none());
+        assert_eq!(
+            routine_status(&model),
+            "Not run: there is no live connection. Nothing was sent."
+        );
     }
 }
 
@@ -15089,6 +15103,337 @@ fn cancelled_or_stale_production_operations_send_nothing() {
     }
 }
 
+fn routine_result(rolled_back: bool) -> crate::routine::RoutineExecutionResult {
+    crate::routine::RoutineExecutionResult {
+        routine_name: "public.close_month".into(),
+        success: true,
+        columns: Vec::new(),
+        rows: Vec::new(),
+        notices: Vec::new(),
+        elapsed_ms: 1.0,
+        rolled_back,
+        executed_sql: r#"CALL "public"."close_month"();"#.into(),
+    }
+}
+
+/// Answers the routine call that is running.
+fn finish_routine(
+    model: &mut Model,
+    result: Result<crate::routine::RoutineExecutionResult, Diagnostic>,
+) {
+    let request = model.routine_runner_request;
+    update(
+        model,
+        Message::RoutineExecuted {
+            request,
+            result: Box::new(result),
+        },
+    );
+}
+
+fn routine_status(model: &Model) -> &str {
+    model
+        .routine_runner
+        .as_ref()
+        .expect("the runner is open")
+        .status_message
+        .as_deref()
+        .unwrap_or_default()
+}
+
+/// Sends the runner's call, which must reach the executor.
+fn run_routine(model: &mut Model) {
+    let effects = update(model, Message::Action(Action::Activate));
+    assert!(
+        matches!(effects.as_slice(), [Effect::ExecuteRoutine { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn the_routine_runner_shows_why_a_request_failed() {
+    let failure = |headline: &str| Diagnostic::new(DiagnosticKind::Query, headline, "fixture");
+
+    // The list: an error must not read as a database without routines.
+    let mut model = operation_review_model(Environment::Local);
+    update(&mut model, Message::Action(Action::RoutineRunner));
+    let request = model.routine_runner_request;
+    update(
+        &mut model,
+        Message::RoutinesLoaded {
+            request,
+            result: Box::new(Err(failure("permission denied for table pg_proc"))),
+        },
+    );
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Status: Could not load the routines: permission denied for table pg_proc"),
+        "{frame}"
+    );
+    assert!(!frame.contains("Loading routine signatures"), "{frame}");
+    assert!(!frame.contains("No matching routines"), "{frame}");
+
+    // The call, under both modes. The last result must not stay beside it.
+    for rollback in [true, false] {
+        let mut model = routine_review_model(Environment::Local, rollback);
+        run_routine(&mut model);
+        finish_routine(&mut model, Ok(routine_result(rollback)));
+        assert_eq!(routine_status(&model), "");
+        assert!(split_frame(&model).contains("Execution Succeeded"));
+
+        run_routine(&mut model);
+        finish_routine(&mut model, Err(failure("division by zero")));
+        let runner = model.routine_runner.as_ref().unwrap();
+        assert!(!runner.executing && !runner.live_call);
+        let frame = split_frame(&model);
+        assert!(
+            frame.contains("Status: Routine call failed: division by zero"),
+            "{frame}"
+        );
+        assert!(!frame.contains("Execution Succeeded"), "{frame}");
+    }
+
+    // The profile.
+    let mut model = routine_review_model(Environment::Local, true);
+    let effects = update(&mut model, Message::Action(Action::Insert('p')));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::ProfileRoutine { .. }]
+    ));
+    let request = model.routine_runner_request;
+    update(
+        &mut model,
+        Message::RoutineProfiled {
+            request,
+            result: Box::new(Err(failure("routine not found"))),
+        },
+    );
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Status: Profiling failed: routine not found"),
+        "{frame}"
+    );
+}
+
+#[test]
+fn a_long_routine_error_wraps_and_keeps_the_keys_visible() {
+    let mut model = routine_review_model(Environment::Local, true);
+    run_routine(&mut model);
+    finish_routine(
+        &mut model,
+        Err(Diagnostic::new(
+            DiagnosticKind::Query,
+            "cannot execute INSERT in a read-only transaction",
+            "fixture",
+        )
+        .technical("SQLSTATE", "25006")),
+    );
+    for size in [(100, 30), (80, 24)] {
+        update(&mut model, Message::Resized(size.0, size.1));
+        let frame = split_frame(&model);
+        for part in [
+            "Routine call failed: cannot execute INSERT",
+            "read-only connection",
+            "changes are kept",
+            "[r/Enter] Run",
+        ] {
+            assert!(frame.contains(part), "{size:?} {part}\n{frame}");
+        }
+    }
+}
+
+#[test]
+fn a_live_routine_call_never_joins_other_work_on_the_users_session() {
+    use crate::query::result::TransactionState;
+
+    type Change = fn(&mut Model);
+    let states: [(Change, &str); 4] = [
+        (
+            |model| model.transaction = TransactionState::Open,
+            "a transaction is open",
+        ),
+        (
+            |model| model.transaction = TransactionState::Failed,
+            "has failed. Roll it back first",
+        ),
+        (
+            |model| {
+                model.phase = QueryPhase::Running {
+                    job: JobId(1),
+                    statements: 1,
+                };
+            },
+            "a statement is running",
+        ),
+        (
+            |model| {
+                let ConnectionState::Connected(info) = &mut model.connection else {
+                    panic!("connected")
+                };
+                info.read_only = true;
+            },
+            "this session is read-only",
+        ),
+    ];
+    for environment in [Environment::Local, Environment::Production] {
+        for (change, reason) in states {
+            let mut model = routine_review_model(environment.clone(), false);
+            change(&mut model);
+            assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+            assert!(
+                model.pending_operation.is_none(),
+                "{reason}: no review for a call that cannot run"
+            );
+            let status = routine_status(&model);
+            assert!(
+                status.contains(reason) && status.ends_with("Nothing was sent."),
+                "{status}"
+            );
+
+            // Rolled back, it runs on the object tree's session instead.
+            let mut model = routine_review_model(environment.clone(), true);
+            change(&mut model);
+            run_routine(&mut model);
+        }
+    }
+
+    // The state can also change while the production review is open.
+    let mut model = routine_review_model(Environment::Production, false);
+    update(&mut model, Message::Action(Action::Activate));
+    type_import_name(&mut model, "review_db");
+    model.transaction = TransactionState::Open;
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(routine_status(&model).contains("a transaction is open"));
+    assert!(!model.routine_runner.as_ref().unwrap().executing);
+}
+
+#[test]
+fn the_routine_runner_sends_one_request_at_a_time() {
+    for rollback in [true, false] {
+        let mut model = routine_review_model(Environment::Local, rollback);
+        run_routine(&mut model);
+        let request = model.routine_runner_request;
+        for key in [Action::Activate, Action::Insert('r'), Action::Insert('p')] {
+            assert!(
+                update(&mut model, Message::Action(key.clone())).is_empty(),
+                "{key:?} while a call is running"
+            );
+            assert!(routine_status(&model).contains("still running"));
+        }
+        assert_eq!(
+            model.routine_runner_request, request,
+            "the running call's answer still counts"
+        );
+        finish_routine(&mut model, Ok(routine_result(rollback)));
+        assert!(model.routine_runner.as_ref().unwrap().last_result.is_some());
+    }
+}
+
+#[test]
+fn a_live_routine_call_keeps_its_screen_open_and_can_be_cancelled() {
+    let mut model = routine_review_model(Environment::Local, false);
+    run_routine(&mut model);
+    assert!(split_frame(&model).contains("Ctrl+C"));
+    for key in [Action::Dismiss, Action::RoutineRunner, Action::Insert('e')] {
+        assert!(update(&mut model, Message::Action(key.clone())).is_empty());
+        assert!(model.routine_runner.is_some(), "{key:?} closed the screen");
+        assert!(routine_status(&model).contains("Press Ctrl+C to cancel"));
+    }
+
+    let request = model.routine_runner_request;
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Cancel)),
+        vec![Effect::CancelRoutine]
+    );
+    assert!(routine_status(&model).starts_with("Cancellation requested"));
+    let undelivered = |request| Message::RoutineCancelFailed {
+        request,
+        detail: "timed out".into(),
+    };
+    update(&mut model, undelivered(request.wrapping_sub(1)));
+    assert!(routine_status(&model).starts_with("Cancellation requested"));
+    update(&mut model, undelivered(request));
+    assert!(routine_status(&model).contains("press Ctrl+C to retry"));
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Cancel)),
+        vec![Effect::CancelRoutine]
+    );
+    finish_routine(
+        &mut model,
+        Err(Diagnostic::new(
+            DiagnosticKind::Cancelled,
+            "canceling statement due to user request",
+            "fixture",
+        )),
+    );
+    assert_eq!(
+        routine_status(&model),
+        "Routine call failed: canceling statement due to user request"
+    );
+
+    // The server can finish first. The result then stands, and says so.
+    run_routine(&mut model);
+    update(&mut model, Message::Action(Action::Cancel));
+    finish_routine(&mut model, Ok(routine_result(false)));
+    assert!(routine_status(&model).contains("finished before the cancellation"));
+    assert!(split_frame(&model).contains("[Committed]"));
+
+    // Nothing is running, so the screen closes. A call that is rolled back
+    // does not hold the user's session, so it never kept the screen open.
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(model.routine_runner.is_none());
+    let mut model = routine_review_model(Environment::Local, true);
+    run_routine(&mut model);
+    assert!(update(&mut model, Message::Action(Action::Cancel)).is_empty());
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(model.routine_runner.is_none());
+}
+
+#[test]
+fn losing_the_connection_during_a_live_routine_call_leaves_its_outcome_unknown() {
+    let mut model = routine_review_model(Environment::Local, false);
+    run_routine(&mut model);
+    let request = model.routine_runner_request;
+    update(&mut model, Message::ConnectionLost);
+    let runner = model.routine_runner.as_ref().unwrap();
+    assert!(!runner.executing && !runner.live_call);
+    assert!(
+        routine_status(&model).contains("whether its changes were kept is unknown"),
+        "{}",
+        routine_status(&model)
+    );
+
+    // A late answer cannot replace that with a claim.
+    update(
+        &mut model,
+        Message::RoutineExecuted {
+            request,
+            result: Box::new(Ok(routine_result(false))),
+        },
+    );
+    assert!(routine_status(&model).contains("is unknown"));
+    assert!(model.routine_runner.as_ref().unwrap().last_result.is_none());
+}
+
+#[test]
+fn the_routine_that_runs_is_the_overload_that_was_shown() {
+    let mut model = routine_review_model(Environment::Production, false);
+    let runner = model.routine_runner.as_mut().unwrap();
+    let mut overload = runner.routines[0].clone();
+    overload.params = crate::routine::parse_routine_arguments("IN month date");
+    runner.routines.push(overload.clone());
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+
+    update(&mut model, Message::Action(Action::Activate));
+    assert!(split_frame(&model).contains(r#""close_month"(NULL::date)"#));
+    type_import_name(&mut model, "review_db");
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    let [Effect::ExecuteRoutine { call, .. }] = effects.as_slice() else {
+        panic!("one approved routine, got {effects:?}")
+    };
+    assert_eq!(call.routine, overload);
+}
+
 #[test]
 fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
     let mut model = connected();
@@ -15111,7 +15456,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
             name: "calculate_tax".to_string(),
             kind: crate::routine::RoutineKind::Function,
             language: "plpgsql".to_string(),
-            return_type: "numeric".to_string(),
+            return_type: Some("numeric".to_string()),
             is_set_returning: false,
             params: vec![
                 crate::routine::RoutineParam {
@@ -15138,7 +15483,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
             name: "log_event".to_string(),
             kind: crate::routine::RoutineKind::Procedure,
             language: "plpgsql".to_string(),
-            return_type: "void".to_string(),
+            return_type: None,
             is_set_returning: false,
             params: vec![crate::routine::RoutineParam {
                 name: "msg".to_string(),
