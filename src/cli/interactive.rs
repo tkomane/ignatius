@@ -1348,11 +1348,7 @@ async fn event_loop(
                         });
                     }
                 }
-                Effect::ProfileRoutine {
-                    request,
-                    schema,
-                    name,
-                } => {
+                Effect::ProfileRoutine { request, routine } => {
                     spawn_routine_request(
                         RoutineAnswer {
                             tx: Some(tx.clone()),
@@ -1364,7 +1360,7 @@ async fn event_loop(
                             generation: Arc::clone(&connection_generation),
                             request: connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                         },
-                        move |session| async move { session.profile_routine(&schema, &name).await },
+                        move |session| async move { session.profile_routine(&routine).await },
                     );
                 }
                 Effect::LoadMaintenanceProgress { request } => {

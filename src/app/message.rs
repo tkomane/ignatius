@@ -2564,10 +2564,8 @@ pub enum Effect {
     ProfileRoutine {
         /// Identity used to reject a late response.
         request: u64,
-        /// Schema name.
-        schema: String,
-        /// Routine name.
-        name: String,
+        /// The routine as it was shown.
+        routine: Box<crate::routine::RoutineSignature>,
     },
     /// Load maintenance live progress from pg_stat_progress_*.
     LoadMaintenanceProgress {
