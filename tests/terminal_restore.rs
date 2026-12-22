@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/pty_screen.rs"]
 mod pty_screen;
+#[path = "support/tty_attributes.rs"]
+mod tty_attributes;
 
 /// A target that is refused immediately, so the client draws and then sits.
 const UNREACHABLE: &str = "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2";
@@ -369,10 +371,13 @@ const SIGTERM_PROBE_ROOT: &str = "IGNATIUS_TEST_SIGTERM_PTY_ROOT";
 const SIGTERM_PROBE_TEST: &str = "sigterm_restores_after_the_client_draws";
 const COOKED_READY: &str = "SIGTERM_COOKED_INPUT_READY";
 const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
-const WORKBENCH_PTY_MODE_CHECK: &str = r#"stty sane rows 30 cols 100 &&
-before=$(stty -g) &&
-"$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET" &&
-[ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
+
+fn workbench_pty_mode_check() -> String {
+    tty_attributes::script(
+        "stty sane rows 30 cols 100",
+        r#""$IGNATIUS_TEST_PTY_BINARY" --ascii --color never --no-history connect "$IGNATIUS_TEST_PTY_TARGET""#,
+    )
+}
 
 fn wait_for_pty_probe(
     child: &mut Child,
@@ -806,11 +811,12 @@ fn run_screen_pty(
     ready: &str,
     after_ready: impl FnOnce(&mut Child, &Path, &str) -> io::Result<()>,
 ) -> Option<()> {
+    let inner = workbench_pty_mode_check();
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
+        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "/bin/sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
+        command.args(["-q", "/dev/null", "/bin/sh", "-c", &inner]);
     }
     configure_terminal_command(&mut command, root);
     let stdout = tempfile::NamedTempFile::new_in(root).expect("private PTY display");
@@ -851,7 +857,7 @@ fn run_screen_pty(
         "PTY drive failed: drive={drive:?}; timeout={timed_out}; status={status}; stderr={:?}; PTY={transcript:?}",
         String::from_utf8_lossy(&errors)
     );
-    assert!(transcript.contains("PTY-restored"), "{transcript}");
+    tty_attributes::check(&transcript).unwrap_or_else(|error| panic!("{error}\n{transcript}"));
     assert_clean_terminal_restoration(&transcript);
     Some(())
 }
@@ -1039,11 +1045,12 @@ fn live_postgres_pty_can_set_isolation_after_a_separate_begin() {
 
 /// Runs the workbench under a PTY, drives it, quits, and checks the teardown.
 fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Result<()>) {
+    let inner = workbench_pty_mode_check();
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", WORKBENCH_PTY_MODE_CHECK, "/dev/null"]);
+        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
     } else {
-        command.args(["-q", "/dev/null", "sh", "-c", WORKBENCH_PTY_MODE_CHECK]);
+        command.args(["-q", "/dev/null", "sh", "-c", &inner]);
     }
     let state = isolate_terminal_command(&mut command);
     std::fs::write(
@@ -1076,9 +1083,10 @@ fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Re
     let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
     let bytes = std::fs::read(display.path()).expect("read owned live display");
     let transcript = String::from_utf8_lossy(&bytes);
+    let attributes = tty_attributes::check(&transcript);
     assert!(
-        quit.is_ok() && !timed_out && status.success() && transcript.contains("PTY-restored"),
-        "live workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}; drive={drive:?}"
+        quit.is_ok() && !timed_out && status.success() && attributes.is_ok(),
+        "live workbench teardown: quit={quit:?}, timeout={timed_out}, status={status}, attributes={attributes:?}; drive={drive:?}"
     );
     assert_clean_terminal_restoration(&transcript);
     drive.expect("drive the live workbench");
