@@ -20,6 +20,8 @@ ignatius query "$DATABASE_URL" -c "SELECT * FROM audit_log" --format csv --outpu
 ignatius maintain "$DATABASE_URL" analyze '"my.schema".orders'
 ```
 
+`run-routine` takes each argument as `-a name=value`, or as `-a value` by position. PostgreSQL reads the value as the parameter's type, exactly as given after outer spaces are removed. `null` in any case means `NULL`. To pass the text `null`, or to keep outer spaces, give one whole SQL string: `-a "note='null'"`. A `VARIADIC` parameter takes the whole array, such as `-a "tags={a,b}"`.
+
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
 ## Exit Codes

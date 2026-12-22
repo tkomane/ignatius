@@ -402,10 +402,21 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
             (Action::Dismiss, "Close"),
         ]);
     }
-    // A running benchmark or live routine call cannot be closed yet; cancelling
-    // and quitting stay available.
+    // A running benchmark, live routine call or maintenance command cannot be
+    // closed yet; cancelling and quitting stay available.
     if model.overlay_holds_session() {
         return Some(vec![(Action::Cancel, "Cancel"), (Action::Quit, "Quit")]);
+    }
+    // Escape drops the value being typed and leaves the screen open.
+    if model
+        .routine_runner
+        .as_ref()
+        .is_some_and(|runner| runner.arg_input.is_some())
+    {
+        return Some(vec![
+            (Action::Activate, "Keep"),
+            (Action::Dismiss, "Discard"),
+        ]);
     }
     let dashboard = model.inspector.is_some()
         || model.definition.is_some()
@@ -2357,6 +2368,12 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 .is_some_and(|bench| bench.loading)
             {
                 "the current benchmark to finish".to_owned()
+            } else if model
+                .maintenance_ops
+                .as_ref()
+                .is_some_and(|ops| ops.run.is_some())
+            {
+                "the current maintenance command to finish".to_owned()
             } else if model.overlay_holds_session() {
                 "the current routine call to finish".to_owned()
             } else if model.phase.is_busy() {
@@ -2365,7 +2382,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "the connection attempt to finish".to_owned()
             }
         }
-        Action::Cancel => "a query, benchmark or live routine call must be running".to_owned(),
+        Action::Cancel => {
+            "a query, benchmark, maintenance command or live routine call must be running"
+                .to_owned()
+        }
         Action::ToggleErrorDetail => "an error must be visible".to_owned(),
         Action::Dismiss => "a help, filter, or error surface must be open".to_owned(),
         Action::StartFilter => match ctx.focus {
