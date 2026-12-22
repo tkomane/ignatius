@@ -3849,14 +3849,22 @@ async fn connect_candidate(
             .await
             .map_err(|err| from_connect_error(&err, target))?
             == client.process_id();
-        let needed = asked && when_shared == WhenShared::Refuse;
-        if own || (needed && keeps_server_session(&client, target, &tls).await) {
+        let kept = if own {
+            Some(true)
+        } else if asked && when_shared == WhenShared::Refuse {
+            let kept = keeps_server_session(&client, target, &tls).await;
+            if kept != Some(true) {
+                return Err(settings.refused_when_shared(target, kept.is_some()));
+            }
+            kept
+        } else {
+            None
+        };
+        if kept.is_some() {
             client
                 .batch_execute(&settings.for_session())
                 .await
                 .map_err(|err| from_connect_error(&err, target))?;
-        } else if needed {
-            return Err(settings.refused_when_shared(target));
         } else {
             held_back = std::mem::take(&mut settings);
         }
@@ -3915,13 +3923,13 @@ async fn open(
 /// or are moved about. Each asks twice in a row at first, because a proxy that
 /// goes round two sessions would otherwise give each connection its own.
 ///
-/// `false` also means that it could not be found out, for example because the
-/// pool has no session left for the second connection.
+/// `None` if it could not be found out, for example because the pool has no
+/// session left for the second connection.
 async fn keeps_server_session(
     client: &Client,
     target: &ConnectionTarget,
     tls: &crate::postgres::tls::TlsOptions,
-) -> bool {
+) -> Option<bool> {
     let ask = async {
         let ((second, ..), _) = open(target, tls, &Arc::default()).await.ok()?;
         let mut answered_by = [None, None];
@@ -3937,7 +3945,7 @@ async fn keeps_server_session(
         Some(answered_by[0] != answered_by[1])
     };
     let limit = target.connect_timeout.min(SECOND_CONNECTION_LIMIT);
-    matches!(tokio::time::timeout(limit, ask).await, Ok(Some(true)))
+    tokio::time::timeout(limit, ask).await.ok().flatten()
 }
 
 /// How long [`keeps_server_session`] may take. A full pool makes it wait.

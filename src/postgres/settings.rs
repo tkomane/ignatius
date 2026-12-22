@@ -68,26 +68,45 @@ impl SessionSettings {
             .join("; ")
     }
 
-    /// Says that they cannot last, because other clients share the server session.
-    pub(super) fn refused_when_shared(&self, target: &ConnectionTarget) -> Diagnostic {
+    /// Says why they are not set for the session. `known` is false if it could not
+    /// be found out whether other clients share it.
+    pub(super) fn refused_when_shared(&self, target: &ConnectionTarget, known: bool) -> Diagnostic {
+        let names = self.names().join(", ");
+        let headline = if known {
+            format!(
+                "{names} cannot be kept on this connection, because other clients share its server \
+                 session"
+            )
+        } else {
+            format!(
+                "{names} may not be kept on this connection, because a proxy answers it and may \
+                 share its server session"
+            )
+        };
+        let cause = "a proxy that pools by transaction, such as PgBouncer, gives the server \
+                     session to another client after each transaction. A setting made on it would \
+                     be missing here and would change what that client can do.";
+        let (cause, action) = if known {
+            (cause.to_owned(), "")
+        } else {
+            (
+                format!(
+                    "a second connection, needed to find out, got no answer in time. The pool may \
+                     be full. If not, {cause}"
+                ),
+                "try again when the pool is less busy. Otherwise ",
+            )
+        };
         Diagnostic::new(
             DiagnosticKind::Connection,
-            format!(
-                "{} cannot be kept on this connection, because other clients share its server \
-                 session",
-                self.names().join(", ")
-            ),
+            headline,
             format!("connecting to {}", target.safe_display()),
         )
-        .likely_cause(
-            "a proxy that pools by transaction, such as PgBouncer, gives the server session to \
-             another client after each transaction. A setting made on it would be missing here \
-             and would change what that client can do.",
-        )
-        .next_action(
-            "connect to PostgreSQL directly or through a pool in session mode, or leave the \
-             setting out. `query` and `export` can keep it for one data statement.",
-        )
+        .likely_cause(cause)
+        .next_action(format!(
+            "{action}connect to PostgreSQL directly or through a pool in session mode, or leave \
+             the setting out. `query` and `export` can keep it for one data statement."
+        ))
     }
 
     /// What was asked for, as PostgreSQL calls it.
