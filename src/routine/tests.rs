@@ -6,6 +6,25 @@ fn text(value: &str) -> RoutineArgument {
     RoutineArgument::Text(value.to_owned())
 }
 
+/// A parameter as the catalog holds it: mode, name, type and default.
+type Declared<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+
+fn params(declared: &[Declared<'_>]) -> Vec<RoutineParam> {
+    declared
+        .iter()
+        .enumerate()
+        .map(|(index, &(mode, name, data_type, default))| {
+            RoutineParam::from_catalog(
+                index + 1,
+                name.to_owned(),
+                mode,
+                data_type.to_owned(),
+                default.map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
 fn sample_function() -> RoutineSignature {
     RoutineSignature {
         schema: "public".to_string(),
@@ -182,30 +201,59 @@ fn static_inspect_routine_source_catches_unbounded_mutation() {
 }
 
 #[test]
-fn parse_routine_arguments_extracts_names_modes_and_defaults() {
-    let raw = "IN subtotal numeric, OUT tax numeric, rate numeric DEFAULT 0.0825, flags text[]";
-    let params = parse_routine_arguments(raw);
-    assert_eq!(params.len(), 4);
+fn a_parameter_keeps_the_name_mode_type_and_default_the_catalog_gives() {
+    let read = params(&[
+        ("i", "", "double precision", None),
+        ("i", "a, b", "text", Some("'x, DEFAULT ('::text")),
+        ("o", "c (d", "timestamp with time zone", None),
+        ("b", "MyArg", "integer", None),
+        ("v", "", "text[]", None),
+        ("t", "my col", "bit varying", None),
+    ]);
+    let shown: Vec<_> = read
+        .iter()
+        .map(|p| (p.name.as_str(), p.mode, p.data_type.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("arg1", ParamMode::In, "double precision"),
+            ("a, b", ParamMode::In, "text"),
+            ("c (d", ParamMode::Out, "timestamp with time zone"),
+            ("MyArg", ParamMode::InOut, "integer"),
+            ("arg5", ParamMode::Variadic, "text[]"),
+            ("my col", ParamMode::Table, "bit varying"),
+        ]
+    );
+    assert_eq!(
+        read[1].default_value.as_deref(),
+        Some("'x, DEFAULT ('::text")
+    );
+    let with_default: Vec<_> = read.iter().map(|p| p.has_default).collect();
+    assert_eq!(with_default, [false, true, false, false, false, false]);
+}
 
-    assert_eq!(params[0].name, "subtotal");
-    assert_eq!(params[0].data_type, "numeric");
-    assert_eq!(params[0].mode, ParamMode::In);
-    assert!(!params[0].has_default);
-
-    assert_eq!(params[1].name, "tax");
-    assert_eq!(params[1].data_type, "numeric");
-    assert_eq!(params[1].mode, ParamMode::Out);
-    assert!(!params[1].has_default);
-
-    assert_eq!(params[2].name, "rate");
-    assert_eq!(params[2].data_type, "numeric");
-    assert_eq!(params[2].mode, ParamMode::In);
-    assert!(params[2].has_default);
-    assert_eq!(params[2].default_value.as_deref(), Some("0.0825"));
-
-    assert_eq!(params[3].name, "flags");
-    assert_eq!(params[3].data_type, "text[]");
-    assert_eq!(params[3].mode, ParamMode::In);
+#[test]
+fn a_signature_quotes_a_name_that_would_not_read_as_one() {
+    let routine = RoutineSignature {
+        name: "f".to_owned(),
+        return_type: Some("TABLE(total integer)".to_owned()),
+        params: params(&[
+            ("i", "", "double precision", None),
+            ("i", "plain_1", "text", None),
+            ("i", "a, b", "text", None),
+            ("i", "MyArg", "integer", None),
+            ("i", "out", "text", None),
+            ("i", "say \"hi\"", "text", None),
+            ("t", "total", "integer", None),
+        ]),
+        ..sample_function()
+    };
+    assert_eq!(
+        routine.display_signature(),
+        "public.f(arg1 double precision, plain_1 text, \"a, b\" text, \"MyArg\" integer, \
+         \"out\" text, \"say \"\"hi\"\"\" text) -> TABLE(total integer)"
+    );
 }
 
 #[test]
@@ -246,7 +294,7 @@ fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
         language: "sql".to_owned(),
         return_type: Some("text".to_owned()),
         is_set_returning: false,
-        params: parse_routine_arguments("v text"),
+        params: params(&[("i", "v", "text", None)]),
         source: String::new(),
         volatility: "stable".to_owned(),
         security_definer: false,
@@ -256,18 +304,27 @@ fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
     assert!(sql.contains(r"E'x\\y'::text"), "{sql}");
 }
 
-/// The call one input parameter gets, for a routine named `f` in `public`.
-fn call_with(arguments: &str, supplied: &[(&str, RoutineArgument)]) -> String {
+/// A function `f` in `public`, and the values supplied for it.
+fn declared(
+    arguments: &[Declared<'_>],
+    supplied: &[(&str, RoutineArgument)],
+) -> (RoutineSignature, BTreeMap<String, RoutineArgument>) {
     let routine = RoutineSignature {
         name: "f".to_owned(),
         return_type: Some("text".to_owned()),
-        params: parse_routine_arguments(arguments),
+        params: params(arguments),
         ..sample_function()
     };
     let args = supplied
         .iter()
         .map(|(key, value)| ((*key).to_owned(), value.clone()))
         .collect();
+    (routine, args)
+}
+
+/// The arguments the call to that function gets.
+fn call_with(arguments: &[Declared<'_>], supplied: &[(&str, RoutineArgument)]) -> String {
+    let (routine, args) = declared(arguments, supplied);
     build_routine_call_sql(&routine, &args)
         .strip_prefix("SELECT \"public\".\"f\"(")
         .and_then(|rest| rest.strip_suffix(");"))
@@ -292,7 +349,7 @@ fn a_supplied_value_is_one_literal_whatever_it_looks_like() {
         ("two\nlines", "'two\nlines'"),
     ] {
         assert_eq!(
-            call_with("v text", &[("$1", text(value))]),
+            call_with(&[("i", "v", "text", None)], &[("$1", text(value))]),
             format!("{literal}::text"),
             "{value:?}"
         );
@@ -301,7 +358,10 @@ fn a_supplied_value_is_one_literal_whatever_it_looks_like() {
 
 #[test]
 fn null_default_and_nothing_set_are_told_apart() {
-    let params = parse_routine_arguments("a text, b text DEFAULT 'x'::text");
+    let params = params(&[
+        ("i", "a", "text", None),
+        ("i", "b", "text", Some("'x'::text")),
+    ]);
     let none = BTreeMap::new();
     assert_eq!(bound_argument(&params[0], 0, &none), BoundArgument::Missing);
     assert_eq!(
@@ -324,7 +384,7 @@ fn null_default_and_nothing_set_are_told_apart() {
 fn a_position_never_reaches_a_parameter_named_like_another_ones_placeholder() {
     // The second parameter has no name, so it is listed as `arg2`, which is
     // what the first one is really called.
-    let arguments = "arg2 integer, integer";
+    let arguments = &[("i", "arg2", "integer", None), ("i", "", "integer", None)];
     assert_eq!(
         call_with(arguments, &[("$2", text("5"))]),
         "NULL::integer, '5'::integer"
@@ -348,19 +408,19 @@ fn a_cast_never_shortens_a_value() {
         ("timestamp with time zone", "timestamp with time zone"),
     ] {
         assert_eq!(
-            call_with(&format!("v {declared}"), &[("v", text("101"))]),
+            call_with(&[("i", "v", declared, None)], &[("v", text("101"))]),
             format!("'101'::{cast}")
         );
     }
     assert_eq!(
-        call_with("v character DEFAULT 'abc'::bpchar", &[]),
+        call_with(&[("i", "v", "character", Some("'abc'::bpchar"))], &[]),
         "'abc'::bpchar::\"bpchar\""
     );
 }
 
 #[test]
 fn a_variadic_value_is_passed_as_the_whole_array() {
-    let arguments = "label text, VARIADIC v integer[]";
+    let arguments = &[("i", "label", "text", None), ("v", "v", "integer[]", None)];
     assert_eq!(
         call_with(arguments, &[("$1", text("a")), ("$2", text("{1,2}"))]),
         "'a'::text, VARIADIC '{1,2}'::integer[]"
@@ -368,5 +428,122 @@ fn a_variadic_value_is_passed_as_the_whole_array() {
     assert_eq!(
         call_with(arguments, &[]),
         "NULL::text, VARIADIC NULL::integer[]"
+    );
+}
+
+#[test]
+fn a_name_that_reads_as_a_position_takes_no_value_meant_for_another() {
+    let arguments = &[("i", "$2", "text", None), ("i", "1", "text", None)];
+    assert_eq!(
+        call_with(arguments, &[("$2", text("second"))]),
+        "NULL::text, 'second'::text"
+    );
+    assert_eq!(
+        call_with(arguments, &[("$1", text("first"))]),
+        "'first'::text, NULL::text"
+    );
+    // Only a whole number is a position.
+    assert_eq!(
+        call_with(&[("i", "$2x", "text", None)], &[("$2x", text("named"))]),
+        "'named'::text"
+    );
+}
+
+/// The refusal for a call of `f`, if there is one.
+fn refusal(arguments: &[Declared<'_>], supplied: &[(&str, RoutineArgument)]) -> Option<String> {
+    let (routine, args) = declared(arguments, supplied);
+    call_refusal(&routine, &args)
+}
+
+#[test]
+fn a_call_is_refused_when_nothing_says_which_type_is_meant() {
+    for data_type in [
+        "anyelement",
+        "anyarray",
+        "anynonarray",
+        "anyenum",
+        "anyrange",
+        "anymultirange",
+        "anycompatiblerange",
+        "anycompatiblemultirange",
+        "internal",
+    ] {
+        let arguments = &[("i", "n", "integer", None), ("i", "v", data_type, None)];
+        for supplied in [
+            &[][..],
+            &[("v", text("5"))],
+            &[("v", RoutineArgument::Null)],
+        ] {
+            let reason = refusal(arguments, supplied)
+                .unwrap_or_else(|| panic!("{data_type} {supplied:?} is sent"));
+            assert!(
+                reason.contains(&format!("parameter v is {data_type}")),
+                "{reason}"
+            );
+        }
+    }
+    assert!(refusal(&[("v", "", "\"any\"", None)], &[("$1", text("5"))]).is_some());
+
+    // PostgreSQL reads these on its own: as `text`, or without a type.
+    for data_type in [
+        "anycompatible",
+        "anycompatiblearray",
+        "anycompatiblenonarray",
+        "\"any\"",
+        "text",
+        "record",
+        "public.anyelement",
+    ] {
+        let arguments = &[("i", "v", data_type, None)];
+        assert_eq!(refusal(arguments, &[("v", text("5"))]), None, "{data_type}");
+    }
+}
+
+#[test]
+fn a_default_says_which_type_its_own_family_means() {
+    let refused = |value: &str, default: &str| {
+        refusal(
+            &[("i", "v", value, None), ("i", "d", default, Some("d()"))],
+            &[("v", text("5"))],
+        )
+        .is_some()
+    };
+    for (value, default) in [
+        ("anyelement", "anyelement"),
+        ("anyarray", "anyelement"),
+        ("anyenum", "anynonarray"),
+        ("anyelement", "anyrange"),
+        ("anyrange", "anymultirange"),
+        ("anycompatiblerange", "anycompatiblemultirange"),
+    ] {
+        assert!(!refused(value, default), "{value} with {default}");
+    }
+    for (value, default) in [
+        ("anyrange", "anyelement"),
+        ("anycompatiblerange", "anycompatible"),
+        ("anyelement", "anycompatible"),
+        ("anyelement", "integer"),
+    ] {
+        assert!(refused(value, default), "{value} with {default}");
+    }
+
+    // A value in place of the default takes the type away again.
+    let arguments = &[("i", "v", "anyelement", Some("5"))];
+    assert_eq!(refusal(arguments, &[]), None);
+    assert!(refusal(arguments, &[("v", text("5"))]).is_some());
+}
+
+#[test]
+fn a_polymorphic_argument_is_written_without_a_cast() {
+    let arguments = &[
+        ("i", "a", "anyarray", None),
+        ("i", "b", "anyelement", Some("5")),
+        ("i", "c", "anycompatible", None),
+        ("i", "d", "\"any\"", None),
+        ("v", "e", "anycompatiblearray", None),
+    ];
+    assert_eq!(
+        call_with(arguments, &[("a", text("{1}")), ("e", text("{x}"))]),
+        "'{1}', 5, NULL, NULL, VARIADIC '{x}'"
     );
 }

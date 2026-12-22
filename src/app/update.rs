@@ -6512,11 +6512,16 @@ fn run_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<Ef
         refuse_screen_operation(model, "there is no live connection");
         return Vec::new();
     }
-    if let ScreenOperation::Routine(call) = &operation
-        && let Some(reason) = routine_refusal(model, call.options.rollback_savepoint)
-    {
-        refuse_screen_operation(model, reason);
-        return Vec::new();
+    if let ScreenOperation::Routine(call) = &operation {
+        if let Some(reason) = routine_refusal(model, call.options.rollback_savepoint) {
+            refuse_screen_operation(model, reason);
+            return Vec::new();
+        }
+        // Nobody should approve a call that cannot be sent.
+        if let Some(reason) = crate::routine::call_refusal(&call.routine, &call.options.args) {
+            refuse_screen_operation(model, &reason);
+            return Vec::new();
+        }
     }
     let needs_confirmation = match &operation {
         ScreenOperation::Maintenance(options) => options.kind.needs_production_confirmation(),

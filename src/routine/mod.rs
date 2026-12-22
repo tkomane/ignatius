@@ -7,7 +7,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::query::identifiers::quote_identifier;
+use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -106,6 +106,49 @@ pub struct RoutineParam {
     pub has_default: bool,
 }
 
+impl RoutineParam {
+    /// Builds a parameter from what `pg_proc` holds about it.
+    ///
+    /// `position` counts every parameter from one, outputs included. `name` is
+    /// the bare name, and empty for a parameter that has none.
+    #[must_use]
+    pub fn from_catalog(
+        position: usize,
+        name: String,
+        mode: &str,
+        data_type: String,
+        default_value: Option<String>,
+    ) -> Self {
+        Self {
+            name: if name.is_empty() {
+                format!("arg{position}")
+            } else {
+                name
+            },
+            data_type,
+            mode: ParamMode::from_catalog_char(mode.chars().next().unwrap_or('i')),
+            has_default: default_value.is_some(),
+            default_value,
+        }
+    }
+
+    /// The name as a signature shows it, quoted when it would not read as one
+    /// name otherwise.
+    fn shown_name(&self) -> String {
+        let bytes = self.name.as_bytes();
+        let one_word = bytes.first().is_some_and(|&byte| is_identifier_start(byte))
+            && unquoted_identifier_end(bytes, 0) == bytes.len()
+            && !bytes.iter().any(u8::is_ascii_uppercase);
+        // `out text` would read as an output without a name.
+        let mode_word = matches!(self.name.as_str(), "in" | "out" | "inout" | "variadic");
+        if one_word && !mode_word {
+            self.name.clone()
+        } else {
+            quote_identifier(&self.name)
+        }
+    }
+}
+
 /// Complete metadata and signature of a PostgreSQL routine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutineSignature {
@@ -122,7 +165,7 @@ pub struct RoutineSignature {
     pub return_type: Option<String>,
     /// Indicates whether the routine returns multiple rows (`SETOF`).
     pub is_set_returning: bool,
-    /// List of formal parameters.
+    /// List of formal parameters, with the columns of a `RETURNS TABLE` last.
     pub params: Vec<RoutineParam>,
     /// Source code definition or function body.
     pub source: String,
@@ -150,9 +193,11 @@ impl RoutineSignature {
     /// Formats a clean routine signature heading, e.g. `public.calc_tax(amount numeric, rate numeric) -> numeric`.
     #[must_use]
     pub fn display_signature(&self) -> String {
+        // The return type already lists the columns of a `RETURNS TABLE`.
         let args = self
             .params
             .iter()
+            .filter(|p| p.mode != ParamMode::Table)
             .map(|p| {
                 let mode_prefix = match p.mode {
                     ParamMode::In => String::new(),
@@ -162,7 +207,11 @@ impl RoutineSignature {
                     .default_value
                     .as_deref()
                     .map_or(String::new(), |d| format!(" DEFAULT {d}"));
-                format!("{mode_prefix}{} {}{default_suffix}", p.name, p.data_type)
+                format!(
+                    "{mode_prefix}{} {}{default_suffix}",
+                    p.shown_name(),
+                    p.data_type
+                )
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -325,103 +374,6 @@ pub struct RoutineProfileReport {
     pub has_plpgsql_check: bool,
 }
 
-/// Parses a raw PostgreSQL argument signature string (from `pg_get_function_arguments`) into structured `RoutineParam` list.
-#[must_use]
-pub fn parse_routine_arguments(args_str: &str) -> Vec<RoutineParam> {
-    let mut params = Vec::new();
-    if args_str.trim().is_empty() {
-        return params;
-    }
-
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut depth = 0usize;
-    let mut in_quotes = false;
-
-    for c in args_str.chars() {
-        match c {
-            '\'' => {
-                in_quotes = !in_quotes;
-                current.push(c);
-            }
-            '(' if !in_quotes => {
-                depth = depth.saturating_add(1);
-                current.push(c);
-            }
-            ')' if !in_quotes => {
-                depth = depth.saturating_sub(1);
-                current.push(c);
-            }
-            ',' if depth == 0 && !in_quotes => {
-                chunks.push(current.trim().to_string());
-                current.clear();
-            }
-            _ => current.push(c),
-        }
-    }
-    if !current.trim().is_empty() {
-        chunks.push(current.trim().to_string());
-    }
-
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let (decl, default_value, has_default) =
-            if let Some(pos) = chunk.to_uppercase().find(" DEFAULT ") {
-                let (d, rest) = chunk.split_at(pos);
-                let def_val = rest[" DEFAULT ".len()..].trim().to_string();
-                (d.trim(), Some(def_val), true)
-            } else {
-                (chunk.as_str(), None, false)
-            };
-
-        let mut words: Vec<&str> = decl.split_whitespace().collect();
-        let mode = if let Some(&first) = words.first() {
-            match first.to_uppercase().as_str() {
-                "IN" => {
-                    words.remove(0);
-                    ParamMode::In
-                }
-                "OUT" => {
-                    words.remove(0);
-                    ParamMode::Out
-                }
-                "INOUT" => {
-                    words.remove(0);
-                    ParamMode::InOut
-                }
-                "VARIADIC" => {
-                    words.remove(0);
-                    ParamMode::Variadic
-                }
-                "TABLE" => {
-                    words.remove(0);
-                    ParamMode::Table
-                }
-                _ => ParamMode::In,
-            }
-        } else {
-            ParamMode::In
-        };
-
-        let (name, data_type) = if words.len() >= 2 {
-            (words[0].to_string(), words[1..].join(" "))
-        } else if words.len() == 1 {
-            (format!("arg{}", idx + 1), words[0].to_string())
-        } else {
-            (format!("arg{}", idx + 1), "text".to_string())
-        };
-
-        params.push(RoutineParam {
-            name,
-            data_type,
-            mode,
-            default_value,
-            has_default,
-        });
-    }
-
-    params
-}
-
 /// The key of an input parameter by its position, counting inputs from zero.
 ///
 /// Unlike a name it is never shared: an unnamed parameter is listed as
@@ -440,8 +392,12 @@ pub fn bound_argument<'a>(
     position: usize,
     args: &'a BTreeMap<String, RoutineArgument>,
 ) -> BoundArgument<'a> {
+    // A quoted name can be `$2` or `2`, which means another parameter here.
+    let digits = param.name.strip_prefix('$').unwrap_or(&param.name);
+    let reads_as_position = digits.bytes().all(|byte| byte.is_ascii_digit());
     let supplied = args
         .get(&param.name)
+        .filter(|_| !reads_as_position)
         .or_else(|| args.get(&argument_key(position)))
         .or_else(|| args.get(&position.to_string()));
     match (supplied, param.default_value.as_deref()) {
@@ -452,18 +408,101 @@ pub fn bound_argument<'a>(
     }
 }
 
-/// The type to cast an argument to so that the cast changes nothing.
+/// Polymorphic types that share one real type within a call.
+const ELEMENT_FAMILY: [&str; 6] = [
+    "anyelement",
+    "anyarray",
+    "anynonarray",
+    "anyenum",
+    "anyrange",
+    "anymultirange",
+];
+
+/// The other family, whose real type PostgreSQL works out on its own.
+const COMPATIBLE_FAMILY: [&str; 5] = [
+    "anycompatible",
+    "anycompatiblearray",
+    "anycompatiblenonarray",
+    "anycompatiblerange",
+    "anycompatiblemultirange",
+];
+
+/// `"any"`, which `format_type` quotes because `ANY` is a keyword.
+const ANY_TYPE: &str = "\"any\"";
+
+/// Why PostgreSQL would refuse this call whatever its values are, if it would.
+///
+/// A supplied value is text without a type. PostgreSQL reads it as the
+/// parameter's type, but a polymorphic parameter gets its type from the call.
+/// Only a default expression can supply that here, for its own family. Without
+/// one, PostgreSQL falls back to `text` for the `anycompatible` family, except
+/// for its ranges, and refuses the rest.
+#[must_use]
+pub fn call_refusal(
+    routine: &RoutineSignature,
+    args: &BTreeMap<String, RoutineArgument>,
+) -> Option<String> {
+    let inputs = routine.input_params();
+    let uses_default = |position: usize, param: &RoutineParam| {
+        matches!(
+            bound_argument(param, position, args),
+            BoundArgument::Default(_)
+        )
+    };
+    let typed_by_default = |types: &[&str]| {
+        inputs.iter().enumerate().any(|(position, param)| {
+            types.contains(&param.data_type.as_str()) && uses_default(position, param)
+        })
+    };
+    let refused = inputs.iter().enumerate().find(|&(position, param)| {
+        !uses_default(position, param)
+            && match param.data_type.as_str() {
+                "internal" => true,
+                // The whole array is one value, and it needs an array type.
+                ANY_TYPE => param.mode == ParamMode::Variadic,
+                // An element type does not say which range type is meant.
+                "anyrange" | "anymultirange" => !typed_by_default(&["anyrange", "anymultirange"]),
+                "anycompatiblerange" | "anycompatiblemultirange" => {
+                    !typed_by_default(&["anycompatiblerange", "anycompatiblemultirange"])
+                }
+                data_type => {
+                    ELEMENT_FAMILY.contains(&data_type) && !typed_by_default(&ELEMENT_FAMILY)
+                }
+            }
+    });
+    refused.map(|(_, param)| {
+        let name = crate::query::value::sanitize_for_display(&param.shown_name());
+        match param.data_type.as_str() {
+            "internal" => format!("parameter {name} is internal, a type SQL has no values for"),
+            data_type => format!(
+                "parameter {name} is {data_type}, which takes its type from the value, and a \
+                 value given here has none. Write the call in SQL with a typed value, such as \
+                 5::integer"
+            ),
+        }
+    })
+}
+
+/// Writes `value` so that PostgreSQL reads it as the parameter's type and the
+/// cast changes nothing.
 ///
 /// `character` and `bit` written without a length mean a length of one, and a
 /// cast to them cuts the value short without an error. The quoted catalog
 /// names carry no length, as a parameter of either type does.
-fn argument_cast(data_type: &str) -> String {
+///
+/// A polymorphic type gets no cast. PostgreSQL ignores one to `anyelement` and
+/// refuses one to `anyarray`, even where the call says which type is meant.
+fn cast_argument(value: &str, data_type: &str) -> String {
     let element = data_type.trim_end_matches("[]");
     let dimensions = &data_type[element.len()..];
     match element {
-        "character" => format!("\"bpchar\"{dimensions}"),
-        "bit" => format!("\"bit\"{dimensions}"),
-        _ => data_type.to_owned(),
+        "character" => format!("{value}::\"bpchar\"{dimensions}"),
+        "bit" => format!("{value}::\"bit\"{dimensions}"),
+        ANY_TYPE => value.to_owned(),
+        _ if ELEMENT_FAMILY.contains(&element) || COMPATIBLE_FAMILY.contains(&element) => {
+            value.to_owned()
+        }
+        _ => format!("{value}::{data_type}"),
     }
 }
 
@@ -472,6 +511,7 @@ fn argument_cast(data_type: &str) -> String {
 /// Every supplied value is one string literal cast to the parameter's type, so
 /// PostgreSQL reads it as typed and no value can add SQL of its own. Written
 /// bare, a number such as `007` would reach a `text` parameter as `7`.
+/// [`call_refusal`] says when PostgreSQL could not read one at all.
 ///
 /// `CALL` needs a value in the place of each `OUT` parameter of a procedure.
 /// PostgreSQL does not evaluate it, so a typed `NULL` is written there.
@@ -486,11 +526,10 @@ pub fn build_routine_call_sql(
     // Counts inputs only, so `$1` is the first value the caller supplies.
     let mut position = 0;
     for param in &routine.params {
-        let cast = argument_cast(&param.data_type);
         match param.mode {
             ParamMode::In | ParamMode::InOut | ParamMode::Variadic => {}
             ParamMode::Out if is_procedure => {
-                formatted_args.push(format!("NULL::{cast}"));
+                formatted_args.push(cast_argument("NULL", &param.data_type));
                 continue;
             }
             ParamMode::Out | ParamMode::Table => continue,
@@ -507,7 +546,8 @@ pub fn build_routine_call_sql(
         } else {
             ""
         };
-        formatted_args.push(format!("{variadic}{value}::{cast}"));
+        let value = cast_argument(&value, &param.data_type);
+        formatted_args.push(format!("{variadic}{value}"));
         position += 1;
     }
 

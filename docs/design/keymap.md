@@ -279,6 +279,7 @@ multi-set tabular result rendering, notice capture (`RAISE NOTICE`), and
 - `Up` / `Down` or `k` / `j` navigates routines in Step 1, arguments in Step 2, or scrolls profiling findings in Step 3.
 - `v` types a value for the selected argument in Step 2, starting from the text it already has. Every printable key then goes into the value, and so does a paste. `Enter` keeps the value and `Esc` discards what was typed; neither runs the routine. The value is sent exactly as typed, so quotes are part of it, and an empty value is an empty text.
 - `n` sets the selected argument to `NULL`. `u` unsets it, so the parameter's default applies. An argument with neither a value nor a default reads `not set, sends NULL`.
+- When a parameter has a polymorphic type such as `anyelement` and nothing says which type is meant, Step 2 says that the call cannot run, and `r` sends nothing. `e` loads the call into the editor, where the value can be given a type, such as `5::integer`.
 - Selecting another routine clears the values. The routine and its values cannot change while a request is running.
 - `s` toggles savepoint rollback protection.
 - `r` or `Enter` executes the selected routine. With rollback off on a `prod` connection it opens a review first and needs the exact database name typed. With rollback off it runs on your own session, so it is refused while a statement or transaction is open there, or when the session is read-only.

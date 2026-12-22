@@ -4050,13 +4050,26 @@ fn parse_cli_routine_args(
         .iter()
         .enumerate()
         .map(|(idx, entry)| match entry.split_once('=') {
-            Some((name, value)) => (name.trim().to_owned(), parse_cli_routine_value(value)),
+            Some((name, value)) => (
+                parse_cli_parameter_name(name),
+                parse_cli_routine_value(value),
+            ),
             None => (
                 crate::routine::argument_key(idx),
                 parse_cli_routine_value(entry),
             ),
         })
         .collect()
+}
+
+/// Reads the name in `--param name=value`. In double quotes it is a quoted
+/// identifier, as in SQL, and anything else is the name itself.
+fn parse_cli_parameter_name(raw: &str) -> String {
+    let name = raw.trim();
+    match crate::query::identifiers::parse_object_name(name) {
+        Ok((None, unquoted)) if name.starts_with('"') => unquoted,
+        _ => name.to_owned(),
+    }
 }
 
 /// Reads one `--param` value: `null` in any case is SQL `NULL`, and a value

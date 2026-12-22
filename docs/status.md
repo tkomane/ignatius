@@ -4,6 +4,22 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Routine parameters are read from the catalog - 22 December 2026
+
+- **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. `parse_routine_arguments` is gone.
+- **What changed**:
+  - `discover_routines` in `src/postgres/metadata.rs` reads each parameter's name, mode, type and default from `pg_proc`, still in one query for the whole list. The columns of a `RETURNS TABLE` are listed too, with mode `table`.
+  - Names arrive without their quotes, so `-a MyArg=5` reaches a parameter declared `"MyArg"`. The quoted form, which was the only one that worked before, still does. A signature on screen quotes a name that would not read as one.
+  - A name such as `"$2"` can only be given its value by position. Matched by name, it would take the value meant for the second parameter.
+- **Decision on polymorphic parameters**: a value given to the runner is text without a type, and PostgreSQL cannot work out `anyelement` from one. `call_refusal` in `src/routine/mod.rs` finds that before the call, for the screen and the CLI alike. The arguments tab says so as soon as the routine is shown, and nothing is sent. `e` still loads the call into the editor, where the value can be given a type.
+  - It refuses only what PostgreSQL refuses. A default in the same family settles the type, and `anycompatible` falls back to `text`. A live test compares the rule with the server for 23 parameter lists.
+  - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
+  - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
+- **Known gaps**:
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first runs the second. A cast to a polymorphic type does not change that.
+  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner takes argument values - 22 December 2026
 
 - **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
@@ -16,8 +32,8 @@ before trusting anything else.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
 - **Decision for the owner**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
-  - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails.
-  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
+  - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails (addressed by the entry above).
+  - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant (the entry above says so before the call).
   - `p` profiles with defaults or `NULL`, not with the values set.
   - The routine list does not scroll, so a routine below the last row can be selected but not seen.
   - A returned `NULL` and a returned empty text look the same in the result rows.
