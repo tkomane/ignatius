@@ -149,9 +149,15 @@ CREATE TABLE public.parts (at date NOT NULL) PARTITION BY RANGE (at);",
 
     /// The scratch database through a relay, and what each connection sent.
     fn recorded(&self) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
+        self.relayed("")
+    }
+
+    /// The same, but the relay closes the connection in place of passing on a
+    /// request that holds `lost`, unless that is empty.
+    fn relayed(&self, lost: &'static str) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
         let (user, server) = self.uri.split_once('@').expect("userinfo");
         let (server, name) = server.split_once('/').expect("a database");
-        let (relay, sent) = recording_relay(server.to_owned());
+        let (relay, sent) = recording_relay(server.to_owned(), lost);
         (format!("{user}@{relay}/{name}?sslmode=disable"), sent)
     }
 }
@@ -170,7 +176,7 @@ impl Drop for Scratch {
 }
 
 /// Relays connections to `server` and keeps every byte the client sends.
-fn recording_relay(server: String) -> (SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
+fn recording_relay(server: String, lost: &'static str) -> (SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
     let address = listener.local_addr().expect("relay address");
     let sent = Arc::new(Mutex::new(Vec::new()));
@@ -200,11 +206,15 @@ fn recording_relay(server: String) -> (SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
                     // seen always belongs to something recorded here.
                     kept.lock().unwrap_or_else(PoisonError::into_inner)[connection]
                         .extend_from_slice(&buffer[..read]);
-                    if upstream.write_all(&buffer[..read]).is_err() {
+                    let losing = !lost.is_empty()
+                        && buffer[..read]
+                            .windows(lost.len())
+                            .any(|part| part == lost.as_bytes());
+                    if losing || upstream.write_all(&buffer[..read]).is_err() {
                         break;
                     }
                 }
-                let _ = upstream.shutdown(std::net::Shutdown::Write);
+                let _ = upstream.shutdown(std::net::Shutdown::Both);
             });
         }
     });
@@ -275,7 +285,49 @@ fn work_the_user_asked_for_has_no_limit_unless_one_is_configured() {
             }
         }
     }
+    // Read-only refuses the sequence, so there the statement says it itself.
+    let limit = "SELECT current_setting('statement_timeout')";
+    for (config, expected) in [(NOTHING_CONFIGURED, "0"), (ONE_MINUTE_FROM_QUERY, "1min")] {
+        scratch.configure(config);
+        let output = scratch.succeeds(&["export", uri, limit, "--no-header", "--read-only"]);
+        assert_eq!(stdout(&output).trim_end(), expected);
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `--read-only` puts the export in a transaction of its own. When its end is
+/// not confirmed, neither is the export, whether it is printed or written.
+#[test]
+fn a_read_only_export_whose_commit_is_lost_is_not_reported_as_finished() {
+    let Some(scratch) = Scratch::new("commit") else {
+        return;
+    };
+    let file = scratch.path("out.csv");
+    let file = file.to_str().expect("UTF-8 path");
+    let sql = "SELECT id FROM public.kept";
+    for lost in ["BEGIN READ ONLY", "COMMIT"] {
+        for output in [&[][..], &["--output", file]] {
+            let (relayed, sent) = scratch.relayed(lost);
+            let args = [&["export", &relayed, sql, "--read-only"][..], output].concat();
+            let ended = scratch.command(&args).output().expect("run");
+            let said = stderr(&ended);
+            assert_eq!(ended.status.code(), Some(4), "{lost} {output:?}: {said}");
+            assert!(!said.contains("Exported"), "{lost}: {said}");
+            assert!(stdout(&ended).is_empty(), "{lost} {output:?} printed rows");
+            assert!(!scratch.path("out.csv").exists(), "{lost} published a file");
+
+            let sent = sent.lock().unwrap_or_else(PoisonError::into_inner);
+            let sent = String::from_utf8_lossy(&sent[0]).into_owned();
+            assert_eq!(
+                sent.contains("COPY ("),
+                lost == "COMMIT",
+                "nothing is sent before the transaction is open, {lost}"
+            );
+        }
+    }
+    // What had arrived is kept beside it, as after any export that broke off.
+    let partial = std::fs::read_to_string(scratch.path("out.csv.partial")).expect("partial file");
+    assert_eq!(partial, "id\n1\n");
 }
 
 #[test]
@@ -509,6 +561,8 @@ mod ctrl_c {
         let migrations = migrations.to_str().expect("UTF-8 path");
         let exported = scratch.path("out.csv");
         let exported = exported.to_str().expect("UTF-8 path");
+        let read_only = scratch.path("read-only.csv");
+        let read_only = read_only.to_str().expect("UTF-8 path");
         // Enough rows for the server to send some before it reaches the sleep.
         let late = "SELECT g, CASE WHEN g = 50000 THEN public.slow() END \
                     FROM generate_series(1, 50000) AS g";
@@ -518,6 +572,8 @@ mod ctrl_c {
             vec!["import", uri, "--table", "slowed", "--file", &rows],
             vec!["export", uri, slow],
             vec!["export", uri, late, "--output", exported],
+            vec!["export", uri, slow, "--read-only"],
+            vec!["export", uri, late, "--read-only", "--output", read_only],
             vec!["migrate", "apply", uri, "--dir", migrations],
             vec!["bench", uri, "-c", slow, "--candidate", next],
             vec!["analytics", uri, "-c", slow],
@@ -554,9 +610,10 @@ mod ctrl_c {
                     let report = stdout(&output);
                     assert!(report.contains("skipped (cancelled)"), "{report}");
                 }
-                "export" if args.len() > 3 => {
+                "export" if args.contains(&"--output") => {
                     assert!(said.contains(".partial"), "{said}");
-                    assert!(!scratch.path("out.csv").exists());
+                    let file = std::path::Path::new(args.last().expect("a path"));
+                    assert!(!file.exists(), "{args:?} published a file");
                 }
                 _ => {}
             }

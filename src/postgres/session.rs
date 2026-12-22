@@ -1966,7 +1966,8 @@ impl Session {
 
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
     ///
-    /// A call PostgreSQL could not resolve is refused before anything is sent.
+    /// A call with an argument that no parameter takes, or one PostgreSQL could
+    /// not resolve, is refused before anything is sent.
     ///
     /// One that would run another overload is refused before the call is sent.
     ///
@@ -1980,6 +1981,14 @@ impl Session {
         cancellation: &StatementCancellation,
     ) -> Result<crate::routine::RoutineExecutionResult, Diagnostic> {
         let crate::routine::RoutineCall { routine, options } = call;
+        if let Some(reason) = crate::routine::unused_argument(routine, &options.args) {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("the routine was not called: {reason}"),
+                "executing routine",
+            )
+            .next_action(crate::routine::accepted_arguments(routine)));
+        }
         if let Some(reason) = crate::routine::call_refusal(routine, &options.args) {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
@@ -2787,6 +2796,35 @@ impl Session {
             Ok(TransactionStatus::FailedTransaction) => TransactionState::Failed,
             Err(_) => TransactionState::Unknown,
         }
+    }
+
+    /// Opens a read-only transaction for the one statement that follows.
+    ///
+    /// The read-only setting of a session is sent as a request of its own, and a
+    /// proxy that pools by transaction can answer the next request from another
+    /// server session, which never saw it. One transaction stays on one server
+    /// session, so here PostgreSQL refuses the write wherever it lands.
+    ///
+    /// Send the statement only once this has succeeded. Without the transaction
+    /// nothing would hold it. After an error, closing the connection ends the
+    /// transaction.
+    pub(crate) async fn begin_read_only(&self) -> Result<(), Diagnostic> {
+        self.read_only_step("BEGIN READ ONLY", "opening a read-only transaction")
+            .await
+    }
+
+    /// Ends the transaction that [`Self::begin_read_only`] opened.
+    pub(crate) async fn commit_read_only(&self) -> Result<(), Diagnostic> {
+        self.read_only_step("COMMIT", "ending the read-only transaction")
+            .await
+    }
+
+    async fn read_only_step(&self, sql: &str, attempted: &str) -> Result<(), Diagnostic> {
+        self.client.batch_execute(sql).await.map_err(|error| {
+            let mut diagnostic = from_query_error(&error, 0);
+            attempted.clone_into(&mut diagnostic.attempted);
+            diagnostic
+        })
     }
 
     async fn wait_for_user_sql(

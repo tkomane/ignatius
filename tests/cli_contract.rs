@@ -1307,6 +1307,64 @@ fn a_live_tls_address_always_verifies_the_certificate() {
     }
 }
 
+/// The refusal suggests `--read-only`, so it must work where it is suggested and
+/// must not be a way past the check where the server would not hold the write.
+#[test]
+fn read_only_answers_the_production_check_only_where_the_server_enforces_it() {
+    // Nothing listens on port 1: exit 2 is the refusal, and exit 4 means the
+    // guard let the statement through to a connection attempt.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic?connect_timeout=2";
+    let run = |command: &str, sql: &str, extra: &[&str]| {
+        let mut run = binary();
+        run.args([command, uri]);
+        if command == "query" {
+            run.arg("-c");
+        }
+        run.arg(sql)
+            .args(["--environment", "production"])
+            .args(extra)
+            .output()
+            .expect("run")
+    };
+
+    let held = "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d";
+    for command in ["query", "export"] {
+        let refused = run(command, held, &[]);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{command}: {message}");
+        assert!(message.contains("or --read-only to have"), "{message}");
+        let read_only = run(command, held, &["--read-only"]);
+        assert_eq!(code(&read_only), 4, "{command}: {}", stderr(&read_only));
+    }
+
+    for sql in [
+        "BEGIN READ WRITE; DELETE FROM t; COMMIT",
+        "SET default_transaction_read_only = off; DELETE FROM t",
+        "DO $$ BEGIN COMMIT; SET TRANSACTION READ WRITE; DELETE FROM t; END $$",
+        "VACUUM FULL t",
+    ] {
+        let refused = run("query", sql, &["--read-only"]);
+        let message = stderr(&refused);
+        assert_eq!(code(&refused), 2, "{sql}: {message}");
+        assert!(message.contains("--read-only is not enough"), "{message}");
+        let allowed = run("query", sql, &["--read-only", "--allow-write"]);
+        assert_eq!(code(&allowed), 4, "{sql}: {}", stderr(&allowed));
+    }
+
+    // Runs share a session, so the first could switch it off for the next.
+    let bench = binary()
+        .args(["bench", uri, "--baseline", held, "--read-only"])
+        .args(["--environment", "production"])
+        .output()
+        .expect("run");
+    assert_eq!(code(&bench), 2, "{}", stderr(&bench));
+    assert!(
+        !stderr(&bench).contains("--read-only"),
+        "{}",
+        stderr(&bench)
+    );
+}
+
 // The remaining tests need the disposable PostgreSQL container.
 mod with_server {
     use super::*;
@@ -1370,6 +1428,240 @@ mod with_server {
                 }
                 Err(_) => {}
             }
+        }
+    }
+
+    /// The offline test proves the guard; this proves what reaches the server.
+    #[test]
+    fn an_export_that_writes_to_production_changes_data_only_when_asked() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        let suffix: String = state
+            .path()
+            .file_name()
+            .expect("tempdir basename")
+            .to_string_lossy()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let schema = format!("export_allow_write_{suffix}");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.t AS SELECT g AS id FROM generate_series(1, 5) g;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        let destination = state.path().join("deleted.csv");
+        let export = |flags: &[&str]| {
+            binary()
+                .args(["--verbose", "export", &uri])
+                .arg(format!(
+                    "WITH d AS (DELETE FROM {schema}.t WHERE id <= 2 RETURNING id) \
+                     SELECT id FROM d ORDER BY id"
+                ))
+                .args(["--environment", "production", "--output"])
+                .arg(&destination)
+                .args(flags)
+                .output()
+                .expect("run export")
+        };
+        let remaining = || {
+            let rows = binary()
+                .args(["query", &uri, "--format", "csv", "-c"])
+                .arg(format!("SELECT id FROM {schema}.t ORDER BY id"))
+                .output()
+                .expect("read the table");
+            assert_eq!(code(&rows), 0, "{}", stderr(&rows));
+            stdout(&rows)
+        };
+
+        let refused = export(&[]);
+        assert_eq!(code(&refused), 2, "{}", stderr(&refused));
+        assert!(!destination.exists(), "a refused export left a file");
+        assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+
+        // Either way through, the server still refuses a read-only write.
+        for flags in [&["--read-only"][..], &["--allow-write", "--read-only"][..]] {
+            let read_only = export(flags);
+            let message = stderr(&read_only);
+            assert_eq!(code(&read_only), 7, "{flags:?}: {message}");
+            assert!(message.contains("25006"), "SQLSTATE missing: {message}");
+            assert!(!destination.exists(), "a failed export published a file");
+            assert_eq!(remaining(), "id\n1\n2\n3\n4\n5\n");
+        }
+
+        let allowed = export(&["--allow-write"]);
+        assert_eq!(code(&allowed), 0, "{}", stderr(&allowed));
+        let exported = std::fs::read_to_string(&destination).expect("read the export");
+        assert_eq!(exported, "id\n1\n2\n");
+        assert_eq!(remaining(), "id\n3\n4\n5\n");
+    }
+
+    /// Relays each connection to `server` as a proxy that pools by transaction
+    /// does: a transaction keeps its server session, and the next request after
+    /// it finds none of the settings made before. `RESET ALL` between the two
+    /// stands in for the other server session.
+    fn relay_pooling_by_transaction(server: String) -> std::net::SocketAddr {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        /// One message with its type byte and length, or `None` at the end.
+        fn message(from: &mut impl Read) -> Option<Vec<u8>> {
+            let mut whole = vec![0; 5];
+            from.read_exact(&mut whole).ok()?;
+            let length = u32::from_be_bytes(whole[1..5].try_into().expect("four bytes"));
+            whole.resize(1 + length as usize, 0);
+            from.read_exact(&mut whole[5..]).ok()?;
+            Some(whole)
+        }
+
+        /// Passes on answers until the server is ready, and says whether it is idle.
+        fn answers(server: &mut impl Read, client: &mut impl Write) -> Option<bool> {
+            loop {
+                let answer = message(server)?;
+                client.write_all(&answer).ok()?;
+                if answer[0] == b'Z' {
+                    return Some(answer[5] == b'I');
+                }
+            }
+        }
+
+        fn relay(mut client: TcpStream, mut server: TcpStream) -> Option<()> {
+            // The first message has a length and no type byte.
+            let mut startup = vec![0; 4];
+            client.read_exact(&mut startup).ok()?;
+            let length = u32::from_be_bytes(startup[..].try_into().expect("four bytes"));
+            startup.resize(length as usize, 0);
+            client.read_exact(&mut startup[4..]).ok()?;
+            server.write_all(&startup).ok()?;
+            loop {
+                let answer = message(&mut server)?;
+                client.write_all(&answer).ok()?;
+                match answer[0] {
+                    b'Z' => break,
+                    // Every authentication request but "ok" (0) and the last SASL
+                    // message (12) waits for the client.
+                    b'R' if !matches!(answer[8], 0 | 12) => {
+                        server.write_all(&message(&mut client)?).ok()?;
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut idle = true;
+            loop {
+                let mut request = message(&mut client)?;
+                if idle && request[0] != b'X' {
+                    server.write_all(b"Q\0\0\0\x0eRESET ALL\0").ok()?;
+                    answers(&mut server, &mut std::io::sink())?;
+                }
+                // The server answers a query or a sync with "ready".
+                while !matches!(request[0], b'Q' | b'S') {
+                    server.write_all(&request).ok()?;
+                    request = message(&mut client)?;
+                }
+                server.write_all(&request).ok()?;
+                idle = answers(&mut server, &mut client)?;
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
+        let address = listener.local_addr().expect("relay address");
+        std::thread::spawn(move || {
+            while let Ok((client, _)) = listener.accept() {
+                let server = TcpStream::connect(&server).expect("reach the fixture");
+                std::thread::spawn(move || relay(client, server));
+            }
+        });
+        address
+    }
+
+    /// The session's own read-only setting does not survive such a proxy, so
+    /// `--read-only` must not answer the production check on the strength of it.
+    #[test]
+    fn a_read_only_production_write_is_refused_behind_a_transaction_pooler() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        let schema = format!("read_only_pooler_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.t AS SELECT g AS id FROM generate_series(1, 3) g;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
+        let (server, name) = server_and_name.split_once('/').expect("a database");
+        let relay = relay_pooling_by_transaction(server.to_owned());
+        let pooled = format!("{scheme_and_user}@{relay}/{name}?sslmode=disable");
+        let run = |command: &str, sql: &str, output: Option<&std::path::Path>| {
+            let mut run = binary();
+            run.args(["--verbose", command, &pooled]);
+            if command == "query" {
+                run.arg("-c");
+            }
+            run.arg(sql)
+                .args(["--read-only", "--environment", "production"])
+                .args(["--format", "csv"]);
+            if let Some(file) = output {
+                run.arg("--output").arg(file);
+            }
+            run.output().expect("run through the relay")
+        };
+
+        // The relay does what it is here for: the session setting is gone.
+        let setting = run("query", "SHOW default_transaction_read_only", None);
+        assert_eq!(code(&setting), 0, "{}", stderr(&setting));
+        assert_eq!(stdout(&setting), "default_transaction_read_only\noff\n");
+
+        let delete = format!("DELETE FROM {schema}.t WHERE id = 1 RETURNING id");
+        let insert = format!("INSERT INTO {schema}.t VALUES (9) RETURNING id");
+        let with = |write: &str| format!("WITH w AS ({write}) SELECT id FROM w");
+        for (number, (command, sql)) in [
+            ("query", delete.clone()),
+            ("query", with(&delete)),
+            ("query", insert.clone()),
+            ("export", with(&delete)),
+            ("export", with(&insert)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let file = state.path().join(format!("refused-{number}.csv"));
+            for output in [None, Some(file.as_path())] {
+                let refused = run(command, &sql, output);
+                let said = stderr(&refused);
+                assert_ne!(code(&refused), 0, "{command} {output:?} {sql}: {said}");
+                assert!(
+                    said.contains("25006") || said.contains("read-only transaction"),
+                    "{command} {output:?} {sql}: {said}"
+                );
+                assert!(!file.exists(), "{command} {sql} published a file");
+                let rows = binary()
+                    .args(["query", &uri, "--format", "csv", "-c"])
+                    .arg(format!("SELECT id FROM {schema}.t ORDER BY id"))
+                    .output()
+                    .expect("read the table");
+                assert_eq!(stdout(&rows), "id\n1\n2\n3\n", "{command} {sql}");
+            }
+        }
+
+        // A read the keyword check takes for a write is what the option is for.
+        let read = format!(
+            "WITH r AS (SELECT id, 'update' AS word FROM {schema}.t) SELECT id FROM r ORDER BY id"
+        );
+        for command in ["query", "export"] {
+            let printed = run(command, &read, None);
+            assert_eq!(code(&printed), 0, "{command}: {}", stderr(&printed));
+            assert_eq!(stdout(&printed), "id\n1\n2\n3\n", "{command}");
+            let file = state.path().join(format!("{command}.csv"));
+            let written = run(command, &read, Some(&file));
+            assert_eq!(code(&written), 0, "{command}: {}", stderr(&written));
+            let rows = std::fs::read_to_string(&file).expect("the output file");
+            assert_eq!(rows, "id\n1\n2\n3\n", "{command}");
         }
     }
 
@@ -4743,6 +5035,121 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn routine_tables_escape_what_the_server_sends_and_the_json_keeps_it() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_escape_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        // The body holds a real ESC in a comment, which the profile quotes as a
+        // finding. The other control characters are made by the server.
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.hostile() RETURNS TABLE (\"col\u{1b}[7m\" text)
+                         LANGUAGE plpgsql AS $$
+                     BEGIN
+                         RAISE NOTICE '%', chr(27) || '[31mred' || chr(10) || '[ERROR] forged';
+                         UPDATE pg_temp.missing SET a = 1; -- \u{1b}[2Jwipe
+                     EXCEPTION WHEN undefined_table THEN
+                         \"col\u{1b}[7m\" := 'v' || chr(27) || '[2J' || chr(10) || '(9 rows)';
+                         RETURN NEXT;
+                     END $$;
+                     CREATE FUNCTION {schema}.fails() RETURNS text LANGUAGE plpgsql AS $$
+                     BEGIN
+                         RAISE EXCEPTION '%', 'no' || chr(27) || '[2J' || chr(10) || 'Rollback: NO';
+                     END $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let run_routine = |command: &str, name: &str, extra: &[&str]| {
+            let output = binary()
+                .args([command, &uri, &format!("{schema}.{name}")])
+                .args(extra)
+                .output()
+                .expect(command);
+            assert_eq!(code(&output), 0, "{command}: {}", stderr(&output));
+            assert!(!stderr(&output).contains('\u{1b}'), "{command} stderr");
+            stdout(&output)
+        };
+        let run = |command: &str, extra: &[&str]| run_routine(command, "hostile", extra);
+
+        let table = run("run-routine", &["--format", "table"]);
+        assert!(!table.contains('\u{1b}'), "{table:?}");
+        for shown in [
+            "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
+            "\ncol\\x1B[7m\n",
+            "\nv\\x1B[2J\\n(9 rows)\n(1 rows)\n",
+        ] {
+            assert!(table.contains(shown), "{shown:?} is not in {table:?}");
+        }
+
+        let profile = run("profile-routine", &["--format", "table"]);
+        assert!(!profile.contains('\u{1b}'), "{profile:?}");
+        for shown in [
+            "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
+            "\n  BEGIN;\n  SAVEPOINT ignatius_routine_test;\n",
+            "-- \\x1B[2Jwipe\n",
+            "col\\x1B[7m",
+        ] {
+            assert!(profile.contains(shown), "{shown:?} is not in {profile:?}");
+        }
+
+        let json: serde_json::Value =
+            serde_json::from_str(&run("run-routine", &["--format", "json"])).expect("valid JSON");
+        assert_eq!(json["rows"], serde_json::json!([["v\u{1b}[2J\n(9 rows)"]]));
+        assert_eq!(json["columns"], serde_json::json!(["col\u{1b}[7m"]));
+        let message = "\u{1b}[31mred\n[ERROR] forged";
+        assert_eq!(json["notices"][0]["message"], message);
+        let json: serde_json::Value =
+            serde_json::from_str(&run("profile-routine", &["--format", "json"]))
+                .expect("valid JSON");
+        assert_eq!(json["notices"][0]["message"], message);
+
+        // A profile still succeeds when its sample call fails, and says why.
+        let profile = run_routine("profile-routine", "fails", &["--format", "table"]);
+        assert!(!profile.contains('\u{1b}'), "{profile:?}");
+        let shown = "\nSample call failed: no\\x1B[2J\\nRollback: NO (SQLSTATE P0001)\n";
+        assert!(profile.contains(shown), "{shown:?} is not in {profile:?}");
+        let json: serde_json::Value = serde_json::from_str(&run_routine(
+            "profile-routine",
+            "fails",
+            &["--format", "json"],
+        ))
+        .expect("valid JSON");
+        assert_eq!(
+            json["sample_call_error"]["message"],
+            "no\u{1b}[2J\nRollback: NO"
+        );
+
+        // A table file is read in a terminal too, so it holds the same text.
+        let dir = tempfile::tempdir().expect("temporary directory");
+        for command in ["run-routine", "profile-routine"] {
+            let path = dir.path().join(command);
+            let path_arg = path.to_str().expect("UTF-8 path");
+            assert_eq!(run(command, &["--output", path_arg]), "");
+            let file = std::fs::read_to_string(&path).expect("the table file");
+            assert!(!file.contains('\u{1b}'), "{file:?}");
+            assert!(file.contains("\n[NOTICE] \\x1B[31mred\\n"), "{file:?}");
+        }
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()
@@ -5169,6 +5576,127 @@ CREATE PROCEDURE {schema}.record_write() LANGUAGE sql AS 'INSERT INTO {schema}.l
         assert_eq!(written(), "0", "profiling rolls its call back");
         succeeds(&["run-routine", &uri, &routine, "--rollback", "false"]);
         assert_eq!(written(), "1");
+    }
+
+    #[test]
+    fn run_routine_refuses_an_argument_that_no_parameter_takes() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_args_{}", std::process::id());
+        let record = format!("PERFORM nextval('{schema}.calls'); INSERT INTO {schema}.log");
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                r#"CREATE SCHEMA {schema};
+CREATE SEQUENCE {schema}.calls;
+CREATE TABLE {schema}.log (n int, note text);
+CREATE FUNCTION {schema}.keep("MyArg" int, note text DEFAULT 'none', OUT total int)
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES ("MyArg", note); total := "MyArg"; END $$;
+CREATE FUNCTION {schema}.lines(n int) RETURNS TABLE (line text)
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES (n, 'lines'); RETURN NEXT; END $$;
+CREATE PROCEDURE {schema}.store(n int, INOUT note text)
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES (n, note); END $$;
+CREATE FUNCTION {schema}.hostile(U&"x\001b[31m" int) RETURNS int
+    LANGUAGE plpgsql AS $$ BEGIN {record} VALUES ($1, 'hostile'); RETURN 1; END $$;"#
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        let run = |routine: &str, rollback: &str, given: &[&str]| {
+            let routine = format!("{schema}.{routine}");
+            let mut command = binary();
+            command.args(["run-routine", &uri, &routine, "--rollback", rollback]);
+            for argument in given {
+                command.args(["-a", argument]);
+            }
+            command.output().expect("run ignatius run-routine")
+        };
+        // PostgreSQL never rolls a sequence back, so it counts a call that was
+        // undone as well.
+        let state = || {
+            let sql = format!(
+                "SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS calls, \
+                 (SELECT string_agg(n || ':' || note, ';' ORDER BY n) FROM {schema}.log) AS kept \
+                 FROM {schema}.calls"
+            );
+            let output = binary()
+                .args(["query", &uri, "--format", "csv", "-c", &sql])
+                .output()
+                .expect("read what was called");
+            assert_eq!(code(&output), 0, "{}", stderr(&output));
+            stdout(&output)
+                .lines()
+                .last()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(state(), "0,");
+
+        let keep = r#"keep takes: "MyArg", note"#;
+        for (routine, given, reason, takes) in [
+            (
+                "keep",
+                &["typo=5"][..],
+                "it has no input parameter typo",
+                keep,
+            ),
+            (
+                "keep",
+                &["MyArg=5", "typo=5"],
+                "it has no input parameter typo",
+                keep,
+            ),
+            (
+                "keep",
+                &["myarg=5"],
+                r#""MyArg" differs only in upper and lower case"#,
+                keep,
+            ),
+            (
+                "keep",
+                &["5", "a", "b"],
+                "it has no input parameter at position 3",
+                keep,
+            ),
+            // A position counts every argument, so this 5 is not for "MyArg".
+            (
+                "keep",
+                &["note=a", "5"],
+                "parameter note is given twice, as note and as position 2",
+                keep,
+            ),
+            ("keep", &["5", "total=1"], "total is an output", keep),
+            ("keep", &["note=a", "note=b"], "note is given twice", ""),
+            ("lines", &["5", "line=x"], "line is an output", "takes: n"),
+            ("store", &["5", "nots=x"], "nots", "takes: n, note"),
+            ("hostile", &["x=5"], "parameter x", r#"takes: "x\x1B[31m""#),
+        ] {
+            for rollback in ["false", "true"] {
+                let output = run(routine, rollback, given);
+                let shown = stderr(&output);
+                assert_eq!(code(&output), 2, "{routine} {given:?}: {shown}");
+                assert!(stdout(&output).is_empty(), "{routine} {given:?}");
+                assert!(
+                    shown.contains("the routine was not called: ")
+                        && shown.contains(reason)
+                        && shown.contains(takes)
+                        && !shown.contains('\u{1b}'),
+                    "{routine} {given:?}: {shown}"
+                );
+            }
+            assert_eq!(state(), "0,", "{routine} {given:?} was called");
+        }
+
+        // The same routines run when every argument has a parameter.
+        for (routine, given) in [
+            ("keep", &["MyArg=5"][..]),
+            ("keep", &["6", "b"]),
+            ("lines", &["n=7"]),
+            ("store", &["8", "note=c"]),
+            ("hostile", &["9"]),
+        ] {
+            let output = run(routine, "false", given);
+            assert_eq!(code(&output), 0, "{routine}: {}", stderr(&output));
+        }
+        assert_eq!(state(), "5,5:none;6:b;7:lines;8:c;9:hostile");
     }
 
     #[test]
@@ -5753,6 +6281,68 @@ BEGIN
                            ' old ' || oldtable, ' new ' || newtable);
 END $$;"#,
         );
+    }
+
+    #[test]
+    fn a_profile_table_escapes_what_plpgsql_check_says() {
+        let uri = uri_or_skip!();
+        let run = |args: &[&str]| {
+            let output = binary().args(args).output().expect("run");
+            assert_eq!(code(&output), 0, "{args:?}: {}", stderr(&output));
+            stdout(&output)
+        };
+        // Its own database, because the stand-in changes the catalog.
+        let name = format!("ign_check_hostile_{}", std::process::id());
+        run(&["query", &uri, "-c", &format!("CREATE DATABASE {name}")]);
+        let _fixture = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let scratch = format!("{server}/{name}");
+        run(&[
+            "query",
+            &scratch,
+            "-c",
+            "UPDATE pg_catalog.pg_extension SET extname = 'plpgsql_check',
+  extnamespace = 'public'::regnamespace WHERE extname = 'plpgsql';
+CREATE FUNCTION found() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION failed() RETURNS int LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION used() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE TABLE \"t\u{1b}[7m\" (a int);
+CREATE TRIGGER \"g\u{1b}[7m\" BEFORE INSERT ON \"t\u{1b}[7m\" FOR EACH ROW EXECUTE FUNCTION used();
+CREATE FUNCTION plpgsql_check_function_tb(funcoid regprocedure, relid regclass DEFAULT 0,
+  oldtable name DEFAULT NULL, newtable name DEFAULT NULL)
+RETURNS TABLE(lineno int, statement text, level text, message text, detail text, hint text)
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF funcoid::text = 'failed()' THEN
+    RAISE EXCEPTION '%', 'no' || chr(27) || '[2J' || chr(10) || 'forged';
+  END IF;
+  RETURN QUERY SELECT 1, 'SQL' || chr(27) || '[1m', 'error', 'bad' || chr(27) || '[2J' || chr(10) || 'forged',
+    'more' || chr(27) || '[1m', 'try' || chr(27) || '[1m';
+END $$;",
+        ]);
+
+        for (routine, shown) in [
+            (
+                "found",
+                "\n[ERROR] plpgsql_check [line 1]: bad\\x1B[2J\\nforged\n  Statement: SQL\\x1B[1m\n  \
+                 Detail: more\\x1B[1m\n  Hint: try\\x1B[1m\n",
+            ),
+            (
+                "used",
+                "\n  Table: public.\"t\\x1B[7m\" (trigger g\\x1B[7m)\n",
+            ),
+            (
+                "failed",
+                "\nplpgsql_check failed: no\\x1B[2J\\nforged (SQLSTATE P0001)\n",
+            ),
+        ] {
+            let table = run(&["profile-routine", &scratch, routine]);
+            assert!(!table.contains('\u{1b}'), "{table:?}");
+            assert!(table.contains(shown), "{shown:?} is not in {table:?}");
+        }
     }
 
     #[test]
@@ -6494,6 +7084,23 @@ fn an_unreadable_export_argument_is_refused_before_connecting() {
         );
     }
     assert_eq!(std::fs::read_to_string(&kept).expect("read"), "kept");
+}
+
+#[test]
+fn a_routine_argument_given_twice_is_refused_before_connecting() {
+    // Nothing listens on port 1, so exit 4 would mean a connection was tried.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic";
+    let output = binary()
+        .args(["run-routine", uri, "f", "-a", "n=1", "-a", "n=2"])
+        .output()
+        .expect("run");
+    assert_eq!(code(&output), 2, "{}", stderr(&output));
+    assert!(stdout(&output).is_empty());
+    assert!(
+        stderr(&output).contains("n is given twice"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

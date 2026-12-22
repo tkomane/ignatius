@@ -1016,6 +1016,30 @@ back: refused in `query` and `export` unless `--allow-write` is given, and held
 for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
+In `query` and `export`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
+`VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement run, because
+PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
+keyword check mistakes for a write, such as a `WITH` query with `update` in a
+string. Everything else still needs `--allow-write`: a script can switch
+read-only off, `DO` and `CALL` can commit and start a writable transaction, and
+PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
+session. `bench` does not accept it, because its runs share one session.
+
+Behind a proxy that pools by transaction, such as PgBouncer with
+`pool_mode = transaction`, each transaction can reach another server session:
+
+- **`query` and `export`** run that one statement in a read-only transaction of
+  its own, which the proxy keeps on one server session. A write is refused there
+  too. A proxy that pools by statement allows no transactions, so with
+  `--read-only` the statement fails before it is sent.
+- **Everything else** sets read-only for the session, and that setting can miss
+  the statement it is meant for. Do not rely on `--read-only` for a script, the
+  client or another command behind such a proxy.
+- **Other clients of the proxy** can get the server session that `--read-only` was
+  set on. Their writes then fail with SQLSTATE `25006` until the proxy closes that
+  session. The client's object tree sets read-only as well, with or without the
+  option. Connect to PostgreSQL directly, or through a pool in session mode.
+
 The classification reads leading keywords. It handles comments and writes hidden
 in a common table expression, and it treats anything it does not recognise as a
 write. `EXPLAIN` is a read, but `EXPLAIN ANALYZE` (in either the word form or the
@@ -1183,7 +1207,8 @@ pressed while a statement waits behind it cancels whatever the server is
 running at that moment, which may be the comparison.
 
 `--read-only` is the real control: it asks the server to refuse writes for the
-session, and PostgreSQL enforces it.
+session, and PostgreSQL enforces it. A proxy that pools by transaction
+[weakens that](#production-safety).
 
 ## Query plans
 
@@ -1336,7 +1361,7 @@ parentheses, is a query. Anything else names a table. A name that opens with
 optional column list. Any other name is matched exactly, including its case. An
 unclosed quote or comment, or a second statement, is refused with exit `2`
 before a connection is made. On a production-classified target, so is a query
-that does not read as a read, unless `--allow-write` is given
+that does not read as a read, unless `--allow-write` or `--read-only` is given
 ([production safety](#production-safety)). A table is always a read.
 
 For production-classified targets, the wizard shows the database,

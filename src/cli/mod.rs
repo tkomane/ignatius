@@ -206,6 +206,8 @@ pub enum Command {
         /// production.
         ///
         /// Without it, a production target refuses anything that is not a read.
+        /// With `--read-only` instead, a single data statement runs and the
+        /// server refuses the write.
         #[arg(long)]
         allow_write: bool,
         #[command(flatten)]
@@ -1888,11 +1890,13 @@ fn query_command(
     // a copied command line.
     if target.environment.is_production() && !request.allow_write {
         let impact = crate::query::classify_sql(&sql);
-        if impact.needs_confirmation() {
+        let held = crate::query::read_only_session_binds(&sql);
+        if impact.needs_confirmation() && !(target.read_only && held) {
             return Err(production_write_refusal(
                 impact,
                 &target.environment,
                 &[&sql],
+                read_only_advice(held),
             ));
         }
     }
@@ -3002,6 +3006,8 @@ pub struct ExportArgs {
     /// Allow a query that writes when the target is classified as production.
     ///
     /// Without it, a production target refuses anything that is not a read.
+    /// With `--read-only` instead, a single query runs and the server refuses
+    /// the write.
     #[arg(long)]
     pub allow_write: bool,
     #[command(flatten)]
@@ -3283,11 +3289,13 @@ fn run_export(
         && let Some(sql) = crate::transfer::export_query(&query_or_table)
     {
         let impact = crate::query::classify_sql(sql);
-        if impact.needs_confirmation() {
+        let held = crate::query::read_only_session_binds(sql);
+        if impact.needs_confirmation() && !(target.read_only && held) {
             return Err(production_write_refusal(
                 impact,
                 &target.environment,
                 &[sql],
+                read_only_advice(held),
             ));
         }
     }
@@ -3321,6 +3329,8 @@ fn run_export(
         configured_statement_timeout(&loaded.config),
     );
 
+    // An export is one `COPY`, so one transaction holds it to read-only.
+    let read_only = target.read_only;
     if let Some(destination) = &args.output {
         let mut export = None;
         let copied = runtime()?.block_on(async {
@@ -3335,7 +3345,7 @@ fn run_export(
                     .write_all(chunk)
                     .map_err(|error| active.write_failure(&error))
             });
-            until_answered(&session, err, copy).await
+            copy_until_answered(&session, err, read_only, copy).await
         });
         let bytes = match copied {
             Ok(bytes) => bytes,
@@ -3372,7 +3382,7 @@ fn run_export(
         runtime()?.block_on(async {
             let session = connect.await.value?;
             let copy = session.execute_export(&options);
-            let bytes = until_answered(&session, err, copy).await?;
+            let bytes = copy_until_answered(&session, err, read_only, copy).await?;
             print_until_ctrl_c(out, &bytes).await
         })?;
     }
@@ -4034,6 +4044,36 @@ async fn until_answered<T>(
     cancel_on_ctrl_c(err, &cancellation, work).await
 }
 
+/// [`until_answered`] for the one `COPY` of an export.
+///
+/// With `read_only` it runs in a read-only transaction of its own, for the
+/// reason [`crate::postgres::Session::begin_read_only`] gives. It is sent only
+/// once that transaction is open, and it has worked only once that has ended.
+async fn copy_until_answered<T>(
+    session: &crate::postgres::Session,
+    err: &mut impl Write,
+    read_only: bool,
+    copy: impl Future<Output = Result<T, Diagnostic>>,
+) -> Result<T, Diagnostic> {
+    let cancellation = crate::postgres::session::StatementCancellation::new();
+    cancel_on_ctrl_c(err, &cancellation, async {
+        if read_only {
+            session
+                .run_cancellable(&cancellation, session.begin_read_only())
+                .await?;
+        }
+        let copy = async {
+            let copied = copy.await?;
+            if read_only {
+                session.commit_read_only().await?;
+            }
+            Ok(copied)
+        };
+        session.run_cancellable(&cancellation, copy).await
+    })
+    .await
+}
+
 /// Writes a result of any size to standard output, which Ctrl+C can end.
 ///
 /// Once a command has listened for Ctrl+C, the key no longer ends the client by
@@ -4191,23 +4231,30 @@ fn parse_typed_routine(
     })
 }
 
+/// Reads every `--param` into the value it gives, by name or by position.
+///
+/// Two values for one name or position are refused, because only one of them
+/// could reach the routine.
 fn parse_cli_routine_args(
     param_entries: &[String],
-) -> std::collections::BTreeMap<String, crate::routine::RoutineArgument> {
-    param_entries
-        .iter()
-        .enumerate()
-        .map(|(idx, entry)| match entry.split_once('=') {
-            Some((name, value)) => (
-                parse_cli_parameter_name(name),
-                parse_cli_routine_value(value),
-            ),
-            None => (
-                crate::routine::argument_key(idx),
-                parse_cli_routine_value(entry),
-            ),
-        })
-        .collect()
+) -> Result<std::collections::BTreeMap<String, crate::routine::RoutineArgument>, Diagnostic> {
+    let mut args = std::collections::BTreeMap::new();
+    for (idx, entry) in param_entries.iter().enumerate() {
+        let (key, value) = match entry.split_once('=') {
+            Some((name, value)) => (parse_cli_parameter_name(name), value),
+            None => (crate::routine::argument_key(idx), entry.as_str()),
+        };
+        let shown = crate::routine::describe_argument_key(&key);
+        if args.insert(key, parse_cli_routine_value(value)).is_some() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("the routine was not called: {shown} is given twice"),
+                "reading the arguments of ignatius run-routine",
+            )
+            .next_action("give each parameter one value"));
+        }
+    }
+    Ok(args)
 }
 
 /// Reads the name in `--param name=value`. In double quotes it is a quoted
@@ -4322,7 +4369,7 @@ fn run_routine_command(
         .next_action("pass --confirm-production or keep rollback enabled"));
     }
 
-    let parsed_args = parse_cli_routine_args(&args.params);
+    let parsed_args = parse_cli_routine_args(&args.params)?;
 
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
@@ -7525,10 +7572,21 @@ fn ensure_output_writable(output: Option<&Path>, force: bool) -> Result<(), Diag
     Ok(())
 }
 
+/// How a production refusal goes on after naming `--allow-write`.
+const fn read_only_advice(held: bool) -> &'static str {
+    if held {
+        ", or --read-only to have the server refuse writes itself."
+    } else {
+        ". --read-only is not enough for this one: a script can switch it off, and \
+         PostgreSQL runs some commands that change a server under it."
+    }
+}
+
 fn production_write_refusal(
     impact: crate::query::Impact,
     environment: &crate::connection::Environment,
     sqls: &[&str],
+    read_only: &str,
 ) -> Diagnostic {
     let note =
         crate::query::legacy_only_note(sqls).map_or_else(String::new, |note| format!(". {note}"));
@@ -7544,11 +7602,10 @@ fn production_write_refusal(
         "the connection was given --environment production, which refuses anything \
          that is not a read",
     )
-    .next_action(
-        "pass --allow-write if that is what you meant, or --read-only to have the \
-         server refuse writes itself. This check reads leading keywords only and is \
-         not a security boundary: database permissions are.",
-    )
+    .next_action(format!(
+        "pass --allow-write if that is what you meant{read_only} This check reads \
+             leading keywords only and is not a security boundary: database permissions are."
+    ))
     .technical("Impact", impact.label())
     .technical("Environment", environment.label())
 }
@@ -8683,7 +8740,9 @@ fn check_bench_production_write_guard(
     let impact = baseline_impact.max(candidate_impact);
     if impact.needs_confirmation() {
         let sqls = [baseline_sql, candidate_sql.unwrap_or_default()];
-        return Err(production_write_refusal(impact, environment, &sqls));
+        // Each run follows the last in one session, so an earlier one could have
+        // switched read-only off: it is not offered here.
+        return Err(production_write_refusal(impact, environment, &sqls, "."));
     }
     Ok(())
 }

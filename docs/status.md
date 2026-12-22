@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The routine tables escape what the server sends - 22 December 2026
+
+- **What was wrong**: `ignatius run-routine` and `profile-routine` wrote server text into their tables as it came, so a returned value, a notice, a name or a line of the routine's source could control the terminal or forge output. `SECURITY.md` says no value can.
+- **What changed**: `push_line` in `src/routine/mod.rs` writes every line of both tables that holds text, and passes the whole line through `sanitize_for_display`. A field added later is covered without anyone having to remember it. `RoutineCallError` escapes its SQLSTATE as well as its message, for the routine runner screen too. What `plpgsql_check` says is covered, as a finding and as an error.
+- **Output change**: a line break inside a value or a notice shows as `\n` and a tab as `\t`, so each record is one line. The profile's invocation SQL keeps its own lines, now all indented. The JSON is unchanged and exact.
+- **`--output` with the table format**: the file holds the same escaped text as the terminal. `ignatius query` gives no file to match, because it refuses `--format table --output`: it streams, and a table needs every row first. These commands hold the whole result already, and a table file is read in a terminal too. `--format json` is the exact form.
+- **Known gaps found on the way, not fixed here**:
+  - Error messages: `Diagnostic::render_plain` prints the server's words as they came, for every command, so a routine that raises an exception still reaches the terminal unescaped.
+  - Other reports print names or text from the server unescaped. Seen live on PostgreSQL 18.7: `activity`, `wal-stats`, `audit`, `index-advisor`, `sync`, `replication`, `cluster`, `diff` (tree), `diagram`, `seed` (table) and the messages of `maintain ... --verbose`. By reading alone: `listen`, `maintain progress`, `mask-rules`, `growth`, `partition` and `profile-queries`.
+  - `ddl`, `diff` and `seed` write SQL that must stay exact, so a hostile name in it needs a decision, not only an escape.
+  - `ignatius listen` panics on every call: the sleep in `run_listen` is created outside the runtime.
+  - `ignatius growth` fails when a table has no TOAST table, because `toast_bytes` is NULL then.
+  - A notice's `DETAIL` and `HINT` never reach a routine's result. `Session::call_routine` leaves both empty.
+- **Verification**: recorded in the pull request.
+
 ## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
 
 - **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.
@@ -47,6 +62,18 @@ before trusting anything else.
   - `e` in the runner puts the call into the editor as it is shown. Run from there, it is ordinary SQL and PostgreSQL picks the overload.
 - **Verification**: recorded in the pull request.
 
+## `run-routine` refuses an argument that no parameter takes - 22 December 2026
+
+- **What was wrong**: `run-routine f -a typo=5` ignored the name, and the parameter that was meant got its default or `NULL`. With `--rollback false` the routine kept what it wrote with the wrong value, and the command reported success.
+- **What changed**: `unused_argument` in `src/routine/mod.rs` finds an argument that no input parameter takes, and `Session::call_routine` refuses the call before anything is sent. The message names the argument and lists what the routine takes, and the exit code is `2`. The rule and the SQL both read `supplied_argument`, so they cannot disagree about which argument a parameter takes.
+- **Decisions**, each refused with its own reason:
+  - A position past the last input parameter.
+  - The name of an `OUT` parameter or of a `RETURNS TABLE` column. A name shared with an input goes to the input.
+  - Two values for one parameter, by name and by position or twice the same way. The second kind is found before connecting.
+  - A name in the wrong case. The message shows the right spelling, but the call does not run: names are used exactly as typed, and `"MyArg"` and `myarg` can be two parameters of one routine.
+- **Known gap**: a parameter without a name is listed as `arg<N>`, and another parameter can really be called that. In `f(arg2 integer, integer)`, `-a arg2=5` gives both parameters the value. Positions tell them apart.
+- **Verification**: recorded in the pull request.
+
 ## Routine parameters are read from the catalog - 22 December 2026
 
 - **What was wrong**: discovery took apart the text of `pg_get_function_arguments`, and that text does not say whether a word is a name or a type. `f(double precision)` was read as a parameter named `double` of type `precision`, and a quoted name holding a space, a comma or a parenthesis was cut in pieces. Every such call failed. The overloads entry below had put the common types right with a rule inside `parse_routine_arguments`; that function is gone, and the rule with it.
@@ -59,8 +86,8 @@ before trusting anything else.
   - One call that ran before is now refused: `NULL` for a lone `anyarray` parameter of an SQL function. PostgreSQL takes it only with a cast, and refuses it for PL/pgSQL.
   - A polymorphic argument is written without a cast. A cast to `anyarray` was refused even where a default said which type was meant.
 - **Known gaps**:
-  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first ran the second (refused by the entry above).
-  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL`.
+  - With overloads such as `f(anycompatible)` and `f(text)`, PostgreSQL prefers the exact type, so a call shown for the first ran the second (refused since, see above).
+  - `run-routine` ignores a parameter name that the routine does not have, and the parameter that was meant gets its default or `NULL` (refused since, see above).
 - **Verification**: recorded in the pull request.
 
 ## Each worktree can have its own test servers - 22 December 2026
@@ -164,6 +191,24 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## Six more report screens show every key in ASCII and at 80x24 - 22 December 2026
+
+- **What was wrong**:
+  - The index advisor, WAL observability, connection pool, data masking, data sync and synthetic seed screens drew `[↑/↓/j/k]` in ASCII mode. All but WAL observability and connection pool also cut their keys at 80x24.
+  - WAL observability drew its column divider, and the import wizard its whole border, with box characters in ASCII mode.
+  - On the arguments tab of the routine runner at 80x24, the rollback mode was cut inside `asks first on [PROD]`. A long routine name cut it at any size.
+- **What changed**:
+  - The six screens lay their keys out with `hint_rows`, as the routine runner does, and name the arrow keys `Up/Down/j/k` in ASCII.
+  - The import wizard uses `overlay_block`, as the other overlays do. In Unicode mode its border is now the heavy one they have.
+  - The rollback mode has a row of its own. At 40 columns it drops its `Mode:` label, so `[PROD]` still fits. When a long status leaves fewer than ten rows, the rule under the signature goes, not the outcome of a call.
+- **Limits**: as below, a second row of keys takes one row from the body, and in a terminal too short for both the last keys are not shown.
+- **Known gaps found on the way, not fixed here**:
+  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time.
+  - The tab titles of the index advisor, WAL observability and connection pool are cut at 80x24, so the third tab is partly or wholly out of view. `[1/2/3]` still opens it.
+  - Maintenance and query performance mark the selected row with `▶` in ASCII mode.
+  - An empty data sync telemetry tab says to press `[s]`, which does nothing.
+- **Verification**: recorded in the pull request.
+
 ## The routine runner shows every key at 80x24 and in ASCII - 22 December 2026
 
 - **What was wrong**:
@@ -192,7 +237,7 @@ before trusting anything else.
   - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
 - **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
 - **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
-- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them.
+- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them (addressed by "The routine tables escape what the server sends" above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner takes argument values - 22 December 2026
@@ -273,6 +318,44 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## `--read-only` holds behind a transaction pooler in `query` and `export` - 22 December 2026
+
+- **What was wrong**: the read-only setting is one request and the statement the next. A proxy that pools by transaction can send them to different server sessions, and then nothing refused the write. PR #436 had just let `--read-only` answer the production check, so the write reached production.
+- **Reproduced** with PgBouncer 1.25.2 (`pool_mode = transaction`, four server sessions) before PostgreSQL 18.7, `--environment production --read-only`, no `--allow-write`. Each run read the table back. Writes that got through, out of 10:
+
+  | Statement | Direct | Other clients busy | `server_round_robin = 1` |
+  | --- | --- | --- | --- |
+  | `query`: `DELETE` | 0 | 6 | 10 |
+  | `query`: `WITH ... DELETE` | 0 | 6 | 10 |
+  | `query`: `INSERT` | 0 | 8 | 10 |
+  | `query --output`: the same three | 0, 0, 0 | 8, 7, 6 | 10, 10, 10 |
+  | `export`: `WITH ... DELETE` | 0 | 8 | 0 |
+  | `export`: `WITH ... INSERT` | 0 | 7 | 0 |
+
+  `export` with a bare `DELETE` never runs: it is read as a table name and fails with a syntax error. The zeros for `export` in the last column are the order of its requests, not protection.
+- **What changed**: `query` and `export` send `BEGIN READ ONLY`, wait for it, then send the one statement and `COMMIT` (`Session::begin_read_only`). The same runs then let no write through. This applies with `--read-only` on any target, not only production, and costs two round trips.
+- **Unchanged against a direct server**, old and new binary side by side: output, exit codes and messages of 27 reads, refusals, timeouts and exports, `Ctrl+C`, a failed file write, and time, memory and bytes of a 118 MiB export.
+- **Known gaps, not fixed here**:
+  - Every other use of `--read-only`, a script included, still relies on the session setting, so a transaction pooler can defeat it.
+  - The setting stays on the pooled server session. After one `ignatius query --read-only`, inserts by another client of the same pool failed with SQLSTATE `25006`. `statement_timeout` stays there as well. The object tree of the client sets both on every connection.
+- **Verification**:
+  - Live, in CI too: `a_read_only_production_write_is_refused_behind_a_transaction_pooler` puts a relay before the server that forgets session settings between transactions. It fails without the fix. CI has no PgBouncer, so the runs above were by hand.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## `--read-only` answers the production check - 22 December 2026
+
+- **What was wrong**: the refusal in `query`, `export` and `bench` suggested `--read-only`, but the check ignored it, so following the advice gave the same refusal.
+- **What changed**: `query` and `export` accept it for one data statement (`query::read_only_session_binds`). The message says when it is not enough. `bench` stays strict and no longer suggests it.
+- **Why not for everything**: with `--read-only` on PostgreSQL 18.7, `BEGIN READ WRITE; DELETE ...`, `SET default_transaction_read_only = off; DELETE ...` and a `DO` block that commits first each deleted a row, and `VACUUM FULL` and `REINDEX` ran.
+- **Behaviour change**: with `--read-only`, or a profile that sets `read_only`, one write statement now reaches the server and fails with exit `7`, where it was refused with exit `2` before connecting.
+- **Limit**: through a proxy that pools by transaction, the setting and the statement can reach different server sessions. This was not tested (tested and fixed above).
+- **Verification**:
+  - Focused: `read_only_answers_the_production_check_only_where_the_server_enforces_it` and `a_read_only_session_binds_only_a_single_data_statement`.
+  - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` covers `export --read-only`.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## Export asks before a query changes production - 22 December 2026
 
 - **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
@@ -281,6 +364,7 @@ before trusting anything else.
 - **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
 - **Verification**:
   - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Live: `an_export_that_writes_to_production_changes_data_only_when_asked` runs a delete against the disposable server. Refused, or with `--read-only`, no row changes and no file is written. With `--allow-write` alone, the rows are exported and gone.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
@@ -303,6 +387,7 @@ before trusting anything else.
   - `catalogue_statement_timeout`, 30 seconds as for the object tree, for commands that read the catalogue: `activity`, `audit`, `cluster`, `ddl`, `diagram`, `diff`, `docs`, `growth`, `partition`, `replication`, `snapshot`, the other `migrate` actions and `plan-history capture`, which holds its own statements to 10 seconds.
 - **`migrate apply`**: each lock wait inside a migration stays limited to 5 seconds. A migration that has its locks now keeps them for as long as it runs. The wait for another runner's advisory lock has no limit now. `--lock-timeout` sets one.
 - **`Ctrl+C`**: the commands that lost their limit now go through `cancel_on_ctrl_c`, except `restore-drill`. `Session::run_cancellable` admits one step at a time, so nothing starts after a request. A cancelled runbook writes its report and exits `8`. Printing an export can still be interrupted, which listening for `Ctrl+C` would otherwise have prevented.
+- **With `export --read-only`**: the transaction of its own (the entry on transaction poolers) is part of that work, in `copy_until_answered`. After a request to cancel, `BEGIN READ ONLY` is not followed by the `COPY`. When the `COMMIT` is not confirmed, the export fails: nothing is printed, and only a `.partial` file is left.
 - **Known gaps, not fixed here**:
   - `Ctrl+C` on `restore-drill` ends the client and `pg_restore`. PostgreSQL finishes a `CREATE DATABASE` or `DROP DATABASE` that is running, and the scratch database can stay behind.
   - `ignatius growth` fails with exit `70` when the database has a table without a TOAST relation, such as one with only integer columns. `pg_total_relation_size` returns `NULL` for it and `src/postgres/growth.rs` reads a number.
