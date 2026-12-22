@@ -168,6 +168,17 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks (fixed above).
 - **Verification**: recorded in PR #408.
 
+## Export asks before a query changes production - 22 December 2026
+
+- **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.
+- **What changed**: `export` uses the same classifier and the same refusal, exit `2` before authenticating or connecting, with `--allow-write` as the way through. `transfer::export_query` skips opening parentheses and comments first, because the classifier would read `(SELECT 1)` as a write. A table name is always a read.
+- **Behaviour change**: a script that exports such a query from production now needs `--allow-write`.
+- **Limits**: the classifier is advisory. A `WITH` query that only mentions `update`, as in `FOR UPDATE` or a string, is refused too, and a function that writes is not noticed.
+- **Verification**:
+  - Focused: `an_export_that_writes_to_production_is_refused_until_it_is_asked_for` runs the binary against an address nothing listens on, over three writes and nine reads or tables. `the_exported_query_starts_at_its_first_keyword` covers the skipping.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## A key pressed during a resize is no longer left unread - 22 December 2026
 
 - **What was wrong**: crossterm 0.29.0's default Unix reader waits for keys and resize signals together, edge-triggered. When both were ready and it handled the signal first, it returned without reading the key, which then waited for the next one ([crossterm issue 1126](https://github.com/crossterm-rs/crossterm/issues/1126)). It was found after `a_named_parameter_draft_offers_only_standalone_watch_in_prepare` timed out waiting for Ctrl+Q on hosted Linux. That run fits this cause, but its log cannot prove it.

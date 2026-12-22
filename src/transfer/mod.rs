@@ -439,11 +439,52 @@ pub fn export_source(raw: &str) -> Result<String, Diagnostic> {
     })
 }
 
+/// The query in an export argument, from its first keyword on, or `None` when the
+/// argument names a table. The classifier reads leading keywords, and an opening
+/// parenthesis would hide them.
+#[must_use]
+pub fn export_query(raw: &str) -> Option<&str> {
+    let text = raw.trim();
+    opens_query(text).then(|| after_openers(text))
+}
+
+/// `text` without its leading whitespace, opening parentheses and comments. An
+/// unclosed comment leaves nothing.
+fn after_openers(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+        if text.starts_with("--") {
+            text = text.find(['\n', '\r']).map_or("", |end| &text[end..]);
+        } else if text.starts_with("/*") {
+            let mut depth = 0_usize;
+            let mut at = 0;
+            loop {
+                let rest = &text[at..];
+                if rest.starts_with("/*") {
+                    depth += 1;
+                    at += 2;
+                } else if rest.starts_with("*/") {
+                    depth -= 1;
+                    at += 2;
+                } else {
+                    at += rest.chars().next().map_or(0, char::len_utf8);
+                }
+                if depth == 0 || at == text.len() {
+                    break;
+                }
+            }
+            text = &text[at..];
+        } else {
+            return text;
+        }
+    }
+}
+
 /// Whether `text` opens a query rather than naming a table such as `values` or
 /// `withdrawals`.
 fn opens_query(text: &str) -> bool {
-    let text = strip_comments(text);
-    let text = text.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
+    let text = strip_comments(after_openers(text));
+    let text = text.trim_start();
     let in_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii();
     let (word, rest) = text.split_at(text.find(|c| !in_word(c)).unwrap_or(text.len()));
     let rest = rest.trim_start();

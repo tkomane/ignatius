@@ -991,8 +991,8 @@ or retry is performed.
 
 A connection is classified only by `--environment`, never inferred from a host
 name. When it is classified as production, anything that is not a read is held
-back: refused in `query` unless `--allow-write` is given, and held for
-confirmation in the client, where a statement that destroys data also needs the
+back: refused in `query` and `export` unless `--allow-write` is given, and held
+for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
 The classification reads leading keywords. It handles comments and writes hidden
@@ -1243,7 +1243,9 @@ parentheses, is a query. Anything else names a table. A name that opens with
 `"` or holds a dot is read by PostgreSQL as typed, with its case folding and an
 optional column list. Any other name is matched exactly, including its case. An
 unclosed quote or comment, or a second statement, is refused with exit `2`
-before a connection is made.
+before a connection is made. On a production-classified target, so is a query
+that does not read as a read, unless `--allow-write` is given
+([production safety](#production-safety)). A table is always a read.
 
 For production-classified targets, the wizard shows the database,
 destination and commit or rollback intent. Type the exact database name and
