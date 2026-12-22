@@ -89,6 +89,38 @@ before trusting anything else.
 - **Beside the routine runner**: a maintenance command and a routine call with rollback off both use the user's session. `Model::overlay_holds_session` covers both and the benchmark, so while one runs none of the others starts, and `Ctrl+C` and a lost connection reach the one that is running.
 - **Verification**: recorded in the pull request.
 
+## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
+
+- **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
+- **What changed**:
+  - A trigger function is checked once for each table and set of transition tables that its triggers in `pg_trigger` give, in one statement. A finding names its tables and triggers. Findings that differ only in the table are joined, and the table and the screen name five tables and count the rest.
+  - A partition's trigger is a copy of its parent's, so it is not checked again.
+  - The call is qualified with the schema in `pg_extension.extnamespace`, through the one identifier quoter.
+  - A finding shows the extension's `detail` and `hint`. They often hold the remedy.
+- **Decisions**:
+  - A function that no trigger uses is still sent to the extension, because a comment in it can name the table. When it is refused, the reason adds that no trigger uses it.
+  - When a comment names the table with `relid`, the extension ignores the one it is given. The function is then checked once and its findings name no table, because naming the trigger's would be false.
+  - Each trigger is checked with only its own transition tables. A function that reads `OLD TABLE` rows only for `UPDATE` therefore gets an error for its `INSERT` trigger. Passing the names of all its triggers would hide that, but also a real mistake.
+  - An event trigger function never gets a table.
+- **Limits**:
+  - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
+  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
+- **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
+
+## A profile says which analyzer its findings came from - 22 December 2026
+
+- **What was wrong**:
+  - An error from the `plpgsql_check` extension was dropped. The built-in analyzer's findings were shown instead, still under `Profiler: plpgsql_check`, because that label only meant the extension was installed. The same happened when the extension ran and found nothing.
+  - The code read a column named `stmt`. The extension calls it `statement` (checked in versions 1.16 to 2.12.1), so it was never shown. Its `level` was ignored, so its errors were reported as warnings.
+- **What changed**:
+  - The report has an `analyzer` and a `plpgsql_check_error`. The table and the workbench screen name the analyzer, and add a line when `plpgsql_check` failed or found nothing. `has_plpgsql_check` still means installed.
+  - `level` `error` is an error. The extension's six other levels are kinds of warning and stay warnings.
+  - A failed lookup of the extension now fails the profile. It was read as "not installed".
+- **Limits**:
+  - A routine in another language is refused.
+  - The extension's `query` is not shown, nor which kind of warning a finding is.
+- **Verification**: recorded in the pull request. The fixture servers and CI do not have the extension: they run a stand-in that returns recorded rows. The same tests pass against the real one, 2.12.1 on PostgreSQL 18.7, in a separate container that `docs/operations/verification.md` describes.
+
 ## Overloads are told apart, and a profile says when its call failed - 22 December 2026
 
 - **What was wrong**:
@@ -233,12 +265,6 @@ before trusting anything else.
   - Nobody has tried it by hand in a terminal emulator.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
-## A password hashing alert was a function name - 22 December 2026
-
-- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
-- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
-- **Verification**: recorded in the pull request.
-
 ## The connect timeout no longer limits statements - 22 December 2026
 
 - **What was wrong**: the callers of `session::connect_reported` in `src/cli/mod.rs` passed `connect_timeout_seconds`, 10 by default, as the statement timeout. A migration, import or export that needed longer could never finish.
@@ -250,6 +276,18 @@ before trusting anything else.
 - **Known gaps, not fixed here**:
   - `Ctrl+C` on `restore-drill` ends the client and `pg_restore`. PostgreSQL finishes a `CREATE DATABASE` or `DROP DATABASE` that is running, and the scratch database can stay behind.
   - `ignatius growth` fails with exit `70` when the database has a table without a TOAST relation, such as one with only integer columns. `pg_total_relation_size` returns `NULL` for it and `src/postgres/growth.rs` reads a number.
+- **Verification**: recorded in the pull request.
+
+## A password hashing alert was a function name - 22 December 2026
+
+- **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
+- **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
+- **Verification**: recorded in the pull request.
+
+## CodeQL blocks a merge to main - 22 December 2026
+
+- **What changed**: the owner asked for CodeQL to be required, and the `main` ruleset (`22835887`) now lists `CodeQL` and the three `Analyze (...)` checks, 17 contexts in all. Before, auto-merge could merge a pull request while CodeQL was running or had failed. [Verification](operations/verification.md) says why all four are needed.
+- **Limits**: a stacked pull request gets no CodeQL result until it targets `main` and has a new push. `PostgreSQL 15`/`16`/`17` and `GitHub Actions security audit` are still not required.
 - **Verification**: recorded in the pull request.
 
 ## TSV files have a header unless told otherwise - 21 December 2026

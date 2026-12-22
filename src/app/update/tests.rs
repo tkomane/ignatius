@@ -16307,6 +16307,9 @@ fn profile_finding(n: usize) -> crate::routine::ProfileFinding {
         message: "sample".into(),
         line: Some(n),
         statement: Some("SELECT 1".into()),
+        detail: None,
+        hint: None,
+        tables: Vec::new(),
     }
 }
 
@@ -16336,6 +16339,12 @@ fn a_profile_that_wraps_scrolls_to_its_last_row_and_no_further() {
             .map(|n| crate::routine::ProfileFinding {
                 message: "a long message ".repeat(12),
                 statement: Some(deep(10 + n * 3)),
+                detail: Some(deep(9 + n * 3)),
+                hint: Some(deep(8 + n * 3)),
+                tables: vec![crate::routine::CheckedTable {
+                    name: format!("public.a_long_table_name_{n}"),
+                    triggers: vec!["a_long_trigger_name".into(); n + 1],
+                }],
                 ..profile_finding(n)
             })
             .collect();
@@ -16746,12 +16755,92 @@ fn routine_profile(
     crate::routine::RoutineProfileReport {
         routine,
         findings: Vec::new(),
+        analyzer: crate::routine::RoutineAnalyzer::Builtin,
         invocation_sql: "CALL \"public\".\"close_month\"();".into(),
         notices: Vec::new(),
         elapsed_ms: error.is_none().then_some(1.5),
         sample_call_error: error,
         rolled_back: true,
         has_plpgsql_check: false,
+        plpgsql_check_error: None,
+    }
+}
+
+#[test]
+fn the_profile_screen_says_which_analyzer_answered_and_why() {
+    use crate::routine::{RoutineAnalyzer, RoutineProfileReport};
+    let screen = |size: (u16, u16), adjust: &dyn Fn(&mut RoutineProfileReport)| {
+        let mut model = routine_review_model(Environment::Local, true);
+        update(&mut model, Message::Resized(size.0, size.1));
+        update(&mut model, Message::Action(Action::Insert('p')));
+        let request = model.routine_runner_request;
+        let routine = model.routine_runner.as_ref().unwrap().routines[0].clone();
+        let mut report = routine_profile(routine, None);
+        adjust(&mut report);
+        let result = Box::new(Ok(report));
+        update(&mut model, Message::RoutineProfiled { request, result });
+        split_frame(&model)
+    };
+    for size in [(100, 30), (80, 24)] {
+        let absent = screen(size, &|_| {});
+        assert!(
+            absent.contains("Engine: builtin static analyzer  Findings: 0"),
+            "{absent}"
+        );
+        assert!(!absent.contains("plpgsql_check"), "{absent}");
+
+        let answered = screen(size, &|report| {
+            report.has_plpgsql_check = true;
+            report.analyzer = RoutineAnalyzer::PlpgsqlCheck;
+            report.findings = vec![crate::routine::ProfileFinding {
+                code: "plpgsql_check".into(),
+                severity: crate::routine::ProfileFindingSeverity::Error,
+                message: "column \"missing\" does not exist".into(),
+                line: Some(3),
+                statement: Some("SQL statement".into()),
+                detail: Some("what the server knows".into()),
+                hint: Some("what to do".into()),
+                tables: vec![crate::routine::CheckedTable {
+                    name: "public.orders".into(),
+                    triggers: vec!["ins".into(), "upd".into()],
+                }],
+            }];
+        });
+        for part in [
+            "Engine: plpgsql_check  Findings: 1",
+            "[Error] plpgsql_check:line 3 column \"missing\" does not exist",
+            "Statement: SQL statement",
+            "Detail: what the server knows",
+            "Hint: what to do",
+            "Table: public.orders (triggers ins, upd)",
+        ] {
+            assert!(answered.contains(part), "{size:?} {part}\n{answered}");
+        }
+
+        let silent = screen(size, &|report| report.has_plpgsql_check = true);
+        for part in [
+            "Engine: builtin static analyzer  Findings: 0",
+            "plpgsql_check ran and found nothing.",
+            "detected in routine",
+        ] {
+            assert!(silent.contains(part), "{size:?} {part}\n{silent}");
+        }
+
+        let refused = screen(size, &|report| {
+            report.has_plpgsql_check = true;
+            report.plpgsql_check_error = Some(
+                Diagnostic::new(DiagnosticKind::Query, "missing trigger relation", "fixture")
+                    .technical("SQLSTATE", "22023")
+                    .into(),
+            );
+        });
+        for part in [
+            "Engine: builtin static analyzer  Findings: 0",
+            "plpgsql_check failed: missing trigger relation (SQLSTATE 22023)",
+            "The built-in checks found no issues.",
+        ] {
+            assert!(refused.contains(part), "{size:?} {part}\n{refused}");
+        }
     }
 }
 
