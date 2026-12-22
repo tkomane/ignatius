@@ -1036,6 +1036,19 @@ a transaction, and the call does not start if it is. A procedure that commits as
 it goes keeps what it committed even if it then fails, and PostgreSQL does not
 let it commit at all with rollback on.
 
+A value given to the runner or to `run-routine` is text that PostgreSQL reads as
+the parameter's type. A polymorphic parameter takes its type from the call, so:
+
+- `anyelement`, `anyarray`, `anynonarray`, `anyenum` and the polymorphic ranges
+  take a value only when another parameter of the same family uses a default
+  that settles the type. Otherwise the call is refused before it is sent.
+- `anycompatible`, `anycompatiblearray` and `anycompatiblenonarray` take the
+  value as `text` when nothing else settles the type, as PostgreSQL does.
+- A `VARIADIC "any"` parameter, and one of type `internal`, take no value.
+
+PostgreSQL prefers an overload with an exact type over a polymorphic one, so a
+call shown for `f(anycompatible)` runs `f(text)` when both exist.
+
 Maintenance works on the table you choose, or on the whole database when you
 choose that. It never takes a missing name to mean the whole database. For the
 whole database, `CLUSTER` covers only tables clustered before. The screen has no

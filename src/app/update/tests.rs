@@ -16033,7 +16033,7 @@ fn the_routine_that_runs_is_the_overload_that_was_shown() {
     let mut model = routine_review_model(Environment::Production, false);
     let runner = model.routine_runner.as_mut().unwrap();
     let mut overload = runner.routines[0].clone();
-    overload.params = crate::routine::parse_routine_arguments("IN month date");
+    overload.params = routine_params("month date");
     overload.identity = "public.close_month(date)".into();
     runner.routines.push(overload.clone());
     update(&mut model, Message::Action(Action::Move(Direction::Down)));
@@ -16048,12 +16048,36 @@ fn the_routine_that_runs_is_the_overload_that_was_shown() {
     assert_eq!(call.routine, overload);
 }
 
+/// Input parameters from `name type`, each with ` DEFAULT ` and a default or
+/// none.
+fn routine_params(arguments: &str) -> Vec<crate::routine::RoutineParam> {
+    arguments
+        .split(", ")
+        .filter(|declared| !declared.is_empty())
+        .enumerate()
+        .map(|(index, declared)| {
+            let (name, rest) = declared.split_once(' ').expect("a name and a type");
+            let (data_type, default) = match rest.split_once(" DEFAULT ") {
+                Some((data_type, default)) => (data_type, Some(default.to_owned())),
+                None => (rest, None),
+            };
+            crate::routine::RoutineParam::from_catalog(
+                index + 1,
+                name.to_owned(),
+                "i",
+                data_type.to_owned(),
+                default,
+            )
+        })
+        .collect()
+}
+
 /// The argument tab for a routine that takes `arguments`, listed before
 /// another one that takes the same.
 fn routine_arguments_model(environment: Environment, rollback: bool, arguments: &str) -> Model {
     let mut model = routine_review_model(environment, rollback);
     let runner = model.routine_runner.as_mut().unwrap();
-    runner.routines[0].params = crate::routine::parse_routine_arguments(arguments);
+    runner.routines[0].params = routine_params(arguments);
     let mut other = runner.routines[0].clone();
     other.name = "open_month".into();
     runner.routines.push(other);
@@ -16618,11 +16642,80 @@ fn the_production_review_shows_and_sends_the_typed_values() {
 }
 
 #[test]
+fn a_call_that_cannot_be_typed_is_refused_on_screen_before_it_is_sent() {
+    for (environment, rollback) in [
+        (Environment::Local, true),
+        (Environment::Local, false),
+        (Environment::Production, false),
+    ] {
+        for size in [(100, 30), (80, 24)] {
+            let mut model = routine_arguments_model(
+                environment.clone(),
+                rollback,
+                "n int, v anyelement, w text",
+            );
+            update(&mut model, Message::Resized(size.0, size.1));
+            // It says so before anything is pressed, on this tab only.
+            let warning = "This call cannot run: parameter v is anyelement";
+            let frame = split_frame(&model);
+            assert!(frame.contains(warning), "{size:?}\n{frame}");
+            press_quietly(&mut model, [Action::Insert('1')]);
+            assert!(!split_frame(&model).contains(warning));
+            press_quietly(&mut model, [Action::Insert('2')]);
+
+            press_quietly(&mut model, [Action::Move(Direction::Down)]);
+            set_routine_value(&mut model, "5");
+            press_quietly(&mut model, [Action::Activate]);
+            assert!(model.pending_operation.is_none(), "nothing to approve");
+            let status = routine_status(&model);
+            assert!(
+                status.starts_with("Not run: parameter v is anyelement"),
+                "{status}"
+            );
+            assert!(status.ends_with("Nothing was sent."), "{status}");
+            // The whole reason fits, and the values and the SQL keep their rows.
+            let frame = split_frame(&model);
+            for part in [
+                "5::integer",
+                "sent.",
+                "(In anyelement) = '5'",
+                "Generated SQL:",
+            ] {
+                assert!(frame.contains(part), "{size:?} {part}\n{frame}");
+            }
+
+            // The editor gets the value where a type can be added to it.
+            press_quietly(&mut model, [Action::Insert('e')]);
+            assert_eq!(
+                model.editor.text(),
+                r#"CALL "public"."close_month"(NULL::int, '5', NULL::text);"#
+            );
+        }
+    }
+}
+
+#[test]
+fn a_default_that_settles_the_type_lets_the_call_run() {
+    let mut model = routine_arguments_model(
+        Environment::Local,
+        true,
+        "v anyelement, d anyelement DEFAULT 5",
+    );
+    set_routine_value(&mut model, "7");
+    assert!(!split_frame(&model).contains("This call cannot run"));
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(
+        matches!(effects.as_slice(), [Effect::ExecuteRoutine { .. }]),
+        "{effects:?}"
+    );
+}
+
+#[test]
 fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
     let mut model = routine_review_model(Environment::Local, true);
     let runner = model.routine_runner.as_mut().unwrap();
     let mut overload = runner.routines[0].clone();
-    overload.params = crate::routine::parse_routine_arguments("IN month date");
+    overload.params = routine_params("month date");
     overload.identity = "public.close_month(date)".into();
     runner.routines.push(overload.clone());
     update(&mut model, Message::Action(Action::Move(Direction::Down)));
