@@ -4,15 +4,16 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
-## `maintain`, `run-routine` and `sync` have no hidden time limit - 22 December 2026
+## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
 
 - **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.
 - **What changed**: those three commands pass `configured_statement_timeout`, which is `[query] statement-timeout-ms`, as the workbench and plain mode do. It is zero by default, and then nothing is set, so a limit of the server, database or role applies. A flag, connection string, profile or `[connection]` still comes first.
 - **Why `[query]` counts**: `docs/support/compatibility.md` already promised that fallback for every connection.
+- **`Ctrl+C`**: it used to end `maintain` and `run-routine` but not the command on the server, which the 30 second limit then ended. Without that limit, a `VACUUM FULL` could have kept its lock for hours. `cancel_on_ctrl_c` in `src/cli/mod.rs` now asks PostgreSQL to cancel and waits for its answer. Exit `8` means PostgreSQL confirmed the stop. Exit `4` means it did not, and the message says that the command may still be running. The owner asked for this on 22 December 2026.
 - **Kept at 30 seconds**: `listen`, `notify`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `seed` and `profile-routine`. The first seven read the catalogue or statistics, or send one short statement. `seed` inserts at most 100 rows per statement. The sample call of `profile-routine` has arguments nobody chose, and the report says when it was cut off.
 - **Known gaps, not fixed here**:
   - `import`, `export`, `migrate`, `bench`, `analytics` and every other caller that passes `connect_timeout_seconds` have the same defect with a shorter limit, 10 seconds by default. An export of an 11 second query was cancelled after 10.
-  - `Ctrl+C` on `maintain` or `run-routine` ends the client but not the command on the server. The 30 second limit used to end it.
+  - `Ctrl+C` on `sync` still ends only the client. The copy is not committed, but its current statement goes on, and a `TRUNCATE` stays queued for its lock.
   - `ignatius listen` panics after it subscribes, on every run since it was added. Its wait loop makes a timer outside the async runtime, and its only test covers `--help`.
 - **Verification**: recorded in the pull request.
 

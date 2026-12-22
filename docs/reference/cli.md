@@ -52,6 +52,8 @@ Against a production-classified target, `ignatius query` and `ignatius bench` re
 
 Descriptions match each command's `--help`.
 
+`Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running.
+
 ```bash
 # Setup, configuration, history, snippets, saved queries, and offline result diffs
 ignatius doctor
