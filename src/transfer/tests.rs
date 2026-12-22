@@ -65,6 +65,60 @@ fn copy_to_sql_builder_formats_select_query_and_table_sources() {
 }
 
 #[test]
+fn a_tsv_header_is_dropped_where_copy_ends_the_line() {
+    for (data, expected) in [
+        ("a\tb\n1\tx\n", "1\tx\n"),
+        ("a\tb\r\n1\tx\r\n", "1\tx\r\n"),
+        ("a\tb\r1\tx\r", "1\tx\r"),
+        // A backslash keeps the line break inside the name.
+        ("a\\\nb\tc\n1\tx\n", "1\tx\n"),
+        ("a\\\\\n1\n", "1\n"),
+        ("a\tb\n", ""),
+        ("a\tb", ""),
+        ("a\\", ""),
+        ("", ""),
+    ] {
+        assert_eq!(
+            without_text_header(data.as_bytes()),
+            expected.as_bytes(),
+            "{data:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tsv_export_asks_for_a_header_and_refuses_where_copy_has_none() {
+    let mut options = ExportOptions {
+        query: "t".to_owned(),
+        format: TransferFormat::Tsv,
+        ..ExportOptions::default()
+    };
+    assert_eq!(
+        build_copy_to_sql(&options).expect("export SQL"),
+        "COPY \"t\" TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL '', HEADER true)"
+    );
+    let refused = text_header_refusal(&options, "14.25 (Debian 14.25-1)").expect("no header on 14");
+    assert_eq!(refused.kind, DiagnosticKind::Usage);
+    assert!(refused.headline.contains("PostgreSQL 14"));
+    for version in ["15.0", "18.7", "19beta1", "unknown", ""] {
+        assert!(
+            text_header_refusal(&options, version).is_none(),
+            "{version}"
+        );
+    }
+
+    options.has_header = false;
+    assert!(text_header_refusal(&options, "14.25").is_none());
+    assert_eq!(
+        build_copy_to_sql(&options).expect("export SQL"),
+        "COPY \"t\" TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL '')"
+    );
+    options.has_header = true;
+    options.format = TransferFormat::Csv;
+    assert!(text_header_refusal(&options, "14.25").is_none());
+}
+
+#[test]
 fn an_export_argument_is_read_as_a_query_or_as_a_table() {
     let source = |raw| export_source(raw).expect("readable export argument");
     for query in [

@@ -17,6 +17,18 @@ before trusting anything else.
   - The benchmark screen's running marker does not move, because `is_busy_animating` ignores benchmarks.
 - **Verification**: recorded in the pull request.
 
+## TSV files have a header unless told otherwise - 21 December 2026
+
+- **What was wrong**: `--no-header` says a file has a header by default, but TSV ignored it. On PostgreSQL 18.7, `import --format tsv` committed the header line as a row in a table of text columns, and `export --format tsv` wrote no header.
+- **What changed**: an import drops the first line before `COPY`, on every version, and says so on stderr. An export asks `COPY` for the header. PostgreSQL 14 cannot write one, so there the export is refused with exit `2` and points to `--no-header`.
+- **Behaviour change for the owner to accept**: a script that imports a TSV file with no header, without `--no-header`, now loses its first row, with the stderr note as the only sign. A script that reads a TSV export now gets a header line. The changelog says so.
+- **Limits**: a header is not compared with the table's columns, as with CSV.
+- **Verification**:
+  - Live PostgreSQL 18.7: `a_tsv_header_is_written_on_export_and_skipped_on_import` round-trips a tab in a column name, a line break and a NULL. `a_tsv_import_says_when_it_skips_the_first_line` checks the note through the binary, as a dry run.
+  - Focused: unit tests for where the header line ends and for the refusal on 14.
+  - Full suite and hosted CI, which runs PostgreSQL 14-18: recorded in the pull request.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## Export reads its argument as a query or a table - 21 December 2026
 
 - **What was wrong**: `ignatius export` took text for a query only if it began with `select`, `SELECT`, `with` or `WITH`, with no word boundary. `Select ...`, `(SELECT ...)`, `TABLE t`, `VALUES ...`, a leading or trailing comment, a table named like `withdrawals` and a quoted name without a schema all failed. A trailing `--` comment could also swallow the wrapper's closing parenthesis, so `SELECT 1) TO STDOUT --` ran as typed.
@@ -34,7 +46,7 @@ before trusting anything else.
 - **What was wrong**: `ignatius import` and `ignatius export` listed `jsonl` and `sql` as formats, but both were sent to PostgreSQL as CSV `COPY`. Nothing tested them. On PostgreSQL 18.7, a JSON lines import into a one-column table dropped the first row, stored the second as `{note:y}` and reported success. A file of `INSERT` statements imported `0` rows with exit `0`. Both export formats wrote CSV.
 - **What changed**: both formats are refused with exit `2` before the file is read, a connection is made or an output file is created, and the message names the command to use instead. They are gone from `--help` and from `TransferFormat`, so no `COPY` builder can produce them. The import wizard only ever used CSV and is unaffected.
 - **Limits**: there is no JSON lines import. `docs/architecture/pgadmin-parity-plan.md` lists both formats as open; implementing them is an owner decision. Data already imported this way is not detected or repaired.
-- **Known gaps found on the way**: `import --format tsv` stores the header line as a data row unless it is removed first, and `export --format tsv` never writes a header, though `--no-header` implies both do otherwise. `ignatius export` also read its argument by prefix (addressed by the entry above).
+- **Known gaps found on the way**: `import --format tsv` stored the header line as a data row and `export --format tsv` never wrote one (addressed by the TSV header entry above). `ignatius export` also read its argument by prefix (addressed by the entry above).
 - **Verification**:
   - Focused: `import_and_export_refuse_formats_copy_cannot_carry` in `tests/cli_contract.rs` checks the refusals against an address nothing listens on, that no output file is created, that an existing one is kept under `--force`, and that `--help` no longer offers either format.
   - Live PostgreSQL 18.7: the old and new binaries were run side by side. The old one gave the results above and the new one refused all four. CSV import and export and binary export still work.

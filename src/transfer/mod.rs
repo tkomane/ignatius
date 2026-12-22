@@ -297,7 +297,47 @@ pub struct ImportResult {
     pub status: String,
 }
 
+/// `data` without its header line, in the text format TSV uses.
+///
+/// `COPY` takes `HEADER` for that format only from PostgreSQL 15, so the client
+/// drops the line for every version. A line ends as `COPY` ends it: at a line
+/// feed, a carriage return or both, unless a backslash comes first.
+#[must_use]
+pub fn without_text_header(data: &[u8]) -> &[u8] {
+    let mut index = 0;
+    while let Some(byte) = data.get(index) {
+        index += match byte {
+            b'\\' => 2,
+            b'\r' if data.get(index + 1) == Some(&b'\n') => return &data[index + 2..],
+            b'\r' | b'\n' => return &data[index + 1..],
+            _ => 1,
+        };
+    }
+    &[]
+}
+
+/// The refusal for a TSV export with a header from a server whose `COPY` cannot
+/// write one. An unreadable version is left for the server to judge.
+#[must_use]
+pub fn text_header_refusal(options: &ExportOptions, server_version: &str) -> Option<Diagnostic> {
+    let digits = server_version
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(server_version.len());
+    let major: u32 = server_version[..digits].parse().ok()?;
+    (options.format == TransferFormat::Tsv && options.has_header && major < 15).then(|| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("PostgreSQL {major} cannot write a TSV header; nothing was exported"),
+            "exporting data",
+        )
+        .likely_cause("COPY writes a header in this format only from PostgreSQL 15")
+        .next_action("pass --no-header, or export as CSV")
+    })
+}
+
 /// Builds the PostgreSQL `COPY ... FROM STDIN` SQL statement.
+///
+/// A TSV header is not part of the statement: see [`without_text_header`].
 #[must_use]
 pub fn build_copy_from_sql(options: &ImportOptions) -> String {
     let target = if options.schema.is_empty() {
@@ -442,8 +482,13 @@ pub fn build_copy_to_sql(options: &ExportOptions) -> Result<String, Diagnostic> 
         }
         TransferFormat::Tsv => {
             format!(
-                "COPY {source} TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL {})",
-                quote_literal(&options.null_string)
+                "COPY {source} TO STDOUT WITH (FORMAT text, DELIMITER E'\\t', NULL {}{})",
+                quote_literal(&options.null_string),
+                if options.has_header {
+                    ", HEADER true"
+                } else {
+                    ""
+                }
             )
         }
     })
