@@ -1047,8 +1047,29 @@ the parameter's type. A polymorphic parameter takes its type from the call, so:
   value as `text` when nothing else settles the type, as PostgreSQL does.
 - A `VARIADIC "any"` parameter, and one of type `internal`, take no value.
 
-PostgreSQL prefers an overload with an exact type over a polymorphic one, so a
-call shown for `f(anycompatible)` runs `f(text)` when both exist.
+A call is SQL text, and PostgreSQL chooses the overload that runs. Its choice can
+differ from the routine you picked: it prefers `f(text)` to `f(anycompatible)`,
+gives a procedure's `OUT` and `INOUT` parameters the same place in a `CALL`, and
+reads `s.mood('ok')` as a cast when `s.mood` is also a type. When something else
+in the schema has the routine's name, the call is therefore checked first. One
+that would run another routine, or that PostgreSQL cannot decide, is refused, and
+the CLI exits with `2`. Neither routine runs.
+
+- When every value has a type and only one routine has exactly those types,
+  PostgreSQL chooses that one, and nothing more is asked.
+- Otherwise the server parses the call, with `NULL` in place of each value you
+  gave, in a read-only transaction with `debug_print_parse` on. That adds two
+  `parse tree` entries to the server's log, which hold types and any default
+  expressions but none of your values.
+- Before PostgreSQL 16 that answer leaves a `CALL` out. There, a procedure that
+  shares its name is refused when it has a polymorphic parameter, or when it and
+  another differ only in `OUT` against `INOUT`.
+- A server that does not send the answer to the client, such as one behind a
+  proxy that drops log messages, cannot settle it. The call is then refused.
+- An overload created between the question and the call is not seen.
+- With rollback off on production, the workbench asks the server after you
+  approve the review, so a refusal can follow an approval. `e` puts the call in
+  the editor without asking.
 
 Maintenance works on the table you choose, or on the whole database when you
 choose that. It never takes a missing name to mean the whole database. For the
