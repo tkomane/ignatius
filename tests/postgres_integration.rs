@@ -5233,7 +5233,7 @@ fn plpgsql_routine_runner_and_profiler_integration() {
     assert!(res.rolled_back);
     assert_eq!(res.rows.len(), 1);
     assert_eq!(res.rows[0].len(), 1);
-    assert_eq!(res.rows[0][0], "20.000");
+    assert_eq!(res.rows[0][0], Cell::Text("20.000".into()));
     assert_eq!(res.notices.len(), 1);
     assert_eq!(res.notices[0].severity, "NOTICE");
     assert!(
@@ -5335,7 +5335,7 @@ fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
     let out = call("add_one", Some("41"), true).expect("OUT parameter");
     assert_eq!(
         (out.columns, out.rows),
-        (vec!["b".into()], vec![vec!["42".into()]])
+        (vec!["b".into()], vec![vec![Cell::Text("42".into())]])
     );
 
     // A failed call leaves the session usable, outside any transaction.
@@ -5430,6 +5430,16 @@ fn call_by_position(
         fx.session
             .call_routine(&call, &StatementCancellation::new()),
     )
+}
+
+/// The rows a routine returned, as text. A `NULL` among them fails the test.
+fn text_rows(result: &ignatius::routine::RoutineExecutionResult) -> Vec<Vec<&str>> {
+    let text = |cell| Cell::raw(cell).expect("a value, not NULL");
+    result
+        .rows
+        .iter()
+        .map(|row| row.iter().map(text).collect())
+        .collect()
 }
 
 #[test]
@@ -5595,7 +5605,7 @@ fn routine_parameters_are_read_and_called_whatever_their_names_and_types_hold() 
         let result = call_by_position(&fx, schema, name, values)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(result.columns, columns, "{name}");
-        assert_eq!(result.rows, rows, "{name}");
+        assert_eq!(text_rows(&result), rows, "{name}");
     }
 }
 
@@ -5708,7 +5718,10 @@ fn a_polymorphic_call_is_refused_exactly_when_postgres_cannot_resolve_it() {
 
         let called = call_by_position(&fx, schema, &function, &[value]);
         match answer {
-            Some(answer) => assert_eq!(called.expect(&declared).rows, [[*answer]], "{declared}"),
+            Some(answer) => {
+                let result = called.expect(&declared);
+                assert_eq!(text_rows(&result), [[*answer]], "{declared}");
+            }
             None => {
                 let error = called.expect_err(&declared);
                 assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
@@ -5731,9 +5744,9 @@ fn a_polymorphic_call_is_refused_exactly_when_postgres_cannot_resolve_it() {
              AS 'text_concat';"
     ));
     let settled = call_by_position(&fx, schema, "settled", &[]).expect("the default's type");
-    assert_eq!(settled.rows, [["{x}"]]);
+    assert_eq!(text_rows(&settled), [["{x}"]]);
     let settled = call_by_position(&fx, schema, "settled_out", &[]).expect("the default's type");
-    assert_eq!(settled.rows, [["5", "5"]]);
+    assert_eq!(text_rows(&settled), [["5", "5"]]);
     let error = call_by_position(&fx, schema, "each", &["{a,b}"]).unwrap_err();
     assert!(
         error.headline.contains("parameter arg1 is \"any\""),

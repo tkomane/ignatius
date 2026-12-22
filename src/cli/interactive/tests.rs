@@ -3390,8 +3390,8 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
              CREATE PROCEDURE {schema}.keep(note text, code character, n integer DEFAULT 5,
                  VARIADIC tags text[] DEFAULT '{{}}') LANGUAGE sql
                  AS 'INSERT INTO {schema}.kept VALUES (note, code, n, tags)';
-             CREATE FUNCTION {schema}.show(note text) RETURNS text LANGUAGE sql
-                 AS 'SELECT quote_nullable(note)';"
+             CREATE FUNCTION {schema}.show(note text) RETURNS TABLE (quoted text, plain text)
+                 LANGUAGE sql AS 'SELECT quote_nullable(note), note';"
         ));
         let take = || {
             sql(&format!(
@@ -3461,9 +3461,29 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
         press(&mut model, KeyCode::Down);
         press(&mut model, KeyCode::Char('2'));
         type_value(&mut model, "007");
-        let shown = run(&mut model);
-        assert!(shown.rolled_back);
-        assert_eq!(shown.rows, vec![vec!["'007'".to_owned()]]);
+        assert!(run(&mut model).rolled_back);
+
+        // What comes back is shown as it is, inside quotes that `NULL` lacks.
+        for (typed, shown) in [
+            (Some("007"), "ROW: ''007'' \u{2502} '007' "),
+            (Some(""), "ROW: '''' \u{2502} '' "),
+            (Some("NULL"), "ROW: ''NULL'' \u{2502} 'NULL' "),
+            (None, "ROW: 'NULL' \u{2502} NULL "),
+        ] {
+            match typed {
+                Some(value) => type_value(&mut model, value),
+                None => assert!(press(&mut model, KeyCode::Char('n')).is_empty()),
+            }
+            run(&mut model);
+            let frame = crate::ui::layout::render_to_string(
+                &model,
+                &Keymap::new(),
+                &model.presentation,
+                100,
+                30,
+            );
+            assert!(frame.contains(shown), "{typed:?} {shown}\n{frame}");
+        }
 
         // PostgreSQL would run the other `twin` for the one on screen, so
         // neither runs, on either session.

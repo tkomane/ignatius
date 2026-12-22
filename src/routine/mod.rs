@@ -9,7 +9,7 @@ mod tests;
 
 use crate::diagnostics::Diagnostic;
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
-use crate::query::value::sanitize_for_display;
+use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -306,7 +306,7 @@ pub struct RoutineExecutionResult {
     /// Column headers for returned records.
     pub columns: Vec<String>,
     /// Tabular rows returned by the routine.
-    pub rows: Vec<Vec<String>>,
+    pub rows: Vec<Vec<Cell>>,
     /// Captured asynchronous `RAISE` notices and diagnostics.
     pub notices: Vec<RoutineNotice>,
     /// Wall-clock execution elapsed duration in milliseconds.
@@ -793,7 +793,9 @@ pub fn render_routine_result_table(result: &RoutineExecutionResult) -> String {
         out.push('\n');
 
         for row in &result.rows {
-            out.push_str(&row.join(" | "));
+            // The marker `ignatius query` prints. An empty text stays empty.
+            let values: Vec<_> = row.iter().map(|cell| cell.export(NULL_MARKER)).collect();
+            out.push_str(&values.join(" | "));
             out.push('\n');
         }
         out.push_str(&format!("({} rows)\n", result.rows.len()));
