@@ -41,6 +41,8 @@ An argument that no parameter takes is refused with exit `2` before the routine 
 
 A value that contains `=` needs the parameter's name or position in front of it, as in `-a "filter=a=b"` or `-a '$1=a=b'`. Without one, the text before the first `=` is read as a name.
 
+A signature chooses the routine, but PostgreSQL still picks what the SQL runs. If it would run another overload, such as `f(text)` for `f(anycompatible)`, `run-routine` calls nothing, exits `2` and names the other one. `profile-routine` reports the same reason for its sample call. Write such a call in SQL with a typed value, such as `5::integer`. The [compatibility notes](../support/compatibility.md) say how the server is asked.
+
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.

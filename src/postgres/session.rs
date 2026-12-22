@@ -1948,6 +1948,8 @@ impl Session {
     /// A call with an argument that no parameter takes, or one PostgreSQL could
     /// not resolve, is refused before anything is sent.
     ///
+    /// One that would run another overload is refused before the call is sent.
+    ///
     /// The call holds the session's SQL gate and refuses to start unless the
     /// server reports the session outside a transaction block. Inside one, the
     /// rollback would end the caller's transaction and discard its work, and a
@@ -1989,6 +1991,10 @@ impl Session {
         let _executing = cancellation
             .admit(self.cancel_handle())
             .ok_or_else(withdrawn)?;
+        super::overload::check(&self.client, &self.notices, routine, &options.args).await?;
+        if cancellation.is_cancelled() {
+            return Err(withdrawn());
+        }
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
         let sql = crate::routine::build_test_harness_sql(
@@ -3938,6 +3944,12 @@ where
         let mut stream = futures_util::stream::poll_fn(move |cx| connection.poll_message(cx));
         while let Some(message) = stream.next().await {
             match message {
+                Ok(AsyncMessage::Notice(notice))
+                    if task_notices.parsed_call.take(
+                        notice.parsed_severity(),
+                        notice.message(),
+                        notice.detail(),
+                    ) => {}
                 Ok(AsyncMessage::Notice(notice)) => {
                     retain_notice(
                         &task_notices,

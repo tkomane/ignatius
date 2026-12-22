@@ -3341,7 +3341,7 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
         Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(held))))
     };
     let (session_slot, metadata_slot) = (slot(&user), slot(&tree));
-    let run = |model: &mut Model| {
+    let send = |model: &mut Model| {
         let effects = press(model, KeyCode::Char('r'));
         let Ok(
             [
@@ -3371,6 +3371,9 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
             tokio::time::timeout(Duration::from_secs(10), rx.recv()).await
         });
         update(model, answer.expect("in time").expect("one answer"));
+    };
+    let run = |model: &mut Model| {
+        send(model);
         let runner = model.routine_runner.as_ref().unwrap();
         assert_eq!(runner.status_message, None);
         runner.last_result.clone().expect("the call succeeded")
@@ -3380,6 +3383,10 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
         sql(&format!(
             "CREATE SCHEMA {schema};
              CREATE TABLE {schema}.kept (note text, code text, n int, tags text[]);
+             CREATE FUNCTION {schema}.twin(anycompatible) RETURNS text LANGUAGE sql
+                 AS 'INSERT INTO {schema}.kept VALUES (''chosen'') RETURNING note';
+             CREATE FUNCTION {schema}.twin(text) RETURNS text LANGUAGE sql
+                 AS 'INSERT INTO {schema}.kept VALUES (''other'') RETURNING note';
              CREATE PROCEDURE {schema}.keep(note text, code character, n integer DEFAULT 5,
                  VARIADIC tags text[] DEFAULT '{{}}') LANGUAGE sql
                  AS 'INSERT INTO {schema}.kept VALUES (note, code, n, tags)';
@@ -3477,6 +3484,34 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
             );
             assert!(frame.contains(shown), "{typed:?} {shown}\n{frame}");
         }
+
+        // PostgreSQL would run the other `twin` for the one on screen, so
+        // neither runs, on either session.
+        press(&mut model, KeyCode::Char('1'));
+        press(&mut model, KeyCode::Down);
+        press(&mut model, KeyCode::Char('2'));
+        type_value(&mut model, "x");
+        for _ in 0..2 {
+            send(&mut model);
+            let runner = model.routine_runner.as_ref().unwrap();
+            let status = runner.status_message.as_deref().expect("a reason");
+            let reason = format!("would run {schema}.twin(text) instead of {schema}.twin(any");
+            assert!(status.contains(&reason), "{status}");
+            assert!(runner.last_result.is_none());
+            assert_eq!(take(), None);
+            press(&mut model, KeyCode::Char('s'));
+        }
+        press(&mut model, KeyCode::Char('s'));
+        press(&mut model, KeyCode::Char('1'));
+        press(&mut model, KeyCode::Down);
+        press(&mut model, KeyCode::Char('2'));
+        type_value(&mut model, "x");
+        run(&mut model);
+        assert_eq!(
+            take().as_deref(),
+            Some("'other' NULL"),
+            "the one that was chosen"
+        );
     };
     // The fixture is shared, so a failure must not leave the schema behind.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(scenario));

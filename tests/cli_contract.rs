@@ -5099,7 +5099,7 @@ CREATE FUNCTION {schema}.hostile(U&"x\001b[31m" int) RETURNS int
         let _fixture = SqlFixture::seed(
             &uri,
             &format!(
-                "CREATE SCHEMA {schema};\nCREATE TABLE {schema}.log (ran text);\n{}{}{}{}{}{}{}{}",
+                "CREATE SCHEMA {schema};\nCREATE TABLE {schema}.log (ran text);\n{}{}{}{}{}{}{}{}{}{}",
                 function("pick", "v integer", "integer"),
                 function("pick", "v text", "text"),
                 function("pick", "timestamp with time zone, double precision", "two"),
@@ -5107,6 +5107,8 @@ CREATE FUNCTION {schema}.hostile(U&"x\001b[31m" int) RETURNS int
                 function("many", "v anyarray", "anyarray"),
                 function("many", "VARIADIC v integer[]", "variadic"),
                 function("odd", "v integer", "signature"),
+                function("open", "v anycompatible", "polymorphic"),
+                function("open", "v text", "exact"),
                 function(r#""odd(integer)""#, "", "whole name"),
             ),
             format!("DROP SCHEMA {schema} CASCADE;"),
@@ -5162,6 +5164,7 @@ CREATE FUNCTION {schema}.hostile(U&"x\001b[31m" int) RETURNS int
             ("many(integer[])", &["-a", "{1,2}"], "variadic"),
             (r#""odd(integer)""#, &[], "whole name"),
             (r#""odd"(integer)"#, &[], "signature"),
+            ("open(text)", &["-a", "x"], "exact"),
         ] {
             let mut extra = extra.to_vec();
             extra.extend(["--rollback", "false"]);
@@ -5188,6 +5191,19 @@ CREATE FUNCTION {schema}.hostile(U&"x\001b[31m" int) RETURNS int
                 &format!(r#""{schema}"."odd(integer)" is the whole name"#),
             ],
         );
+        // PostgreSQL would run the exact overload for the one that was chosen.
+        let instead = format!("would run {schema}.open(text) instead of {schema}.open(any");
+        refused(
+            "run-routine",
+            "open(anycompatible)",
+            &["-a", "x", "--rollback", "false"],
+            &[&instead, "as in 5::integer"],
+        );
+        let output = run("profile-routine", "open(anycompatible)", &[]);
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        assert!(stdout(&output).contains(&instead), "{}", stdout(&output));
+        assert!(ran().is_empty(), "a refused call ran a routine");
+
         // No such overload, and no such type.
         refused("run-routine", "pick(bigint)", &[], &candidates);
         refused(
