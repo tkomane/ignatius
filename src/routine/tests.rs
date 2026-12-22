@@ -269,6 +269,127 @@ fn null_an_empty_text_and_the_text_null_differ_in_the_table_and_the_json() {
     assert_eq!(read, result);
 }
 
+/// Server text that would turn the terminal red, clear it, and add a line of its
+/// own that looks like output of this program.
+fn hostile(field: &str) -> String {
+    format!("{field}\u{1b}[31m\u{9b}2J\r\n({field} forged)\u{202e}")
+}
+
+/// Asserts that a table shows each field escaped, in one piece, and holds
+/// nothing else that can control a terminal.
+fn assert_shown_escaped(table: &str, fields: &[&str]) {
+    for field in fields {
+        let shown = format!("{field}\\x1B[31m\\u{{009B}}2J\\r\\n({field} forged)\\u{{202E}}");
+        assert!(table.contains(&shown), "{field} is not in:\n{table:?}");
+    }
+    assert!(
+        !table
+            .chars()
+            .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+        "{table:?}"
+    );
+}
+
+#[test]
+fn the_result_table_escapes_every_server_text_and_the_json_keeps_it() {
+    let result = RoutineExecutionResult {
+        routine_name: hostile("routine"),
+        success: true,
+        columns: vec![hostile("column"), "plain".to_owned()],
+        rows: vec![vec![Cell::Text(hostile("value")), Cell::Null]],
+        notices: vec![RoutineNotice {
+            severity: hostile("severity"),
+            message: hostile("message"),
+            detail: Some(hostile("detail")),
+            hint: Some(hostile("hint")),
+            context: None,
+        }],
+        elapsed_ms: 1.0,
+        rolled_back: true,
+        executed_sql: hostile("sql"),
+    };
+
+    let table = render_routine_result_table(&result);
+    assert_shown_escaped(
+        &table,
+        &[
+            "routine", "column", "value", "severity", "message", "detail", "hint",
+        ],
+    );
+    // Heading, status, blank, notices (4), blank, records (4), count.
+    assert_eq!(table.lines().count(), 13, "{table}");
+
+    let read: RoutineExecutionResult =
+        serde_json::from_str(&render_routine_result_json(&result)).expect("reads back");
+    assert_eq!(read, result);
+}
+
+#[test]
+fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
+    let mut routine = sample_function();
+    routine.schema = hostile("schema");
+    routine.name = hostile("name");
+    routine.language = hostile("language");
+    routine.volatility = hostile("volatility");
+    routine.return_type = Some(hostile("return"));
+    routine.params[0].name = hostile("parameter");
+    routine.params[0].data_type = hostile("type");
+    routine.params[0].default_value = Some(hostile("default"));
+    let report = RoutineProfileReport {
+        routine,
+        findings: vec![ProfileFinding {
+            code: "plpgsql_check".to_owned(),
+            severity: ProfileFindingSeverity::Warning,
+            message: hostile("finding"),
+            line: Some(3),
+            statement: Some(hostile("statement")),
+        }],
+        invocation_sql: "BEGIN;\nSELECT '\u{1b}[2J\r\n--- Findings ---';".to_owned(),
+        notices: vec![RoutineNotice {
+            severity: hostile("severity"),
+            message: hostile("message"),
+            detail: None,
+            hint: None,
+            context: None,
+        }],
+        elapsed_ms: 1.0,
+        rolled_back: true,
+        has_plpgsql_check: true,
+    };
+
+    let table = render_routine_profile_table(&report);
+    assert_shown_escaped(
+        &table,
+        &[
+            "schema",
+            "name",
+            "language",
+            "volatility",
+            "return",
+            "parameter",
+            "type",
+            "default",
+            "finding",
+            "statement",
+            "severity",
+            "message",
+        ],
+    );
+    // The SQL keeps its lines, indented so that none can pass for a heading.
+    assert!(
+        table.contains(
+            "\nInvocation SQL:\n  BEGIN;\n  SELECT '\\x1B[2J\\r\n  --- Findings ---';\n\n"
+        ),
+        "{table:?}"
+    );
+    // Heading (3), blank, invocation (4), blank, findings (3), blank, notices (2).
+    assert_eq!(table.lines().count(), 15, "{table}");
+
+    let read: RoutineProfileReport =
+        serde_json::from_str(&render_routine_profile_json(&report)).expect("reads back");
+    assert_eq!(read, report);
+}
+
 #[test]
 fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
     let routine = RoutineSignature {

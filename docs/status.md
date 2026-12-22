@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The routine tables escape what the server sends - 22 December 2026
+
+- **What was wrong**: `ignatius run-routine` and `profile-routine` wrote server text into their tables as it came, so a returned value, a notice, a name or a line of the routine's source could control the terminal or forge output. `SECURITY.md` says no value can.
+- **What changed**: `push_line` in `src/routine/mod.rs` writes every line of both tables that holds text, and passes the whole line through `sanitize_for_display`. A field added later is covered without anyone having to remember it.
+- **Output change**: a line break inside a value or a notice shows as `\n` and a tab as `\t`, so each record is one line. The profile's invocation SQL keeps its own lines, now all indented. The JSON is unchanged and exact.
+- **`--output` with the table format**: the file holds the same escaped text as the terminal. `ignatius query` gives no file to match, because it refuses `--format table --output`: it streams, and a table needs every row first. These commands hold the whole result already, and a table file is read in a terminal too. `--format json` is the exact form.
+- **Known gaps found on the way, not fixed here**:
+  - Error messages: `Diagnostic::render_plain` prints the server's words as they came, for every command, so a routine that raises an exception still reaches the terminal unescaped.
+  - Other reports print names or text from the server unescaped. Seen live on PostgreSQL 18.7: `activity`, `wal-stats`, `audit`, `index-advisor`, `sync`, `replication`, `cluster`, `diff` (tree), `diagram`, `seed` (table) and the messages of `maintain ... --verbose`. By reading alone: `listen`, `maintain progress`, `mask-rules`, `growth`, `partition` and `profile-queries`.
+  - `ddl`, `diff` and `seed` write SQL that must stay exact, so a hostile name in it needs a decision, not only an escape.
+  - `ignatius listen` panics on every call: the sleep in `run_listen` is created outside the runtime.
+  - `ignatius growth` fails when a table has no TOAST table, because `toast_bytes` is NULL then.
+  - A notice's `DETAIL` and `HINT` never reach a routine's result. `Session::call_routine` leaves both empty.
+- **Verification**: recorded in the pull request.
+
 ## The routine list follows the selection, and returned `NULL` is told apart - 22 December 2026
 
 - **What was wrong**:
@@ -15,7 +30,7 @@ before trusting anything else.
   - Returned rows hold `Cell`, the type query results use. The screen quotes each value and leaves `NULL` bare, like the arguments above it. The table uses the `[null]` marker of `ignatius query`.
 - **Output change in `run-routine --format json`**: a returned `NULL` is `null`, where it was `""`.
 - **Limits**: a returned text that is itself `[null]` looks like `NULL` in the table, as it does in `ignatius query`. The JSON tells them apart.
-- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them.
+- **Known gap found on the way, not fixed here**: the `run-routine` table writes returned values and notices to the terminal without escaping control characters. `ignatius query` escapes them (addressed by the entry above).
 - **Verification**: recorded in the pull request.
 
 ## The routine runner takes argument values - 22 December 2026

@@ -4739,6 +4739,101 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn routine_tables_escape_what_the_server_sends_and_the_json_keeps_it() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_escape_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        // The body holds a real ESC in a comment, which the profile quotes as a
+        // finding. The other control characters are made by the server.
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.hostile() RETURNS TABLE (\"col\u{1b}[7m\" text)
+                         LANGUAGE plpgsql AS $$
+                     BEGIN
+                         RAISE NOTICE '%', chr(27) || '[31mred' || chr(10) || '[ERROR] forged';
+                         UPDATE pg_temp.missing SET a = 1; -- \u{1b}[2Jwipe
+                     EXCEPTION WHEN undefined_table THEN
+                         \"col\u{1b}[7m\" := 'v' || chr(27) || '[2J' || chr(10) || '(9 rows)';
+                         RETURN NEXT;
+                     END $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let routine = format!("{schema}.hostile");
+        let run = |command: &str, extra: &[&str]| {
+            let output = binary()
+                .args([command, &uri, &routine])
+                .args(extra)
+                .output()
+                .expect(command);
+            assert_eq!(code(&output), 0, "{command}: {}", stderr(&output));
+            assert!(!stderr(&output).contains('\u{1b}'), "{command} stderr");
+            stdout(&output)
+        };
+
+        let table = run("run-routine", &["--format", "table"]);
+        assert!(!table.contains('\u{1b}'), "{table:?}");
+        for shown in [
+            "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
+            "\ncol\\x1B[7m\n",
+            "\nv\\x1B[2J\\n(9 rows)\n(1 rows)\n",
+        ] {
+            assert!(table.contains(shown), "{shown:?} is not in {table:?}");
+        }
+
+        let profile = run("profile-routine", &["--format", "table"]);
+        assert!(!profile.contains('\u{1b}'), "{profile:?}");
+        for shown in [
+            "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
+            "\n  BEGIN;\n  SAVEPOINT ignatius_routine_test;\n",
+            "-- \\x1B[2Jwipe\n",
+            "col\\x1B[7m",
+        ] {
+            assert!(profile.contains(shown), "{shown:?} is not in {profile:?}");
+        }
+
+        let json: serde_json::Value =
+            serde_json::from_str(&run("run-routine", &["--format", "json"])).expect("valid JSON");
+        assert_eq!(json["rows"], serde_json::json!([["v\u{1b}[2J\n(9 rows)"]]));
+        assert_eq!(json["columns"], serde_json::json!(["col\u{1b}[7m"]));
+        let message = "\u{1b}[31mred\n[ERROR] forged";
+        assert_eq!(json["notices"][0]["message"], message);
+        let json: serde_json::Value =
+            serde_json::from_str(&run("profile-routine", &["--format", "json"]))
+                .expect("valid JSON");
+        assert_eq!(json["notices"][0]["message"], message);
+
+        // A table file is read in a terminal too, so it holds the same text.
+        let dir = tempfile::tempdir().expect("temporary directory");
+        for command in ["run-routine", "profile-routine"] {
+            let path = dir.path().join(command);
+            let path_arg = path.to_str().expect("UTF-8 path");
+            assert_eq!(run(command, &["--output", path_arg]), "");
+            let file = std::fs::read_to_string(&path).expect("the table file");
+            assert!(!file.contains('\u{1b}'), "{file:?}");
+            assert!(file.contains("\n[NOTICE] \\x1B[31mred\\n"), "{file:?}");
+        }
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()

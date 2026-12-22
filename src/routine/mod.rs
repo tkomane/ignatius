@@ -8,7 +8,7 @@
 mod tests;
 
 use crate::query::identifiers::quote_identifier;
-use crate::query::value::{Cell, NULL_MARKER};
+use crate::query::value::{Cell, sanitize_for_display};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -646,56 +646,69 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
     findings
 }
 
+/// Adds one line to a table for the terminal.
+///
+/// The whole line is escaped, not each field, so a field added later cannot be
+/// missed: no text from the server can end the line or control the terminal.
+fn push_line(out: &mut String, line: &str) {
+    out.push_str(&sanitize_for_display(line));
+    out.push('\n');
+}
+
 /// Renders a tabular ASCII representation of routine execution results.
 #[must_use]
 pub fn render_routine_result_table(result: &RoutineExecutionResult) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "=== Routine Execution: {} ===\n",
-        result.routine_name
-    ));
-    out.push_str(&format!(
-        "Status: {} | Duration: {:.2}ms | Rollback: {}\n\n",
-        if result.success { "SUCCESS" } else { "FAILED" },
-        result.elapsed_ms,
-        if result.rolled_back {
-            "YES (safe savepoint)"
-        } else {
-            "NO"
-        }
-    ));
+    push_line(
+        &mut out,
+        &format!("=== Routine Execution: {} ===", result.routine_name),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Status: {} | Duration: {:.2}ms | Rollback: {}",
+            if result.success { "SUCCESS" } else { "FAILED" },
+            result.elapsed_ms,
+            if result.rolled_back {
+                "YES (safe savepoint)"
+            } else {
+                "NO"
+            }
+        ),
+    );
+    out.push('\n');
 
     if !result.notices.is_empty() {
-        out.push_str("--- Captured Notices ---\n");
+        push_line(&mut out, "--- Captured Notices ---");
         for notice in &result.notices {
-            out.push_str(&format!("[{}] {}\n", notice.severity, notice.message));
+            push_line(
+                &mut out,
+                &format!("[{}] {}", notice.severity, notice.message),
+            );
             if let Some(ref detail) = notice.detail {
-                out.push_str(&format!("  Detail: {detail}\n"));
+                push_line(&mut out, &format!("  Detail: {detail}"));
             }
             if let Some(ref hint) = notice.hint {
-                out.push_str(&format!("  Hint: {hint}\n"));
+                push_line(&mut out, &format!("  Hint: {hint}"));
             }
         }
         out.push('\n');
     }
 
     if !result.columns.is_empty() {
-        out.push_str("--- Return Records ---\n");
-        let header = result.columns.join(" | ");
-        out.push_str(&header);
-        out.push('\n');
-        out.push_str(&"-".repeat(header.len().max(20)));
-        out.push('\n');
+        push_line(&mut out, "--- Return Records ---");
+        let header = sanitize_for_display(&result.columns.join(" | "));
+        push_line(&mut out, &header);
+        push_line(&mut out, &"-".repeat(header.len().max(20)));
 
         for row in &result.rows {
             // The marker `ignatius query` prints. An empty text stays empty.
-            let values: Vec<_> = row.iter().map(|cell| cell.export(NULL_MARKER)).collect();
-            out.push_str(&values.join(" | "));
-            out.push('\n');
+            let values: Vec<_> = row.iter().map(Cell::display).collect();
+            push_line(&mut out, &values.join(" | "));
         }
-        out.push_str(&format!("({} rows)\n", result.rows.len()));
+        push_line(&mut out, &format!("({} rows)", result.rows.len()));
     } else {
-        out.push_str("No tabular data returned.\n");
+        push_line(&mut out, "No tabular data returned.");
     }
 
     out
@@ -711,55 +724,81 @@ pub fn render_routine_result_json(result: &RoutineExecutionResult) -> String {
 #[must_use]
 pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "=== PL/pgSQL Routine Profile: {} ===\n",
-        report.routine.display_signature()
-    ));
-    out.push_str(&format!(
-        "Language: {} | Volatility: {} | Security Definer: {}\n",
-        report.routine.language, report.routine.volatility, report.routine.security_definer
-    ));
-    out.push_str(&format!(
-        "Profiler: {} | Execution Elapsed: {:.2}ms | Rollback: {}\n\n",
-        if report.has_plpgsql_check {
-            "plpgsql_check"
-        } else {
-            "builtin static analyzer"
-        },
-        report.elapsed_ms,
-        if report.rolled_back { "YES" } else { "NO" }
-    ));
+    push_line(
+        &mut out,
+        &format!(
+            "=== PL/pgSQL Routine Profile: {} ===",
+            report.routine.display_signature()
+        ),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Language: {} | Volatility: {} | Security Definer: {}",
+            report.routine.language, report.routine.volatility, report.routine.security_definer
+        ),
+    );
+    push_line(
+        &mut out,
+        &format!(
+            "Profiler: {} | Execution Elapsed: {:.2}ms | Rollback: {}",
+            if report.has_plpgsql_check {
+                "plpgsql_check"
+            } else {
+                "builtin static analyzer"
+            },
+            report.elapsed_ms,
+            if report.rolled_back { "YES" } else { "NO" }
+        ),
+    );
+    out.push('\n');
 
-    out.push_str(&format!("Invocation SQL:\n  {}\n\n", report.invocation_sql));
+    push_line(&mut out, "Invocation SQL:");
+    // The line breaks are the SQL's own. The indent keeps every line of it apart
+    // from the lines of the report.
+    for line in report.invocation_sql.split('\n') {
+        push_line(&mut out, &format!("  {line}"));
+    }
+    out.push('\n');
 
     if report.findings.is_empty() {
-        out.push_str("Diagnostics: No performance or logic warnings detected.\n");
+        push_line(
+            &mut out,
+            "Diagnostics: No performance or logic warnings detected.",
+        );
     } else {
-        out.push_str(&format!(
-            "--- Findings ({} issues) ---\n",
-            report.findings.len()
-        ));
+        push_line(
+            &mut out,
+            &format!("--- Findings ({} issues) ---", report.findings.len()),
+        );
         for finding in &report.findings {
             let line_info = finding
                 .line
                 .map_or(String::new(), |l| format!(" [line {l}]"));
-            out.push_str(&format!(
-                "[{}] {}{}: {}\n",
-                finding.severity.label(),
-                finding.code,
-                line_info,
-                finding.message
-            ));
+            push_line(
+                &mut out,
+                &format!(
+                    "[{}] {}{}: {}",
+                    finding.severity.label(),
+                    finding.code,
+                    line_info,
+                    finding.message
+                ),
+            );
             if let Some(ref stmt) = finding.statement {
-                out.push_str(&format!("  Statement: {stmt}\n"));
+                push_line(&mut out, &format!("  Statement: {stmt}"));
             }
         }
     }
 
     if !report.notices.is_empty() {
-        out.push_str("\n--- Captured Notices ---\n");
+        out.push('\n');
+        push_line(&mut out, "--- Captured Notices ---");
         for notice in &report.notices {
-            out.push_str(&format!("[{}] {}\n", notice.severity, notice.message));
+            push_line(
+                &mut out,
+                &format!("[{}] {}", notice.severity, notice.message),
+            );
         }
     }
 
