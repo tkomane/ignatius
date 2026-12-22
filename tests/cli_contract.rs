@@ -5070,6 +5070,80 @@ CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1
         assert!(worked["elapsed_ms"].as_f64().is_some_and(|ms| ms > 0.0));
     }
 
+    #[test]
+    fn a_profile_does_not_call_a_function_that_only_a_trigger_can_run() {
+        let uri = uri_or_skip!();
+        let schema = format!("cli_trigger_sample_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema};
+CREATE FUNCTION {schema}.dml() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE FUNCTION {schema}.ddl() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END';
+CREATE TABLE {schema}.trigger (a int);
+CREATE FUNCTION {schema}.a_row() RETURNS {schema}.trigger LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION {schema}.fails() RETURNS int LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''on purpose''; END';"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE;"),
+        );
+        // The report, and the line that --verbose adds.
+        let profile = |name: &str, format: &str| {
+            let routine = format!("{schema}.{name}");
+            let output = binary()
+                .args(["--verbose", "profile-routine", &uri, &routine])
+                .args(["--format", format])
+                .output()
+                .expect("run");
+            assert_eq!(code(&output), 0, "{name}: {}", stderr(&output));
+            (stdout(&output), stderr(&output))
+        };
+        let json = |name: &str| -> serde_json::Value {
+            serde_json::from_str(&profile(name, "json").0).expect("json")
+        };
+
+        for (name, reason) in [
+            ("dml", "only a trigger can run this function"),
+            ("ddl", "only an event trigger can run this function"),
+        ] {
+            let (table, verbose) = profile(name, "table");
+            assert!(
+                table.contains(&format!(
+                    " | Sample call: NOT MADE\nSample call not made: {reason}\n\n"
+                )),
+                "{table}"
+            );
+            // No failure, no time, no rollback and no call to copy.
+            for absent in ["FAILED", "failed", "Elapsed", "Rollback", "Invocation"] {
+                assert!(!table.contains(absent), "{absent}: {table}");
+            }
+            assert!(
+                verbose.contains(&format!("the sample call was not made: {reason}\n")),
+                "{verbose}"
+            );
+
+            let report = json(name);
+            assert_eq!(report["sample_call_skipped"], reason, "{report}");
+            assert_eq!(report["rolled_back"], false, "{report}");
+            for absent in ["elapsed_ms", "sample_call_error", "invocation_sql"] {
+                assert_eq!(report.get(absent), Some(&serde_json::Value::Null));
+            }
+        }
+
+        // A row of a table that is called `trigger` is an ordinary result.
+        let report = json("a_row");
+        assert!(report["elapsed_ms"].is_f64(), "{report}");
+        // A call that was made says so, whether it worked or failed.
+        for report in [report, json("fails")] {
+            assert_eq!(
+                report.get("sample_call_skipped"),
+                Some(&serde_json::Value::Null),
+                "{report}"
+            );
+            assert!(report["invocation_sql"].is_string(), "{report}");
+            assert_eq!(report["rolled_back"], true, "{report}");
+        }
+    }
+
     /// Profiles one routine for each thing `plpgsql_check` can answer, in a
     /// database of its own that `extension` prepares, with the extension outside
     /// the search path in a schema whose name needs quotes.

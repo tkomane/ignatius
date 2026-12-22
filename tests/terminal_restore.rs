@@ -1118,7 +1118,9 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
         "CREATE SCHEMA {schema};
          CREATE TABLE {schema}.log (n int);
          CREATE PROCEDURE {schema}.record_write() LANGUAGE sql
-             AS 'INSERT INTO {schema}.log VALUES (1)';"
+             AS 'INSERT INTO {schema}.log VALUES (1)';
+         CREATE FUNCTION {schema}.stamp() RETURNS trigger LANGUAGE plpgsql
+             AS 'BEGIN RETURN NEW; END';"
     ));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_live_workbench(&uri, |child, display| {
@@ -1147,6 +1149,19 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                     ".record_write()",
                     "Sample call failed: cannot execute INSERT in a read-only transaction",
                     "ignatius profile-routine",
+                ],
+            )?;
+            // The next routine is a trigger function, which is not sampled at all.
+            send_pty_input(child, b"1\x1b[B")?;
+            wait_for_pty_screen(child, display, &["> a0_rout", "stamp"])?;
+            send_pty_input(child, b"p")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &[
+                    ".stamp()",
+                    "Sample call not made: only a trigger can run this function",
+                    "The code checks found no issues.",
                 ],
             )?;
             send_pty_input(child, b"\x05") // The isolated dismiss binding.

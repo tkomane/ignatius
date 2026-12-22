@@ -4,6 +4,21 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## A profile does not call a function that only a trigger can run - 22 December 2026
+
+- **What was wrong**: a profile calls the routine once. PostgreSQL never allows that for a function that returns `trigger` or `event_trigger`, so every such profile said `Sample call: FAILED` and showed a call that cannot run.
+- **What changed**:
+  - The call is not made for those two return types. The table, the JSON, the workbench profile screen and `--verbose` say so and why. `RoutineSignature::trigger_only_reason` is the one rule.
+  - JSON has a new `sample_call_skipped`. Exactly one of `elapsed_ms`, `sample_call_error` and `sample_call_skipped` is set, and says whether the call worked, failed or was not made.
+  - `invocation_sql` is `null` when no call was made, and the table leaves that section out.
+- **Decisions**:
+  - `rolled_back` is `false` when no call was made, because nothing was rolled back. The table then shows no `Rollback`, where `NO` would read as changes that were kept.
+  - The workbench shows the line as a plain remark, not as a warning, because there is nothing to fix.
+- **Limits**:
+  - A function that returns `SETOF trigger` is still called and reported as failed, with the server's reason. PostgreSQL lets one be created, but not called.
+  - `ignatius run-routine` still sends a call to a trigger function, and shows the server's refusal.
+- **Verification**: recorded in the pull request.
+
 ## A profile checks trigger functions and finds the extension in any schema - 22 December 2026
 
 - **What was wrong**: `plpgsql_check` refused every table trigger function, because it was not given a table. It was also called without its schema, so one installed outside the search path failed.
@@ -19,7 +34,6 @@ before trusting anything else.
   - An event trigger function never gets a table.
 - **Limits**:
   - One table that cannot be checked, for example because it stays locked, fails the check for all of them. The report then gives the reason, but not which table.
-  - The sample call of a trigger function always fails, because PostgreSQL only runs one from a trigger.
 - **Verification**: recorded in the pull request. The stand-in now returns recorded rows for these cases too, from a schema outside the search path, and the real extension passes the same tests.
 
 ## A profile says which analyzer its findings came from - 22 December 2026
