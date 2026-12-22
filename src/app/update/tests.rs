@@ -14779,6 +14779,7 @@ fn routine_review_model(environment: Environment, rollback: bool) -> Model {
         Message::RoutinesLoaded {
             request,
             result: Box::new(Ok(vec![crate::routine::RoutineSignature {
+                oid: 0,
                 schema: "public".into(),
                 name: "close_month".into(),
                 identity: "public.close_month()".into(),
@@ -17340,12 +17341,82 @@ fn routine_profile(
     crate::routine::RoutineProfileReport {
         routine,
         findings: Vec::new(),
+        analyzer: crate::routine::RoutineAnalyzer::Builtin,
         invocation_sql: "CALL \"public\".\"close_month\"();".into(),
         notices: Vec::new(),
         elapsed_ms: error.is_none().then_some(1.5),
         sample_call_error: error,
         rolled_back: true,
         has_plpgsql_check: false,
+        plpgsql_check_error: None,
+    }
+}
+
+#[test]
+fn the_profile_screen_says_which_analyzer_answered_and_why() {
+    use crate::routine::{RoutineAnalyzer, RoutineProfileReport};
+    let screen = |size: (u16, u16), adjust: &dyn Fn(&mut RoutineProfileReport)| {
+        let mut model = routine_review_model(Environment::Local, true);
+        update(&mut model, Message::Resized(size.0, size.1));
+        update(&mut model, Message::Action(Action::Insert('p')));
+        let request = model.routine_runner_request;
+        let routine = model.routine_runner.as_ref().unwrap().routines[0].clone();
+        let mut report = routine_profile(routine, None);
+        adjust(&mut report);
+        let result = Box::new(Ok(report));
+        update(&mut model, Message::RoutineProfiled { request, result });
+        split_frame(&model)
+    };
+    for size in [(100, 30), (80, 24)] {
+        let absent = screen(size, &|_| {});
+        assert!(
+            absent.contains("Engine: builtin static analyzer  Findings: 0"),
+            "{absent}"
+        );
+        assert!(!absent.contains("plpgsql_check"), "{absent}");
+
+        let answered = screen(size, &|report| {
+            report.has_plpgsql_check = true;
+            report.analyzer = RoutineAnalyzer::PlpgsqlCheck;
+            report.findings = vec![crate::routine::plpgsql_check_finding(
+                Some(3),
+                Some("SQL statement".into()),
+                Some("error"),
+                "column \"missing\" does not exist".into(),
+            )];
+        });
+        for part in [
+            "Engine: plpgsql_check  Findings: 1",
+            "[Error] plpgsql_check:line 3 column \"missing\" does not exist",
+            "Statement: SQL statement",
+        ] {
+            assert!(answered.contains(part), "{size:?} {part}\n{answered}");
+        }
+
+        let silent = screen(size, &|report| report.has_plpgsql_check = true);
+        for part in [
+            "Engine: builtin static analyzer  Findings: 0",
+            "plpgsql_check ran and found nothing.",
+            "detected in routine",
+        ] {
+            assert!(silent.contains(part), "{size:?} {part}\n{silent}");
+        }
+
+        let refused = screen(size, &|report| {
+            report.has_plpgsql_check = true;
+            report.plpgsql_check_error = Some(
+                Diagnostic::new(DiagnosticKind::Query, "missing trigger relation", "fixture")
+                    .technical("SQLSTATE", "22023")
+                    .into(),
+            );
+        });
+        for part in [
+            "Engine: builtin static analyzer  Findings: 0",
+            "plpgsql_check failed: missing trigger relation (SQLSTATE 22023)",
+            "The built-in checks found no issues.",
+        ] {
+            assert!(refused.contains(part), "{size:?} {part}\n{refused}");
+        }
     }
 }
 
@@ -17412,6 +17483,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
     // 2. Deliver loaded routines
     let sample_routines = vec![
         crate::routine::RoutineSignature {
+            oid: 0,
             schema: "public".to_string(),
             name: "calculate_tax".to_string(),
             identity: "public.calculate_tax(numeric, numeric)".to_string(),
@@ -17440,6 +17512,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
             security_definer: false,
         },
         crate::routine::RoutineSignature {
+            oid: 0,
             schema: "public".to_string(),
             name: "log_event".to_string(),
             identity: "public.log_event(text)".to_string(),

@@ -32,9 +32,22 @@ PostgreSQL reads the types, as `regprocedure` does, so `int` and `timestamptz` w
 
 A parameter name is used exactly as typed, or in double quotes as in SQL: `-a "my arg=5"` and `-a '"my arg"=5'` are the same. A parameter without a name is listed as `arg1`, `arg2` and so on, by its place among all the parameters. A parameter of a polymorphic type such as `anyelement` takes its type from the value, and a value given here has none, so the call is refused with exit `2` unless another parameter's default settles the type.
 
+A signature chooses the routine, but PostgreSQL still picks what the SQL runs. If it would run another overload, such as `f(text)` for `f(anycompatible)`, `run-routine` calls nothing, exits `2` and names the other one. `profile-routine` reports the same reason for its sample call. Write such a call in SQL with a typed value, such as `5::integer`. The [compatibility notes](../support/compatibility.md) say how the server is asked.
+
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
+
+Its findings come from the `plpgsql_check` extension when the database has it, and otherwise from built-in checks of the source text. The built-in checks also stand in when the extension finds nothing or cannot check the routine. The report says which one you are reading:
+
+| | Table | JSON |
+| --- | --- | --- |
+| The extension's findings | `Profiler: plpgsql_check` | `analyzer` is `plpgsql_check` |
+| It found nothing | `Profiler: builtin static analyzer`, then `plpgsql_check ran and found nothing.` | `analyzer` is `builtin`, `has_plpgsql_check` is `true` |
+| It failed | `Profiler: builtin static analyzer`, then `plpgsql_check failed:` and the reason | the same, and `plpgsql_check_error` holds the `message` and `sqlstate` |
+| Not installed | `Profiler: builtin static analyzer` | `analyzer` is `builtin`, `has_plpgsql_check` is `false` |
+
+`plpgsql_check` refuses a routine in another language. It also refuses a table trigger function with `missing trigger relation`, because it needs the table and Ignatius does not pass one. You can name the table in a comment inside the function: `@plpgsql_check_options: relid = schema.table`.
 
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
