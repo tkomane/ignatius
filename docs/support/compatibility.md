@@ -1011,12 +1011,36 @@ CLI applies the same rule through `--confirm-production` on `maintain` and
 `run-routine`; it has no `CLUSTER` command. Rollback undoes only what
 PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
 
-Both screens send their commands on the object tree's connection when it is
+The routine runner sends its calls on the object tree's connection when it is
 open. That session is read-only, so PostgreSQL refuses an ordinary write from a
 routine there even after approval, and the routine runner does not show the
 error yet. Use `ignatius run-routine --rollback false` for a call that writes.
-The session also has a 30 second statement timeout, which cancels a longer
-`VACUUM FULL`. `ignatius maintain` uses the timeout you give it, or none.
+
+Maintenance works on the table you choose, or on the whole database when you
+choose that. It never takes a missing name to mean the whole database. For the
+whole database, `CLUSTER` covers only tables clustered before. The screen has no
+`REINDEX` for a whole database; use `ignatius maintain reindex --database`.
+
+It runs on the query connection, so an unqualified table name follows that
+session's `search_path` and the command runs as its current role:
+
+- **Time limits.** Ignatius sets none of its own. The connection's
+  `statement_timeout`, `lock_timeout` and, from PostgreSQL 17,
+  `transaction_timeout` apply, wherever they were set. The screen shows what
+  PostgreSQL reports when the tab is opened. With no `lock_timeout`, a command
+  waits for its lock as long as it takes, and new readers of the table queue
+  behind a waiting `VACUUM FULL`, `CLUSTER` or `REINDEX`.
+- **One at a time.** It does not start while a transaction is open or a statement
+  is running there. While it runs the screen stays open, and `Ctrl+C` asks
+  PostgreSQL to cancel. The Live Progress tab reads on the object tree's
+  connection, so it answers during a run. If that connection could not be opened,
+  the tab waits for the run instead.
+- **Stopping early.** A cancelled or timed-out `REINDEX CONCURRENTLY` can leave an
+  invalid index behind. PostgreSQL's `REINDEX` page says how to remove it.
+
+`ignatius maintain` applies a 30 second statement timeout unless
+`--statement-timeout`, the profile or `[connection]` in the configuration sets
+one. Use `--statement-timeout 0` for no limit.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run

@@ -402,11 +402,16 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
             (Action::Dismiss, "Close"),
         ]);
     }
-    // A running benchmark cannot be closed yet; cancelling and quitting stay available.
+    // A running benchmark or maintenance command cannot be closed yet;
+    // cancelling and quitting stay available.
     if model
         .query_bench
         .as_ref()
         .is_some_and(|bench| bench.loading)
+        || model
+            .maintenance_ops
+            .as_ref()
+            .is_some_and(|ops| ops.run.is_some())
     {
         return Some(vec![(Action::Cancel, "Cancel"), (Action::Quit, "Quit")]);
     }

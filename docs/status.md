@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Maintenance on a chosen table, without the tree's time limits - 22 December 2026
+
+- **What was wrong**: nothing on the maintenance screen (`Ctrl+K >`) set a target. `VACUUM FULL` and `CLUSTER` always covered the whole database and `REINDEX` always failed. Commands ran on the object tree's session, whose 30 second statement timeout and 5 second lock timeout cancelled longer ones.
+- **Target**: it starts from the table, partitioned table or materialized view selected in the Object Tree. `t` edits it in the name prompt, through `parse_object_name`. `d` chooses the whole database. `MaintenanceTarget` in `src/ops/mod.rs` keeps "nothing chosen" apart from "whole database", so a cleared name runs nothing.
+- **Behaviour change for the owner to accept**: `Enter` on a freshly opened Maintenance Runner tab used to run `VACUUM` on the whole database. It now needs a table or `d` first.
+- **Time limits**: maintenance runs on the query connection, as imports and benchmarks do, under that connection's own limits. Ignatius sets and restores nothing. The screen and the production review show what PostgreSQL reports.
+- **Why not a third connection**: a typed password is never kept and a cloud token can expire, so a connection opened later could fail for reasons unrelated to maintenance. The cost is that the query connection is busy until the run ends. As with a benchmark, the screen stays open meanwhile and `Ctrl+C` cancels.
+- **Production review**: unchanged. It still compares the reviewed command on acceptance, so a changed target closes it with nothing sent. `REINDEX` without `CONCURRENTLY` on a chosen table now reaches it.
+- **Known gap found on the way, not fixed here**: `ignatius maintain` has a 30 second statement timeout of its own when none is configured, because `run_maintain` in `src/cli/mod.rs` passes 30 seconds to `session::connect`, whose second argument is the statement timeout. `--statement-timeout 0` lifts it.
+- **Verification**: recorded in the pull request.
+
 ## The maintenance screen and routine runner ask on production - 22 December 2026
 
 - **What was wrong**: the maintenance screen showed a `Production Guard` and `p` ticked it, but nothing read it. `Enter` sent `VACUUM FULL` or `CLUSTER` to a production connection at once. The routine runner did the same for a call with rollback off, which `ignatius run-routine` refuses.
@@ -11,8 +22,6 @@ before trusting anything else.
 - **Beyond the CLI**: `CLUSTER` asks too. The CLI has no such command, and it takes the same lock as `VACUUM FULL`.
 - **Also changed**: with no live connection, neither screen sends anything. Such a connection has no classification, so it would have passed as not production.
 - **Known gaps found on the way, not fixed here**:
-  - Nothing in the workbench sets the maintenance target. `VACUUM FULL` and `CLUSTER` always cover the whole database, and both `REINDEX` choices always fail with `requires a target table name`.
-  - Maintenance runs on the object tree's session too, and its 30 second statement timeout cancels a longer `VACUUM FULL`.
   - The routine runner sends calls on the object tree's read-only session when it is open. With rollback off, PostgreSQL refuses an ordinary write there, and the screen shows nothing, because `Message::RoutineExecuted` drops the error.
   - One stored procedure in the database stops the routine list from loading, and `ignatius run-routine` panics on it. `pg_get_function_result` is NULL for a procedure, and `discover_routines` in `src/postgres/metadata.rs` reads it as text.
 - **Verification**: recorded in the pull request.

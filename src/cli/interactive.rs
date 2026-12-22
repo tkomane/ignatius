@@ -863,6 +863,7 @@ async fn event_loop(
     let mut watch_next_at: Option<(u64, u64, tokio::time::Instant)> = None;
     let active_bench_cancel: ActiveBenchCancel = Arc::new(std::sync::Mutex::new(None));
     let mut active_workbench_cancel = None;
+    let mut active_maintenance_cancel: Option<(u64, StatementCancellation)> = None;
     let mut namespace_observer: Option<namespace::NamespaceObserver> = None;
 
     loop {
@@ -1342,12 +1343,38 @@ async fn event_loop(
                     );
                 }
                 Effect::ExecuteMaintenance { request, options } => {
+                    let cancellation = StatementCancellation::new();
+                    active_maintenance_cancel = Some((request, cancellation.clone()));
+                    // The query connection, not `reader`: the object tree's has
+                    // short time limits of its own, and must stay free to answer
+                    // the progress tab while this runs.
                     spawn_execute_maintenance(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        Arc::clone(&session),
                         request,
                         options,
+                        cancellation,
                         Arc::clone(&connection_generation),
+                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                    );
+                }
+                Effect::CancelMaintenance { request } => {
+                    if let Some((active, cancellation)) = &active_maintenance_cancel
+                        && *active == request
+                    {
+                        spawn_cancel_maintenance(
+                            tx.clone(),
+                            request,
+                            cancellation.clone(),
+                            connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        );
+                    }
+                }
+                Effect::LoadMaintenanceLimits { request } => {
+                    spawn_load_maintenance_limits(
+                        tx.clone(),
+                        Arc::clone(&session),
+                        request,
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
@@ -3595,28 +3622,80 @@ fn spawn_execute_maintenance(
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
     options: crate::ops::MaintenanceOptions,
+    cancellation: StatementCancellation,
     generation: Arc<std::sync::atomic::AtomicU64>,
     request_generation: u64,
 ) {
     tokio::spawn(async move {
-        let opened = {
-            let held = slot.read().await;
-            held.clone()
+        let opened = slot.read().await.clone();
+        // The screen waits for this answer, so there is always one.
+        let result = match &opened {
+            Some(session) => {
+                session
+                    .execute_maintenance_cancellable(&options, &cancellation)
+                    .await
+            }
+            None => Err(Diagnostic::new(
+                DiagnosticKind::Connection,
+                "maintenance did not start, because no session is open",
+                "executing maintenance command",
+            )),
         };
-        let Some(session) = opened else {
-            return;
-        };
-        let result = session.execute_maintenance(&options).await;
         if !connection_generation_is_current(&generation, request_generation) {
             return;
         }
-        let _ = tx.send(connection_message(
+        send_connection_message(
+            &tx,
             request_generation,
             Message::MaintenanceExecuted {
                 request,
                 result: Box::new(result),
             },
-        ));
+        );
+        // This was the query connection, so the workbench has to know it ended.
+        if opened.is_some_and(|session| session.is_closed()) {
+            send_connection_message(&tx, request_generation, Message::ConnectionLost);
+        }
+    });
+}
+
+fn spawn_cancel_maintenance(
+    tx: mpsc::UnboundedSender<Message>,
+    request: u64,
+    cancellation: StatementCancellation,
+    request_generation: u64,
+) {
+    tokio::spawn(async move {
+        if let Err(diagnostic) = cancellation.request_cancel().await {
+            send_connection_message(
+                &tx,
+                request_generation,
+                Message::MaintenanceCancelFailed {
+                    request,
+                    reason: diagnostic.headline,
+                },
+            );
+        }
+    });
+}
+
+fn spawn_load_maintenance_limits(
+    tx: mpsc::UnboundedSender<Message>,
+    slot: SessionSlot,
+    request: u64,
+    request_generation: u64,
+) {
+    tokio::spawn(async move {
+        let opened = slot.read().await.clone();
+        let result = match opened {
+            Some(session) => session.maintenance_limits().await,
+            None => Err("no session is open".to_owned()),
+        };
+        send_connection_message(
+            &tx,
+            request_generation,
+            Message::MaintenanceLimitsLoaded { request, result },
+        );
     });
 }
 

@@ -2018,11 +2018,98 @@ impl Session {
     }
 
     /// Executes a database maintenance operation (VACUUM, ANALYZE, REINDEX, CLUSTER) with notice and duration telemetry (`033-listen-notify-and-maintenance-ops`).
+    ///
+    /// It runs under this session's own `statement_timeout` and `lock_timeout`.
+    /// Nothing here sets or restores a limit, so whoever opened the session
+    /// decides how long maintenance may take.
     pub async fn execute_maintenance(
         &self,
         options: &crate::ops::MaintenanceOptions,
     ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
         let _gate = self.user_sql_gate.lock().await;
+        self.execute_maintenance_locked(options).await
+    }
+
+    /// [`Self::execute_maintenance`] on a session the user is also working in.
+    ///
+    /// It can be cancelled, and it refuses to start inside a transaction:
+    /// `VACUUM` cannot run there, and the others would hold their locks until
+    /// the user ended it.
+    pub async fn execute_maintenance_cancellable(
+        &self,
+        options: &crate::ops::MaintenanceOptions,
+        cancellation: &StatementCancellation,
+    ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
+        let withdrawn = || {
+            Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                "maintenance was cancelled before it was sent",
+                "executing maintenance command",
+            )
+        };
+        let _gate = self
+            .wait_for_user_sql(cancellation)
+            .await
+            .ok_or_else(withdrawn)?;
+        self.require_autocommit(
+            "maintenance",
+            "executing maintenance command",
+            "maintenance command",
+        )
+        .await?;
+        let _execution = cancellation
+            .admit(self.cancel_handle())
+            .ok_or_else(withdrawn)?;
+        self.execute_maintenance_locked(options).await
+    }
+
+    /// Reads the time limits a maintenance run on this session would have.
+    ///
+    /// The server is asked, because a role or database default and a `SET` typed
+    /// in the editor both count and neither is known here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a reason fit for the screen when the session is busy, is inside a
+    /// transaction, or does not answer.
+    pub async fn maintenance_limits(&self) -> Result<crate::ops::MaintenanceLimits, String> {
+        let row = self
+            .read_shared_catalogue(single_row(
+                &self.client,
+                "SELECT current_setting('statement_timeout') AS statement, \
+                 current_setting('lock_timeout') AS lock, \
+                 current_setting('transaction_timeout', true) AS transaction",
+            ))
+            .await
+            .map_err(|deferral| {
+                match deferral {
+                    CatalogueDeferral::Busy => "the query connection is busy",
+                    CatalogueDeferral::Transaction => {
+                        "a transaction is open on the query connection"
+                    }
+                    CatalogueDeferral::StateUnknown => {
+                        "the query connection's transaction state is unknown"
+                    }
+                }
+                .to_owned()
+            })?
+            .map_err(|err| from_query_error(&err, 0).headline)?
+            .ok_or_else(|| "PostgreSQL did not report them".to_owned())?;
+        let read = |name: &str| row.get(name).map(str::to_owned);
+        match (read("statement"), read("lock")) {
+            (Some(statement_timeout), Some(lock_timeout)) => Ok(crate::ops::MaintenanceLimits {
+                statement_timeout,
+                lock_timeout,
+                transaction_timeout: read("transaction"),
+            }),
+            _ => Err("PostgreSQL did not report them".to_owned()),
+        }
+    }
+
+    async fn execute_maintenance_locked(
+        &self,
+        options: &crate::ops::MaintenanceOptions,
+    ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
         let mut options = options.clone();
         if options.target.is_none()
             && matches!(
@@ -2080,7 +2167,15 @@ impl Session {
                 notices,
                 message: format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
             }),
-            Err(e) => Err(from_query_error(&e, 1)),
+            Err(e) => {
+                let mut diagnostic = from_query_error(&e, 1);
+                if diagnostic.kind == DiagnosticKind::Connection {
+                    diagnostic.headline =
+                        "the connection was lost during maintenance; its outcome is unknown"
+                            .to_owned();
+                }
+                Err(diagnostic)
+            }
         }
     }
 
