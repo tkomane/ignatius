@@ -235,8 +235,113 @@ fn a_plpgsql_check_finding_is_an_error_only_when_the_extension_says_so() {
         (Some("compatibility"), ProfileFindingSeverity::Warning),
         (None, ProfileFindingSeverity::Warning),
     ] {
-        let finding = plpgsql_check_finding(Some(3), None, level, "m".to_owned());
-        assert_eq!(finding.severity, severity, "{level:?}");
+        assert_eq!(plpgsql_check_severity(level), severity, "{level:?}");
+    }
+}
+
+fn found_on(message: &str, table: &str, triggers: &[&str]) -> ProfileFinding {
+    ProfileFinding {
+        code: "plpgsql_check".to_owned(),
+        severity: ProfileFindingSeverity::Warning,
+        message: message.to_owned(),
+        line: Some(1),
+        statement: None,
+        detail: None,
+        hint: None,
+        tables: vec![CheckedTable {
+            name: table.to_owned(),
+            triggers: triggers.iter().map(ToString::to_string).collect(),
+        }],
+    }
+}
+
+#[test]
+fn findings_are_joined_only_when_their_triggers_are_all_that_differs() {
+    let hinted = ProfileFinding {
+        hint: Some("only here".to_owned()),
+        ..found_on("same", "public.c", &["x"])
+    };
+    let merged = merge_tables(vec![
+        // The same words twice about one table are two problems.
+        found_on("same", "public.a", &["x"]),
+        found_on("same", "public.a", &["x"]),
+        found_on("other", "public.a", &["x"]),
+        found_on("same", "public.b", &["y"]),
+        found_on("same", "public.b", &["y"]),
+        // One table, seen again with other transition tables.
+        found_on("same", "public.b", &["z"]),
+        hinted.clone(),
+    ]);
+    let seen: Vec<_> = merged
+        .iter()
+        .map(|finding| (finding.message.as_str(), finding.remarks().join(" | ")))
+        .collect();
+    let expected = [
+        (
+            "same",
+            "Tables: public.a (trigger x), public.b (triggers y, z)",
+        ),
+        ("same", "Tables: public.a (trigger x), public.b (trigger y)"),
+        ("other", "Table: public.a (trigger x)"),
+        ("same", "Hint: only here | Table: public.c (trigger x)"),
+    ];
+    assert_eq!(seen, expected.map(|(m, r)| (m, r.to_owned())));
+
+    // Without a table there is nothing to tell two rows apart, so both stay.
+    let plain = ProfileFinding {
+        tables: Vec::new(),
+        ..hinted
+    };
+    assert_eq!(merge_tables(vec![plain.clone(), plain]).len(), 2);
+}
+
+#[test]
+fn a_finding_on_many_tables_counts_the_ones_it_does_not_name() {
+    let on = |count: usize| {
+        let tables = (1..=count).map(|n| found_on("m", &format!("public.t{n}"), &["x"]));
+        merge_tables(tables.collect()).remove(0)
+    };
+    assert!(on(5).remarks()[0].ends_with("public.t5 (trigger x)"));
+    let seven = on(7);
+    assert!(
+        seven.remarks()[0].ends_with("public.t5 (trigger x) and 2 more"),
+        "{:?}",
+        seven.remarks()
+    );
+    assert_eq!(seven.tables.len(), 7, "JSON has them all");
+
+    // These are the server's words and names, so they must not control the terminal.
+    let mut hostile = found_on("m", "public.\"\u{1b}[2J\"", &["\n"]);
+    hostile.detail = Some("a\u{1b}b".to_owned());
+    assert_eq!(
+        hostile.remarks(),
+        [
+            "Detail: a\\x1Bb",
+            "Table: public.\"\\x1B[2J\" (trigger \\n)"
+        ]
+    );
+}
+
+#[test]
+fn a_comment_names_the_table_only_through_the_extensions_relid_option() {
+    for (source, expected) in [
+        ("-- @plpgsql_check_options: relid = t\nBEGIN END", true),
+        (
+            "/* @plpgsql_check_options: fatal_errors = off, RELID=s.t */",
+            true,
+        ),
+        ("-- @plpgsql_check_options: newtable = added", false),
+        (
+            "-- @plpgsql_check_options: anyelementtype = my_relid",
+            false,
+        ),
+        (
+            "-- @plpgsql_check_options: fatal_errors = off\n-- relid = t",
+            false,
+        ),
+        ("BEGIN PERFORM relid FROM t; END", false),
+    ] {
+        assert_eq!(comment_names_checked_table(source), expected, "{source}");
     }
 }
 
@@ -463,6 +568,12 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             message: hostile("finding"),
             line: Some(3),
             statement: Some(hostile("statement")),
+            detail: Some(hostile("detail")),
+            hint: Some(hostile("hint")),
+            tables: vec![CheckedTable {
+                name: hostile("table"),
+                triggers: vec![hostile("trigger")],
+            }],
         }],
         analyzer: RoutineAnalyzer::Builtin,
         invocation_sql: "BEGIN;\nSELECT '\u{1b}[2J\r\n--- Findings ---';".to_owned(),
@@ -504,6 +615,10 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             "state",
             "finding",
             "statement",
+            "detail",
+            "hint",
+            "table",
+            "trigger",
             "severity",
             "message",
         ],
@@ -515,8 +630,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
         ),
         "{table:?}"
     );
-    // Heading (3), failed check, failed call, blank, invocation (4), blank, findings (3), blank, notices (2).
-    assert_eq!(table.lines().count(), 17, "{table}");
+    // Heading (3), failed check, failed call, blank, invocation (4), blank, findings (6), blank, notices (2).
+    assert_eq!(table.lines().count(), 20, "{table}");
 
     let read: RoutineProfileReport =
         serde_json::from_str(&render_routine_profile_json(&report)).expect("reads back");

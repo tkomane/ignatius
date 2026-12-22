@@ -357,6 +357,52 @@ pub struct ProfileFinding {
     pub line: Option<usize>,
     /// Suspect SQL statement or expression fragment if identified.
     pub statement: Option<String>,
+    /// More about the problem, when `plpgsql_check` gave it.
+    pub detail: Option<String>,
+    /// What to do about it, when `plpgsql_check` gave it.
+    pub hint: Option<String>,
+    /// The tables a trigger function was checked against that have this finding.
+    /// Empty for any other routine, and when a comment in it names the table.
+    pub tables: Vec<CheckedTable>,
+}
+
+/// A table that a trigger function was checked against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckedTable {
+    /// Its name with its schema, quoted where PostgreSQL needs it.
+    pub name: String,
+    /// Its triggers that call the function and have the finding.
+    pub triggers: Vec<String>,
+}
+
+impl ProfileFinding {
+    /// How many tables [`remarks`](Self::remarks) names before it counts the rest.
+    const TABLES_NAMED: usize = 5;
+
+    /// The lines that follow the message and the statement, safe to display.
+    #[must_use]
+    pub fn remarks(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (label, text) in [("Detail", &self.detail), ("Hint", &self.hint)] {
+            if let Some(text) = text {
+                lines.push(format!("{label}: {}", sanitize_for_display(text)));
+            }
+        }
+        if !self.tables.is_empty() {
+            let named = self.tables.iter().take(Self::TABLES_NAMED).map(|table| {
+                let plural = if table.triggers.len() == 1 { "" } else { "s" };
+                let triggers = table.triggers.join(", ");
+                sanitize_for_display(&format!("{} (trigger{plural} {triggers})", table.name))
+            });
+            let mut line = named.collect::<Vec<_>>().join(", ");
+            if let Some(rest @ 1..) = self.tables.len().checked_sub(Self::TABLES_NAMED) {
+                line.push_str(&format!(" and {rest} more"));
+            }
+            let plural = if self.tables.len() == 1 { "" } else { "s" };
+            lines.push(format!("Table{plural}: {line}"));
+        }
+        lines
+    }
 }
 
 /// Why a routine call, or its `plpgsql_check`, failed.
@@ -680,35 +726,118 @@ pub fn build_routine_call_sql(
     }
 }
 
-/// The `plpgsql_check` query for one routine, given its
-/// [`identity`](RoutineSignature::identity). A name alone fails with overloads.
-pub(crate) fn plpgsql_check_sql(identity: &str) -> String {
+/// The `plpgsql_check` query for one routine, given the schema the extension is
+/// installed in and the routine's [`identity`](RoutineSignature::identity). A
+/// name alone fails with overloads.
+///
+/// `per_trigger` checks a trigger function once for each table and set of
+/// transition tables it is used with, because the extension needs them and can
+/// find different things. A trigger on a partition is a copy of its parent's.
+pub(crate) fn plpgsql_check_sql(
+    extension_schema: &str,
+    identity: &str,
+    per_trigger: bool,
+) -> String {
+    let check = format!(
+        "{}.plpgsql_check_function_tb",
+        quote_identifier(extension_schema)
+    );
+    let routine = regprocedure_literal(identity);
+    let columns = "c.lineno, c.statement, c.level, c.message, c.detail, c.hint";
+    if !per_trigger {
+        return format!(
+            "SELECT {columns}, NULL::text AS table_name, NULL::text[] AS triggers \
+             FROM {check}({routine}) AS c;"
+        );
+    }
     format!(
-        "SELECT lineno, statement, level, message \
-         FROM plpgsql_check_function_tb({}::pg_catalog.regprocedure);",
+        "SELECT {columns}, t.table_name, t.triggers \
+         FROM (\
+            SELECT g.tgrelid, g.tgoldtable, g.tgnewtable, \
+                pg_catalog.quote_ident(n.nspname) || '.' || pg_catalog.quote_ident(r.relname) \
+                    AS table_name, \
+                pg_catalog.array_agg(g.tgname::text ORDER BY g.tgname) AS triggers \
+            FROM pg_catalog.pg_trigger g \
+            JOIN pg_catalog.pg_class r ON r.oid = g.tgrelid \
+            JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace \
+            WHERE g.tgfoid = {routine} AND g.tgparentid = 0 \
+            GROUP BY g.tgrelid, g.tgoldtable, g.tgnewtable, n.nspname, r.relname\
+         ) AS t \
+         CROSS JOIN LATERAL {check}({routine}, t.tgrelid, \
+            oldtable => t.tgoldtable, newtable => t.tgnewtable) WITH ORDINALITY AS c \
+         ORDER BY t.table_name COLLATE \"C\", t.triggers, c.ordinality;"
+    )
+}
+
+/// Whether a trigger that [`plpgsql_check_sql`] would check uses the routine.
+pub(crate) fn has_trigger_sql(identity: &str) -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger \
+         WHERE tgfoid = {} AND tgparentid = 0);",
+        regprocedure_literal(identity)
+    )
+}
+
+fn regprocedure_literal(identity: &str) -> String {
+    format!(
+        "{}::pg_catalog.regprocedure",
         crate::query::identifiers::quote_literal(identity)
     )
 }
 
-/// One row of [`plpgsql_check_sql`]. The extension has one level for errors, and
-/// its others, such as `warning extra` and `performance`, are kinds of warning.
-pub(crate) fn plpgsql_check_finding(
-    line: Option<i32>,
-    statement: Option<String>,
-    level: Option<&str>,
-    message: String,
-) -> ProfileFinding {
-    ProfileFinding {
-        code: "plpgsql_check".to_owned(),
-        severity: if level == Some("error") {
-            ProfileFindingSeverity::Error
-        } else {
-            ProfileFindingSeverity::Warning
-        },
-        message,
-        line: line.and_then(|line| usize::try_from(line).ok()),
-        statement,
+/// Whether a comment in the routine tells `plpgsql_check` which table to check a
+/// trigger function against. The extension then ignores the table it is given,
+/// so a finding must not be said to come from that one.
+pub(crate) fn comment_names_checked_table(source: &str) -> bool {
+    source
+        .lines()
+        .filter_map(|line| line.split_once("@plpgsql_check_options:"))
+        .flat_map(|(_, options)| options.split(|c: char| !c.is_alphanumeric() && c != '_'))
+        .any(|word| word.eq_ignore_ascii_case("relid"))
+}
+
+/// The severity of a [`plpgsql_check_sql`] row. The extension has one level for
+/// errors, and its others, such as `warning extra` and `performance`, are kinds
+/// of warning.
+pub(crate) fn plpgsql_check_severity(level: Option<&str>) -> ProfileFindingSeverity {
+    if level == Some("error") {
+        ProfileFindingSeverity::Error
+    } else {
+        ProfileFindingSeverity::Warning
     }
+}
+
+/// Joins findings that differ only in the table or trigger they came from, so a
+/// function that many of them use does not repeat each one. Two alike from one
+/// trigger stay two.
+pub(crate) fn merge_tables(findings: Vec<ProfileFinding>) -> Vec<ProfileFinding> {
+    let mut merged: Vec<ProfileFinding> = Vec::new();
+    for mut finding in findings {
+        let Some(from) = finding.tables.pop() else {
+            merged.push(finding);
+            continue;
+        };
+        let known = merged.iter().position(|known| {
+            let repeats = known.tables.iter().any(|table| {
+                table.name == from.name && from.triggers.iter().any(|t| table.triggers.contains(t))
+            });
+            let alike = ProfileFinding {
+                tables: Vec::new(),
+                ..known.clone()
+            };
+            !known.tables.is_empty() && !repeats && alike == finding
+        });
+        let at = known.unwrap_or(merged.len());
+        if known.is_none() {
+            merged.push(finding);
+        }
+        let tables = &mut merged[at].tables;
+        match tables.iter_mut().find(|table| table.name == from.name) {
+            Some(table) => table.triggers.extend(from.triggers),
+            None => tables.push(from),
+        }
+    }
+    merged
 }
 
 /// Builds a test harness execution statement wrapping routine invocation in a savepoint rollback.
@@ -755,6 +884,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                     .to_string(),
                 line: Some(line_num),
                 statement: Some(trimmed.to_string()),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
 
@@ -770,6 +902,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                     .to_string(),
                 line: Some(line_num),
                 statement: Some(trimmed.to_string()),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
 
@@ -787,6 +922,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                         .to_string(),
                 line: Some(line_num),
                 statement: Some(trimmed.to_string()),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
     }
@@ -806,6 +944,9 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
                 ),
                 line: None,
                 statement: Some(format!("{} {}", param.name, param.data_type)),
+                detail: None,
+                hint: None,
+                tables: Vec::new(),
             });
         }
     }
@@ -960,6 +1101,9 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
             );
             if let Some(ref stmt) = finding.statement {
                 push_line(&mut out, &format!("  Statement: {stmt}"));
+            }
+            for remark in finding.remarks() {
+                push_line(&mut out, &format!("  {remark}"));
             }
         }
     }
