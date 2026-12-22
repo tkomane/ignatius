@@ -2561,3 +2561,38 @@ fn session_timeout_cli_flags_validate_and_override_profile() {
         Some(vec!["reporting".to_owned(), "public".to_owned()])
     );
 }
+
+#[test]
+fn routine_parameters_keep_null_and_quoted_literals_and_nothing_else_is_sql() {
+    use crate::routine::RoutineArgument;
+
+    let text = |value: &str| RoutineArgument::Text(value.to_owned());
+    for (raw, expected) in [
+        ("null", RoutineArgument::Null),
+        (" NULL ", RoutineArgument::Null),
+        // One whole literal still stands for its contents.
+        ("'null'", text("null")),
+        ("''", text("")),
+        ("'it''s'", text("it's")),
+        ("' a '", text(" a ")),
+        // Anything else is the text itself.
+        ("", text("")),
+        ("42", text("42")),
+        ("'", text("'")),
+        ("'tis", text("'tis")),
+        ("'a' || 'b'", text("'a' || 'b'")),
+        ("'a'::text); COMMIT; --'", text("'a'::text); COMMIT; --'")),
+    ] {
+        assert_eq!(parse_cli_routine_value(raw), expected, "{raw:?}");
+    }
+
+    let args = parse_cli_routine_args(&["7".into(), "note=a=b".into(), "x".into()]);
+    assert_eq!(
+        args,
+        std::collections::BTreeMap::from([
+            ("$1".to_owned(), text("7")),
+            ("note".to_owned(), text("a=b")),
+            ("$3".to_owned(), text("x")),
+        ])
+    );
+}
