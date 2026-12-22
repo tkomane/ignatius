@@ -16756,10 +16756,11 @@ fn routine_profile(
         routine,
         findings: Vec::new(),
         analyzer: crate::routine::RoutineAnalyzer::Builtin,
-        invocation_sql: "CALL \"public\".\"close_month\"();".into(),
+        invocation_sql: Some("CALL \"public\".\"close_month\"();".into()),
         notices: Vec::new(),
         elapsed_ms: error.is_none().then_some(1.5),
         sample_call_error: error,
+        sample_call_skipped: None,
         rolled_back: true,
         has_plpgsql_check: false,
         plpgsql_check_error: None,
@@ -16885,6 +16886,48 @@ fn the_profile_screen_says_that_the_sample_call_failed_and_why() {
             "The code checks found no issues.",
         ] {
             assert!(frame.contains(part), "{size:?} {part}\n{frame}");
+        }
+    }
+}
+
+#[test]
+fn the_profile_screen_says_that_a_trigger_function_was_not_called_and_why() {
+    for (return_type, reason) in [
+        ("trigger", "only a trigger can run this function"),
+        (
+            "event_trigger",
+            "only an event trigger can run this function",
+        ),
+    ] {
+        for size in [(100, 30), (80, 24)] {
+            let mut model = routine_review_model(Environment::Local, true);
+            update(&mut model, Message::Resized(size.0, size.1));
+            let runner = model.routine_runner.as_mut().unwrap();
+            runner.routines[0].kind = crate::routine::RoutineKind::Function;
+            runner.routines[0].return_type = Some(return_type.into());
+            let routine = runner.routines[0].clone();
+            update(&mut model, Message::Action(Action::Insert('p')));
+            let request = model.routine_runner_request;
+            let skipped = routine.trigger_only_reason().map(str::to_owned);
+            let report = crate::routine::RoutineProfileReport {
+                invocation_sql: None,
+                elapsed_ms: None,
+                sample_call_skipped: skipped,
+                rolled_back: false,
+                ..routine_profile(routine, None)
+            };
+            let result = Box::new(Ok(report));
+            update(&mut model, Message::RoutineProfiled { request, result });
+
+            // It is a plain remark, not a failure, and no call was checked.
+            let frame = split_frame(&model);
+            for part in [
+                format!("Sample call not made: {reason}"),
+                "The code checks found no issues.".into(),
+            ] {
+                assert!(frame.contains(&part), "{size:?} {part}\n{frame}");
+            }
+            assert!(!frame.contains("failed"), "{frame}");
         }
     }
 }

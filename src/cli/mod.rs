@@ -4409,10 +4409,11 @@ fn profile_routine_command(
     }
 
     if presentation.verbose {
-        let sample = report.elapsed_ms.map_or_else(
-            || "the sample call failed".to_owned(),
-            |ms| format!("the sample call took {ms:.2}ms"),
-        );
+        let sample = match (&report.sample_call_skipped, report.elapsed_ms) {
+            (Some(reason), _) => format!("the sample call was not made: {reason}"),
+            (None, Some(ms)) => format!("the sample call took {ms:.2}ms"),
+            (None, None) => "the sample call failed".to_owned(),
+        };
         writeln!(err, "Profiled {} findings; {sample}", report.findings.len())
             .map_err(io_diagnostic)?;
     }

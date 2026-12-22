@@ -178,10 +178,11 @@ fn a_profile_report_says_whether_its_sample_call_failed() {
         routine: sample_function(),
         findings: Vec::new(),
         analyzer: RoutineAnalyzer::Builtin,
-        invocation_sql: "SELECT 1;".to_string(),
+        invocation_sql: Some("SELECT 1;".to_string()),
         notices: Vec::new(),
         elapsed_ms: Some(1.5),
         sample_call_error: None,
+        sample_call_skipped: None,
         rolled_back: true,
         has_plpgsql_check: false,
         plpgsql_check_error: None,
@@ -220,6 +221,28 @@ fn a_profile_report_says_whether_its_sample_call_failed() {
     // A failure the server did not report has no SQLSTATE to show.
     report.sample_call_error = Some(failure.into());
     assert!(!render_routine_profile_table(&report).contains("SQLSTATE"));
+}
+
+#[test]
+fn only_the_two_trigger_types_keep_a_routine_from_being_called() {
+    let mut routine = sample_function();
+    for (return_type, reason) in [
+        (
+            Some("trigger"),
+            Some("only a trigger can run this function"),
+        ),
+        (
+            Some("event_trigger"),
+            Some("only an event trigger can run this function"),
+        ),
+        // A table can have either name. PostgreSQL then writes its schema.
+        (Some("public.trigger"), None),
+        (Some("integer"), None),
+        (None, None),
+    ] {
+        routine.return_type = return_type.map(str::to_owned);
+        assert_eq!(routine.trigger_only_reason(), reason, "{return_type:?}");
+    }
 }
 
 #[test]
