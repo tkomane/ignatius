@@ -72,7 +72,8 @@ before=$(stty -g) &&
     else
         set --
     fi
-    "$CLIENT" --ascii --color never --no-history connect "$CONNECTION_TARGET" "$@"
+    sh -c 'echo "$$" > "$CLIENT_PID" && exec "$CLIENT" "$@"' client \
+        --ascii --color never --no-history connect "$CONNECTION_TARGET" "$@"
 } &&
 [ "$before" = "$(stty -g)" ] && echo PTY-restored"#;
         if cfg!(target_os = "linux") {
@@ -93,6 +94,7 @@ before=$(stty -g) &&
             .env("NO_COLOR", "1")
             .env("CLIENT", env!("CARGO_BIN_EXE_ignatius"))
             .env("TTY_RECORD", &tty)
+            .env("CLIENT_PID", root.join("client-pid"))
             .env(
                 "CONNECTION_TARGET",
                 "postgres://someone@127.0.0.1:1/nothing?connect_timeout=2",
@@ -190,6 +192,22 @@ before=$(stty -g) &&
             .status()
             .unwrap();
         assert!(status.success(), "resize PTY to {columns}x{rows}");
+    }
+
+    /// Sends one key while resize signals keep arriving, then nothing more.
+    fn send_amid_resize_signals(&mut self, key: &[u8]) {
+        let pid = fs::read_to_string(self.tty.with_file_name("client-pid")).unwrap();
+        let mut signals = Command::new("/bin/sh")
+            .args(["-c", r#"while kill -WINCH "$1"; do :; done"#, "signals"])
+            .arg(pid.trim())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        self.send(key);
+        std::thread::sleep(Duration::from_millis(20));
+        signals.kill().unwrap();
+        signals.wait().unwrap();
     }
 
     fn review_removal(&mut self) {
@@ -3749,4 +3767,23 @@ fn compact_snippet_library_keeps_its_selection_on_empty_insert_and_at_tab_capaci
     );
     pty.quit();
     assert!(fs::read(snippet).unwrap().is_empty());
+}
+
+#[test]
+fn a_key_that_arrives_with_a_resize_takes_effect_without_another_key() {
+    const SQL: &str = "SELECT 1;";
+    let root = TempDir::new().unwrap();
+    let mut pty = Workbench::with_sql(root.path(), SQL);
+    pty.expect_screen(&["Connection failed", SQL], &[]);
+
+    // The key and the signal must be ready in the same poll, which no single
+    // attempt guarantees. A key left unread stays unread until the next one,
+    // so each step waits for its own effect before sending anything else.
+    for _ in 0..10 {
+        pty.send_amid_resize_signals(b"\x10"); // Ctrl+P
+        pty.expect_screen(&[COMMANDS], &[]);
+        pty.send_amid_resize_signals(b"\x1b"); // Esc
+        pty.expect_screen(&[SQL], &[COMMANDS]);
+    }
+    pty.quit();
 }
