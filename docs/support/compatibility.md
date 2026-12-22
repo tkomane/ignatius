@@ -1011,12 +1011,27 @@ CLI applies the same rule through `--confirm-production` on `maintain` and
 `run-routine`; it has no `CLUSTER` command. Rollback undoes only what
 PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
 
-Both screens send their commands on the object tree's connection when it is
-open. That session is read-only, so PostgreSQL refuses an ordinary write from a
-routine there even after approval, and the routine runner does not show the
-error yet. Use `ignatius run-routine --rollback false` for a call that writes.
-The session also has a 30 second statement timeout, which cancels a longer
-`VACUUM FULL`. `ignatius maintain` uses the timeout you give it, or none.
+Where a routine call runs depends on rollback:
+
+- **Off**: on your own session, under its timeouts. It is refused while a
+  statement is running there, while a transaction is open or has failed, and
+  when the session is read-only. The screen stays open until the call ends, and
+  `Ctrl+C` asks PostgreSQL to cancel it. If the connection is lost, the screen
+  says that it is unknown whether the changes were kept.
+- **On**: on the object tree's connection when it is open. That session is
+  read-only with a 30 second statement timeout, so PostgreSQL refuses an
+  ordinary write even though it would be rolled back, and the screen says so. To
+  try a routine that writes, use `ignatius run-routine`, which rolls back by
+  default.
+
+In both, and in the CLI, the server is asked first whether the session is inside
+a transaction, and the call does not start if it is. A procedure that commits as
+it goes keeps what it committed even if it then fails, and PostgreSQL does not
+let it commit at all with rollback on.
+
+Maintenance runs on the object tree's connection when it is open, whose 30
+second statement timeout cancels a longer `VACUUM FULL`. `ignatius maintain`
+uses the timeout you give it, or none.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. With rollback off every run

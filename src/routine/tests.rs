@@ -8,7 +8,7 @@ fn sample_function() -> RoutineSignature {
         name: "calculate_tax".to_string(),
         kind: RoutineKind::Function,
         language: "plpgsql".to_string(),
-        return_type: "numeric".to_string(),
+        return_type: Some("numeric".to_string()),
         is_set_returning: false,
         params: vec![
             RoutineParam {
@@ -38,7 +38,7 @@ fn sample_procedure() -> RoutineSignature {
         name: "archive_invoices".to_string(),
         kind: RoutineKind::Procedure,
         language: "plpgsql".to_string(),
-        return_type: "void".to_string(),
+        return_type: None,
         is_set_returning: false,
         params: vec![
             RoutineParam {
@@ -93,8 +93,8 @@ fn display_signature_formats_cleanly() {
     let proc = sample_procedure();
     let proc_sig = proc.display_signature();
     assert_eq!(
-        proc_sig,
-        "billing.archive_invoices(before_date date, OUT archived_count integer) -> void"
+        proc_sig, "billing.archive_invoices(before_date date, OUT archived_count integer)",
+        "a procedure has no return type"
     );
 }
 
@@ -117,8 +117,31 @@ fn build_routine_call_sql_for_function_and_procedure() {
     proc_args.insert("before_date".to_string(), "2026-01-01".to_string());
     let proc_sql = build_routine_call_sql(&proc, &proc_args);
     assert_eq!(
-        proc_sql,
-        "CALL \"billing\".\"archive_invoices\"('2026-01-01'::date);"
+        proc_sql, "CALL \"billing\".\"archive_invoices\"('2026-01-01'::date, NULL::integer);",
+        "CALL needs a placeholder for the OUT parameter"
+    );
+
+    // The placeholder takes no value, so `$1` stays the first input.
+    let mut out_first = proc;
+    out_first.params.reverse();
+    let args = BTreeMap::from([("$1".to_string(), "2026-01-01".to_string())]);
+    assert_eq!(
+        build_routine_call_sql(&out_first, &args),
+        "CALL \"billing\".\"archive_invoices\"(NULL::integer, '2026-01-01'::date);"
+    );
+
+    // A function returns its OUT parameters, so SELECT must not pass them.
+    let mut function = sample_function();
+    function.params.push(RoutineParam {
+        name: "total".to_string(),
+        data_type: "numeric".to_string(),
+        mode: ParamMode::Out,
+        default_value: None,
+        has_default: false,
+    });
+    assert_eq!(
+        build_routine_call_sql(&function, &BTreeMap::new()),
+        "SELECT \"public\".\"calculate_tax\"(NULL::numeric, 0.0825::numeric);"
     );
 }
 
@@ -217,7 +240,7 @@ fn a_routine_argument_holding_a_backslash_is_one_portable_literal() {
         name: "f".to_owned(),
         kind: RoutineKind::Function,
         language: "sql".to_owned(),
-        return_type: "text".to_owned(),
+        return_type: Some("text".to_owned()),
         is_set_returning: false,
         params: parse_routine_arguments("v text"),
         source: String::new(),

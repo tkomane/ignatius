@@ -5254,6 +5254,106 @@ fn plpgsql_routine_runner_and_profiler_integration() {
 }
 
 #[test]
+fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("routine_proc_{}", std::process::id());
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(9610)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{sql}: {done:?}");
+        done
+    };
+    let rows = || {
+        let done = run(&format!("SELECT count(*) FROM {schema}.log"));
+        done.statements[0].result_set.as_ref().unwrap().rows[0][0].clone()
+    };
+    let count = |n: &str| ignatius::query::Cell::Text(n.into());
+    run(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.log (n int);
+         CREATE PROCEDURE {schema}.record_write(n int) LANGUAGE plpgsql AS $$
+             BEGIN INSERT INTO {schema}.log VALUES (n); RAISE NOTICE 'wrote %', n; END $$;
+         CREATE PROCEDURE {schema}.add_one(IN a int, OUT b int) LANGUAGE plpgsql AS $$
+             BEGIN b := a + 1; END $$;
+         CREATE PROCEDURE {schema}.fails() LANGUAGE plpgsql AS $$
+             BEGIN INSERT INTO {schema}.log VALUES (0); RAISE EXCEPTION 'on purpose'; END $$;
+         CREATE FUNCTION {schema}.plain() RETURNS int LANGUAGE sql AS 'SELECT 1';"
+    ));
+
+    let routines = fx
+        .block_on(fx.session.discover_routines(Some(&schema), None))
+        .expect("a procedure does not stop the list");
+    let signatures: Vec<_> = routines.iter().map(|r| r.display_signature()).collect();
+    assert_eq!(
+        signatures,
+        [
+            format!("{schema}.add_one(a integer, OUT b integer)"),
+            format!("{schema}.fails()"),
+            format!("{schema}.plain() -> integer"),
+            format!("{schema}.record_write(n integer)"),
+        ]
+    );
+
+    let call = |name: &str, value: Option<&str>, rollback: bool| {
+        fx.block_on(
+            fx.session
+                .execute_routine(&ignatius::routine::RoutineExecutionOptions {
+                    schema: schema.clone(),
+                    name: name.to_owned(),
+                    args: value
+                        .map(|value| ("$1".to_owned(), value.to_owned()))
+                        .into_iter()
+                        .collect(),
+                    rollback_savepoint: rollback,
+                    timeout_ms: None,
+                }),
+        )
+    };
+
+    // The notice shows the write really ran before it was rolled back.
+    let undone = call("record_write", Some("1"), true).expect("rolled back call");
+    assert!(undone.rolled_back);
+    assert_eq!(undone.notices[0].message, "wrote 1");
+    assert_eq!(rows(), count("0"));
+    let kept = call("record_write", Some("2"), false).expect("kept call");
+    assert!(!kept.rolled_back);
+    assert_eq!(rows(), count("1"));
+
+    let out = call("add_one", Some("41"), true).expect("OUT parameter");
+    assert_eq!(
+        (out.columns, out.rows),
+        (vec!["b".into()], vec![vec!["42".into()]])
+    );
+
+    // A failed call leaves the session usable, outside any transaction.
+    for rollback in [true, false] {
+        let failed = call("fails", None, rollback).unwrap_err();
+        assert_eq!(failed.headline, "on purpose");
+        let after = run("SELECT 1");
+        assert_eq!(
+            after.transaction,
+            ignatius::query::result::TransactionState::Autocommit
+        );
+        assert_eq!(rows(), count("1"));
+    }
+
+    // Inside the caller's transaction either mode would end or join it.
+    run(&format!("BEGIN; INSERT INTO {schema}.log VALUES (3);"));
+    for rollback in [true, false] {
+        let refused = call("record_write", Some("4"), rollback).unwrap_err();
+        assert!(
+            refused.headline.contains("not outside a transaction"),
+            "{}",
+            refused.headline
+        );
+    }
+    run("COMMIT");
+    assert_eq!(rows(), count("2"), "the caller's own work is untouched");
+
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+}
+
+#[test]
 fn postgres_listen_notify_and_maintenance_operations() {
     let uri = target_or_skip!();
     let fx = fixture(&uri);

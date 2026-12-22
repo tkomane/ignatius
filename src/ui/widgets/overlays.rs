@@ -3580,19 +3580,51 @@ pub(crate) fn render_routine_runner(
         return;
     }
 
+    // A server's reason can be longer than one row, and it must not be cut
+    // while the body still has rows to give.
+    let status_lines: Vec<Line<'_>> = state
+        .status_message
+        .iter()
+        .map(|message| {
+            let failed = ["failed:", "Could not", "was lost"]
+                .iter()
+                .any(|word| message.contains(word));
+            Line::from(vec![
+                Span::styled("Status: ", theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(message),
+                    theme
+                        .style(if failed {
+                            Token::Danger
+                        } else {
+                            Token::Warning
+                        })
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ])
+        })
+        .collect();
+    let status_height = super::wrapped_line_count(&status_lines, inner.width)
+        .min(inner.height.saturating_sub(7).max(1))
+        .min(if status_lines.is_empty() { 0 } else { 5 });
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Step tabs
-            Constraint::Length(1), // Spacer
-            Constraint::Min(4),    // Body
-            Constraint::Length(1), // Footer hints
+            Constraint::Length(1),             // Step tabs
+            Constraint::Length(1),             // Spacer
+            Constraint::Min(4),                // Body
+            Constraint::Length(status_height), // Status
+            Constraint::Length(1),             // Footer hints
         ])
         .split(inner);
 
     let step_area = chunks[0];
     let body_area = chunks[2];
-    let footer_area = chunks[3];
+    let footer_area = chunks[4];
+    Paragraph::new(status_lines)
+        .wrap(Wrap { trim: true })
+        .render(chunks[3], buf);
 
     // 1. Step Tab bar
     let unicode = !presentation.glyphs.is_ascii();
@@ -3664,7 +3696,9 @@ pub(crate) fn render_routine_runner(
                         "Loading routine signatures from pg_proc...",
                         theme.style(Token::Muted),
                     )));
-                } else {
+                } else if state.status_message.is_none() {
+                    // With a status, the list was never read, so nothing is
+                    // known about what the database holds.
                     lines.push(Line::from(Span::styled(
                         "No matching routines found in database catalog.",
                         theme.style(Token::Muted),
@@ -3732,7 +3766,11 @@ pub(crate) fn render_routine_runner(
                         Span::styled(format!("{:<10}", kind_str), row_style),
                         Span::styled(col_vbar.clone(), theme.style(Token::Border)),
                         Span::styled(
-                            truncate_to_width(&sanitize_for_display(&r.return_type), 30, unicode),
+                            truncate_to_width(
+                                &sanitize_for_display(r.return_type.as_deref().unwrap_or("-")),
+                                30,
+                                unicode,
+                            ),
                             row_style,
                         ),
                     ]));
@@ -3854,7 +3892,11 @@ pub(crate) fn render_routine_runner(
 
             if state.executing {
                 lines.push(Line::from(Span::styled(
-                    "Executing routine within test harness...",
+                    if state.live_call {
+                        "Running on your session, with rollback off. Ctrl+C cancels."
+                    } else {
+                        "Executing routine within test harness..."
+                    },
                     theme.style(Token::Focus),
                 )));
             } else if let Some(res) = &state.last_result {
