@@ -4,6 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## The terminal check no longer fails on a macOS kernel flag - 22 December 2026
+
+- **What was wrong**: two full runs on macOS each had one test in `tests/guided_commands_contract.rs` fail after Ctrl+Q with `script exited with exit status: 1`. The client had exited 0 and restored every setting it changed. The test compared `stty -g` exactly, and one bit differed: `lflag` was `200005cb` instead of `5cb`. That bit is `PENDIN`, which the macOS kernel sets whenever a terminal goes from raw back to canonical mode, even with nothing typed. Setting the original attributes again cannot clear it. The next key, read or `select` does.
+- **Why it was rare, and new**: with crossterm's default reader, the kernel clears the flag during the restore, because the terminal is registered with kqueue. The `use-dev-tty` reader, on since 22 December 2026, waits in `select` for up to 100 ms at a time on a thread that stops once the client is quitting. If a busy machine makes the quit outlast that wait, nothing clears the flag before the client exits.
+- **What changed**: tests only. `tests/support/tty_attributes.rs` ignores `PENDIN` and compares everything else exactly, for both `tests/guided_commands_contract.rs` and `tests/terminal_restore.rs`, which had the same comparison. A failure now prints the client's exit status, both readings and the transcript. The client is unchanged: a shell works normally with the flag set, and `/usr/bin/less` leaves it set too.
+- **Verification**, in owned macOS PTYs:
+  - Client built with a temporary 150 ms delay before the restore: the flag was left set in 200 of 200 quits with the `use-dev-tty` reader and 0 of 200 with the default reader.
+  - Unmodified client, paused for 120 ms just after Ctrl+Q: 5 of 2,660 quits with the `use-dev-tty` reader and 0 of 2,400 with the default reader. Without a pause, 0 of 1,500 with either.
+  - Every one of those 205 terminals matched its original attributes exactly after one ordinary line was read. With the flag set, `zsh`, `bash` and `sh` each ran the next typed command.
+  - With the delayed client, both tests that had failed did so again under the exact comparison and passed under the corrected one.
+  - Full suite and hosted CI: recorded in the pull request.
+  - Nobody has tried it by hand in a terminal emulator. Linux readings are still compared whole.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
 ## The routine runner takes argument values - 22 December 2026
 
 - **What was wrong**: nothing on the screen could set a value, so every call used each parameter's default, or `NULL`. A parameter that was never set looked the same as an empty one.
@@ -14,7 +28,7 @@ before trusting anything else.
   - Values, the last result and the last profile are cleared when another routine is selected. None of them can change while a request runs, so an answer is never shown beside values it did not come from.
 - **The SQL a value becomes**: every value is now one string literal, for the CLI too. Before, a value that began with a quote was sent as raw SQL and could end the call and start another statement. A number was sent bare, so `007` reached a `text` parameter as `7`. A cast to `character` or `bit` kept only the first character. A `VARIADIC` routine could not be called at all.
 - **Behaviour change in `run-routine`**: `-a n=1.5` for an `integer` is now refused by PostgreSQL, where it was rounded to `2`. A SQL expression such as `'a' || 'b'` is now passed as that text. One whole SQL string, such as `'it''s'`, still stands for its contents.
-- **Decision for the owner**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
+- **Decided by the owner on 22 December 2026**: a call still runs when a parameter without a default was never set, and sends `NULL`. The screen says so, but does not refuse.
 - **Known gaps**:
   - A parameter without a name whose type has several words, such as `f(double precision)`, is read as a name and a type, so its call fails.
   - A parameter with a polymorphic type, such as `anyelement`, cannot be given a value, because a quoted value does not say which type is meant.
