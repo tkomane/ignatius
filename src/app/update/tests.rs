@@ -14781,6 +14781,7 @@ fn routine_review_model(environment: Environment, rollback: bool) -> Model {
             result: Box::new(Ok(vec![crate::routine::RoutineSignature {
                 schema: "public".into(),
                 name: "close_month".into(),
+                identity: "public.close_month()".into(),
                 kind: crate::routine::RoutineKind::Procedure,
                 language: "plpgsql".into(),
                 return_type: None,
@@ -16033,6 +16034,7 @@ fn the_routine_that_runs_is_the_overload_that_was_shown() {
     let runner = model.routine_runner.as_mut().unwrap();
     let mut overload = runner.routines[0].clone();
     overload.params = crate::routine::parse_routine_arguments("IN month date");
+    overload.identity = "public.close_month(date)".into();
     runner.routines.push(overload.clone());
     update(&mut model, Message::Action(Action::Move(Direction::Down)));
 
@@ -16372,6 +16374,104 @@ fn the_production_review_shows_and_sends_the_typed_values() {
 }
 
 #[test]
+fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
+    let mut model = routine_review_model(Environment::Local, true);
+    let runner = model.routine_runner.as_mut().unwrap();
+    let mut overload = runner.routines[0].clone();
+    overload.params = crate::routine::parse_routine_arguments("IN month date");
+    overload.identity = "public.close_month(date)".into();
+    runner.routines.push(overload.clone());
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let effects = update(&mut model, Message::Action(Action::Insert('p')));
+    let [Effect::ProfileRoutine { request, routine }] = effects.as_slice() else {
+        panic!("one profile, got {effects:?}")
+    };
+    assert_eq!(**routine, overload);
+
+    // The report names its overload, and is not shown for another one.
+    let request = *request;
+    let result = Box::new(Ok(routine_profile(overload, None)));
+    update(&mut model, Message::RoutineProfiled { request, result });
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Profiling Target: public.close_month(date)"),
+        "{frame}"
+    );
+    assert!(frame.contains("detected in routine"), "{frame}");
+    update(&mut model, Message::Action(Action::Insert('1')));
+    update(&mut model, Message::Action(Action::Move(Direction::Up)));
+    update(&mut model, Message::Action(Action::Insert('3')));
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("Profiling Target: public.close_month()"),
+        "{frame}"
+    );
+    assert!(!frame.contains("detected in routine"), "{frame}");
+}
+
+/// A profile without findings, whose sample call failed if `error` is given.
+fn routine_profile(
+    routine: crate::routine::RoutineSignature,
+    error: Option<crate::routine::RoutineCallError>,
+) -> crate::routine::RoutineProfileReport {
+    crate::routine::RoutineProfileReport {
+        routine,
+        findings: Vec::new(),
+        invocation_sql: "CALL \"public\".\"close_month\"();".into(),
+        notices: Vec::new(),
+        elapsed_ms: error.is_none().then_some(1.5),
+        sample_call_error: error,
+        rolled_back: true,
+        has_plpgsql_check: false,
+    }
+}
+
+#[test]
+fn the_profile_screen_says_that_the_sample_call_failed_and_why() {
+    let screen = |error: Option<(&str, &str)>, size: (u16, u16)| {
+        let mut model = routine_review_model(Environment::Local, true);
+        update(&mut model, Message::Resized(size.0, size.1));
+        update(&mut model, Message::Action(Action::Insert('p')));
+        let request = model.routine_runner_request;
+        let routine = model.routine_runner.as_ref().unwrap().routines[0].clone();
+        let error = error.map(|(message, state)| {
+            Diagnostic::new(DiagnosticKind::Query, message, "fixture")
+                .technical("SQLSTATE", state)
+                .into()
+        });
+        let result = Box::new(Ok(routine_profile(routine, error)));
+        update(&mut model, Message::RoutineProfiled { request, result });
+        split_frame(&model)
+    };
+    for size in [(100, 30), (80, 24)] {
+        let frame = screen(None, size);
+        assert!(!frame.contains("Sample call failed"), "{frame}");
+        assert!(frame.contains("detected in routine"), "{frame}");
+
+        let frame = screen(Some(("division by zero", "22012")), size);
+        assert!(
+            frame.contains("Sample call failed: division by zero (SQLSTATE 22012)"),
+            "{frame}"
+        );
+        assert!(!frame.contains("detected in routine"), "{frame}");
+        assert!(!frame.contains("read-only connection"), "{frame}");
+
+        // A reason longer than a row wraps, and the way out is named.
+        let long = "cannot execute INSERT in a read-only transaction, said at a length that needs a second row here";
+        let frame = screen(Some((long, "25006")), size);
+        for part in [
+            "Sample call failed: cannot execute INSERT",
+            "second row here",
+            "read-only connection",
+            "ignatius profile-routine",
+            "The code checks found no issues.",
+        ] {
+            assert!(frame.contains(part), "{size:?} {part}\n{frame}");
+        }
+    }
+}
+
+#[test]
 fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
     let mut model = connected();
     let initial_text = model.editor.text().to_string();
@@ -16391,6 +16491,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
         crate::routine::RoutineSignature {
             schema: "public".to_string(),
             name: "calculate_tax".to_string(),
+            identity: "public.calculate_tax(numeric, numeric)".to_string(),
             kind: crate::routine::RoutineKind::Function,
             language: "plpgsql".to_string(),
             return_type: Some("numeric".to_string()),
@@ -16418,6 +16519,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
         crate::routine::RoutineSignature {
             schema: "public".to_string(),
             name: "log_event".to_string(),
+            identity: "public.log_event(text)".to_string(),
             kind: crate::routine::RoutineKind::Procedure,
             language: "plpgsql".to_string(),
             return_type: None,

@@ -14,6 +14,7 @@
 
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
+use ignatius::postgres::session::StatementCancellation;
 use ignatius::postgres::{KeyExchange, StreamEvent, TlsState, session};
 use ignatius::query::ParameterBindings;
 use ignatius::query::result::{ExecutionStatus, JobId};
@@ -5209,18 +5210,22 @@ fn plpgsql_routine_runner_and_profiler_integration() {
         })
         .into();
 
-    let exec_opts = ignatius::routine::RoutineExecutionOptions {
-        schema: "public".to_string(),
-        name: "test_calculate_tax".to_string(),
-        args,
-        rollback_savepoint: true,
-        timeout_ms: Some(15_000),
+    let call = ignatius::routine::RoutineCall {
+        routine: routine.clone(),
+        options: ignatius::routine::RoutineExecutionOptions {
+            args,
+            rollback_savepoint: true,
+            timeout_ms: Some(15_000),
+        },
     };
 
-    let exec_res = fx.block_on(fx.session.execute_routine(&exec_opts));
+    let exec_res = fx.block_on(
+        fx.session
+            .call_routine(&call, &StatementCancellation::new()),
+    );
     assert!(
         exec_res.is_ok(),
-        "execute_routine failed: {:?}",
+        "call_routine failed: {:?}",
         exec_res.err()
     );
     let res = exec_res.unwrap();
@@ -5238,7 +5243,7 @@ fn plpgsql_routine_runner_and_profiler_integration() {
     );
 
     // 4. Profile routine using plpgsql_check or static inspector
-    let prof_res = fx.block_on(fx.session.profile_routine("public", "test_calculate_tax"));
+    let prof_res = fx.block_on(fx.session.profile_routine(routine));
     assert!(
         prof_res.is_ok(),
         "profile_routine failed: {:?}",
@@ -5298,21 +5303,23 @@ fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
     );
 
     let call = |name: &str, value: Option<&str>, rollback: bool| {
+        let call = ignatius::routine::RoutineCall {
+            routine: routines.iter().find(|r| r.name == name).unwrap().clone(),
+            options: ignatius::routine::RoutineExecutionOptions {
+                args: value
+                    .map(|value| {
+                        let value = ignatius::routine::RoutineArgument::Text(value.to_owned());
+                        ("$1".to_owned(), value)
+                    })
+                    .into_iter()
+                    .collect(),
+                rollback_savepoint: rollback,
+                timeout_ms: None,
+            },
+        };
         fx.block_on(
             fx.session
-                .execute_routine(&ignatius::routine::RoutineExecutionOptions {
-                    schema: schema.clone(),
-                    name: name.to_owned(),
-                    args: value
-                        .map(|value| {
-                            let value = ignatius::routine::RoutineArgument::Text(value.to_owned());
-                            ("$1".to_owned(), value)
-                        })
-                        .into_iter()
-                        .collect(),
-                    rollback_savepoint: rollback,
-                    timeout_ms: None,
-                }),
+                .call_routine(&call, &StatementCancellation::new()),
         )
     };
 

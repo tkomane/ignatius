@@ -1155,6 +1155,17 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
                 display,
                 &["Status: Routine call failed", "read-only transaction"],
             )?;
+            // A profile samples the routine on that connection too.
+            send_pty_input(child, b"p")?;
+            wait_for_pty_screen(
+                child,
+                display,
+                &[
+                    ".record_write(text)",
+                    "Sample call failed: cannot execute INSERT in a read-only transaction",
+                    "ignatius profile-routine",
+                ],
+            )?;
             send_pty_input(child, b"\x05") // The isolated dismiss binding.
         });
     }));
