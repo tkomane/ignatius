@@ -5228,7 +5228,7 @@ fn plpgsql_routine_runner_and_profiler_integration() {
     assert!(res.rolled_back);
     assert_eq!(res.rows.len(), 1);
     assert_eq!(res.rows[0].len(), 1);
-    assert_eq!(res.rows[0][0], "20.000");
+    assert_eq!(res.rows[0][0], Cell::Text("20.000".into()));
     assert_eq!(res.notices.len(), 1);
     assert_eq!(res.notices[0].severity, "NOTICE");
     assert!(
@@ -5328,7 +5328,7 @@ fn procedures_are_listed_and_called_with_their_changes_kept_or_rolled_back() {
     let out = call("add_one", Some("41"), true).expect("OUT parameter");
     assert_eq!(
         (out.columns, out.rows),
-        (vec!["b".into()], vec![vec!["42".into()]])
+        (vec!["b".into()], vec![vec![Cell::Text("42".into())]])
     );
 
     // A failed call leaves the session usable, outside any transaction.

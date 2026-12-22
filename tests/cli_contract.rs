@@ -4683,6 +4683,62 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn run_routine_tells_null_an_empty_text_and_the_text_null_apart() {
+        struct DropSchema<'a>(&'a str, String);
+        impl Drop for DropSchema<'_> {
+            fn drop(&mut self) {
+                let drop_schema = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.1);
+                let _ = binary()
+                    .args(["query", self.0, "-c", &drop_schema])
+                    .output();
+            }
+        }
+
+        let uri = uri_or_skip!();
+        let schema = format!("routine_null_{}", std::process::id());
+        let _cleanup = DropSchema(&uri, schema.clone());
+        let setup = binary()
+            .args([
+                "query",
+                &uri,
+                "-c",
+                &format!(
+                    "CREATE SCHEMA {schema};
+                     CREATE FUNCTION {schema}.three() RETURNS TABLE (a text, b text, c text)
+                         LANGUAGE sql AS $$ VALUES (NULL, '', 'NULL'), ('NULL', NULL, '') $$;"
+                ),
+            ])
+            .output()
+            .expect("create the function");
+        assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+
+        let run = |format: &str| {
+            let output = binary()
+                .args([
+                    "run-routine",
+                    &uri,
+                    &format!("{schema}.three"),
+                    "--format",
+                    format,
+                ])
+                .output()
+                .expect("run-routine");
+            assert_eq!(code(&output), 0, "{format}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let table = run("table");
+        assert!(
+            table.contains("\n[null] |  | NULL\nNULL | [null] | \n(2 rows)\n"),
+            "{table}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&run("json")).expect("valid JSON");
+        assert_eq!(
+            json["rows"],
+            serde_json::json!([[null, "", "NULL"], ["NULL", null, ""]])
+        );
+    }
+
+    #[test]
     fn listen_notify_and_maintain_cli_subcommands() {
         // 1. Validate help outputs without requiring live database
         let listen_help = binary()

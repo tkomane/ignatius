@@ -214,7 +214,7 @@ fn render_routine_result_table_and_json() {
         routine_name: "public.calculate_tax".to_string(),
         success: true,
         columns: vec!["calculate_tax".to_string()],
-        rows: vec![vec!["8.25".to_string()]],
+        rows: vec![vec![Cell::Text("8.25".to_string())]],
         notices: vec![RoutineNotice {
             severity: "NOTICE".to_string(),
             message: "Tax calculation completed".to_string(),
@@ -235,6 +235,38 @@ fn render_routine_result_table_and_json() {
     let json = render_routine_result_json(&result);
     assert!(json.contains("\"success\": true"));
     assert!(json.contains("calculate_tax"));
+}
+
+#[test]
+fn null_an_empty_text_and_the_text_null_differ_in_the_table_and_the_json() {
+    let cell = |value| Cell::from_option(value);
+    let result = RoutineExecutionResult {
+        routine_name: "public.f".to_owned(),
+        success: true,
+        columns: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+        rows: vec![
+            vec![cell(None), cell(Some("")), cell(Some("NULL"))],
+            vec![cell(Some("NULL")), cell(None), cell(Some(""))],
+        ],
+        notices: Vec::new(),
+        elapsed_ms: 1.0,
+        rolled_back: true,
+        executed_sql: String::new(),
+    };
+    let table = render_routine_result_table(&result);
+    assert!(
+        table.contains("\n[null] |  | NULL\nNULL | [null] | \n(2 rows)\n"),
+        "{table}"
+    );
+
+    let json = render_routine_result_json(&result);
+    let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(
+        value["rows"],
+        serde_json::json!([[null, "", "NULL"], ["NULL", null, ""]])
+    );
+    let read: RoutineExecutionResult = serde_json::from_str(&json).expect("reads back");
+    assert_eq!(read, result);
 }
 
 #[test]

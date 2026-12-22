@@ -15502,6 +15502,201 @@ fn a_routine_value_can_be_corrected_discarded_and_unset() {
     }
 }
 
+fn show_ascii_without_colour(model: &mut Model, size: (u16, u16)) {
+    model.presentation = crate::ui::Presentation::new(
+        crate::ui::Theme::new(crate::config::ThemeChoice::Dark, false),
+        crate::ui::Glyphs::new(crate::ui::GlyphTier::Ascii),
+        true,
+    );
+    update(model, Message::Resized(size.0, size.1));
+}
+
+/// The runner on its list, with `count` routines named `r01`, `r02` and so on.
+fn routine_list_model(count: usize) -> Model {
+    let mut model = routine_review_model(Environment::Local, true);
+    let runner = model.routine_runner.as_mut().unwrap();
+    let sample = runner.routines.remove(0);
+    runner.routines = (1..=count)
+        .map(|n| crate::routine::RoutineSignature {
+            name: format!("r{n:02}"),
+            ..sample.clone()
+        })
+        .collect();
+    model
+}
+
+/// The routines drawn on the list, and the one marked as selected.
+fn listed_routines(frame: &str) -> (Vec<String>, String) {
+    let mut selected = Vec::new();
+    let mut listed = Vec::new();
+    for line in frame.lines().filter(|line| line.contains("PROCEDURE")) {
+        let name = line
+            .split_whitespace()
+            .find(|word| word.len() == 3 && word.starts_with('r'))
+            .unwrap_or_else(|| panic!("no routine name in {line}\n{frame}"));
+        listed.push(name.to_owned());
+        if line.contains("> public") {
+            selected.push(name.to_owned());
+        }
+    }
+    assert_eq!(selected.len(), 1, "one selected routine\n{frame}");
+    (listed, selected.remove(0))
+}
+
+#[test]
+fn the_selected_routine_stays_on_screen_with_its_position() {
+    const COUNT: usize = 40;
+    for size in [(100, 30), (80, 24)] {
+        let mut model = routine_list_model(COUNT);
+        show_ascii_without_colour(&mut model, size);
+        let check = |model: &Model, n: usize| {
+            let frame = split_frame(model);
+            let (listed, selected) = listed_routines(&frame);
+            assert!(listed.len() < COUNT, "the list must be too long\n{frame}");
+            assert_eq!(selected, format!("r{n:02}"), "{size:?}\n{frame}");
+            for part in [&format!("Routines ({n} of {COUNT})"), "ROUTINE NAME"] {
+                assert!(frame.contains(part), "{size:?} {part}\n{frame}");
+            }
+        };
+        for n in 1..=COUNT {
+            check(&model, n);
+            press_quietly(&mut model, [Action::Move(Direction::Down)]);
+        }
+        check(&model, COUNT);
+
+        // A status takes rows from the list, not from the selected routine.
+        model.routine_runner.as_mut().unwrap().status_message = Some("why ".repeat(60));
+        check(&model, COUNT);
+        model.routine_runner.as_mut().unwrap().status_message = None;
+
+        for n in (1..=COUNT).rev() {
+            check(&model, n);
+            press_quietly(&mut model, [Action::Move(Direction::Up)]);
+        }
+        check(&model, 1);
+    }
+}
+
+#[test]
+fn a_list_that_fits_shows_every_routine() {
+    let mut model = routine_list_model(3);
+    show_ascii_without_colour(&mut model, (80, 24));
+    press_quietly(&mut model, [const { Action::Move(Direction::Down) }; 2]);
+    let frame = split_frame(&model);
+    let (listed, selected) = listed_routines(&frame);
+    assert_eq!(listed, ["r01", "r02", "r03"], "{frame}");
+    assert_eq!(selected, "r03");
+    assert!(frame.contains("Routines (3 of 3)"), "{frame}");
+}
+
+/// Answers the profile that is running, with `findings` findings.
+fn finish_profile(model: &mut Model, findings: usize) {
+    let runner = model.routine_runner.as_ref().unwrap();
+    let report = crate::routine::RoutineProfileReport {
+        routine: runner.selected_routine().unwrap().clone(),
+        findings: (1..=findings)
+            .map(|n| crate::routine::ProfileFinding {
+                code: format!("finding_{n:02}"),
+                severity: crate::routine::ProfileFindingSeverity::Warning,
+                message: "sample".into(),
+                line: Some(n),
+                statement: Some("SELECT 1".into()),
+            })
+            .collect(),
+        invocation_sql: String::new(),
+        notices: Vec::new(),
+        elapsed_ms: 1.0,
+        rolled_back: true,
+        has_plpgsql_check: false,
+    };
+    let request = model.routine_runner_request;
+    update(
+        model,
+        Message::RoutineProfiled {
+            request,
+            result: Box::new(Ok(report)),
+        },
+    );
+}
+
+#[test]
+fn the_profile_scrolls_without_moving_the_routine_list() {
+    let profile_scroll = |model: &Model| model.routine_runner.as_ref().unwrap().profile_scroll;
+    for size in [(100, 30), (80, 24)] {
+        let mut model = routine_list_model(40);
+        show_ascii_without_colour(&mut model, size);
+        let list = split_frame(&model);
+        update(&mut model, Message::Action(Action::Insert('p')));
+        finish_profile(&mut model, 20);
+
+        let top = split_frame(&model);
+        assert!(top.contains("Profiling Target: public.r01"), "{top}");
+        assert!(top.contains("finding_01"), "{top}");
+        assert!(!top.contains("DELETE FROM open_items"), "{top}");
+        press_quietly(&mut model, [Action::Insert('j')]);
+        let next = split_frame(&model);
+        assert!(!next.contains("Profiling Target"), "one row up\n{next}");
+
+        // Keys past the end keep the last page, which ends with the source.
+        press_quietly(&mut model, [const { Action::Insert('j') }; 200]);
+        let end = split_frame(&model);
+        assert!(end.contains("finding_20"), "{end}");
+        assert!(end.contains("DELETE FROM open_items"), "{end}");
+        assert!(!end.contains("finding_01"), "{end}");
+
+        // The list is where it was, and its keys leave the profile alone.
+        press_quietly(&mut model, [Action::Insert('1')]);
+        assert_eq!(split_frame(&model), list);
+        press_quietly(&mut model, [Action::Move(Direction::Up)]);
+        press_quietly(&mut model, [Action::Insert('3')]);
+        assert_eq!(split_frame(&model), end);
+
+        press_quietly(&mut model, [const { Action::Insert('k') }; 60]);
+        assert_eq!(split_frame(&model), top);
+
+        // Another report, or another routine, starts at its first row.
+        press_quietly(&mut model, [const { Action::Insert('j') }; 5]);
+        update(&mut model, Message::Action(Action::Insert('p')));
+        finish_profile(&mut model, 20);
+        assert_eq!(split_frame(&model), top);
+        press_quietly(&mut model, [const { Action::Insert('j') }; 5]);
+        assert_eq!(profile_scroll(&model), 5);
+        press_quietly(
+            &mut model,
+            [Action::Insert('1'), Action::Move(Direction::Down)],
+        );
+        assert_eq!(profile_scroll(&model), 0);
+        press_quietly(&mut model, [Action::Insert('3'), Action::Insert('j')]);
+        assert_eq!(profile_scroll(&model), 0, "there is no report to scroll");
+    }
+}
+
+#[test]
+fn the_routine_screen_tells_returned_null_empty_and_the_text_null_apart_without_colour() {
+    let cell = |value| crate::query::Cell::from_option(value);
+    for size in [(100, 30), (80, 24)] {
+        let mut model = routine_review_model(Environment::Local, true);
+        show_ascii_without_colour(&mut model, size);
+        run_routine(&mut model);
+        let mut result = routine_result(true);
+        result.columns = vec!["a".into(), "b".into()];
+        result.rows = vec![
+            vec![cell(None), cell(Some("42"))],
+            vec![cell(Some("")), cell(None)],
+            vec![cell(Some("NULL")), cell(Some("a\u{1b}[2J\nb"))],
+        ];
+        finish_routine(&mut model, Ok(result));
+        let frame = split_frame(&model);
+        for row in [
+            "ROW: NULL | '42' ",
+            "ROW: '' | NULL ",
+            r"ROW: 'NULL' | 'a\x1B[2J\nb' ",
+        ] {
+            assert!(frame.contains(row), "{size:?} {row}\n{frame}");
+        }
+    }
+}
+
 #[test]
 fn the_routine_screen_tells_null_empty_default_and_unset_apart_without_colour() {
     for size in [(100, 30), (80, 24)] {
@@ -15510,12 +15705,7 @@ fn the_routine_screen_tells_null_empty_default_and_unset_apart_without_colour() 
             true,
             "a text, b text, c text, d text, e timestamp with time zone DEFAULT now()",
         );
-        model.presentation = crate::ui::Presentation::new(
-            crate::ui::Theme::new(crate::config::ThemeChoice::Dark, false),
-            crate::ui::Glyphs::new(crate::ui::GlyphTier::Ascii),
-            true,
-        );
-        update(&mut model, Message::Resized(size.0, size.1));
+        show_ascii_without_colour(&mut model, size);
         let down = || [Action::Move(Direction::Down)];
         press_quietly(&mut model, down());
         press_quietly(&mut model, [Action::Insert('n')]);
@@ -15814,7 +16004,7 @@ fn routine_runner_lifecycle_navigation_execution_and_editor_load() {
         routine_name: "public.calculate_tax".to_string(),
         success: true,
         columns: vec!["calculate_tax".to_string()],
-        rows: vec![vec!["15.00".to_string()]],
+        rows: vec![vec![crate::query::Cell::Text("15.00".to_string())]],
         notices: vec![crate::routine::RoutineNotice {
             severity: "NOTICE".to_string(),
             message: "Tax computed".to_string(),

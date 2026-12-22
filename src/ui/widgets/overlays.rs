@@ -3530,6 +3530,38 @@ pub(crate) fn render_import_wizard(
     Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
 }
 
+/// The first row to draw so that the selected one is among `room` rows.
+const fn first_row_with_selection(selected: usize, room: usize) -> usize {
+    (selected + 1).saturating_sub(room)
+}
+
+/// One row a routine returned.
+///
+/// It follows the arguments above it on the same screen: a value is quoted and
+/// `NULL` is not, so `NULL`, an empty text and the text `NULL` differ with or
+/// without colour.
+fn routine_result_row(
+    row: &[crate::query::Cell],
+    joiner: &str,
+    presentation: &Presentation,
+) -> Line<'static> {
+    let theme = &presentation.theme;
+    let mut spans = vec![Span::styled("  ROW: ", theme.style(Token::Text))];
+    for (idx, cell) in row.iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::styled(joiner.to_owned(), theme.style(Token::Text)));
+        }
+        spans.push(match cell.raw() {
+            Some(text) => Span::styled(
+                format!("'{}'", sanitize_for_display(text)),
+                theme.style(Token::Text),
+            ),
+            None => Span::styled("NULL", theme.style(Token::NullValue)),
+        });
+    }
+    Line::from(spans)
+}
+
 /// What the routine runner shows for one argument, in at most `room` cells.
 ///
 /// Set text is quoted, so it cannot be mistaken for `NULL`, for a default or
@@ -3745,6 +3777,11 @@ pub(crate) fn render_routine_runner(
                     )));
                 }
             } else {
+                let selected = state.selected_routine_idx.min(filtered.len() - 1);
+                lines.push(Line::from(Span::styled(
+                    format!("Routines ({} of {})", selected + 1, filtered.len()),
+                    theme.style(Token::Focus),
+                )));
                 lines.push(Line::from(vec![
                     Span::styled(
                         "   SCHEMA    ",
@@ -3766,13 +3803,10 @@ pub(crate) fn render_routine_runner(
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD),
                     ),
                 ]));
-                for (idx, r) in filtered
-                    .iter()
-                    .enumerate()
-                    .skip(usize::from(state.scroll_y))
-                    .take(visible_rows.saturating_sub(lines.len()))
-                {
-                    let is_sel = idx == state.selected_routine_idx;
+                let room = visible_rows.saturating_sub(lines.len()).max(1);
+                let first = first_row_with_selection(selected, room);
+                for (idx, r) in filtered.iter().enumerate().skip(first).take(room) {
+                    let is_sel = idx == selected;
                     let cursor = if is_sel { "> " } else { "  " };
                     let row_style = if is_sel {
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -3910,7 +3944,7 @@ pub(crate) fn render_routine_runner(
                 let room = visible_rows
                     .saturating_sub(lines.len() + 1 + outcome_rows)
                     .max(1);
-                let first = (selected + 1).saturating_sub(room);
+                let first = first_row_with_selection(selected, room);
                 for (idx, p) in input_params.iter().enumerate().skip(first).take(room) {
                     let is_sel = idx == selected;
                     let cursor = if is_sel { "> " } else { "  " };
@@ -3993,11 +4027,7 @@ pub(crate) fn render_routine_runner(
                 }
                 let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
-                    let formatted = sanitize_for_display(&row.join(&joiner));
-                    lines.push(Line::from(Span::styled(
-                        format!("  ROW: {formatted}"),
-                        theme.style(Token::Text),
-                    )));
+                    lines.push(routine_result_row(row, &joiner, presentation));
                 }
                 if res.rows.len() > 5 {
                     lines.push(Line::from(Span::styled(
@@ -4128,7 +4158,9 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Focus),
                 )));
             }
-            Paragraph::new(lines).render(body_area, buf);
+            let last_page = lines.len().saturating_sub(visible_rows);
+            let first = usize::from(state.profile_scroll).min(last_page);
+            Paragraph::new(lines.split_off(first)).render(body_area, buf);
         }
     }
 

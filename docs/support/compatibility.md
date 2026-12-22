@@ -505,7 +505,9 @@ Deliberate differences:
 - **NULL rendering.** `psql` shows an empty cell by default. This shows `[null]`,
   because a NULL must be distinguishable from an empty string and from the text
   `NULL`. In CSV and TSV, NULL is an empty field by default, matching `psql`, and
-  `--null` changes it.
+  `--null` changes it. `ignatius run-routine` shows `[null]` in its table and
+  `null` in its JSON. The routine runner screen quotes each returned value and
+  leaves `NULL` without quotes.
 - **On error, execution stops.** Statements after a failure do not run, and the
   results produced before it are still returned.
 - **Backend loss.** A PostgreSQL FATAL or PANIC response during query execution

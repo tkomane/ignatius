@@ -1249,6 +1249,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     Ok(report) => {
                         runner.finish(None);
                         runner.last_profile = Some(report);
+                        runner.profile_scroll = 0;
                         runner.step = crate::app::model::RoutineRunnerStep::Profile;
                     }
                     Err(diagnostic) => {
@@ -6791,7 +6792,7 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         runner.move_arg_selection(-1);
                     }
                     crate::app::model::RoutineRunnerStep::Profile => {
-                        runner.scroll_y = runner.scroll_y.saturating_sub(1);
+                        runner.scroll_profile(false);
                     }
                 }
             }
@@ -6808,7 +6809,7 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         runner.move_arg_selection(1);
                     }
                     crate::app::model::RoutineRunnerStep::Profile => {
-                        runner.scroll_y = runner.scroll_y.saturating_add(1);
+                        runner.scroll_profile(true);
                     }
                 }
             }
