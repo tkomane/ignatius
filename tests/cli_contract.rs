@@ -5505,8 +5505,9 @@ $$ BEGIN LOCK TABLE public.{name}; PERFORM pg_sleep(60); END $$;",
     }
 
     /// A source and a destination database of their own, both holding the table
-    /// `public.{name}`. The source has `rows` rows to send, numbered from 1, and
-    /// the destination has row 0, which only a committed sync may touch.
+    /// `public.{name}`. The source has `rows` rows of 1 MB to send, numbered from
+    /// 1 and small on disk, and the destination has row 0, which only a committed
+    /// sync may touch.
     #[cfg(unix)]
     struct SyncPair {
         name: String,
@@ -5536,7 +5537,7 @@ $$ BEGIN LOCK TABLE public.{name}; PERFORM pg_sleep(60); END $$;",
                 "source",
                 &format!(
                     "INSERT INTO public.{name}
-SELECT id, repeat('x', 1000) FROM generate_series(1, {rows}) AS id;"
+SELECT id, repeat('x', 1000000) FROM generate_series(1, {rows}) AS id;"
                 ),
             );
             let (destination_fixture, destination) = create(
@@ -5646,8 +5647,14 @@ FOR EACH ROW EXECUTE FUNCTION public.slow();"
         )
     }
 
+    /// Rows for a source `COPY` that cannot end while nobody reads it. With 20 MB
+    /// it ended on a hosted Linux runner, and the buffers on the way were seen to
+    /// take up to 14 MB here.
+    #[cfg(unix)]
+    const STUCK_ROWS: u32 = 400;
+
     /// Both `COPY` statements of a sync into [`slow_rows`], each stuck: one in the
-    /// trigger, the other because nobody reads its 20 MB any more.
+    /// trigger, the other with most of its [`STUCK_ROWS`] unsent.
     #[cfg(unix)]
     fn stuck_copies(name: &str) -> String {
         format!(
@@ -5662,11 +5669,11 @@ FOR EACH ROW EXECUTE FUNCTION public.slow();"
     fn ctrl_c_stops_both_copies_of_a_sync() {
         let uri = uri_or_skip!();
         let name = format!("cli_sync_copy_{}", std::process::id());
-        let pair = SyncPair::new(&uri, &name, 20_000, &slow_rows(&name));
+        let pair = SyncPair::new(&uri, &name, STUCK_ROWS, &slow_rows(&name));
 
         let child = pair.start(&pair.destination, &["--truncate"]);
         wait_for_count(&uri, &stuck_copies(&name), "2", "both copies run");
-        assert_eq!(count(&uri, &pair.working()), "2");
+        assert_eq!(count(&uri, &pair.working()), "2", "and neither has ended");
         let truncated = pair.locks("granted AND mode = 'AccessExclusiveLock'");
         assert_eq!(count(&pair.destination, &truncated), "1");
 
@@ -5806,7 +5813,7 @@ FOR EACH ROW EXECUTE FUNCTION public.wait();"
 
         let uri = uri_or_skip!();
         let name = format!("cli_sync_lost_{}", std::process::id());
-        let pair = SyncPair::new(&uri, &name, 20_000, &slow_rows(&name));
+        let pair = SyncPair::new(&uri, &name, STUCK_ROWS, &slow_rows(&name));
         let (scheme_and_user, rest) = pair.destination.split_once('@').expect("userinfo");
         let (server, _) = rest.split_once('/').expect("a database");
 
