@@ -106,11 +106,14 @@ Costs accepted with the change:
   compiler. On Windows the `rustls` feature enables prebuilt NASM objects, so no
   assembler is installed. macOS needed neither CMake nor NASM locally.
 - **Licences.** The new crates declare ISC, Apache-2.0, MIT and BSD-3-Clause,
-  all already on the `deny.toml` allow list. The AWS-LC source tree also carries
-  OpenSSL-derived code under the OpenSSL licence in its own LICENSE file, which
-  the crate metadata does not list. Shipping binaries needs third-party notices
-  that include it; the repository has no notices file yet. That is a release
-  decision for the owner, not something this change settles.
+  all already on the `deny.toml` allow list. The `aws-lc-sys` 0.48.0 `LICENSE`
+  file also records BoringSSL, OpenSSL/SSLeay (Apache-2.0), `mlkem-native`,
+  `mldsa-native`, Fiat Cryptography, `s2n-bignum`, Jitter Entropy RNG
+  (BSD-3-Clause) and CC0 reference code notices that crate metadata does not
+  enumerate. That release notice obligation is satisfied by root
+  `THIRD_PARTY_NOTICES.md`, shipped in the repository and attached alongside
+  release sidecars on GitHub Releases without altering the single-binary
+  archive contract.
 - **Larger first flight.** The hybrid key share is 1,216 bytes, so the
   ClientHello grows to about 1.5 KB. A middlebox that mishandles large
   ClientHello messages could break a connection that worked before. There is no
