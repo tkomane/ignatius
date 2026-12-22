@@ -32,6 +32,10 @@ with virtual terminal sequences.
   used, and the Crossterm version is pinned to the one the facade resolves, so
   the two cannot drift. Verified by dependency resolution on 2026-08-15:
   ratatui 0.30.2 resolves crossterm 0.29.0.
+- Crossterm's `use-dev-tty` reader is enabled since 2026-12-22, because the
+  default Unix reader can leave a key unread when a resize arrives with it
+  (crossterm issue 1126). It never reads on a zero timeout. Revisit when a
+  crossterm release fixes the default reader.
 - Rendering into a `Buffer` gives layout tests without a pty. Reconstructing text
   from a buffer must step over the cell reserved after a wide character; the
   helper in `src/ui/layout.rs` does this and is covered by a test.
