@@ -216,7 +216,14 @@ where
 {
     debug!("executing copy in statement {}", statement.name());
 
-    let buf = query::encode(client, &statement, slice_iter(&[]))?;
+    // No Sync here, unlike `query::encode`. CopyDone and CopyFail bring the only
+    // one. The server ignores an earlier Sync in copy mode but answers it when
+    // the statement fails before that, and the answer reached the next request.
+    let buf = client.with_buf(|buf| {
+        query::encode_bind(&statement, slice_iter(&[]), "", buf)?;
+        frontend::execute("", 0, buf).map_err(Error::encode)?;
+        Ok(buf.split().freeze())
+    })?;
 
     let (mut sender, receiver) = mpsc::channel(1);
     let receiver = CopyInReceiver::new(receiver);

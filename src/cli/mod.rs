@@ -3988,12 +3988,15 @@ fn interrupts() -> Result<Interrupts, Diagnostic> {
 ///
 /// The answer decides the outcome, so a command that finished first is reported
 /// as finished. When the request cannot be delivered, or a second Ctrl+C ends
-/// the wait, nothing says that the command stopped, and neither does this.
+/// the wait, nothing says that the command stopped, and neither does this. Once
+/// a commit was sent, only its answer counts, and without one it is unknown.
 ///
-/// `work` must be admitted through `cancellation`.
+/// `work` must be admitted through `cancellation`. `servers` is where to look for
+/// what may still be running.
 async fn cancel_on_ctrl_c<T>(
     err: &mut impl Write,
     cancellation: &crate::postgres::session::StatementCancellation,
+    servers: &str,
     work: impl Future<Output = Result<T, Diagnostic>>,
 ) -> Result<T, Diagnostic> {
     let mut work = std::pin::pin!(work);
@@ -4008,10 +4011,16 @@ async fn cancel_on_ctrl_c<T>(
     let delivered = cancellation.request_cancel().await;
     // Presses made while the request was on its way asked for the same thing.
     let mut second = interrupts()?;
+    let commit_sent = cancellation.is_commit_sent();
     if delivered.is_ok() {
         let _ = writeln!(
             err,
-            "Cancellation requested. Press Ctrl+C again to stop waiting for PostgreSQL."
+            "{} Press Ctrl+C again to stop waiting for PostgreSQL.",
+            if commit_sent {
+                "The commit was already sent, so it can no longer be cancelled."
+            } else {
+                "Cancellation requested."
+            }
         );
     }
     let unconfirmed = async {
@@ -4019,12 +4028,22 @@ async fn cancel_on_ctrl_c<T>(
             return undelivered;
         }
         second.recv().await;
+        if commit_sent {
+            return Diagnostic::new(
+                DiagnosticKind::Connection,
+                "PostgreSQL did not answer the commit, so whether it took effect is unknown",
+                "waiting for the commit",
+            )
+            .next_action("check the destination before another attempt; nothing is retried");
+        }
         Diagnostic::new(
             DiagnosticKind::Connection,
             "PostgreSQL did not confirm the cancellation, so the command may still be running",
             "waiting for the command to stop",
         )
-        .next_action("check with ignatius activity, and stop it with pg_cancel_backend()")
+        .next_action(format!(
+            "check {servers} with ignatius activity, and stop it with pg_cancel_backend()"
+        ))
     };
     tokio::select! {
         biased;
@@ -4041,7 +4060,7 @@ async fn until_answered<T>(
 ) -> Result<T, Diagnostic> {
     let cancellation = crate::postgres::session::StatementCancellation::new();
     let work = session.run_cancellable(&cancellation, work);
-    cancel_on_ctrl_c(err, &cancellation, work).await
+    cancel_on_ctrl_c(err, &cancellation, "the server", work).await
 }
 
 /// [`until_answered`] for the one `COPY` of an export.
@@ -4056,7 +4075,7 @@ async fn copy_until_answered<T>(
     copy: impl Future<Output = Result<T, Diagnostic>>,
 ) -> Result<T, Diagnostic> {
     let cancellation = crate::postgres::session::StatementCancellation::new();
-    cancel_on_ctrl_c(err, &cancellation, async {
+    cancel_on_ctrl_c(err, &cancellation, "the server", async {
         if read_only {
             session
                 .run_cancellable(&cancellation, session.begin_read_only())
@@ -4389,6 +4408,7 @@ fn run_routine_command(
     let result = rt.block_on(cancel_on_ctrl_c(
         err,
         &cancellation,
+        "the server",
         session.call_routine(&call, &cancellation),
     ))?;
 
@@ -4808,7 +4828,7 @@ async fn maintain_until_answered(
 ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
     let cancellation = crate::postgres::session::StatementCancellation::new();
     let work = session.execute_maintenance_cancellable(options, &cancellation);
-    cancel_on_ctrl_c(err, &cancellation, work).await
+    cancel_on_ctrl_c(err, &cancellation, "the server", work).await
 }
 
 fn run_maintain(
@@ -5784,29 +5804,39 @@ fn run_sync(
         statement_timeout,
     ))?;
 
+    let cancellation = crate::postgres::session::StatementCancellation::new();
     let report = if let Some(tgt_target) = tgt_target {
         let tgt_target = authenticate_target(tgt_target, &loaded.config)?;
         let mut tgt_session = rt.block_on(crate::postgres::session::connect(
             &tgt_target,
             statement_timeout,
         ))?;
-        rt.block_on(src_session.execute_sync_pipeline(
-            Some(&mut tgt_session),
-            args.schema.as_deref(),
-            &args.tables,
-            args.truncate,
-            args.cascade,
-            args.dry_run,
+        let options = crate::sync::SyncOptions {
+            schema: args.schema.as_deref(),
+            tables: &args.tables,
+            truncate: args.truncate,
+            cascade: args.cascade,
+            dry_run: args.dry_run,
+        };
+        rt.block_on(cancel_on_ctrl_c(
+            err,
+            &cancellation,
+            "the source and the destination",
+            src_session.execute_sync_pipeline(Some(&mut tgt_session), &options, &cancellation),
         ))?
     } else {
         // Dry-run mode without target: verify source tables and topological ordering
-        rt.block_on(src_session.execute_sync_pipeline(
-            None,
-            args.schema.as_deref(),
-            &args.tables,
-            false,
-            false,
-            true,
+        let options = crate::sync::SyncOptions {
+            schema: args.schema.as_deref(),
+            tables: &args.tables,
+            dry_run: true,
+            ..Default::default()
+        };
+        rt.block_on(cancel_on_ctrl_c(
+            err,
+            &cancellation,
+            "the source",
+            src_session.execute_sync_pipeline(None, &options, &cancellation),
         ))?
     };
 
@@ -6929,6 +6959,7 @@ fn run_migrate(
             let report = runtime.block_on(cancel_on_ctrl_c(
                 err,
                 &cancellation,
+                "the server",
                 session.run_cancellable(&cancellation, apply),
             ))?;
             match format {
@@ -7998,7 +8029,7 @@ fn run_browse(
             req.direction = direction;
             req.filter_predicate = args.filter.clone();
 
-            cancel_on_ctrl_c(progress, &cancellation, async {
+            cancel_on_ctrl_c(progress, &cancellation, "the server", async {
                 if !args.after.is_empty() {
                     let mut probe = crate::crud::BrowseRequest::new(&schema, &table);
                     probe.page_size = 1;
@@ -8398,7 +8429,7 @@ fn run_plan_diff(
                 let plan = session.explain_extended(sql, analyze, label);
                 session.run_cancellable(&cancellation, plan)
             };
-            cancel_on_ctrl_c(progress, &cancellation, async {
+            cancel_on_ctrl_c(progress, &cancellation, "the server", async {
                 let base = explain(&base_sql, "Baseline (A)").await?;
                 Ok(match &cand_sql {
                     Some(cand_sql) => {
@@ -8780,7 +8811,7 @@ fn run_bench(
             let cancellation = crate::postgres::session::StatementCancellation::new();
             let bench =
                 |sql, label| session.run_benchmark_cancellable(sql, &config, label, &cancellation);
-            cancel_on_ctrl_c(progress, &cancellation, async {
+            cancel_on_ctrl_c(progress, &cancellation, "the server", async {
                 let baseline = bench(&base_sql, "Baseline (A)").await?;
                 let candidate = match &cand_sql {
                     Some(sql) => Some(bench(sql, "Candidate (B)").await?),
@@ -9579,7 +9610,7 @@ fn run_runbook(
                 &cancellation,
             );
             let run = session.run_cancellable(&cancellation, async { Ok(run.await) });
-            cancel_on_ctrl_c(progress, &cancellation, run).await
+            cancel_on_ctrl_c(progress, &cancellation, "the server", run).await
         },
     )?;
 
