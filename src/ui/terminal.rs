@@ -487,7 +487,8 @@ pub fn probe_osc11_background() -> Option<crate::ui::theme::Rgb> {
     };
 
     let drain = || {
-        while crossterm::event::poll(std::time::Duration::ZERO).unwrap_or(false) {
+        // A zero timeout reads nothing with crossterm's `use-dev-tty` reader.
+        while crossterm::event::poll(std::time::Duration::from_millis(1)).unwrap_or(false) {
             if crossterm::event::read().is_err() {
                 break;
             }

@@ -1,8 +1,19 @@
 # Status
 
-**Updated: 2026-12-21.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-22.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
+
+## A key pressed during a resize is no longer left unread - 22 December 2026
+
+- **What was wrong**: crossterm 0.29.0's default Unix reader waits for keys and resize signals together, edge-triggered. When both were ready and it handled the signal first, it returned without reading the key, which then waited for the next one ([crossterm issue 1126](https://github.com/crossterm-rs/crossterm/issues/1126)). It was found after `a_named_parameter_draft_offers_only_standalone_watch_in_prepare` timed out waiting for Ctrl+Q on hosted Linux. That run fits this cause, but its log cannot prove it.
+- **What changed**: crossterm's `use-dev-tty` feature selects its level-triggered reader. That reader never reads on a zero timeout, so the drain after the startup background-colour query now waits 1 ms.
+- **Limits**: Windows uses a different reader and is unchanged. Any new `event::poll` call must pass a non-zero timeout.
+- **Verification**:
+  - Owned macOS PTY, without the fix: `a_key_that_arrives_with_a_resize_takes_effect_without_another_key` failed, with Esc unread and the palette still open after 8 seconds.
+  - Full suite and hosted CI with the fix: recorded in the pull request.
+  - Nobody has tried it by hand in a terminal emulator.
+  - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
 ## TSV files have a header unless told otherwise - 21 December 2026
 
