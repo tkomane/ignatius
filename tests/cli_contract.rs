@@ -5146,6 +5146,188 @@ CREATE FUNCTION {schema}.works() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1
         assert!(worked["elapsed_ms"].as_f64().is_some_and(|ms| ms > 0.0));
     }
 
+    /// Profiles one routine for each thing `plpgsql_check` can answer, in a
+    /// database of its own that `extension` prepares.
+    fn profiles_say_which_analyzer_answered(uri: &str, name: &str, extension: &str) {
+        let name = format!("{name}_{}", std::process::id());
+        let output = binary()
+            .args(["query", uri, "-c", &format!("CREATE DATABASE {name}")])
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let _database = SqlFixture {
+            uri: uri.to_owned(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let uri = format!("{server}/{name}");
+        let routines = "CREATE TABLE t (a int);
+CREATE FUNCTION wrong() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  SELECT missing INTO STRICT n FROM t;
+  RETURN n;
+END';
+CREATE FUNCTION unused() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  RETURN 1;
+END';
+CREATE FUNCTION param(p int) RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+CREATE FUNCTION loose() RETURNS int LANGUAGE plpgsql AS 'DECLARE n int;
+BEGIN
+  SELECT a INTO n FROM t;
+  RETURN n;
+END';
+CREATE FUNCTION clean() RETURNS int LANGUAGE plpgsql AS 'BEGIN RETURN 1; END';
+CREATE FUNCTION trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE FUNCTION plain() RETURNS int LANGUAGE sql AS 'SELECT 1';";
+        let setup = format!("{routines} {extension}");
+        let output = binary()
+            .args(["query", &uri, "-c", &setup])
+            .output()
+            .expect("run");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+
+        let profile = |routine: &str, format: &str| {
+            let output = binary()
+                .args(["profile-routine", &uri, routine, "--format", format])
+                .output()
+                .expect("run");
+            assert_eq!(code(&output), 0, "{routine}: {}", stderr(&output));
+            stdout(&output)
+        };
+        let json = |routine: &str| -> serde_json::Value {
+            serde_json::from_str(&profile(routine, "json")).expect("json")
+        };
+
+        // Its own findings, with the level and the statement it gave them.
+        for (routine, table, finding) in [
+            (
+                "wrong",
+                "[ERROR] plpgsql_check [line 3]: column \"missing\" does not exist\n  \
+                 Statement: SQL statement\n",
+                serde_json::json!({
+                    "code": "plpgsql_check", "severity": "error", "line": 3,
+                    "message": "column \"missing\" does not exist", "statement": "SQL statement",
+                }),
+            ),
+            (
+                "unused",
+                "[WARNING] plpgsql_check [line 1]: unused variable \"n\"\n  Statement: DECLARE\n",
+                serde_json::json!({
+                    "code": "plpgsql_check", "severity": "warning", "line": 1,
+                    "message": "unused variable \"n\"", "statement": "DECLARE",
+                }),
+            ),
+            (
+                "param",
+                "[WARNING] plpgsql_check: unused parameter \"p\"\n",
+                serde_json::json!({
+                    "code": "plpgsql_check", "severity": "warning", "line": null,
+                    "message": "unused parameter \"p\"", "statement": null,
+                }),
+            ),
+        ] {
+            let report = json(routine);
+            assert_eq!(report["findings"], serde_json::json!([finding]));
+            assert_eq!(report["analyzer"], "plpgsql_check", "{report}");
+            assert!(report["plpgsql_check_error"].is_null(), "{report}");
+            let report = profile(routine, "table");
+            assert!(report.contains("Profiler: plpgsql_check | "), "{report}");
+            assert!(report.contains(table), "{report}");
+        }
+
+        // It found nothing, so what is shown is not its work.
+        for (routine, code) in [
+            ("loose", Some("select_into_missing_strict")),
+            ("clean", None),
+        ] {
+            let report = json(routine);
+            assert_eq!(report["analyzer"], "builtin", "{report}");
+            assert_eq!(report["has_plpgsql_check"], true, "{report}");
+            assert!(report["plpgsql_check_error"].is_null(), "{report}");
+            assert_eq!(report["findings"][0]["code"].as_str(), code, "{report}");
+            let report = profile(routine, "table");
+            assert!(
+                report.contains("Profiler: builtin static analyzer | ")
+                    && report.contains("\nplpgsql_check ran and found nothing.\n"),
+                "{report}"
+            );
+        }
+
+        // It refused the routine.
+        for (routine, reason) in [
+            ("trg", "missing trigger relation"),
+            ("plain", "plain() is not a plpgsql function"),
+        ] {
+            let report = json(routine);
+            assert_eq!(report["analyzer"], "builtin", "{report}");
+            assert_eq!(report["has_plpgsql_check"], true, "{report}");
+            assert_eq!(report["plpgsql_check_error"]["message"], reason);
+            assert_eq!(report["plpgsql_check_error"]["sqlstate"], "22023");
+            let report = profile(routine, "table");
+            assert!(
+                report.contains("Profiler: builtin static analyzer | ")
+                    && report.contains(&format!(
+                        "\nplpgsql_check failed: {reason} (SQLSTATE 22023)\n"
+                    )),
+                "{report}"
+            );
+        }
+    }
+
+    /// The fixture servers do not have the extension, so this answers with the
+    /// rows and refusals that version 2.12.1 gave for the same routines. The
+    /// test below holds the real one to the same assertions.
+    #[test]
+    fn a_profile_says_which_analyzer_answered_with_a_stand_in_for_plpgsql_check() {
+        let uri = uri_or_skip!();
+        profiles_say_which_analyzer_answered(
+            &uri,
+            "ign_check_stand_in",
+            r#"UPDATE pg_catalog.pg_extension SET extname = 'plpgsql_check' WHERE extname = 'plpgsql';
+CREATE FUNCTION plpgsql_check_function_tb(funcoid regprocedure)
+RETURNS TABLE(functionid regproc, lineno int, statement text, sqlstate text, message text,
+              detail text, hint text, level text, "position" int, query text, context text)
+LANGUAGE plpgsql AS $$
+BEGIN
+  CASE funcoid::text
+    WHEN 'trg()' THEN
+      RAISE 'missing trigger relation'
+        USING ERRCODE = '22023', HINT = 'Trigger relation oid must be valid';
+    WHEN 'plain()' THEN
+      RAISE 'plain() is not a plpgsql function' USING ERRCODE = '22023';
+    ELSE
+      RETURN QUERY SELECT funcoid::regproc, r.* FROM (VALUES
+        (3, 'SQL statement', '42703', 'column "missing" does not exist', NULL, NULL, 'error', 8,
+         'SELECT missing               FROM t', NULL),
+        (1, 'DECLARE', '00000', 'unused variable "n"', NULL, NULL, 'warning', NULL, NULL, NULL),
+        (NULL, NULL, '00000', 'unused parameter "p"', NULL, NULL, 'warning extra', NULL, NULL, NULL)
+      ) r WHERE r.column4 = CASE funcoid::text
+        WHEN 'wrong()' THEN 'column "missing" does not exist'
+        WHEN 'unused()' THEN 'unused variable "n"'
+        WHEN 'param(integer)' THEN 'unused parameter "p"'
+      END;
+  END CASE;
+END $$;"#,
+        );
+    }
+
+    #[test]
+    fn a_profile_says_which_analyzer_answered_with_the_real_plpgsql_check() {
+        let uri = match std::env::var("IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI") {
+            Ok(uri) if !uri.is_empty() => uri,
+            _ => {
+                eprintln!("skipping: IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI is not set");
+                return;
+            }
+        };
+        profiles_say_which_analyzer_answered(
+            &uri,
+            "ign_check_real",
+            "CREATE EXTENSION plpgsql_check;",
+        );
+    }
+
     #[test]
     fn reindex_database_names_the_connected_database() {
         let uri = uri_or_skip!();

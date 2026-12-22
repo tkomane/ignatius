@@ -38,6 +38,17 @@ In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An e
 
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. If that call fails, the report says `Sample call: FAILED` with the reason. In JSON, `elapsed_ms` is `null` and `sample_call_error` holds the `message` and `sqlstate`; it is `null` when the call worked. The exit status is `0` either way, because the rest of the report stands.
 
+Its findings come from the `plpgsql_check` extension when the database has it, and otherwise from built-in checks of the source text. The built-in checks also stand in when the extension finds nothing or cannot check the routine. The report says which one you are reading:
+
+| | Table | JSON |
+| --- | --- | --- |
+| The extension's findings | `Profiler: plpgsql_check` | `analyzer` is `plpgsql_check` |
+| It found nothing | `Profiler: builtin static analyzer`, then `plpgsql_check ran and found nothing.` | `analyzer` is `builtin`, `has_plpgsql_check` is `true` |
+| It failed | `Profiler: builtin static analyzer`, then `plpgsql_check failed:` and the reason | the same, and `plpgsql_check_error` holds the `message` and `sqlstate` |
+| Not installed | `Profiler: builtin static analyzer` | `analyzer` is `builtin`, `has_plpgsql_check` is `false` |
+
+`plpgsql_check` refuses a routine in another language. It also refuses a table trigger function with `missing trigger relation`, because it needs the table and Ignatius does not pass one. You can name the table in a comment inside the function: `@plpgsql_check_options: relid = schema.table`.
+
 Against a production-classified target, `ignatius query` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed.
 
 ## Exit Codes
