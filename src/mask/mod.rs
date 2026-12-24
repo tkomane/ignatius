@@ -203,16 +203,19 @@ impl MaskRule {
         match self {
             // The first two characters are shown only when at least two more are
             // hidden. The domain is what follows the last @, because a quoted
-            // local part may hold one, and only when nothing else follows it. Any
-            // other text is hidden whole, so no value passes through as it is.
+            // local part may hold one, and only when nothing else follows it:
+            // what stands behind a slash or a colon could be anything. Any other
+            // text is hidden whole, so no value passes through as it is.
             Self::Email => {
-                let domain = r#"@[^[:space:]@<>"(),;]+$"#;
+                let domain = r#"@[^][:space:]@<>"'(),;:/\\|?=&#%{}!$*+~^`[]+$"#;
                 format!(
                     "CASE WHEN {col} IS NULL THEN NULL \
-                     WHEN {col}::text ~ '^.{{4,}}{domain}' THEN REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@[^@]*)$', {}) \
-                     WHEN {col}::text ~ '{domain}' THEN '***' || SUBSTRING({col}::text FROM '@[^@]*$') \
+                     WHEN {col}::text ~ {} THEN REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@[^@]*)$', {}) \
+                     WHEN {col}::text ~ {} THEN '***' || SUBSTRING({col}::text FROM '@[^@]*$') \
                      ELSE '***' END",
-                    quote_literal(r"\1***\2")
+                    quote_literal(&format!("^.{{4,}}{domain}")),
+                    quote_literal(r"\1***\2"),
+                    quote_literal(domain)
                 )
             }
             Self::Phone => {

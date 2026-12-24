@@ -61,25 +61,33 @@ SELECT EXISTS (
 
 /// Which of these columns the session prints in a way that does not lead back to
 /// the stored value: floats with `extra_float_digits` below 1 (`float4`,
-/// `float8`), and `timestamptz` with a time zone abbreviation.
+/// `float8`), and `timestamptz` with a time zone abbreviation. A domain, an array
+/// or a range of such a type counts as one.
 const INEXACT_TEXT_SQL: &str = r#"
-SELECT a.attname::text AS column_name
-FROM pg_catalog.pg_attribute a
-JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-CROSS JOIN LATERAL (
-    SELECT CASE WHEN t.typbasetype <> 0 THEN t.typbasetype ELSE t.oid END AS oid
-) AS base
-WHERE n.nspname = $1
-  AND c.relname = $2
-  AND a.attname = ANY($3::text[])
-  AND a.attnum > 0
-  AND ((base.oid IN (700, 701)
+WITH RECURSIVE part AS (
+    SELECT a.attnum, a.attname, a.atttypid AS oid
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = $1
+      AND c.relname = $2
+      AND a.attname = ANY($3::text[])
+      AND a.attnum > 0
+    UNION
+    SELECT part.attnum, part.attname, inner_type.oid
+    FROM part
+    JOIN pg_catalog.pg_type t ON t.oid = part.oid
+    LEFT JOIN pg_catalog.pg_range r ON r.rngtypid = t.oid
+    CROSS JOIN LATERAL (VALUES (t.typbasetype), (t.typelem), (r.rngsubtype)) AS inner_type(oid)
+    WHERE inner_type.oid <> 0
+)
+SELECT attname::text AS column_name
+FROM part
+WHERE (oid IN (700, 701)
         AND pg_catalog.current_setting('extra_float_digits')::integer < 1)
-    OR (base.oid = 1184
-        AND pg_catalog.current_setting('DateStyle') NOT LIKE 'ISO%'))
-ORDER BY a.attnum
+    OR (oid = 1184
+        AND pg_catalog.current_setting('DateStyle') NOT LIKE 'ISO%')
+ORDER BY attnum
 "#;
 
 /// Combined result of a keyset-paginated browse query.
