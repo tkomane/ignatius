@@ -1,12 +1,13 @@
 # Third-Party Notices
 
 This file records third-party copyright, attribution, and license notices for
-components embedded in or compiled into Ignatius binaries. For the complete
+the C code, font and changed driver in Ignatius binaries. The notices of the
+Rust crates are in `THIRD_PARTY_LICENSES.txt`. For the complete
 locked Rust crate inventory of any release candidate, see the CycloneDX 1.5
 SBOM (`ignatius-<version>-<target>.cdx.json`) generated from `Cargo.lock`.
 
 Release archives contain only the single root executable binary (`ignatius` or
-`ignatius.exe`). This notices file is distributed in the source repository and
+`ignatius.exe`). Both files are distributed in the source repository and are to be
 attached alongside release sidecars (`SHA256SUMS`, `release-manifest.json`).
 
 ---

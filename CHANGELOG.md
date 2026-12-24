@@ -16,6 +16,7 @@ source can generate user-facing notes.
 - Fixed: The record of a tagged candidate was always `blocked`, because every hosted job checks out a detached commit. A detached commit now counts as clean when the version's own `v` tag points at it, and a detached checkout with changes is reported as modified.
 - Improved: When GitHub gives a macOS release job no machine, **Re-run failed jobs** now completes the same candidate. Before, the whole rehearsal had to start again. A target that already kept its archive refuses to build a second one under the same name.
 - Improved: A version tag that does not match `Cargo.toml`, `main` and one changelog heading stops the release workflow in its first job. `release-notes/validate.sh` refuses a second heading for the same version.
+- New: `THIRD_PARTY_LICENSES.txt` holds the licence texts of the Rust crates in the release binaries, which `THIRD_PARTY_NOTICES.md` did not cover. `scripts/third-party-licenses.py` writes it, and the release workflow checks it against `Cargo.lock`.
 - Fixed: The Results pane now displays the live `Running` status (or `Previous result` when retained rows remain) instead of leaving `Failed` in the title while a new query executes after a failed run outside a failed transaction.
 - Fixed: The Query Benchmark overlay now animates its running marker while a benchmark is executing.
 - Fixed: Unicode and ASCII ER diagram cards no longer clip the last character of their widest column row.

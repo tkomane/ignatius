@@ -148,6 +148,8 @@ jobs:
           major: "18"
       - name: Validate release notes against the candidate source
         run: release-notes/validate.sh
+      - name: Check that the licence texts cover this lockfile
+        run: python3 scripts/third-party-licenses.py --check
       - name: Start plain and TLS verifier fixtures
         shell: bash
         env:

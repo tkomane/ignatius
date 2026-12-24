@@ -2584,6 +2584,7 @@ fn release_workflow_preflights_a_frozen_source_before_retaining_candidates() {
         "timeout-minutes: 60",
         "Validate release notes against the candidate source",
         "run: release-notes/validate.sh",
+        "run: python3 scripts/third-party-licenses.py --check",
         "uses: ./.github/actions/select-postgres-fixture",
         "Run the source supply-chain policy",
         "sbom_policy: ${{ steps.supply_chain.outputs.sbom_policy }}",
