@@ -171,6 +171,23 @@ pub fn sanitize_lines_for_display(value: &str, gutter: &str) -> String {
     out
 }
 
+/// The first line, counted from 1, that holds something a terminal would act on
+/// or hide, with that line escaped.
+///
+/// For text that has to stay exact, such as generated SQL, and so cannot go
+/// through [`sanitize_for_display`]. Line breaks and tabs are part of such text.
+/// A carriage return is one only at the end of a line, because anywhere else
+/// what follows it covers what came before.
+#[must_use]
+pub fn first_unprintable_line(text: &str) -> Option<(usize, String)> {
+    text.split('\n').enumerate().find_map(|(index, line)| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let visible = line.replace('\t', " ");
+        let escaped = sanitize_for_display(&visible);
+        (escaped != visible).then_some((index + 1, escaped))
+    })
+}
+
 /// The text of a report, built one line at a time and safe to print.
 ///
 /// `writeln!` escapes the whole line it is given, so a name or value from the
