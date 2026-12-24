@@ -619,7 +619,8 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .collect();
         // CodeQL uploads SARIF. The archive diagnostic reads artifacts from an
-        // earlier run in this repository. The non-publishing signing workflow
+        // earlier run in this repository. The macOS gate re-runs a job that never
+        // got a machine. The non-publishing signing workflow
         // reads artifacts and requests OIDC/attestation tokens without contents: write.
         // All other workflows read source only.
         let expected_permissions: &[&str] = match path.file_name().and_then(|name| name.to_str()) {
@@ -630,6 +631,8 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
                 "contents: read",
                 "id-token: write",
             ],
+            // Asks for another Mac when GitHub had none. It builds nothing.
+            Some("macos-gate.yml") => &["actions: write", "checks: read", "contents: read"],
             Some("windows-archive-runtime-diagnostic.yml") => &["actions: read", "contents: read"],
             _ => &["contents: read"],
         };
@@ -685,6 +688,158 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
                 path.display()
             );
         }
+    }
+}
+
+#[test]
+fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let ci = workflow_text(&root.join("ci.yml"));
+    let macos = workflow_text(&root.join("macos.yml"));
+    let gate = workflow_text(&root.join("macos-gate.yml"));
+
+    // The steps live in two files, so a test target added to one must reach the other.
+    let shared = job_block(&ci, "test");
+    let native = job_block(&macos, "test");
+    let commands = |job: &str| {
+        job.lines()
+            .map(str::trim)
+            .filter(|line| line.contains("cargo ") || line.starts_with("- uses: "))
+            // The cache is a matter of speed, and macos.yml goes without.
+            .filter(|line| !line.contains("rust-cache@"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(commands(&native), commands(&shared));
+    assert!(native.contains("runs-on: macos-latest"));
+    assert!(native.contains("run: command -v script"));
+    assert!(
+        !shared.contains("macos"),
+        "only macos.yml may ask for a Mac"
+    );
+
+    // The ruleset requires this name, and one job alone may give it a result.
+    assert!(job_block(&gate, "gate").contains("    name: Test on macOS\n"));
+    assert!(!macos.contains("Test on macOS\n"));
+    for trigger in ["branches: [main]", "tags: [\"v*\"]", "  pull_request:\n"] {
+        assert!(
+            macos.contains(trigger) && gate.contains(trigger),
+            "{trigger}"
+        );
+    }
+}
+
+/// Runs the real gate script against a fake `gh` that answers each request with
+/// the next line of a script, and repeats the last one.
+#[cfg(unix)]
+fn macos_gate(runs: &[&str], jobs: &[&str], annotation: &str, rerun: &str) -> (i32, String, usize) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("isolated gate");
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).expect(name);
+    write("runs", &runs.join("\n"));
+    write("jobs", &jobs.join("\n"));
+    write("annotation", annotation);
+    write(
+        "gh",
+        &format!(
+            r#"#!/usr/bin/env bash
+next() {{ head -n 1 "$1"; if (($(wc -l < "$1") > 0)); then sed -i.bak 1d "$1"; fi; }}
+cd "{}"
+case "$*" in
+  *rerun-failed-jobs*) echo again >> reruns; {rerun} ;;
+  *annotations*) cat annotation ;;
+  */jobs*) next jobs ;;
+  *macos.yml/runs*) next runs ;;
+  *) echo "unexpected request: $*" >&2; exit 9 ;;
+esac
+"#,
+            dir.path().display()
+        ),
+    );
+    fs::set_permissions(dir.path().join("gh"), fs::Permissions::from_mode(0o755))
+        .expect("executable gh");
+    let path = std::env::var("PATH").expect("PATH");
+    let output = std::process::Command::new("bash")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/await-macos-tests.sh"))
+        .env("PATH", format!("{}:{path}", dir.path().display()))
+        .env("REPOSITORY", "synthetic/repository")
+        .env("HEAD_SHA", "0000000")
+        .env("HEAD_BRANCH", "topic")
+        .env("EVENT_NAME", "pull_request")
+        .env("POLL_SECONDS", "0")
+        .env("LIMIT_SECONDS", "3")
+        .env_remove("GITHUB_STEP_SUMMARY")
+        .output()
+        .expect("run the gate");
+    let reruns = fs::read_to_string(dir.path().join("reruns"))
+        .map_or(0, |requests| requests.lines().count());
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    (output.status.code().expect("exit status"), text, reruns)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_macos_gate_fails_only_for_the_code_or_for_want_of_any_mac() {
+    const DROPPED: &str = "The job was not acquired by Runner of type hosted";
+
+    // Dropped twice, then given a Mac: the drops are not a result.
+    let (code, text, reruns) = macos_gate(
+        &[
+            "",
+            "7 queued null 1",
+            "7 completed failure 1",
+            "7 completed cancelled 2",
+            "7 in_progress null 3",
+            "7 completed success 3",
+        ],
+        &["70 cancelled 0 0", "71 cancelled 0 0"],
+        DROPPED,
+        "true",
+    );
+    assert_eq!((code, reruns), (0, 2), "{text}");
+    assert!(text.contains("passed on macOS, on attempt 3"), "{text}");
+
+    // The tests failed on a Mac. Asking again would hide it.
+    let (code, text, reruns) = macos_gate(
+        &["7 completed failure 1"],
+        &["70 failure 1000021731 12"],
+        "",
+        "true",
+    );
+    assert_eq!((code, reruns), (1, 0), "{text}");
+    assert!(text.contains("did not pass (failure)"), "{text}");
+
+    // A newer push replaced this run. Asking again would cancel the newer one.
+    let (code, text, reruns) = macos_gate(
+        &["7 completed cancelled 1"],
+        &["70 cancelled 0 0"],
+        "Canceling since a higher priority waiting request exists",
+        "true",
+    );
+    assert_eq!((code, reruns), (1, 0), "{text}");
+    assert!(text.contains("cancelled before they started"), "{text}");
+
+    // The re-run is accepted but not visible yet: the old job has no conclusion.
+    let (code, text, _) = macos_gate(
+        &["7 completed failure 1", "7 completed success 1"],
+        &["70 null 0 0"],
+        "",
+        "true",
+    );
+    assert_eq!(code, 0, "{text}");
+
+    // Never a Mac, or never allowed to ask: a failure that says nothing was tested.
+    for rerun in ["true", "exit 1"] {
+        let (code, text, reruns) = macos_gate(
+            &["7 completed failure 1"],
+            &["70 cancelled 0 0"],
+            DROPPED,
+            rerun,
+        );
+        assert_eq!(code, 1, "{text}");
+        assert!(reruns >= 5, "{text}");
+        assert!(text.contains("othing was tested"), "{text}");
     }
 }
 
