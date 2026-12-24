@@ -109,7 +109,12 @@ retention, and exact publication authorization remain open.
    number. Obtain owner approval for the exact tag and clean commit before
    tagging. Pushing the approved tag triggers the non-publishing candidate
    build, which stops at once when the tag does not match `Cargo.toml`, `main`
-   or the changelog.
+   or the changelog. Use a plain tag (`git tag v<product_version> <commit>`):
+   signing compares the tag with the commit.
+
+   A rehearsal on `main` cannot prove the tag's own signing identity. Releasing
+   a prerelease version such as `0.1.0-rc.1` through every step first proves it
+   without risking `0.1.0`.
 2. **Signing and provenance identities (configured 2026-12-22).** Under the
    owner-delegated ADR-0008 trust configuration:
    - Signing workflow: `.github/workflows/release-sign.yml`
