@@ -1418,7 +1418,7 @@ impl Session {
     ) -> Result<crate::postgres::crud::BrowsePageResult, Diagnostic> {
         // A view or filter can evaluate functions in the user session.
         let _gate = self.user_sql_gate.lock().await;
-        self.refuse_in_open_transaction("the data browser").await?;
+        self.refuse_in_users_transaction("the data browser").await?;
         crate::postgres::crud::browse_table_page(&self.client, request).await
     }
 
@@ -1495,15 +1495,32 @@ impl Session {
     /// that fails would undo the user's work. The activity list and the schema
     /// snapshot are read there all the same: they ask the catalogue alone, and
     /// who waits for a lock of this transaction is a fair question inside it.
+    ///
+    /// Ignatius opens transactions of its own here too, such as for a schema
+    /// comparison or a benchmark. They end before the SQL gate is free, so what is
+    /// open once this holds the gate belongs to the user. A caller that holds the
+    /// gate already uses [`Self::refuse_in_users_transaction`].
     async fn refuse_in_open_transaction(&self, what: &str) -> Result<(), Diagnostic> {
+        use crate::query::result::TransactionState;
+        match self.transaction_state().await {
+            TransactionState::Open | TransactionState::Failed => {
+                let _gate = self.user_sql_gate.lock().await;
+                self.refuse_in_users_transaction(what).await
+            }
+            // The request itself reports a lost connection, and the console of a
+            // pooler has no transactions.
+            TransactionState::Autocommit | TransactionState::Unknown => Ok(()),
+        }
+    }
+
+    /// The same for a caller that holds the SQL gate.
+    async fn refuse_in_users_transaction(&self, what: &str) -> Result<(), Diagnostic> {
         use crate::query::result::TransactionState;
         match self.transaction_state().await {
             TransactionState::Open | TransactionState::Failed => {
                 self.require_autocommit(what, "reading for a screen", "request")
                     .await
             }
-            // The request itself reports a lost connection, and the console of a
-            // pooler has no transactions.
             TransactionState::Autocommit | TransactionState::Unknown => Ok(()),
         }
     }
@@ -1782,7 +1799,7 @@ impl Session {
         schema: Option<&str>,
     ) -> Result<crate::sync::DependencyGraph, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
-        self.refuse_in_open_transaction("the sync plan").await?;
+        self.refuse_in_users_transaction("the sync plan").await?;
         crate::postgres::metadata::discover_table_dependencies(&self.client, schema).await
     }
 
@@ -1803,7 +1820,7 @@ impl Session {
         schema: Option<&str>,
     ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
-        self.refuse_in_open_transaction("the seed plan").await?;
+        self.refuse_in_users_transaction("the seed plan").await?;
         crate::postgres::metadata::analyze_seed_plan(&self.client, schema).await
     }
 

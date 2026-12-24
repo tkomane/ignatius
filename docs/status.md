@@ -147,7 +147,7 @@ before trusting anything else.
 - **Known gaps, not fixed here**:
   - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there (addressed by "Commands no longer claim an answer that is wrong or cut" below). Its preview reads the whole file.
   - An export to standard output holds the whole result in memory.
-  - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included.
+  - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included (addressed by "Commands no longer claim an answer that is wrong or cut" below).
 - **Not verified**: `pg_restore` 17 or later on PostgreSQL 15 and 16, and macOS and Windows.
 - **Verification**: recorded in the pull request.
 

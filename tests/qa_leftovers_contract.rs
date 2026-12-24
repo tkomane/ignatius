@@ -237,6 +237,39 @@ fn no_screen_touches_the_open_transaction_of_the_user() {
     });
 }
 
+/// The screens share one session, and the schema comparison reads in a transaction
+/// of its own there. That is no transaction of the user, so a screen opened
+/// meanwhile waits for it and then answers.
+#[test]
+fn a_screen_waits_for_a_transaction_that_ignatius_opened_itself() {
+    let Some(schema) = Schema::new("own", "CREATE TABLE t (id int PRIMARY KEY)") else {
+        return;
+    };
+    let name = schema.name.as_str();
+    let (runtime, session) = connect(&schema.uri);
+    let limit = std::time::Duration::from_secs(30);
+    let both = async {
+        let compared = std::cell::Cell::new(false);
+        let compare = async {
+            let diff = session.schema_diff(name, name).await;
+            compared.set(true);
+            diff
+        };
+        let screens = async {
+            while !compared.get() {
+                session.query_maintenance_progress().await?;
+            }
+            Ok::<_, ignatius::diagnostics::Diagnostic>(())
+        };
+        tokio::join!(compare, screens)
+    };
+    let (diff, screens) = runtime
+        .block_on(async { tokio::time::timeout(limit, both).await })
+        .expect("no request waits for itself");
+    diff.expect("the comparison");
+    screens.expect("every screen answers");
+}
+
 // ---------------------------------------------------------------- SQL bodies
 
 /// Each creates `SCHEMA.f` or fails on the server. A statement follows each.
