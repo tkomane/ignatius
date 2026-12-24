@@ -44,7 +44,7 @@ session in `docs/operations/verification.md`.
 | Normal quit | RAII guard, plus an explicit restore before any final error | Yes, pty capture |
 | Error during the session | RAII guard | Unit test |
 | Panic | Panic hook installed before the terminal is taken | Unit test of the sequences |
-| SIGTERM | Signal watcher turns it into an ordinary quit | Unit test of the sequences |
+| SIGTERM, SIGINT, SIGHUP | Signal watcher turns it into an ordinary quit | Unit test of the sequences, pty test of each |
 | Windows console close | Ctrl+C handler turns it into a quit | Not verified |
 
 ## Warp

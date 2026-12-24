@@ -635,8 +635,8 @@ pub struct StatementResult {
     pub result_set: Option<ResultSet>,
     /// Row count reported by the server on completion.
     ///
-    /// PostgreSQL's simple query protocol reports a count; the full command tag
-    /// text is not exposed by the driver, so the interface says "n rows" rather
+    /// PostgreSQL's simple query protocol reports a count. The full command tag
+    /// is only used to notice a rollback, so the interface says "n rows" rather
     /// than inventing an "INSERT 0 n" string. See `docs/support/compatibility.md`.
     pub rows_affected: Option<u64>,
     /// How long the statement took, measured client-side.
@@ -717,6 +717,9 @@ pub enum ExecutionStatus {
     Succeeded,
     /// A statement failed. Later statements did not run.
     Failed,
+    /// A `COMMIT` was answered with a rollback, because the transaction had
+    /// already failed. Later statements did not run.
+    RolledBack,
     /// The user cancelled and the server confirmed.
     Cancelled,
     /// The connection dropped and the outcome of the last statement is unknown.
@@ -730,6 +733,7 @@ impl ExecutionStatus {
         match self {
             Self::Succeeded => "Completed",
             Self::Failed => "Failed",
+            Self::RolledBack => "Rolled back",
             Self::Cancelled => "Query cancelled by server",
             Self::ConnectionLost => "Connection lost - query outcome unknown",
         }

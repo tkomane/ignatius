@@ -523,7 +523,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::history::Outcome::Cancelled => {
                         "The generated UPDATE was cancelled; nothing was retried.".to_owned()
                     }
-                    crate::history::Outcome::Failed => {
+                    crate::history::Outcome::Failed | crate::history::Outcome::RolledBack => {
                         "The generated UPDATE failed; nothing was retried. Read the error for details.".to_owned()
                     }
                     crate::history::Outcome::Unknown => {
@@ -547,7 +547,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::history::Outcome::Cancelled => {
                         "Retained result refresh was cancelled; nothing was retried.".to_owned()
                     }
-                    crate::history::Outcome::Failed => {
+                    crate::history::Outcome::Failed | crate::history::Outcome::RolledBack => {
                         "Retained result refresh failed; nothing was retried. Read the error for details."
                             .to_owned()
                     }
@@ -7498,7 +7498,13 @@ fn query_performance_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('!') => {
+            let read_only = model.connection.info().is_some_and(|info| info.read_only);
             if let Some(perf) = &mut model.query_performance {
+                if read_only {
+                    perf.status_message =
+                        Some("Not reset: the session is read-only. Nothing was sent.".to_owned());
+                    return Vec::new();
+                }
                 perf.confirm_reset = !perf.confirm_reset;
             }
         }
@@ -8223,6 +8229,13 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Insert('a' | 'A') => {
             let sql = current_editor_statement_or_buffer(model);
+            let analyze = model
+                .plan_diff
+                .as_ref()
+                .is_some_and(|diff| diff.analyze_mode);
+            if let Some(refusal) = analyzed_diff_refusal(model, analyze, &[&sql]) {
+                return refuse_plan_diff(model, refusal);
+            }
             if !sql.trim().is_empty()
                 && let Some(diff) = &mut model.plan_diff
             {
@@ -8240,6 +8253,13 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Insert('b' | 'B') => {
             let sql = current_editor_statement_or_buffer(model);
+            let analyze = model
+                .plan_diff
+                .as_ref()
+                .is_some_and(|diff| diff.analyze_mode);
+            if let Some(refusal) = analyzed_diff_refusal(model, analyze, &[&sql]) {
+                return refuse_plan_diff(model, refusal);
+            }
             if !sql.trim().is_empty()
                 && let Some(diff) = &mut model.plan_diff
             {
@@ -8256,6 +8276,15 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('m' | 'M') => {
+            if let Some(diff) = &model.plan_diff
+                && let Some(refusal) = analyzed_diff_refusal(
+                    model,
+                    !diff.analyze_mode,
+                    &[&diff.baseline_sql, &diff.candidate_sql],
+                )
+            {
+                return refuse_plan_diff(model, refusal);
+            }
             if let Some(diff) = &mut model.plan_diff {
                 diff.analyze_mode = !diff.analyze_mode;
                 diff.loading = true;
@@ -8285,6 +8314,15 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') => {
+            if let Some(diff) = &model.plan_diff
+                && let Some(refusal) = analyzed_diff_refusal(
+                    model,
+                    diff.analyze_mode,
+                    &[&diff.baseline_sql, &diff.candidate_sql],
+                )
+            {
+                return refuse_plan_diff(model, refusal);
+            }
             if let Some(diff) = &mut model.plan_diff {
                 diff.loading = true;
                 let analyze = diff.analyze_mode;
@@ -8582,7 +8620,7 @@ fn query_bench_dispatch_runs(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     };
     if let Some(refusal) = bench_session_refusal(model)
-        .or_else(|| rollback_off_refusal(model, config.rollback, &base_sql, &cand_sql))
+        .or_else(|| bench_write_refusal(model, config.rollback, &base_sql, &cand_sql))
     {
         // A run that is already in flight keeps its loading state, so its
         // results still arrive under the mode they actually ran with.
@@ -8680,48 +8718,77 @@ fn bench_session_refusal(model: &Model) -> Option<String> {
     }
 }
 
-/// Why a rollback-off benchmark must not run here, if it must not.
+/// The advisory reading of `sqls`, when it is not a read: the label a refusal
+/// shows, and the sentence it adds when only one string setting makes it so.
+fn write_reading(sqls: &[&str]) -> Option<(&'static str, String)> {
+    let impact = sqls
+        .iter()
+        .map(|sql| crate::query::classify_sql(sql))
+        .max()
+        .filter(|impact| impact.needs_confirmation())?;
+    let note =
+        crate::query::legacy_only_note(sqls).map_or_else(String::new, |note| format!(" {note}"));
+    Some((impact.label(), note))
+}
+
+/// Why a benchmark must not run here, if it must not.
 ///
-/// With rollback off every iteration commits what it runs. A statement that is
-/// not a read is refused on a production connection, where the workbench would
-/// otherwise ask before a single write, and in a read-only session, where the
-/// server would refuse it anyway. The classification is the same advisory one
-/// the editor uses.
-fn rollback_off_refusal(
+/// A statement that is not a read is refused on a production connection in
+/// either rollback mode, as `ignatius bench` does: a rolled-back run still holds
+/// its locks. With rollback off it is refused in a read-only session too, where
+/// the server would reject it anyway. The classification is the same advisory
+/// one the editor uses.
+fn bench_write_refusal(
     model: &Model,
     rollback: bool,
     baseline: &str,
     candidate: &str,
 ) -> Option<String> {
-    if rollback {
-        return None;
-    }
     let production = model.environment().is_production();
-    let read_only = model.connection.info().is_some_and(|info| info.read_only);
+    let read_only = !rollback && model.connection.info().is_some_and(|info| info.read_only);
     if !production && !read_only {
         return None;
     }
-    let impact = [baseline, candidate]
-        .iter()
-        .map(|sql| crate::query::classify_sql(sql))
-        .max()
-        .unwrap_or(crate::query::Impact::Read);
-    if impact == crate::query::Impact::Read {
-        return None;
-    }
-    let label = impact.label();
-    let note = crate::query::legacy_only_note(&[baseline, candidate])
-        .map_or_else(String::new, |note| format!(" {note}"));
+    let (label, note) = write_reading(&[baseline, candidate])?;
+    // The overlay gives this one line, so what matters stands first.
     let refusal = if production {
+        let consequence = if rollback {
+            "Each run would hold its locks until it is rolled back"
+        } else {
+            "With rollback off every run would commit it"
+        };
         format!(
-            "Refused: this benchmark {label} (by its keywords, which is advisory), and with rollback off every run would commit it on a production connection. Nothing was sent. Press m to turn rollback back on."
+            "Refused: this benchmark {label}, and this is production. Nothing was sent. {consequence}. {} bench --allow-write runs it. The check reads keywords and is advisory.",
+            crate::branding::BINARY_NAME
         )
     } else {
         format!(
-            "Refused: this benchmark {label} (by its keywords, which is advisory), and the session is read-only, so the server would reject it. Nothing was sent."
+            "Refused: this benchmark {label}, and the session is read-only. Nothing was sent. The server would reject it. The check reads keywords and is advisory."
         )
     };
     Some(refusal + &note)
+}
+
+/// Why an analysed plan comparison must not run here, if it must not. `ANALYZE`
+/// runs the statement, and `ignatius plan-diff --analyze` refuses the same.
+fn analyzed_diff_refusal(model: &Model, analyze: bool, sqls: &[&str]) -> Option<String> {
+    if !analyze || !model.environment().is_production() {
+        return None;
+    }
+    let (label, note) = write_reading(sqls)?;
+    // The overlay gives this one line, so what matters stands first.
+    Some(format!(
+        "Not run: it {label}, and this is production. Nothing was sent. {} plan-diff --analyze --allow-write runs it.{note}",
+        crate::branding::BINARY_NAME
+    ))
+}
+
+/// Says in the plan comparison why nothing was sent.
+fn refuse_plan_diff(model: &mut Model, refusal: String) -> Vec<Effect> {
+    if let Some(diff) = &mut model.plan_diff {
+        diff.status_message = Some(refusal);
+    }
+    Vec::new()
 }
 
 /// Handles input while the query latency benchmark overlay is open.

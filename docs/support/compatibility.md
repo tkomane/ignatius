@@ -217,7 +217,8 @@ that ends TLS the group describes the leg to the proxy.
 **Applied**: `service`, `passfile`, `host`, `port`, `dbname`, `user`, `password`,
 `sslmode`, `target_session_attrs`, `application_name`, `connect_timeout`,
 `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
-`search_path`.
+`search_path`, and the part of `options` described
+[below](#server-options-and-refused-parameters).
 
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
@@ -439,7 +440,8 @@ object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
 `PGPASSWORD`, `PGAPPNAME`, `PGSSLMODE`, `PGTARGETSESSIONATTRS`,
-`PGCONNECT_TIMEOUT`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSYSCONFDIR`.
+`PGCONNECT_TIMEOUT`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSYSCONFDIR`,
+`PGOPTIONS`.
 
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
@@ -448,13 +450,57 @@ Windows.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
+`sslcertmode=disable` (`PGSSLCERTMODE`) keeps the client certificate from being
+sent.
 
-**Refused, because ignoring them would weaken security**: `sslcrl`, `sslcrldir`,
-`sslpassword`, `requiressl`, `channel_binding`, `gssencmode`, `krbsrvname`,
-`requirepeer`, `sslsni`, and the `PG*` equivalents of those.
+### Server options and refused parameters
+
+`options`, or `PGOPTIONS`, can set these with `-c name=value` or `--name=value`:
+
+- `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`,
+  in PostgreSQL's units. A bare number is milliseconds here.
+- `search_path`, with names folded to lower case unless they are quoted.
+- `default_transaction_read_only=on`, which works like `--read-only`.
+
+A flag, a profile field, or a connection parameter of the same name wins. Anything
+else in `options` is refused by name with exit `3`, because leaving it out would
+change what your SQL does. That includes `endpoint=` and `project=`, which some
+hosted providers read to find the database. When the host name already starts with
+the endpoint's name, remove `options`: the host name is sent with TLS and is enough.
+
+These parameters stop the connection with exit `3`, because going on without them
+would give weaker protection than you asked for, or another server. The message
+names the variable when the value came from one:
+
+| Parameter | Variable | Accepted, because it is what happens anyway |
+| --- | --- | --- |
+| `hostaddr` | `PGHOSTADDR` | |
+| `require_auth` | `PGREQUIREAUTH` | |
+| `ssl_min_protocol_version` | `PGSSLMINPROTOCOLVERSION` | `TLSv1`, `TLSv1.1`, `TLSv1.2` |
+| `ssl_max_protocol_version` | `PGSSLMAXPROTOCOLVERSION` | `TLSv1.3` |
+| `sslcertmode` | `PGSSLCERTMODE` | `allow`; `disable` is applied |
+| `sslnegotiation` | `PGSSLNEGOTIATION` | `postgres` |
+| `sslsni` | `PGSSLSNI` | `1` |
+| `gssencmode` | `PGGSSENCMODE` | `disable` |
+| `requiressl` | `PGREQUIRESSL` | `0` |
+| `channel_binding` | `PGCHANNELBINDING` | |
+| `sslcrl`, `sslcrldir` | `PGSSLCRL`, `PGSSLCRLDIR` | |
+| `requirepeer` | `PGREQUIREPEER` | |
+| `krbsrvname` | `PGKRBSRVNAME` | |
+| `sslpassword` | | |
+
+An empty value counts as not given, as in libpq.
 
 **Reported rather than ignored**: any other keyword in a connection string or a
-service file that this build does not apply.
+service file that this build does not apply. Every command says so once on standard
+error, before it connects: `Note: keepalives: parameter is not applied by this
+release`.
+
+A connection string that cannot be read is refused without repeating any of it. In
+a URI, write `/` in a password as `%2F`, `?` as `%3F`, `@` as `%40` and `%` as `%25`.
+
+`ignatius config validate` refuses a profile that a command naming it would refuse,
+with the same message.
 
 Precedence, highest first: command-line arguments, then a named profile or a
 connection string, then the named service, then environment variables, then
@@ -527,6 +573,11 @@ Deliberate differences:
 
 - **Command tags.** The driver exposes a row count rather than the full tag text,
   so a completed statement reads "3 rows affected" rather than "INSERT 0 3".
+  One tag is acted on. PostgreSQL answers `COMMIT`, `END` or `PREPARE TRANSACTION`
+  in a failed transaction with `ROLLBACK` and no error, where `psql` prints that
+  tag. Ignatius reports an error, `the transaction was rolled back, not committed`,
+  with exit `7`. The statements after it do not run, and the history keeps
+  `rolled back` as the outcome.
 - **Statement boundaries** used for sending assume
   `standard_conforming_strings = on`, the default since PostgreSQL 9.1.
   Backslash escapes are honoured only inside `E'...'`,
@@ -1109,11 +1160,12 @@ statements. PgBouncer does so by default in both versions above, and not with
 
 A connection is classified only by `--environment`, never inferred from a host
 name. When it is classified as production, anything that is not a read is held
-back: refused in `query` and `export` unless `--allow-write` is given, and held
+back: refused in `query`, `export`, `analytics`, `bench` and
+`plan-diff --analyze` unless `--allow-write` is given, and held
 for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
-In `query` and `export`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
+In all of these but `bench`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
 `VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement run, because
 PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
 keyword check mistakes for a write, such as a `WITH` query with `update` in a
@@ -1121,6 +1173,11 @@ string. Everything else still needs `--allow-write`: a script can switch
 read-only off, `DO` and `CALL` can commit and start a writable transaction, and
 PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
 session. `bench` does not accept it, because its runs share one session.
+
+`profile-queries --reset` needs `--allow-write` on a production target too. With
+`--read-only` it is always refused, since PostgreSQL resets the statistics in a
+read-only session as well. The Query Performance screen follows the second rule,
+and asks before every reset.
 
 Behind a proxy that pools by transaction, `--read-only` works as described in
 [connection poolers](#connection-poolers).
@@ -1265,9 +1322,10 @@ ones. The table escapes control characters in a payload. `jsonl` and `plain` giv
 the payload exactly, so read them with a program rather than in a terminal.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
-rollback mode and never runs anything by itself. With rollback off every run
-commits, so a statement that is not a read is refused on a production
-connection and in a read-only session. Query A and Query B run one after the
+rollback mode and never runs anything by itself. A statement that is not a read
+is refused on a production connection in either mode, because a run that is
+rolled back still holds its locks until then. With rollback off every run
+commits, so it is refused in a read-only session too. Query A and Query B run one after the
 other and B is skipped if A fails or is cancelled. Each run holds the session for its whole
 length, so workbench statements, `\watch` iterations and other benchmarks wait
 for it rather than landing between its `BEGIN` and `ROLLBACK`, and it waits for
@@ -1286,7 +1344,8 @@ connection is lost), so no benchmark can be left running unseen behind a closed
 overlay. Quitting Ignatius stops later runs, but a statement already executing
 may still finish on the server. An analysed plan comparison (`EXPLAIN ANALYZE` in plan
 diff) takes the session the same way and refuses to start inside a transaction
-for the same reason; its overlay can still be closed mid-run, the comparison
+for the same reason. On a production connection it is refused for a statement that
+is not a read. Its overlay can still be closed mid-run, the comparison
 continues, and statements started afterwards wait for it. A workbench Cancel
 pressed while a statement waits behind it cancels whatever the server is
 running at that moment, which may be the comparison.
@@ -2239,9 +2298,10 @@ preserves the terminal's native text selection even when mouse capture is active
 Bracketed paste is enabled during full-screen sessions and cleanly restored on exit,
 with pasted payloads capped at 1 MiB.
 
-Unix SIGTERM closes the workbench even while a key chord or modal is active.
-It restores the terminal and leaves interrupted drafts available in the
-recovery journal when recovery is enabled. Owned macOS PTY checks cover a
+On Unix, SIGTERM, SIGINT and SIGHUP from outside close the workbench even while a
+key chord or modal is active. `Ctrl+C` typed in the workbench is a key and keeps its
+own meaning. The signal restores the terminal and leaves interrupted drafts available in the
+recovery journal when recovery is enabled. Owned macOS PTY checks of SIGTERM cover a
 successful exit, restored modes and cooked input after a single signal, and
 reopening a preserved draft.
 
@@ -2298,7 +2358,9 @@ Non-interactive M12-M14 subcommands (`ignatius replication`, `cluster`, `browse`
 read/write safety contract:
 
 - **Read vs write guards.** `replication`, `cluster`, `browse` reads,
-  `plan-diff` (`ROLLBACK`-wrapped `EXPLAIN (ANALYZE, BUFFERS, WAL, SETTINGS)`),
+  `plan-diff` (`ROLLBACK`-wrapped `EXPLAIN (ANALYZE, BUFFERS, WAL, SETTINGS)`,
+  which with `--analyze` refuses non-read statements against production targets
+  unless `--allow-write` is passed), `analytics` (the same refusal),
   `bench` (default transaction rollback isolation unless `--no-rollback`, and
   refuses non-read statements against production targets in either rollback mode
   before credential fetch or connection unless `--allow-write` is passed),

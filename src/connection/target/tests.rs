@@ -3203,3 +3203,232 @@ fn vacuum_cost_delay_is_not_rounded_before_it_is_sent() {
         Ok(Some("0".to_owned()))
     );
 }
+
+/// Resolves with nothing but a connection string and the environment.
+fn resolve_with(target: &str, env: &[(&str, &str)]) -> Result<ConnectionTarget, Diagnostic> {
+    resolve(
+        Some(target),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_pairs(env),
+        &config(),
+    )
+}
+
+#[test]
+fn parameters_that_would_change_the_connection_are_refused_from_every_source() {
+    for (key, variable, value) in [
+        ("hostaddr", "PGHOSTADDR", "10.0.0.5"),
+        ("require_auth", "PGREQUIREAUTH", "scram-sha-256"),
+        (
+            "ssl_min_protocol_version",
+            "PGSSLMINPROTOCOLVERSION",
+            "TLSv1.3",
+        ),
+        (
+            "ssl_max_protocol_version",
+            "PGSSLMAXPROTOCOLVERSION",
+            "TLSv1.2",
+        ),
+        ("sslcertmode", "PGSSLCERTMODE", "require"),
+        ("sslnegotiation", "PGSSLNEGOTIATION", "direct"),
+        ("sslcrl", "PGSSLCRL", "/tmp/crl.pem"),
+        ("sslcrldir", "PGSSLCRLDIR", "/tmp/crl"),
+        ("requirepeer", "PGREQUIREPEER", "postgres"),
+        ("krbsrvname", "PGKRBSRVNAME", "pg"),
+        ("sslsni", "PGSSLSNI", "0"),
+        ("gssencmode", "PGGSSENCMODE", "require"),
+        ("channel_binding", "PGCHANNELBINDING", "require"),
+        ("requiressl", "PGREQUIRESSL", "1"),
+    ] {
+        let uri = format!("postgres://app@db.example.net/orders?{key}={value}");
+        let error = resolve_with(&uri, &[]).expect_err(key);
+        assert_eq!(error.exit_code(), crate::ExitCode::Config, "{key}");
+        assert!(
+            error.headline.ends_with(&format!(": {key}")),
+            "{}",
+            error.headline
+        );
+
+        let (_dir, path) = service_file(&format!("[s]\nhost=db\n{key}={value}\n"));
+        let error = resolve_with("service=s", &[("PGSERVICEFILE", &path)]).expect_err(key);
+        assert!(
+            error.headline.ends_with(&format!(": {key}")),
+            "{}",
+            error.headline
+        );
+
+        let error = resolve_with("host=db", &[(variable, value)]).expect_err(variable);
+        assert!(
+            error.headline.contains(&format!("{key} (from {variable})")),
+            "{}",
+            error.headline
+        );
+    }
+}
+
+#[test]
+fn values_that_ask_for_what_happens_anyway_are_accepted() {
+    for (key, value) in [
+        ("ssl_min_protocol_version", "TLSv1.2"),
+        ("ssl_min_protocol_version", "tlsv1"),
+        ("ssl_max_protocol_version", "TLSv1.3"),
+        ("sslcertmode", "allow"),
+        ("sslnegotiation", "postgres"),
+        ("gssencmode", "disable"),
+        ("sslsni", "1"),
+        ("requiressl", "0"),
+        ("require_auth", ""),
+    ] {
+        let target = resolve_with(&format!("postgres://app@localhost/db?{key}={value}"), &[])
+            .unwrap_or_else(|error| panic!("{key}={value}: {}", error.headline));
+        assert_eq!(target.unapplied().count(), 0, "{key}={value}");
+    }
+    // The connection string stands above the environment, here as elsewhere.
+    let env = [("PGSSLNEGOTIATION", "direct")];
+    assert!(resolve_with("host=db sslnegotiation=postgres", &env).is_ok());
+    assert!(resolve_with("host=db", &env).is_err());
+}
+
+#[test]
+fn sslcertmode_disable_sends_no_client_certificate() {
+    let files = "host=db sslcert=/tmp/c.crt sslkey=/tmp/c.key";
+    let target = resolve_with(files, &[]).expect("certificate");
+    assert!(target.client_cert.is_some() && target.client_key.is_some());
+    let target = resolve_with(files, &[("PGSSLCERTMODE", "disable")]).expect("disabled");
+    assert!(target.client_cert.is_none() && target.client_key.is_none());
+}
+
+#[test]
+fn server_options_apply_below_the_parameter_and_flag_of_the_same_name() {
+    let options = "-c search_path=tenant_a -c statement_timeout=5s";
+    let target = resolve_with("host=localhost", &[("PGOPTIONS", options)]).expect("PGOPTIONS");
+    assert_eq!(target.search_path, Some(vec!["tenant_a".to_owned()]));
+    assert_eq!(target.statement_timeout, Some(Duration::from_secs(5)));
+    assert!(!target.read_only);
+
+    let target = resolve_with(
+        "postgres://app@localhost/db?options=-csearch_path%3Dtenant_b%20-cdefault_transaction_read_only%3Don",
+        &[("PGOPTIONS", options)],
+    )
+    .expect("options in the URI");
+    assert_eq!(target.search_path, Some(vec!["tenant_b".to_owned()]));
+    // The whole value replaces the variable, as it does in libpq.
+    assert_eq!(target.statement_timeout, None);
+    assert!(target.read_only);
+
+    let target = resolve_with(
+        "host=localhost search_path=named",
+        &[("PGOPTIONS", options)],
+    )
+    .expect("named parameter");
+    assert_eq!(target.search_path, Some(vec!["named".to_owned()]));
+
+    let error = resolve_with("host=db", &[("PGOPTIONS", "-c role=x")]).expect_err("role");
+    assert!(error.headline.contains("PGOPTIONS"), "{}", error.headline);
+    let error = resolve_with("host=db options='-c role=x'", &[]).expect_err("role");
+    assert!(error.headline.starts_with("options "), "{}", error.headline);
+}
+
+#[test]
+fn a_service_can_name_the_password_file() {
+    let (_passwords, passfile) = password_file(&format!("*:*:*:*:{SECRET}\n"));
+    let (_dir, path) = service_file(&format!("[s]\nhost=db\npassfile={passfile}\n"));
+    let target = resolve_with("service=s", &[("PGSERVICEFILE", &path)]).expect("resolve");
+    assert!(target.password.is_some());
+}
+
+/// Every message a refused or unusable connection string can give, as text.
+fn everything_said(input: &str) -> String {
+    match resolve_with(input, &[]) {
+        Ok(target) => format!("{} {:?}", target.safe_display(), target.notes),
+        Err(error) => format!("{} {}", error.render_plain(true), error.to_json()),
+    }
+}
+
+#[test]
+fn no_message_repeats_a_password_or_a_part_of_one() {
+    // `kiwi` and `plum` stand on either side of what breaks the URI.
+    for password in [
+        "kiwi/plum",
+        "kiwi?plum",
+        "kiwi?x=plum",
+        "kiwi%plum",
+        "kiwi%zzplum",
+        "kiwi%",
+        "kiwi%ffplum",
+        "kiwi@plum",
+        "kiwi/plum@kiwi",
+        "kiwi#plum",
+        "kiwi:plum",
+        "12/plum",
+        "12?plum",
+        "12?x=plum",
+        "%+1kiwi",
+        "kiwi é/plum",
+    ] {
+        for uri in [
+            format!("postgres://app:{password}@db.example.net/orders"),
+            format!("postgresql://app:{password}@db.example.net:5432/orders?sslmode=require"),
+            format!("postgresql+asyncpg://app:{password}@db.example.net/orders"),
+            format!("dbname=postgres://app:{password}@db.example.net/orders"),
+        ] {
+            let said = everything_said(&uri);
+            assert!(
+                !said.contains("kiwi") && !said.contains("plum"),
+                "{uri}: {said}"
+            );
+            let hidden = crate::diagnostics::redact_text(&uri);
+            assert!(
+                password.contains(' ') || (!hidden.contains("kiwi") && !hidden.contains("plum")),
+                "{hidden}"
+            );
+        }
+    }
+    for input in [
+        "host=db password=kiwi plum",
+        "host=db password='kiwi plum",
+        "host=db user=app password='kiwi' plum",
+        "host=db port=kiwi",
+    ] {
+        let said = everything_said(input);
+        assert!(!said.contains("kiwi") && !said.contains("plum"), "{said}");
+    }
+}
+
+#[test]
+fn a_malformed_uri_says_which_part_and_how_to_write_it() {
+    for (uri, part, escape) in [
+        ("postgres://app:a%zz@db/orders", "the password", "%25"),
+        ("postgres://a%zz:x@db/orders", "the user name", "%25"),
+        ("postgres://app@db/or%zz", "the database name", "%25"),
+        ("postgres://app:a/b@db/orders", "after the host", "%2F"),
+        ("postgres://app:a?b@db/orders", "after the host", "%3F"),
+    ] {
+        let error = parse_connection_string(uri).expect_err(uri);
+        assert!(error.headline.contains(part), "{uri}: {}", error.headline);
+        assert!(error.next_action.expect("advice").contains(escape), "{uri}");
+    }
+    // An @ is ordinary in these places.
+    let parsed = parse_connection_string("postgres://db/orders?user=me@srv&password=a@b")
+        .expect("known parameters");
+    assert_eq!(parsed["user"], "me@srv");
+}
+
+#[test]
+fn a_backslash_keeps_the_whole_character_after_it() {
+    for (input, expected) in [
+        (
+            r"sslrootcert=C:\Users\Émile\root.crt",
+            "C:UsersÉmileroot.crt",
+        ),
+        (
+            r"sslrootcert='C:\\Users\\Émile\\a\ü.crt'",
+            r"C:\Users\Émile\aü.crt",
+        ),
+        (r"sslrootcert=\日", "日"),
+        ("sslrootcert=a\\", "a\\"),
+    ] {
+        let parsed = parse_connection_string(input).expect(input);
+        assert_eq!(parsed["sslrootcert"], expected, "{input}");
+    }
+}

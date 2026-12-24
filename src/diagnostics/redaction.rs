@@ -80,8 +80,21 @@ fn collect_uri_password_spans(input: &str, spans: &mut Vec<(usize, usize)>) {
         let authority = &input[authority_start..authority_end];
         // Userinfo ends at the last '@' in the authority: a password may itself
         // contain a percent-encoded '@', and hosts never do.
-        if let Some(at) = authority.rfind('@') {
-            let userinfo = &authority[..at];
+        let mut last_at = authority.rfind('@');
+        if is_postgres_scheme(&input[..search_from + rel]) {
+            // A generated password can hold a raw '/', '?' or '#', which ends the
+            // authority early. An '@' in the path, or anywhere behind an authority
+            // that has none, then belongs to it. Where that reading is wrong, it
+            // hides more than it had to.
+            let rest = &input[authority_start..];
+            let end = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`'))
+                .unwrap_or(rest.len());
+            let query = rest[..end].find('?').filter(|_| last_at.is_some());
+            last_at = last_at.max(rest[..query.unwrap_or(end)].rfind('@'));
+        }
+        if let Some(at) = last_at {
+            let userinfo = &input[authority_start..authority_start + at];
             if let Some(colon) = userinfo.find(':') {
                 let password_start = authority_start + colon + 1;
                 let password_end = authority_start + at;
@@ -93,6 +106,17 @@ fn collect_uri_password_spans(input: &str, spans: &mut Vec<(usize, usize)>) {
             break;
         }
     }
+}
+
+/// Whether the text before `://` ends in a PostgreSQL scheme, a driver's variant
+/// such as `postgresql+asyncpg` included.
+fn is_postgres_scheme(before: &str) -> bool {
+    let start = before
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+        .map_or(0, |at| {
+            at + before[at..].chars().next().map_or(1, char::len_utf8)
+        });
+    before[start..].to_ascii_lowercase().starts_with("postgres")
 }
 
 /// Finds values of secret-bearing `key=value` pairs, honouring libpq single-quoting.

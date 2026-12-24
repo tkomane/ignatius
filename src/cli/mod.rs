@@ -1104,6 +1104,27 @@ pub(crate) fn resolve_target_and_profile<'a>(
     Ok((target, args))
 }
 
+/// Refuses every profile and provider that a command naming it would refuse.
+fn validate_profiles(config: &config::Config) -> Result<(), Diagnostic> {
+    let providers = auth_providers(config)?;
+    let options = ConnectionOptions::default();
+    for (name, profile) in &config.profiles {
+        let mut args = ConnectionArgs::default();
+        options.apply_profile(&mut args, profile, name)?;
+        // An empty environment, so that only the file is judged.
+        let target =
+            crate::connection::resolve(None, &args, &EnvSnapshot::default(), &config.connection)?;
+        if let Some(provider) = &target.auth {
+            crate::connection::cloud::find(
+                &crate::connection::cloud::registry(&providers),
+                provider,
+            )
+            .map_err(|error| *error)?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether implicit interactive startup should ask for a profile before doing
 /// any target or credential work.
 #[must_use]
@@ -1558,6 +1579,7 @@ fn config_command(
             // the command would bless a file that then fails to open. The key
             // bindings are the part whose validity is more than TOML shape.
             crate::ui::keymap::Keymap::from_config(&loaded.config.keys)?;
+            validate_profiles(&loaded.config)?;
             writeln!(out, "Configuration is valid.").map_err(io_diagnostic)?;
             if let Some((from, to)) = loaded.pending_migration {
                 writeln!(
@@ -1889,18 +1911,7 @@ fn query_command(
     // said otherwise. The classification is advisory and says so; what it buys
     // is that a script cannot write to production by accident on the strength of
     // a copied command line.
-    if target.environment.is_production() && !request.allow_write {
-        let impact = crate::query::classify_sql(&sql);
-        let held = crate::query::read_only_session_binds(&sql);
-        if impact.needs_confirmation() && !(target.read_only && held) {
-            return Err(production_write_refusal(
-                impact,
-                &target.environment,
-                &[&sql],
-                read_only_advice(held),
-            ));
-        }
-    }
+    refuse_production_write(&target, request.allow_write, &[&sql])?;
 
     // An export streams to a file without retaining the complete result.
     if let Some(destination) = request.output {
@@ -2141,7 +2152,7 @@ fn history_command(
                 } else {
                     writeln!(
                         out,
-                        "{}  {:<9} {:<12} {}",
+                        "{}  {:<11} {:<12} {}",
                         entry.when(),
                         entry.outcome.label(),
                         entry.database,
@@ -2209,7 +2220,7 @@ fn history_command(
                 } else {
                     writeln!(
                         out,
-                        "{}  {:<9} {:<12} {:<10} {}",
+                        "{}  {:<11} {:<12} {:<10} {}",
                         entry.when(),
                         entry.outcome.label(),
                         entry.database,
@@ -2254,8 +2265,12 @@ fn history_command(
                 writeln!(out, "Total entries: {}", stats.total).ok();
                 writeln!(
                     out,
-                    "Outcomes: ok={}, failed={}, cancelled={}, unknown={}",
-                    stats.succeeded, stats.failed, stats.cancelled, stats.unknown
+                    "Outcomes: ok={}, failed={}, rolled back={}, cancelled={}, unknown={}",
+                    stats.succeeded,
+                    stats.failed,
+                    stats.rolled_back,
+                    stats.cancelled,
+                    stats.unknown
                 )
                 .ok();
                 if let (Some(med), Some(p95), Some(max)) = (
@@ -2439,8 +2454,13 @@ fn check_command(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    // A parameter without effect is said on standard error, as in every command,
+    // and in the report below.
+    let unapplied: Vec<&str> = resolved.unapplied().collect();
     for note in &resolved.notes {
-        writeln!(out, "Note: {}: {}", note.subject, note.message).map_err(io_diagnostic)?;
+        if !unapplied.contains(&note.subject.as_str()) {
+            writeln!(out, "Note: {}: {}", note.subject, note.message).map_err(io_diagnostic)?;
+        }
     }
     // `check` tests the whole route, and for a cloud target the credential is
     // part of the route. A check that skipped it would report a healthy
@@ -3346,20 +3366,8 @@ fn run_export(
     )?;
 
     // As for `query`: a `WITH` can change data on its way to the file.
-    if target.environment.is_production()
-        && !args.allow_write
-        && let Some(sql) = crate::transfer::export_query(&query_or_table)
-    {
-        let impact = crate::query::classify_sql(sql);
-        let held = crate::query::read_only_session_binds(sql);
-        if impact.needs_confirmation() && !(target.read_only && held) {
-            return Err(production_write_refusal(
-                impact,
-                &target.environment,
-                &[sql],
-                read_only_advice(held),
-            ));
-        }
+    if let Some(sql) = crate::transfer::export_query(&query_or_table) {
+        refuse_production_write(&target, args.allow_write, &[sql])?;
     }
     let target = authenticate_target(target, &loaded.config)?;
 
@@ -4355,6 +4363,27 @@ pub(crate) fn auth_providers(
     Ok(providers)
 }
 
+/// Says on standard error which connection parameters have no effect, each once.
+///
+/// It writes to the process's own standard error, before anything connects, so
+/// that no command can leave it out.
+pub(crate) fn report_unapplied_parameters(target: &crate::connection::ConnectionTarget) {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for name in target.unapplied() {
+        if said.insert(name.to_owned()) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Note: {}: parameter is not applied by this release",
+                crate::query::sanitize_for_display(name)
+            );
+        }
+    }
+}
+
 /// Gives a resolved target its cloud credential, from a synchronous caller.
 ///
 /// The asynchronous paths call `cloud::authenticate` directly. This exists so
@@ -4364,6 +4393,7 @@ pub(crate) fn authenticate_target(
     target: crate::connection::ConnectionTarget,
     config: &crate::config::schema::Config,
 ) -> Result<crate::connection::ConnectionTarget, Diagnostic> {
+    report_unapplied_parameters(&target);
     if target.auth.is_none() {
         return Ok(target);
     }
@@ -5436,8 +5466,37 @@ pub struct ProfileQueriesArgs {
     /// Reset execution statistics in pg_stat_statements (SELECT pg_stat_statements_reset()).
     #[arg(long)]
     pub reset: bool,
+    /// Allow --reset when the target is classified as production.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
+}
+
+/// Refuses a reset of the query statistics where the caller asked for nothing to
+/// change, or did not say that production may change.
+fn check_statistics_reset(
+    target: &crate::connection::ConnectionTarget,
+    allow_write: bool,
+) -> Result<(), Diagnostic> {
+    let refusal = |headline: &str| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            headline,
+            "resetting query statistics",
+        )
+    };
+    if target.read_only {
+        return Err(refusal("refusing to reset query statistics when read-only was asked for")
+            .likely_cause("PostgreSQL runs the reset in a read-only session too, so it would not refuse it")
+            .next_action("leave out --read-only, or use a profile without read-only, if the reset is intended"));
+    }
+    if target.environment.is_production() && !allow_write {
+        return Err(refusal("refusing to reset query statistics on a production target")
+            .likely_cause("the target is classified as production, and the reset discards the statistics of every query")
+            .next_action("pass --allow-write if that is what you meant"));
+    }
+    Ok(())
 }
 
 fn run_profile_queries(
@@ -5474,6 +5533,9 @@ fn run_profile_queries(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    if args.reset {
+        check_statistics_reset(&target, args.allow_write)?;
+    }
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
@@ -7986,6 +8048,33 @@ const fn read_only_advice(held: bool) -> &'static str {
     }
 }
 
+/// Refuses statements that are not reads on a production target, unless the
+/// caller allowed them, or asked for a read-only session that PostgreSQL holds
+/// every one of them to.
+///
+/// Each of `sqls` must run once, and none after another in a session that the
+/// other could have switched out of read-only. `bench` runs them repeatedly, so
+/// it has [a check of its own](check_bench_production_write_guard).
+fn refuse_production_write(
+    target: &crate::connection::ConnectionTarget,
+    allow_write: bool,
+    sqls: &[&str],
+) -> Result<(), Diagnostic> {
+    if !target.environment.is_production() || allow_write {
+        return Ok(());
+    }
+    let impact = sqls.iter().map(|sql| crate::query::classify_sql(sql)).max();
+    let held = sqls
+        .iter()
+        .all(|sql| crate::query::read_only_session_binds(sql));
+    match impact {
+        Some(impact) if impact.needs_confirmation() && !(target.read_only && held) => Err(
+            production_write_refusal(impact, &target.environment, sqls, read_only_advice(held)),
+        ),
+        _ => Ok(()),
+    }
+}
+
 fn production_write_refusal(
     impact: crate::query::Impact,
     environment: &crate::connection::Environment,
@@ -8467,6 +8556,12 @@ pub struct PlanDiffArgs {
     /// Overwrite destination file without prompting if it already exists.
     #[arg(long)]
     pub force: bool,
+    /// Allow --analyze of a statement that writes when the target is classified
+    /// as production.
+    ///
+    /// ANALYZE runs the statement. It is rolled back, but holds its locks until then.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -8785,15 +8880,28 @@ fn run_plan_diff(
     let (base_sql, cand_sql) = resolve_plan_diff_inputs(args)?;
     let analyze = args.analyze;
 
-    let progress = &mut *err;
-    let outcome = connect_and_run(
+    let (loaded, resolved) = resolve_target_for_run(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+    )?;
+    if analyze {
+        // One transaction holds each statement, and its rollback also undoes a
+        // change of the session's own settings.
+        let sqls: Vec<&str> = std::iter::once(base_sql.as_str())
+            .chain(cand_sql.as_deref())
+            .collect();
+        refuse_production_write(&resolved, args.allow_write, &sqls)?;
+    }
+
+    let progress = &mut *err;
+    let outcome = connect_and_run_resolved(
+        resolved,
+        loaded.config,
         ConnectFor::OwnWork,
-        |session| async move {
+        |session, _cfg| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();
             let explain = |sql, label| {
                 let plan = session.explain_extended(sql, analyze, label);
@@ -8877,6 +8985,12 @@ pub struct AnalyticsArgs {
     /// Overwrite destination file without prompting if it already exists.
     #[arg(long)]
     pub force: bool,
+    /// Allow a statement that writes when the target is classified as
+    /// production.
+    ///
+    /// Without it, a production target refuses anything that is not a read.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -8958,13 +9072,19 @@ fn run_analytics(
 ) -> Result<ExitCode, Diagnostic> {
     let sql = resolve_analytics_sql(args.command.as_deref(), args.file.as_deref())?;
 
-    let progress = &mut *err;
-    let execution = connect_and_run_with_config(
+    let (loaded, resolved) = resolve_target_for_run(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+    )?;
+    refuse_production_write(&resolved, args.allow_write, &[&sql])?;
+
+    let progress = &mut *err;
+    let execution = connect_and_run_resolved(
+        resolved,
+        loaded.config,
         ConnectFor::OwnWork,
         |session, cfg| async move {
             let row_cap = cfg.query.max_buffered_rows;
