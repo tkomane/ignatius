@@ -506,10 +506,10 @@ fn transaction_control_is_refused_before_any_file_runs() {
     cleanup(&uri, &dir);
 }
 
-/// PostgreSQL accepts a bare `case` as a column label, which a lexer cannot tell
-/// from an expression. The server then says that the transaction is another one.
+/// PostgreSQL accepts a bare `case` as a column label. Taken for an expression, it
+/// would hide what follows the function.
 #[test]
-fn a_file_that_ended_its_transaction_is_never_recorded() {
+fn an_end_behind_a_function_is_found_and_a_failed_file_is_never_recorded() {
     let uri = uri_or_skip();
     if uri.is_empty() {
         return;
@@ -531,13 +531,24 @@ fn a_file_that_ended_its_transaction_is_never_recorded() {
         "CREATE FUNCTION pg_temp.f() RETURNS integer LANGUAGE sql \
              BEGIN ATOMIC SELECT 1 case; END; ABORT;",
     );
+    let refused = migrate(&state, "apply", &uri, &dir, &[]);
+    assert_eq!(code(&refused), 2, "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("migration 9002 contains transaction control: ABORT"),
+        "{}",
+        stderr(&refused)
+    );
+
+    write_migration(
+        &dir,
+        "9002_hidden.sql",
+        "CREATE FUNCTION pg_temp.f() RETURNS integer LANGUAGE sql \
+             BEGIN ATOMIC SELECT 1 case; END; SELECT 1 / 0;",
+    );
     let apply = migrate(&state, "apply", &uri, &dir, &[]);
     assert_eq!(code(&apply), 7, "{}", stderr(&apply));
     let message = stderr(&apply);
-    assert!(
-        message.contains("migration 9002 ended the transaction it ran in and was not recorded"),
-        "{message}"
-    );
+    assert!(message.contains("migration 9002 failed"), "{message}");
     assert!(message.contains("already committed 9001"), "{message}");
     assert_eq!(
         value(

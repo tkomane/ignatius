@@ -59,6 +59,54 @@ fn dollar_quoted_function_bodies_survive_intact() {
 }
 
 #[test]
+fn an_sql_function_body_is_one_statement() {
+    let next = "SELECT 'after'";
+    for body in [
+        "CREATE FUNCTION f(a int) RETURNS int BEGIN ATOMIC SELECT 1; SELECT a; END",
+        "create or replace /* ; */ function f() returns int language sql\nbegin -- ;\natomic\n;; select 1;\nend",
+        "CREATE PROCEDURE p() BEGIN ATOMIC INSERT INTO t VALUES (1); DELETE FROM t; END",
+        "CREATE FUNCTION f(a int DEFAULT (1)) RETURNS int BEGIN ATOMIC RETURN CASE WHEN a > 0 THEN 1 ELSE 2 END; END",
+        // `end` and `case` are column names here, as PostgreSQL reads them.
+        "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1 AS end, 2 case; SELECT 1 end; END",
+        "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC END",
+    ] {
+        assert_eq!(texts(&format!("{body}; {next};")), [body, next]);
+    }
+    let open = split("CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1;");
+    assert_eq!(open.len(), 1);
+    assert!(!open[0].terminated, "the body is not closed yet");
+}
+
+#[test]
+fn begin_atomic_opens_a_body_only_in_a_routine() {
+    for (sql, count) in [
+        ("BEGIN; SELECT 1; END", 3),
+        ("SELECT 1 AS begin, atomic; SELECT 2", 2),
+        ("SELECT begin atomic FROM t; SELECT 2", 2),
+        ("CREATE TABLE function (begin atomic); SELECT 2", 2),
+        (
+            "CREATE FUNCTION f(begin atomic) RETURNS int AS 'SELECT 1'; SELECT 2",
+            2,
+        ),
+        (
+            "CREATE FUNCTION f() RETURNS int AS 'BEGIN ATOMIC'; SELECT 2; END",
+            3,
+        ),
+        (
+            "CREATE FUNCTION f() RETURNS \"begin\" \"atomic\"; SELECT 2",
+            2,
+        ),
+        ("CREATE FUNCTION f() RETURNS int BEGIN; ATOMIC; SELECT 2", 3),
+        (
+            "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1; END; DROP TABLE t; END",
+            3,
+        ),
+    ] {
+        assert_eq!(texts(sql).len(), count, "{sql}");
+    }
+}
+
+#[test]
 fn tagged_dollar_quotes_are_matched_by_tag() {
     let sql = "DO $body$ BEGIN PERFORM 1; END $body$;";
     assert_eq!(texts(sql).len(), 1);

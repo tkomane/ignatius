@@ -115,3 +115,29 @@ fn a_type_lookup_never_ends_the_transaction_of_the_user() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(run(uri, &format!("SELECT id FROM {name}.t")), "3");
 }
+
+/// `;` ends the statements inside the body, not the one that creates the
+/// routine. `ddl` writes such bodies, so its script must run too.
+#[test]
+fn a_function_with_an_sql_body_can_be_created_and_copied() {
+    let Some(schema) = Schema::new("body") else {
+        return;
+    };
+    let (uri, name) = (&schema.uri, &schema.name);
+    let answer = run(
+        uri,
+        &format!(
+            "CREATE FUNCTION {name}.f(a int) RETURNS int BEGIN ATOMIC \
+                 SELECT 1; SELECT CASE WHEN a > 0 THEN a * 2 ELSE 0 END; END; \
+             SELECT {name}.f(21)"
+        ),
+    );
+    assert_eq!(answer, "42");
+    let script = ignatius(&["ddl", uri, "--schema", name]);
+    let script = stdout(&script);
+    assert!(script.contains("BEGIN ATOMIC"), "{script}");
+    run(uri, &format!("DROP FUNCTION {name}.f(int)"));
+    // The space keeps a script that opens with a comment from reading as an option.
+    run(uri, &format!(" {script}"));
+    assert_eq!(run(uri, &format!("SELECT {name}.f(21)")), "42");
+}

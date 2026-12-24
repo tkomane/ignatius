@@ -1,8 +1,9 @@
 //! Statement boundaries.
 //!
 //! SQL is never split by searching for semicolons: a semicolon inside a string,
-//! an identifier, a comment or a dollar-quoted function body is not a boundary,
-//! and treating it as one silently sends the server half a statement.
+//! an identifier, a comment, a dollar-quoted function body or a `BEGIN ATOMIC`
+//! one is not a boundary, and treating it as one silently sends the server half
+//! a statement.
 //!
 //! This is a lexer over PostgreSQL's own quoting rules, not a parser. It knows
 //! exactly enough to find boundaries and to keep byte offsets accurate so the
@@ -82,6 +83,7 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
     let bytes = sql.as_bytes();
     let mut start = 0usize;
     let mut i = 0usize;
+    let mut routine = Routine::Start;
     // Where a construct ends, noting one that never does.
     let mut end_of = |end: Option<usize>| {
         closed &= end.is_some();
@@ -89,7 +91,12 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
     };
 
     while i < bytes.len() {
+        let token = i;
         match bytes[i] {
+            b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c' => {
+                i += 1;
+                continue;
+            }
             b'\'' => {
                 i = end_of(single_quoted(sql, i, strings, |open, end| {
                     segments.push((open, end));
@@ -103,22 +110,96 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
                     DollarQuote::NotQuote => i + 1,
                 };
             }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(sql, i),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = end_of(closed_block_comment(sql, i)),
-            b';' => {
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                i = skip_line_comment(sql, i);
+                continue;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = end_of(closed_block_comment(sql, i));
+                continue;
+            }
+            b';' if !routine.in_body() => {
                 push_statement(&mut statements, sql, start, i, true);
                 i += 1;
                 start = i;
+                routine = Routine::Start;
+                continue;
             }
             byte if is_identifier_start(byte) => i = unquoted_identifier_end(bytes, i),
             _ => i += 1,
         }
+        routine = routine.after(&bytes[token..i]);
     }
     push_statement(&mut statements, sql, start, bytes.len(), false);
     Scan {
         statements,
         segments,
         closed,
+    }
+}
+
+/// How far a statement has got towards a routine body written as
+/// `BEGIN ATOMIC ... END`, which holds statements of its own.
+///
+/// Only `CREATE [OR REPLACE] {FUNCTION | PROCEDURE}` has one, outside every
+/// parenthesis. Its `END` stands where a statement would begin, which tells it
+/// from the `END` of a `CASE` and from a column of that name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Routine {
+    /// Before the first token of a statement.
+    Start,
+    Create,
+    CreateOr,
+    CreateOrReplace,
+    /// After `FUNCTION` or `PROCEDURE`, with the open parentheses and whether
+    /// the last token was `BEGIN`.
+    Header {
+        parentheses: usize,
+        begin: bool,
+    },
+    Body {
+        /// Whether the next token begins a statement.
+        fresh: bool,
+    },
+    /// No routine, or past its body.
+    Other,
+}
+
+impl Routine {
+    const fn in_body(self) -> bool {
+        matches!(self, Self::Body { .. })
+    }
+
+    /// The state after one more token, which is no space and no comment.
+    fn after(self, token: &[u8]) -> Self {
+        let is = |word: &str| token.eq_ignore_ascii_case(word.as_bytes());
+        let header = Self::Header {
+            parentheses: 0,
+            begin: false,
+        };
+        match self {
+            Self::Start if is("create") => Self::Create,
+            Self::Create if is("or") => Self::CreateOr,
+            Self::CreateOr if is("replace") => Self::CreateOrReplace,
+            Self::Create | Self::CreateOrReplace if is("function") || is("procedure") => header,
+            Self::Header {
+                parentheses: 0,
+                begin: true,
+            } if is("atomic") => Self::Body { fresh: true },
+            Self::Header { parentheses, .. } => Self::Header {
+                parentheses: match token {
+                    b"(" => parentheses + 1,
+                    b")" => parentheses.saturating_sub(1),
+                    _ => parentheses,
+                },
+                begin: is("begin"),
+            },
+            Self::Body { fresh: true } if is("end") => Self::Other,
+            Self::Body { .. } => Self::Body {
+                fresh: token == b";",
+            },
+            _ => Self::Other,
+        }
     }
 }
 

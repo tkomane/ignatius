@@ -7,16 +7,17 @@
 
 Running "the statement at the cursor" and refusing to send a half-statement both
 need to know where statements begin and end. Splitting on semicolons is wrong: a
-semicolon inside a string, a quoted identifier, a comment or a dollar-quoted
-function body is not a boundary.
+semicolon inside a string, a quoted identifier, a comment, a dollar-quoted
+function body or a `BEGIN ATOMIC` one is not a boundary.
 
 ## Decision
 
 A small hand-written lexer over PostgreSQL's quoting rules, in
 `src/query/statements.rs`. It understands single-quoted strings with `''`
 escapes, `E'...'` backslash escapes, double-quoted identifiers with `""` escapes,
-`$tag$` dollar quoting, line comments and nested block comments. It preserves
-byte offsets so the editor can highlight the current statement and the server's
+`$tag$` dollar quoting, line comments and nested block comments. It follows
+`CREATE FUNCTION` and `CREATE PROCEDURE` far enough to find a `BEGIN ATOMIC` body
+and the `END` that closes it. It preserves byte offsets so the editor can highlight the current statement and the server's
 reported error position can be mapped back into the buffer.
 
 It finds boundaries. It does not parse SQL and must not grow into something that
