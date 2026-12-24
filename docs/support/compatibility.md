@@ -1783,8 +1783,8 @@ exactly, upper and lower case included. A schema that does not exist is refused.
   them. A dropped column takes its statistics objects with it, and the same column
   of tables that inherit it. A type is changed without a cast where PostgreSQL allows
   it, so a text that is too long stops the script. Where a cast is needed, or where
-  the new type has a lower precision, such as `numeric(5,0)`, a comment says that
-  values can be shortened or rounded. A generated column whose expression changed is dropped and added
+  the new type keeps fewer digits after the decimal point, such as `numeric(5,0)` or
+  `timestamp(0)`, a comment says that values can be shortened or rounded. A generated column whose expression changed is dropped and added
   again, because PostgreSQL cannot change it. A new identity column starts at its
   first value, so move its sequence past the existing rows; the script says where.
   It does not use `CASCADE`: if a view or another object still needs something,
