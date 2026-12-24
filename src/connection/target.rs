@@ -430,6 +430,9 @@ pub struct ConnectionTarget {
     pub client_cert: Option<std::path::PathBuf>,
     /// The key for that certificate.
     pub client_key: Option<std::path::PathBuf>,
+    /// Whether `sslcertmode=disable` asked for no client certificate at all. The
+    /// PostgreSQL client tools would look for one in the home directory.
+    pub withhold_client_cert: bool,
     /// `application_name` reported to the server.
     pub application_name: String,
     /// How long to wait for the connection.
@@ -2272,6 +2275,7 @@ impl ConnectionTarget {
             root_cert: self.root_cert.clone(),
             client_cert: self.client_cert.clone(),
             client_key: self.client_key.clone(),
+            withhold_client_cert: self.withhold_client_cert,
             application_name: self.application_name.clone(),
             connect_timeout: self.connect_timeout,
             statement_timeout: self.statement_timeout,
@@ -2517,13 +2521,13 @@ pub fn resolve(
         .or_else(|| layered("dbname", "PGDATABASE"))
         .unwrap_or_else(|| user.clone());
     // Taken as a name it would be shown in messages, password included.
-    if database.contains("://") {
+    if reads_as_a_connection(&database) {
         return Err(Diagnostic::new(
             DiagnosticKind::Config,
-            "a connection URI was given as the database name",
+            "a connection string was given as the database name",
             "resolving the connection target",
         )
-        .next_action("give the URI as the connection target, without --dbname or PGDATABASE"));
+        .next_action("give it as the connection target, without --dbname or PGDATABASE"));
     }
 
     let mut password = parsed
@@ -2586,10 +2590,11 @@ pub fn resolve(
         layered(key, variable).map(std::path::PathBuf::from)
     };
     let root_cert = certificate_path("sslrootcert", "PGSSLROOTCERT");
-    let sends_certificate = !layered("sslcertmode", "PGSSLCERTMODE")
+    let withhold_client_cert = layered("sslcertmode", "PGSSLCERTMODE")
         .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("disable"));
-    let client_file =
-        |key: &str, variable: &str| certificate_path(key, variable).filter(|_| sends_certificate);
+    let client_file = |key: &str, variable: &str| {
+        certificate_path(key, variable).filter(|_| !withhold_client_cert)
+    };
     let client_cert = client_file("sslcert", "PGSSLCERT");
     let client_key = client_file("sslkey", "PGSSLKEY");
 
@@ -2725,6 +2730,7 @@ pub fn resolve(
         root_cert,
         client_cert,
         client_key,
+        withhold_client_cert,
         application_name,
         connect_timeout,
         statement_timeout,
@@ -2914,14 +2920,26 @@ pub fn parse_connection_string(input: &str) -> Result<BTreeMap<String, String>, 
         parse_keyword_value(trimmed)
     } else if trimmed.is_empty() {
         Ok(BTreeMap::new())
-    } else if trimmed.contains("://") {
+    } else if reads_as_a_connection(trimmed) {
         // A database name in this place would be repeated in messages, with
         // whatever password the URI holds.
-        Err(malformed("the scheme is not postgres:// or postgresql://"))
+        Err(malformed(
+            "it does not start with postgres:// or postgresql://",
+        ))
     } else {
         // A bare word is the database name, matching psql's positional argument.
         Ok(BTreeMap::from([("dbname".to_owned(), trimmed.to_owned())]))
     }
+}
+
+/// Whether a database name is more likely a connection string with a password: a
+/// URI, one without its scheme such as `user:password@host/db`, or keywords.
+fn reads_as_a_connection(name: &str) -> bool {
+    name.contains("://")
+        || name
+            .split_once(':')
+            .is_some_and(|(_, rest)| rest.contains('@'))
+        || crate::diagnostics::redact_text(name) != name
 }
 
 fn parse_uri(uri: &str) -> Result<BTreeMap<String, String>, Diagnostic> {
