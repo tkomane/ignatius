@@ -3,7 +3,7 @@
 //! CI has no PgBouncer. What matters here is what it does to a session: the next
 //! client gets the one that the last client used, with whatever was set on it.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,13 +14,26 @@ use std::sync::{Arc, Condvar, Mutex};
 pub(crate) enum Lends {
     /// `pool_mode = transaction`: until its transaction ends.
     Transaction,
-    /// The same from version 1.26, which keeps read-only for each client.
+    /// The same, and these settings are kept for each client. PgBouncer does so for
+    /// `TimeZone` and a few more, and from version 1.26 for read-only.
     #[allow(dead_code)] // Not every test file that includes this one needs it.
-    TransactionReadOnlyApart,
+    TransactionKeeping(&'static [&'static str]),
     /// `pool_mode = session`: until it disconnects, and then it is reset.
     #[allow(dead_code)] // As above.
     Connection,
 }
+
+impl Lends {
+    const fn kept(self) -> &'static [&'static str] {
+        match self {
+            Self::TransactionKeeping(names) => names,
+            Self::Transaction | Self::Connection => &[],
+        }
+    }
+}
+
+/// The settings kept for one client.
+type Kept = BTreeMap<&'static str, String>;
 
 struct Pool {
     lends: Lends,
@@ -114,6 +127,10 @@ pub(crate) fn start(server: &str, processes: usize, sessions: usize, lends: Lend
     std::thread::spawn(move || {
         while let Ok((client, _)) = listener.accept() {
             let session = TcpStream::connect(&server).expect("reach the fixture");
+            // Messages go on one by one, and each would wait for the last to arrive.
+            for side in [&client, &session] {
+                side.set_nodelay(true).expect("a TCP connection");
+            }
             let pool = pools.next().expect("at least one process");
             std::thread::spawn(move || serve(client, session, &pool));
         }
@@ -124,18 +141,17 @@ pub(crate) fn start(server: &str, processes: usize, sessions: usize, lends: Lend
 fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<()> {
     static CLIENTS: AtomicUsize = AtomicUsize::new(0);
     let own_names = format!("PGBOUNCER_{}_", CLIENTS.fetch_add(1, Ordering::Relaxed));
-    let mut read_only = log_in(&mut client, &mut session, pool.lends)?;
+    let mut kept = log_in(&mut client, &mut session, pool.lends)?;
     pool.add(session);
     let mut lent: Option<Lent<'_>> = None;
     let mut idle = true;
     while let Some(mut request) = message(&mut client).filter(|request| request[0] != b'X') {
         let mut current = lent.take().unwrap_or_else(|| pool.lend());
-        if idle && pool.lends == Lends::TransactionReadOnlyApart {
-            let value = if read_only { "on" } else { "off" };
-            query(
-                current.session(),
-                &format!("SET default_transaction_read_only = {value}"),
-            )?;
+        if idle {
+            for (name, value) in &kept {
+                let value = value.replace('\'', "''");
+                query(current.session(), &format!("SET {name} = '{value}'"))?;
+            }
         }
         // The server answers a query or a sync with "ready".
         while !matches!(request[0], b'Q' | b'S') {
@@ -146,7 +162,7 @@ fn serve(mut client: TcpStream, mut session: TcpStream, pool: &Pool) -> Option<(
             request = message(&mut client)?;
         }
         current.session().write_all(&request).ok()?;
-        idle = answers(current.session(), &mut client, &mut read_only)?;
+        idle = answers(current.session(), &mut client, &mut kept)?;
         if idle && pool.lends != Lends::Connection {
             current.give_back();
         } else {
@@ -188,25 +204,23 @@ fn query(session: &mut TcpStream, sql: &str) -> Option<bool> {
     let length = u32::try_from(4 + sql.len() + 1).expect("a short query");
     let request = [b"Q", &length.to_be_bytes()[..], sql.as_bytes(), b"\0"].concat();
     session.write_all(&request).ok()?;
-    answers(session, &mut std::io::sink(), &mut false)
+    answers(session, &mut std::io::sink(), &mut Kept::new())
 }
 
-const READ_ONLY: &[u8] = b"default_transaction_read_only";
-
 /// Passes the login on, and replaces the process ID in the cancellation key as a
-/// proxy that lends out sessions does. Says whether the client asked for
-/// read-only, which only a pooler that keeps it for each client lets through.
-fn log_in(client: &mut TcpStream, session: &mut TcpStream, lends: Lends) -> Option<bool> {
+/// proxy that lends out sessions does. A setting in the startup options is refused
+/// unless it is kept for each client. Returns what the client starts with.
+fn log_in(client: &mut TcpStream, session: &mut TcpStream, lends: Lends) -> Option<Kept> {
     // The first message has a length and no type byte.
     let mut startup = vec![0; 4];
     client.read_exact(&mut startup).ok()?;
     let length = u32::from_be_bytes(startup[..].try_into().expect("four bytes"));
     startup.resize(length as usize, 0);
     client.read_exact(&mut startup[4..]).ok()?;
-    let read_only = startup
-        .windows(READ_ONLY.len())
-        .any(|part| part == READ_ONLY);
-    if read_only && lends != Lends::TransactionReadOnlyApart {
+    let asked = String::from_utf8_lossy(&startup)
+        .split_once("-c ")
+        .and_then(|(_, option)| Some(option.split_once('=')?.0.to_owned()));
+    if asked.is_some_and(|name| !lends.kept().contains(&&*name)) {
         let fields = b"SFATAL\0VFATAL\0C08P01\0Munsupported startup parameter in options\0\0";
         let length = u32::try_from(4 + fields.len()).expect("a short refusal");
         let refusal = [b"E", &length.to_be_bytes()[..], fields].concat();
@@ -214,14 +228,20 @@ fn log_in(client: &mut TcpStream, session: &mut TcpStream, lends: Lends) -> Opti
         return None;
     }
     session.write_all(&startup).ok()?;
+    let mut kept = lends
+        .kept()
+        .iter()
+        .map(|name| (*name, String::new()))
+        .collect();
     loop {
         let mut answer = message(session)?;
         if answer[0] == b'K' {
             answer[5] ^= 0x40;
         }
+        note_setting(&answer, &mut kept);
         client.write_all(&answer).ok()?;
         match answer[0] {
-            b'Z' => return Some(read_only),
+            b'Z' => return Some(kept),
             // Every authentication request but "ok" (0) and the last SASL message
             // (12) waits for the client.
             b'R' if !matches!(answer[8], 0 | 12) => {
@@ -233,18 +253,30 @@ fn log_in(client: &mut TcpStream, session: &mut TcpStream, lends: Lends) -> Opti
 }
 
 /// Passes on answers until the server is ready, and says whether it is idle.
-/// The server reports a change of read-only on the way.
-fn answers(session: &mut impl Read, client: &mut impl Write, read_only: &mut bool) -> Option<bool> {
+/// The server reports a change of a setting on the way.
+fn answers(session: &mut impl Read, client: &mut impl Write, kept: &mut Kept) -> Option<bool> {
     loop {
         let answer = message(session)?;
-        if answer[0] == b'S' && answer[5..].starts_with(READ_ONLY) {
-            *read_only = answer.ends_with(b"\0on\0");
-        }
+        note_setting(&answer, kept);
         // A client that has left early leaves its session behind all the same.
         let _ = client.write_all(&answer);
         if answer[0] == b'Z' {
             return Some(answer[5] == b'I');
         }
+    }
+}
+
+/// Remembers the setting that the server reports, if it is one of those kept.
+fn note_setting(answer: &[u8], kept: &mut Kept) {
+    if answer[0] != b'S' {
+        return;
+    }
+    let report = String::from_utf8_lossy(&answer[5..]);
+    let mut parts = report.split('\0');
+    if let (Some(name), Some(value)) = (parts.next(), parts.next())
+        && let Some(held) = kept.get_mut(name)
+    {
+        value.clone_into(held);
     }
 }
 
