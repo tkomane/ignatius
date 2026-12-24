@@ -1408,7 +1408,20 @@ pub fn render_diff_json(diff: &SchemaDiff) -> String {
         tables_left_out: &diff.left_out,
         only_in_target_and_not_created: &diff.missing,
     };
-    let mut json = serde_json::to_string_pretty(&report).expect("strings and numbers serialize");
+    let text = serde_json::to_string_pretty(&report).expect("strings and numbers serialize");
+    let mut json = String::with_capacity(text.len() + 1);
+    // JSON may hold DEL and the bidirectional controls as they are, and a
+    // terminal would act on them. They only occur inside strings.
+    for character in text.chars() {
+        let alone = character.to_string();
+        if character == '\n' || sanitize_for_display(&alone) == alone {
+            json.push(character);
+        } else {
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                let _ = write!(json, "\\u{unit:04x}");
+            }
+        }
+    }
     json.push('\n');
     json
 }

@@ -21,7 +21,10 @@ does not produce a rows-per-day rate.
 
 The top `--top` relations by total allocated size, bounded to 200. Total size is
 `pg_total_relation_size`, split into the heap main fork, indexes, and the TOAST
-table plus its index. Total size also includes free-space map and visibility map
+table plus its index. A table that has no TOAST table, such as one with only
+integer columns, shows 0 bytes. The column shows `?` (`null` in JSON) when the
+table was rewritten during the audit, because the TOAST table it had is gone.
+A table dropped during the audit is left out. Total size also includes free-space map and visibility map
 forks, so the component columns need not add up to the total. Row estimates
 come from `pg_class.reltuples`; an unanalyzed relation shows `?` rather than a
 guess. Dead tuples and the dead ratio come from `pg_stat_user_tables`. The last

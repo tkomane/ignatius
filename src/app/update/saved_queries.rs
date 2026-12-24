@@ -145,6 +145,11 @@ pub(super) fn finish_save(
             } else {
                 path
             };
+            model.buffer_notice = Some(if current {
+                format!("Saved to {message}")
+            } else {
+                format!("Saved an earlier draft to {message}")
+            });
             model.notices.push(Notice {
                 severity: if current {
                     "SAVED"

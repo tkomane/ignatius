@@ -100,7 +100,8 @@ pub struct BackendProcess {
     pub username: String,
     /// Client `application_name`.
     pub application_name: String,
-    /// Client network address (`client_addr`), or `"local"` for Unix sockets.
+    /// Client network address (`client_addr`), `"local"` for Unix sockets, or
+    /// `"unknown"` when PostgreSQL hides it.
     pub client_addr: String,
     /// Backend state (`active`, `idle`, `idle in transaction`, etc.).
     pub state: String,
@@ -108,8 +109,9 @@ pub struct BackendProcess {
     pub wait_event_type: Option<String>,
     /// Specific wait event name (`relation`, `transactionid`, `ClientRead`, etc.).
     pub wait_event: Option<String>,
-    /// Elapsed milliseconds since the current query started (`>= 0`).
-    pub query_age_ms: i64,
+    /// Elapsed milliseconds since the current query started (`>= 0`), or `None`
+    /// for a session whose activity PostgreSQL hides from this role.
+    pub query_age_ms: Option<i64>,
     /// Elapsed milliseconds since the current transaction started, if in a transaction.
     pub xact_age_ms: Option<i64>,
     /// Current or most recent SQL text for this backend.
@@ -126,7 +128,15 @@ impl BackendProcess {
     /// Compact human-readable age label (`12ms`, `4.2s`, `3m 12s`).
     #[must_use]
     pub fn age_label(&self) -> String {
-        format_duration_ms(self.query_age_ms)
+        self.query_age_ms
+            .map_or_else(|| "unknown".to_owned(), format_duration_ms)
+    }
+
+    /// Whether PostgreSQL hides what this session does. Only a member of its
+    /// role or of `pg_read_all_stats` sees its state, wait and query.
+    #[must_use]
+    pub const fn is_hidden(&self) -> bool {
+        self.query_age_ms.is_none()
     }
 
     /// Wait badge combining `wait_event_type` and `wait_event` (`Lock:transactionid` or `-`).
@@ -293,7 +303,7 @@ impl ServerActivitySnapshot {
                 state: "unknown".to_owned(),
                 wait_event_type: None,
                 wait_event: None,
-                query_age_ms: 0,
+                query_age_ms: None,
                 xact_age_ms: None,
                 query: "<backend not visible>".to_owned(),
                 blocked_by: Vec::new(),
@@ -456,6 +466,13 @@ impl ServerActivitySnapshot {
             }
         }
 
+        let hidden = self.backends.iter().filter(|b| b.is_hidden()).count();
+        if hidden > 0 {
+            let _ = writeln!(
+                out,
+                "-- Note: {hidden} session(s) of other roles hide their state, wait and query from this role. Membership in pg_read_all_stats shows them."
+            );
+        }
         if let Some(total) = self.truncated_from {
             let _ = writeln!(
                 out,
@@ -508,7 +525,8 @@ impl ServerActivitySnapshot {
                 json_string(&b.state),
                 json_opt_string(b.wait_event_type.as_deref()),
                 json_opt_string(b.wait_event.as_deref()),
-                b.query_age_ms,
+                b.query_age_ms
+                    .map_or_else(|| "null".to_owned(), |age| age.to_string()),
                 blocked_by,
                 json_opt_string(b.lock_summary.as_deref()),
                 json_string(&b.query),

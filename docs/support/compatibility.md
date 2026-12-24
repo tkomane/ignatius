@@ -46,6 +46,32 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
+## What a report cannot see
+
+PostgreSQL gives no answer in some cases. Ignatius shows `unknown`, `-` or `?`
+then, and `null` in JSON, never zero.
+
+- **Sessions and statements of other roles.** A role sees what its own sessions
+  do. `pg_read_all_stats` shows the rest. Without it:
+  - `activity` lists the other sessions of the database with their process and
+    role, but not their state, age, wait or query, and says how many there are.
+    Lock chains still name the session that blocks.
+  - `pool-stats` counts them as connections, and in no state. A parallel or
+    replication worker of another role cannot be told from a client then, and is
+    counted too.
+  - `profile-queries` has no text or identifier for their statements.
+  - `maintain progress` has no phase, table or progress for their operations.
+  - `wal-stats` has no state or lag for a standby.
+- **Counters the version does not have.** `pg_stat_bgwriter` stopped counting the
+  buffers that backends write in PostgreSQL 17. The WAL write and sync times are
+  measured only with `track_wal_io_timing` on. PostgreSQL 18 keeps them in
+  `pg_stat_io`, and `wal-stats` reads them there.
+- **Other databases.** `wal-stats` names the oldest table, and `maintain progress`
+  the table it works on, only in the connected database.
+- **Objects dropped while a report reads them.** They are left out. When PostgreSQL
+  raises an error instead of giving no answer, the report ends with that error.
+  Running it again works.
+
 ## Authentication
 
 | Method | Status |
@@ -191,7 +217,8 @@ that ends TLS the group describes the leg to the proxy.
 **Applied**: `service`, `passfile`, `host`, `port`, `dbname`, `user`, `password`,
 `sslmode`, `target_session_attrs`, `application_name`, `connect_timeout`,
 `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
-`search_path`.
+`search_path`, and the part of `options` described
+[below](#server-options-and-refused-parameters).
 
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
@@ -413,7 +440,8 @@ object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
 `PGPASSWORD`, `PGAPPNAME`, `PGSSLMODE`, `PGTARGETSESSIONATTRS`,
-`PGCONNECT_TIMEOUT`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSYSCONFDIR`.
+`PGCONNECT_TIMEOUT`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSYSCONFDIR`,
+`PGOPTIONS`.
 
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
@@ -422,13 +450,57 @@ Windows.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
+`sslcertmode=disable` (`PGSSLCERTMODE`) keeps the client certificate from being
+sent.
 
-**Refused, because ignoring them would weaken security**: `sslcrl`, `sslcrldir`,
-`sslpassword`, `requiressl`, `channel_binding`, `gssencmode`, `krbsrvname`,
-`requirepeer`, `sslsni`, and the `PG*` equivalents of those.
+### Server options and refused parameters
+
+`options`, or `PGOPTIONS`, can set these with `-c name=value` or `--name=value`:
+
+- `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`,
+  in PostgreSQL's units. A bare number is milliseconds here.
+- `search_path`, with names folded to lower case unless they are quoted.
+- `default_transaction_read_only=on`, which works like `--read-only`.
+
+A flag, a profile field, or a connection parameter of the same name wins. Anything
+else in `options` is refused by name with exit `3`, because leaving it out would
+change what your SQL does. That includes `endpoint=` and `project=`, which some
+hosted providers read to find the database. When the host name already starts with
+the endpoint's name, remove `options`: the host name is sent with TLS and is enough.
+
+These parameters stop the connection with exit `3`, because going on without them
+would give weaker protection than you asked for, or another server. The message
+names the variable when the value came from one:
+
+| Parameter | Variable | Accepted, because it is what happens anyway |
+| --- | --- | --- |
+| `hostaddr` | `PGHOSTADDR` | |
+| `require_auth` | `PGREQUIREAUTH` | |
+| `ssl_min_protocol_version` | `PGSSLMINPROTOCOLVERSION` | `TLSv1`, `TLSv1.1`, `TLSv1.2` |
+| `ssl_max_protocol_version` | `PGSSLMAXPROTOCOLVERSION` | `TLSv1.3` |
+| `sslcertmode` | `PGSSLCERTMODE` | `allow`; `disable` is applied |
+| `sslnegotiation` | `PGSSLNEGOTIATION` | `postgres` |
+| `sslsni` | `PGSSLSNI` | `1` |
+| `gssencmode` | `PGGSSENCMODE` | `disable` |
+| `requiressl` | `PGREQUIRESSL` | `0` |
+| `channel_binding` | `PGCHANNELBINDING` | |
+| `sslcrl`, `sslcrldir` | `PGSSLCRL`, `PGSSLCRLDIR` | |
+| `requirepeer` | `PGREQUIREPEER` | |
+| `krbsrvname` | `PGKRBSRVNAME` | |
+| `sslpassword` | | |
+
+An empty value counts as not given, as in libpq.
 
 **Reported rather than ignored**: any other keyword in a connection string or a
-service file that this build does not apply.
+service file that this build does not apply. Every command says so once on standard
+error, before it connects: `Note: keepalives: parameter is not applied by this
+release`.
+
+A connection string that cannot be read is refused without repeating any of it. In
+a URI, write `/` in a password as `%2F`, `?` as `%3F`, `@` as `%40` and `%` as `%25`.
+
+`ignatius config validate` refuses a profile that a command naming it would refuse,
+with the same message.
 
 Precedence, highest first: command-line arguments, then a named profile or a
 connection string, then the named service, then environment variables, then
@@ -501,6 +573,11 @@ Deliberate differences:
 
 - **Command tags.** The driver exposes a row count rather than the full tag text,
   so a completed statement reads "3 rows affected" rather than "INSERT 0 3".
+  One tag is acted on. PostgreSQL answers `COMMIT`, `END` or `PREPARE TRANSACTION`
+  in a failed transaction with `ROLLBACK` and no error, where `psql` prints that
+  tag. Ignatius reports an error, `the transaction was rolled back, not committed`,
+  with exit `7`. The statements after it do not run, and the history keeps
+  `rolled back` as the outcome.
 - **Statement boundaries** used for sending assume
   `standard_conforming_strings = on`, the default since PostgreSQL 9.1.
   Backslash escapes are honoured only inside `E'...'`,
@@ -532,8 +609,9 @@ Deliberate differences:
   [PostgreSQL 18 lexical rules](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-DOLLAR-QUOTING)
 - **NULL rendering.** `psql` shows an empty cell by default. This shows `[null]`,
   because a NULL must be distinguishable from an empty string and from the text
-  `NULL`. In CSV and TSV, NULL is an empty field by default, matching `psql`, and
-  `--null` changes it. `ignatius run-routine` shows `[null]` in its table and
+  `NULL`. `ignatius query` writes NULL as an empty field in CSV and TSV, matching
+  `psql`. `ignatius import` and `export` use the defaults of `COPY`: an empty
+  field in CSV and `\N` in TSV, and `--null` changes them. `ignatius run-routine` shows `[null]` in its table and
   `null` in its JSON. The routine runner screen quotes each returned value and
   leaves `NULL` without quotes.
 - **On error, execution stops.** Statements after a failure do not run, and the
@@ -1039,6 +1117,18 @@ as it found it:
 - **`[query] statement-timeout-ms`** and the limits that Ignatius sets by itself are
   no reason to stop. They are not set, and the client, `query` and
   `connect --check` say so when the first is not in force.
+- **A setting changed in the running client**, such as `toggle-read-only`,
+  `set-statement-timeout`, `set-session-role`, `set-work-mem` or a planner setting,
+  is refused before anything is sent, and so is a reset. The message names
+  `SET LOCAL` or `BEGIN` for one transaction. The client asks the proxy at each
+  change, and makes it if the proxy shows that it keeps that setting for each client.
+- **`listen`, `migrate apply` and the test of a hypothetical index** need the server
+  session itself: for the subscription, for the lock that keeps two runs of
+  `migrate apply` apart, and for the index. They are refused, the two commands with
+  exit `4`. So is a subscription in the client.
+- **SQL that you type or run from a file** is sent as it is. `SET`, `RESET`, `LISTEN`,
+  `PREPARE`, `CREATE TEMP TABLE` and `set_config` can leave something for other
+  clients there. Use `SET LOCAL` and `ON COMMIT DROP` in a transaction.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:
@@ -1046,18 +1136,20 @@ What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 | Setting | PgBouncer 1.25.2 | PgBouncer 1.26.2 |
 | --- | --- | --- |
 | read-only | reaches other clients | kept, so `--read-only` works everywhere |
-| `search_path` | reaches other clients | kept, but Ignatius does not rely on it |
+| `search_path` | reaches other clients | kept, and the client can change it. `--search-path` is still refused |
 | `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` | reach other clients | reach other clients |
 
 **Use PgBouncer 1.26 or later.** Older versions of Ignatius left read-only behind on
 1.25. According to [its changelog](https://www.pgbouncer.org/changelog.html), read on
 22 December 2026, version 1.26.0 keeps read-only from PostgreSQL 14 and the search
-path from PostgreSQL 18. It keeps no time limit, so a `SET` that you type, or a
-setting that you change in the client, can still reach other clients.
+path from PostgreSQL 18. It keeps no time limit, so a `SET` of one that you type can
+still reach other clients. The changelog also names `TimeZone`, `DateStyle`,
+`application_name` and, from 1.20.0, `IntervalStyle` as kept. Changing these, or the
+search path, in the client was not tried with PgBouncer itself.
 
 Ignatius recognises a proxy by the process ID in the connection handshake, which
 is not that of the server session. To find out what lasts, it opens a second
-connection for a moment, and only when there is a setting that has to last. If the
+connection for a moment, and only when there is something that has to last. If the
 pool has no session free for it, Ignatius cannot tell after 5 seconds and treats the
 session as shared. A pooler that runs as several processes, or behind a load
 balancer, can be taken for one in session mode if it does not rename prepared
@@ -1068,11 +1160,12 @@ statements. PgBouncer does so by default in both versions above, and not with
 
 A connection is classified only by `--environment`, never inferred from a host
 name. When it is classified as production, anything that is not a read is held
-back: refused in `query` and `export` unless `--allow-write` is given, and held
+back: refused in `query`, `export`, `analytics`, `bench` and
+`plan-diff --analyze` unless `--allow-write` is given, and held
 for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
-In `query` and `export`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
+In all of these but `bench`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
 `VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement run, because
 PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
 keyword check mistakes for a write, such as a `WITH` query with `update` in a
@@ -1080,6 +1173,11 @@ string. Everything else still needs `--allow-write`: a script can switch
 read-only off, `DO` and `CALL` can commit and start a writable transaction, and
 PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
 session. `bench` does not accept it, because its runs share one session.
+
+`profile-queries --reset` needs `--allow-write` on a production target too. With
+`--read-only` it is always refused, since PostgreSQL resets the statistics in a
+read-only session as well. The Query Performance screen follows the second rule,
+and asks before every reset.
 
 Behind a proxy that pools by transaction, `--read-only` works as described in
 [connection poolers](#connection-poolers).
@@ -1224,9 +1322,10 @@ ones. The table escapes control characters in a payload. `jsonl` and `plain` giv
 the payload exactly, so read them with a program rather than in a terminal.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
-rollback mode and never runs anything by itself. With rollback off every run
-commits, so a statement that is not a read is refused on a production
-connection and in a read-only session. Query A and Query B run one after the
+rollback mode and never runs anything by itself. A statement that is not a read
+is refused on a production connection in either mode, because a run that is
+rolled back still holds its locks until then. With rollback off every run
+commits, so it is refused in a read-only session too. Query A and Query B run one after the
 other and B is skipped if A fails or is cancelled. Each run holds the session for its whole
 length, so workbench statements, `\watch` iterations and other benchmarks wait
 for it rather than landing between its `BEGIN` and `ROLLBACK`, and it waits for
@@ -1245,7 +1344,8 @@ connection is lost), so no benchmark can be left running unseen behind a closed
 overlay. Quitting Ignatius stops later runs, but a statement already executing
 may still finish on the server. An analysed plan comparison (`EXPLAIN ANALYZE` in plan
 diff) takes the session the same way and refuses to start inside a transaction
-for the same reason; its overlay can still be closed mid-run, the comparison
+for the same reason. On a production connection it is refused for a statement that
+is not a read. Its overlay can still be closed mid-run, the comparison
 continues, and statements started afterwards wait for it. A workbench Cancel
 pressed while a statement waits behind it cancels whatever the server is
 running at that moment, which may be the comparison.
@@ -1398,6 +1498,29 @@ the text format; on 14 it is refused with exit `2` before `COPY` starts
 ([PostgreSQL 15 release notes](https://www.postgresql.org/docs/15/release-15.html),
 checked 21 December 2026).
 
+A TSV file is what `COPY` calls the text format, so NULL is `\N` in both
+directions, an empty field is an empty string, and a `\N` in the data is written
+as `\\N`. A file from `COPY ... TO` or `psql` can be imported as it is, and an
+export with the default options reads back unchanged. For a file whose empty
+fields mean NULL, such as one from a spreadsheet or from `ignatius query
+--format tsv`, pass `--null ''`. In CSV an empty field is NULL and `""` is an
+empty string.
+
+`--delimiter` takes one ASCII character, or `\t` for a tab, and applies to CSV
+only. Anything else, and a delimiter for TSV or binary, is refused with exit `2`
+before a connection is made. Without it a CSV import splits at commas. When the
+header line holds no comma outside quotes but does hold tabs, semicolons or
+pipes, the import splits at those and says so on stderr. The lines below the
+header are never used to guess, and with `--no-header` it is always a comma.
+
+`ignatius import` reads a file as it sends it, so the size of the file is not
+limited by memory. Two reads do hold everything in memory: an import from a pipe,
+and the preview of the import wizard. `ignatius export --output` writes as it
+receives. An export to standard output holds the whole result first, so that a
+script never reads half of one as if it were complete: use `--output` for a
+large one. When the program reading an export stops early, as `head` does, the
+exit code is `0`.
+
 `ignatius export` takes one query or one table. Text that opens with `SELECT`,
 `WITH`, `VALUES (` or `TABLE name`, in any case and behind comments or
 parentheses, is a query. Anything else names a table. A name that opens with
@@ -1419,17 +1542,112 @@ becomes unreadable after preview, the wizard stops before COPY and returns
 to the source step. A readable header-only CSV remains a valid zero-row
 import.
 
+## Backup and restore
+
+`ignatius backup`, `restore` and `restore-drill` run the `pg_dump` and
+`pg_restore` that come first on `PATH`.
+
+**Connection.** The tools get the resolved target: every host and port,
+`target_session_attrs`, the connect timeout, and the TLS policy with its
+certificate files. `--dry-run` prints all of it, with the password as
+`[redacted]`. `PGSERVICE` and `PGHOSTADDR` are not passed on, because they would
+override it. With several hosts and a password file, the tool gets the file and
+finds the line of each host.
+
+| `sslmode` | `sslrootcert` | What the tools check |
+| --- | --- | --- |
+| `verify-full` | a file | that file |
+| `verify-full` | not set | the trust store of the tools' OpenSSL, through `sslrootcert=system`. This needs client tools 16 or later; older ones are refused |
+| `verify-ca` | a file | that file |
+| `verify-ca` | not set | refused: libpq uses the system's store only with `verify-full` |
+| `require` | any | encryption. With a root certificate libpq also checks the chain |
+
+Both refusals exit `6` before anything is sent. The trust store of OpenSSL can
+differ from the one that Ignatius itself uses, above all on macOS and Windows.
+When only the tools reject a certificate, pass `sslrootcert`.
+
+**A backup is complete or absent.** It is written to `<output>.partial`, readable
+by its owner only on Unix (`0600`, or a `0700` directory), and renamed when
+`pg_dump` has succeeded. After a failure or `Ctrl+C` the partial file is removed
+and an earlier backup is unchanged, also with `--force`. A process that was
+killed can leave the partial file, and the next backup then asks you to remove
+it. `--force` replaces a file, but never a directory with something in it.
+`--schema` and `--table` take a name, matched exactly with its case. A table name
+with a dot or an opening `"` is read by `pg_dump` as typed.
+
+**A restore is not one transaction.** `pg_restore` goes on after an error, and
+what it did stays. The message then says that the database may hold only a part
+of the archive. On a production-classified target `restore` needs
+`--confirm-production`, and a read-only connection is refused, also for
+`restore-drill`.
+
+**`--create`** restores into the database named in the archive. The target is only
+where to connect first, for example `postgres`. It is refused when that database
+already exists, because `pg_restore` would then restore into it, and together
+with `--clean`, which would drop it.
+
+**Server older than the tools.** From version 17 `pg_restore` sets
+`transaction_timeout`, which PostgreSQL 14, 15 and 16 do not know. That one error
+is expected. The restore or drill succeeds when `pg_restore` counted no other
+error, and fails otherwise. `restore --create` is refused in this combination.
+Checked with `pg_restore` 18.7 on PostgreSQL 14.25 on 24 December 2026.
+
+| Exit code | `backup` and `restore` |
+| --- | --- |
+| `2` | refused, or the tool is not installed |
+| `4`, `5`, `6` | the server could not be reached, rejected the login, or TLS failed |
+| `7` | the tool reported any other error |
+| `8` | cancelled with `Ctrl+C` |
+| `9` | the backup is complete but could not be renamed, or `pg_dump` wrote nothing |
+
 ## Binary sync transactions and diagnostics
 
 `ignatius sync` and `ignatius seed` discover permanent and unlogged user
 tables and their dependencies. Schema filters operate within that scope.
+A partitioned table is one table: its partitions are not listed, and its rows
+go to whatever partitions the destination has. A classic inheritance parent
+stands for its own rows only.
+
+`--table` takes `name` or `schema.name`, exactly as PostgreSQL stores it, and
+stands for one table. A name that fits none or several, a partition, and a
+schema without tables are refused with exit `2`.
+
+Before `sync` writes anything, it compares both sides and refuses with exit `2`:
+
+- **Different columns**: a table that is missing on the destination, or whose
+  set of column names, types or generated expressions differs. The order may
+  differ, because each value goes to the column of the same name. PostgreSQL
+  computes generated columns itself. Identity values are copied as they are.
+- **Triggers on the destination** that the copy or the truncation would run,
+  because they can change the rows. `--allow-triggers` lets them run, and the
+  report then names them. Disabled triggers and foreign keys do not count.
+- **Row-level security** that applies to the role on either side, because rows
+  would be missing. Connect as the owner or as a role with `BYPASSRLS`.
+- **`regclass`, `regconfig` and similar columns**, whose binary form is an
+  object id of the source server.
+- **A foreign table as a partition** of a destination table.
+
+A dry run with `--target` makes the same checks in a read-only transaction.
+
+All tables are read in one `REPEATABLE READ` snapshot of the source, so they
+agree with each other. For that time the source holds `ACCESS SHARE` locks,
+which block `ALTER TABLE` and `TRUNCATE` there, and its vacuum cannot remove
+newer dead rows. The role needs `SELECT` on each whole table.
+
+Without `--truncate`, the rows are added to those already on the destination.
+Tables outside the selection keep their rows unless `--cascade` empties them.
+
+`sync` does not advance sequences. Its report names the sequences that belong
+to the copied tables. Set them with `setval()` before the destination gets new
+rows, or an insert can fail with a duplicate key. The same holds after
+`ignatius seed --insert`, which gives its own values to integer keys.
 
 `ignatius sync` runs all destination writes in one PostgreSQL transaction.
 It requires an idle destination in a different database and reports success
 after commit is acknowledged. `--truncate` truncates the selected tables
 together. An omitted foreign-key dependent causes a refusal unless
-`--cascade` explicitly includes it. Dry runs and empty plans start no
-destination transaction.
+`--cascade` explicitly includes it. Empty plans start no destination
+transaction.
 
 Appends and truncation require `--confirm-production` for a
 production-classified destination. An unconfirmed write stops before the
@@ -1446,7 +1664,7 @@ table can take as long as it needs to copy, and a truncation waits for its lock.
 their answers:
 
 - **Exit `8`**: both confirmed that they stopped, so no lock or queued request is
-  left and nothing was committed. In a dry run only the source has to confirm.
+  left and nothing was committed. Without `--target`, only the source has to.
 - **Exit `4`**: a request could not be delivered, a connection failed, or a second
   `Ctrl+C` ended the wait. The message says where a statement may still be
   running. Nothing is committed, because the commit was not sent.
@@ -1460,8 +1678,13 @@ the destination before another attempt.
 
 `ignatius sync` reports the source or destination phase for failures during
 binary COPY, the source dry-run count, destination truncation and commit.
-It keeps a validated SQLSTATE when available and omits server and driver
-text that could contain copied values.
+It names the table, keeps a validated SQLSTATE when available and omits server
+and driver text that could contain copied values.
+
+`sync`, `seed` and `run-routine` check that `--output` can be written before they
+connect, and refuse with exit `2` if not. If the report still cannot be written
+after a commit, for example on a full disk, the exit code is `9` and the message
+says that the work is committed.
 
 ## Synthetic seed writes
 
@@ -1477,6 +1700,21 @@ Check the target before retrying if the rollback or commit outcome is
 uncertain. The CLI success count comes from PostgreSQL after commit.
 The fixture report still describes the generated rows, and SQL export
 includes its own `BEGIN` and `COMMIT`.
+
+With `--insert`, integer keys and identity columns start after the highest value
+in the table. The rendered script always starts at 1. Generated columns are left
+to PostgreSQL. Values fit the length of `varchar(n)` and the precision of
+`numeric(p,s)`.
+
+`seed` has values for integer, `numeric`, `real`, `double precision`, `money`,
+`boolean`, `uuid`, date, timestamp, text and enum columns, and for domains over
+them. With `--insert`, any other type, such as `jsonb`, an array, `inet` or
+`interval`, is refused before anything is inserted, and the column is named.
+Without it, the command warns on standard error. These can still make
+PostgreSQL reject the insert, which then rolls back and names the table: a
+unique column that is not an integer key, a `CHECK` constraint, a partition key
+outside every partition, a composite foreign key, and a foreign key to a table
+that is not part of the run.
 
 ## Schema comparison and DDL scripts
 
@@ -2093,9 +2331,10 @@ preserves the terminal's native text selection even when mouse capture is active
 Bracketed paste is enabled during full-screen sessions and cleanly restored on exit,
 with pasted payloads capped at 1 MiB.
 
-Unix SIGTERM closes the workbench even while a key chord or modal is active.
-It restores the terminal and leaves interrupted drafts available in the
-recovery journal when recovery is enabled. Owned macOS PTY checks cover a
+On Unix, SIGTERM, SIGINT and SIGHUP from outside close the workbench even while a
+key chord or modal is active. `Ctrl+C` typed in the workbench is a key and keeps its
+own meaning. The signal restores the terminal and leaves interrupted drafts available in the
+recovery journal when recovery is enabled. Owned macOS PTY checks of SIGTERM cover a
 successful exit, restored modes and cooked input after a single signal, and
 reopening a preserved draft.
 
@@ -2152,7 +2391,9 @@ Non-interactive M12-M14 subcommands (`ignatius replication`, `cluster`, `browse`
 read/write safety contract:
 
 - **Read vs write guards.** `replication`, `cluster`, `browse` reads,
-  `plan-diff` (`ROLLBACK`-wrapped `EXPLAIN (ANALYZE, BUFFERS, WAL, SETTINGS)`),
+  `plan-diff` (`ROLLBACK`-wrapped `EXPLAIN (ANALYZE, BUFFERS, WAL, SETTINGS)`,
+  which with `--analyze` refuses non-read statements against production targets
+  unless `--allow-write` is passed), `analytics` (the same refusal),
   `bench` (default transaction rollback isolation unless `--no-rollback`, and
   refuses non-read statements against production targets in either rollback mode
   before credential fetch or connection unless `--allow-write` is passed),

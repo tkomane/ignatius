@@ -19,7 +19,8 @@ SELECT
     pg_catalog.pg_total_relation_size(c.oid)::bigint AS total_bytes,
     pg_catalog.pg_relation_size(c.oid)::bigint AS heap_bytes,
     pg_catalog.pg_indexes_size(c.oid)::bigint AS index_bytes,
-    pg_catalog.pg_total_relation_size(c.reltoastrelid)::bigint AS toast_bytes,
+    CASE WHEN c.reltoastrelid = 0 THEN 0
+         ELSE pg_catalog.pg_total_relation_size(c.reltoastrelid)::bigint END AS toast_bytes,
     CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END AS estimated_rows,
     COALESCE(s.n_live_tup, 0)::bigint AS live_tuples,
     COALESCE(s.n_dead_tup, 0)::bigint AS dead_tuples,
@@ -52,7 +53,7 @@ CROSS JOIN (
 WHERE c.relkind IN ('r', 'p')
   AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
   AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text))
-ORDER BY pg_catalog.pg_total_relation_size(c.oid) DESC, n.nspname, c.relname
+ORDER BY total_bytes DESC NULLS LAST, n.nspname, c.relname
 LIMIT $2
 "#;
 
@@ -107,14 +108,22 @@ pub async fn growth_snapshot(
             stats_reset = get::<Option<String>>(row, "stats_reset")?;
             stats_age_hours = get::<Option<f64>>(row, "stats_age_hours")?;
         }
+        // A size is NULL when the table was dropped after the statement listed it.
+        let (Some(total_bytes), Some(heap_bytes), Some(index_bytes)) = (
+            get::<Option<i64>>(row, "total_bytes")?,
+            get::<Option<i64>>(row, "heap_bytes")?,
+            get::<Option<i64>>(row, "index_bytes")?,
+        ) else {
+            continue;
+        };
         relations.push(RelationGrowth {
             schema: get(row, "schema")?,
             table: get(row, "relation_name")?,
             partitioned: get(row, "partitioned")?,
-            total_bytes: get::<i64>(row, "total_bytes")?.max(0) as u64,
-            heap_bytes: get::<i64>(row, "heap_bytes")?.max(0) as u64,
-            index_bytes: get::<i64>(row, "index_bytes")?.max(0) as u64,
-            toast_bytes: get::<i64>(row, "toast_bytes")?.max(0) as u64,
+            total_bytes: total_bytes.max(0) as u64,
+            heap_bytes: heap_bytes.max(0) as u64,
+            index_bytes: index_bytes.max(0) as u64,
+            toast_bytes: get::<Option<i64>>(row, "toast_bytes")?.map(|bytes| bytes.max(0) as u64),
             estimated_rows: get(row, "estimated_rows")?,
             live_tuples: get(row, "live_tuples")?,
             dead_tuples: get(row, "dead_tuples")?,
@@ -126,7 +135,7 @@ pub async fn growth_snapshot(
             last_analyze: get(row, "last_analyze")?,
         });
     }
-    let truncated_relations = relations.len() > MAX_RELATIONS;
+    let truncated_relations = rows.len() > MAX_RELATIONS;
     relations.truncate(MAX_RELATIONS);
 
     let sequence_limit = (MAX_SEQUENCES + 1) as i64;

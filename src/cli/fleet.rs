@@ -145,6 +145,8 @@ pub(super) fn run(
     let config = config::load(paths)?.config;
     let providers = auth_providers(&config)?;
     let mut env = EnvSnapshot::from_process();
+    // Said once and by name here: a target's row holds only a category.
+    env.refuse_unsupported()?;
     // A single-target shell setting must not re-route the fleet or send a
     // shared identity to every profile. Passfile entries are matched per target.
     for key in [

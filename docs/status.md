@@ -4,6 +4,31 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## A tag can now lead to a signed candidate - 24 December 2026
+
+- **Question**: where would a release fail if `v0.1.0` were tagged today? The builds, archives, inventories and smoke checks pass. Everything after them failed.
+- **What was wrong**, in the order it would have shown:
+  - A dropped macOS job ended the rehearsal, because the candidate was named after the run attempt. Four macOS jobs at about three drops in ten mean that three rehearsals in four fail.
+  - `release-sign.yml` accepted only a run dispatched on `main`, so never the tag's own run. It then read the inventories from `inventory/`, which the aggregate does not keep. It has never run, so nothing had shown this.
+  - A hosted checkout is detached, so the record of a tagged candidate was `blocked`, and a blocked record can never become `ready`.
+  - The record named a changelog heading that does not exist, and an evidence file that the readiness check cannot read.
+- **What changed**: `release.yml` names the candidate once, in its first job, so running the dropped jobs again completes it. `release-sign.yml` works on `main` and on the tag. `cargo xtask release generate` counts the version's own tag as a clean source. `docs/operations/release.md` has the signing command and the steps from a signed candidate to a ready record.
+- **Why the workflow keeps `contents: read`**: asking GitHub for another machine needs `actions: write`, which ADR-0008 does not give to `release.yml`. A person starts the dropped jobs again.
+- **Licences**: the archives hold only the binary, and the notices covered 3 of the 172 crates in it. `THIRD_PARTY_LICENSES.txt` covers the rest.
+- **Not proven yet**: no hosted run has used these workflows. Rehearse both on `main` before a tag, because a `v*` tag cannot be moved and signing uses the workflow file at the tag.
+- **Verification**: recorded in the pull request.
+
+## A terminal is not given SQL that would control it - 24 December 2026
+
+- **What was wrong**: `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that must stay exact, so a hostile name in it reached the terminal as it was.
+- **What changed**: before any of them prints, `refuse_unprintable_sql` in `src/cli/mod.rs` looks at the text with `first_unprintable_line` in `src/query/value.rs`. On a terminal, text with control or bidirectional characters is refused with exit code `2`, and the message shows the first such line, escaped, around the character. A pipe and a file get the exact text, as before.
+- **What still prints**: line breaks, tabs, and a carriage return at the end of a line, because function bodies hold them. A carriage return anywhere else is refused, because what follows it covers what came before.
+- **`seed --insert`**: the check runs before the rows are inserted, so a refusal has changed nothing.
+- **Decided by the owner on 24 December 2026**: refuse on a terminal, and stay exact everywhere else.
+- **The Arabic letter mark** (`U+061C`) is a bidirectional control that the escaping missed everywhere. It is now escaped, and refused here.
+- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force`. Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
+- **Verification**: recorded in the pull request.
+
 ## Reports escape what the server sends - 24 December 2026
 
 - **What was wrong**: reports wrote names and text from the server as they came, so a table name, a role or a running query could control the terminal or add a line that looks like output. `SECURITY.md` says no value can.
@@ -11,9 +36,25 @@ before trusting anything else.
 - **Found on the way and fixed**: a line break in a name ended a comment in a generated script, and the rest of the name became a statement. Applying a `diff` script could run it. Names in comments are now escaped in `diff`, `seed`, `partition plan`, `ddl`, the batch plan of the table browser, and the reviewed scripts of the activity, audit and publication screens.
 - **Output change**: a line break inside a name shows as `\n`, so each record is one line. A quote in a Mermaid table name shows as `'`. The JSON is unchanged and exact.
 - **Known gaps, not fixed here**:
-  - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters. The CSV of `seed` is exact too.
-  - `ignatius growth` still fails when a table has no TOAST table.
+  - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there (addressed by "A terminal is not given SQL that would control it" above). The CSV of `seed` is exact too.
+  - `ignatius growth` still fails when a table has no TOAST table (addressed by "A report no longer fails or shows zero when PostgreSQL has no answer" below).
 - **Verification**: recorded in the pull request.
+
+## A setting changed in the client stays off a shared server session - 24 December 2026
+
+- **What was wrong**: the entry of 22 December covered the settings sent while connecting. Every control in the running client still sent `SET`, `RESET` or `set_config` to a server session that a proxy lends to other clients. With `set-session-role` they got another role.
+- **Reproduced** with PostgreSQL 18.7 and `tests/support/pooler.rs` with one server session: all 21 setting changes and resets tried were accepted and sent to the shared session, where another client found them. `LISTEN` stayed as well.
+- **What changed**: `Session::check_lasts` in `src/postgres/session.rs` asks `what_lasts`, the check of 22 December, before such a change is sent. All setters go through it by `lock_to_set`. The planner settings share one setter, so a new one is covered. The rest of what stays on a session is listed in `Leaves` in `src/postgres/settings.rs`.
+  - The owner's decision of 22 December, refuse and not warn, applies here too.
+  - `what_lasts` can now ask about any setting that PostgreSQL reports to its client, not only read-only. The second connection asks for a value that differs from the present one, so a session that is already read-only can be asked about as well.
+  - `listen`, the client's subscriptions, `migrate apply` and the hypothetical index test are refused too. The lock of `migrate apply` can be released on another session than it was taken on, and then stays. That was not reproduced: the stand-in does not prepare statements again on another session, as PgBouncer does.
+- **The connection stays usable**: the refusal in the client is not a connection error, because the client takes one for a lost connection. For the two commands it is one, with exit `4`.
+- **Cost on a direct connection**: none. The statement log of `query` and `listen` is the same before and after. A connection with no setting to send learns whether it is direct from the facts that it reads anyway. Behind a proxy, the session keeps the target with its password in memory, to open the second connection when it is needed.
+- **Known gaps**:
+  - SQL that you type is sent as it is, so a typed `SET` still reaches other clients, and nothing says so.
+  - PgBouncer was not available for this work. What it keeps for each client besides read-only is taken from its changelog and imitated by the stand-in.
+  - The other gaps of the entry of 22 December.
+- **Verification**: `tests/pooler_session_contract.rs`, two tests in `tests/cli_contract.rs` and `tests/terminal_restore.rs`, and unit tests beside `settings.rs`. All but the direct and session-mode test and the unit tests were seen to fail on the old source. The new integration tests pass with PostgreSQL 18.7 and 14.25. Full suite and hosted CI: recorded in the pull request.
 
 ## A missing Mac is no longer a failed check - 24 December 2026
 
@@ -22,6 +63,22 @@ before trusting anything else.
 - **Why a workflow of its own**: a run cannot re-run itself, and asking needs `actions: write`. Every other CI job keeps a read-only token.
 - **Why not something simpler**: Intel Macs are reported to be dropped too, and a self-hosted runner on a public repository would run strangers' code.
 - **Limits**: when GitHub has no Macs, the check stays pending, for up to five and a half hours, and so does a merge. The weekly run no longer includes macOS.
+
+## A report no longer fails or shows zero when PostgreSQL has no answer - 24 December 2026
+
+- **What was wrong**: PostgreSQL answers `NULL` where a report expected a number or a text, and the driver's `row.get` panics on that. `ignatius growth` failed on every database with a table that has no TOAST table.
+- **Dropped objects**: a statement lists objects as they were when it began, but `pg_get_indexdef`, `pg_relation_size`, `has_schema_privilege` and their like look at the present and answer `NULL` for an object dropped in between. When the report waits for the lock of the `DROP`, that happens every time. Such an object is now left out in `growth`, `index-advisor`, `partition`, `docs`, `diff`, `ddl`, `snapshot`, the object tree and the definition view.
+- **Other roles**: without `pg_read_all_stats` the statistics views hide what other roles do. `profile-queries` and `maintain progress` crashed, and `activity` and `pool-stats` left those sessions out without saying so. They are now listed or counted, as unknown.
+- **PostgreSQL 18**: `pg_stat_wal` lost its two time columns, the query failed, and `wal-stats` showed zeros. It now reads the times from `pg_stat_io` there.
+- **Wrong statements found on the way and fixed**: the oldest table of the connected database stood next to every database, and a table name in `maintain progress` could come from another database with the same OID.
+- **Hypothetical indexes**: `test_hypothetical_index` always crashed with HypoPG installed, because the driver does not read `json` as a string, and it took any index in the plan for the proposed one. Both are fixed, but no key or command reaches it: nothing creates `Effect::TestHypoIndex`.
+- **Swept and left alone**: every other query in `src/`. Those columns are `NOT NULL` in the catalogue, wrapped in `COALESCE` or an aggregate that cannot be empty, or already read as an `Option`.
+- **Known gaps, not fixed here**:
+  - An object dropped during a report can still end it with an error that says `could not open relation with OID` or `cache lookup failed`, when PostgreSQL raises one instead of answering `NULL`. Running the report again works.
+  - `index-advisor` hides a failure of its bloat or foreign key query, `wal-stats` one of the standby or archiver query, and `pool-stats` one of the waiting query. The section is then empty.
+  - `profile-queries --limit` takes that many statements in no order and sorts them afterwards, so the slowest can be missing.
+  - `index-advisor` can call an index redundant that is not: it compares the columns, and not whether the index is unique, partial or only includes a column.
+- **Verification**: `tests/report_unknowns_contract.rs`, 15 tests on PostgreSQL 14.25 and 18.7. Each fails without the fix on both. PostgreSQL 15, 16 and 17, and the real HypoPG, were not tried.
 
 ## Error messages escape what the server sends - 24 December 2026
 
@@ -32,7 +89,35 @@ before trusting anything else.
   - `Report::render_plain` in `src/diagnostics/doctor.rs` and `write_maintenance_notices` in `src/cli/mod.rs` escape too. `maintain --verbose` also escapes the SQL it says it ran.
 - **Known gaps, not fixed here**:
   - The other reports in the entry below still print names or text from the server unescaped (addressed by "Reports escape what the server sends" above). `pool-stats` belongs on that list too, found by reading. `listen` no longer does: its table escapes the payload.
-  - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters.
+  - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. Whether a terminal should refuse such SQL was a decision for the owner (made in "A terminal is not given SQL that would control it" above).
+- **Verification**: recorded in the pull request.
+
+## Every workbench screen shows its keys at 80x24, and a sweep of the client - 24 December 2026
+
+- **How it was found**: a release build of `9a9863a` was driven in tmux against PostgreSQL 18.7. The sweep opened every `Ctrl+K` screen at 80x24, 120x40 and 42x12, in Unicode and ASCII, and closed it with `Esc`. None panicked, stayed loading or stayed open.
+- **What was wrong**:
+  - The five key rows named as a gap below were cut, and so were those of logical replication, server config, data browser, plan diff, schema snapshot and SQL runbook. The tab names of maintenance were cut too.
+  - Query performance drew no keys when `pg_stat_statements` is missing. Its reset prompt was cut before `[!] to cancel`.
+  - `Model::notices` had no renderer, so a finished export and a saved query were never confirmed on screen.
+  - `/` in Results did nothing, against `docs/design/keymap.md`.
+  - The profile screen took ten lines of a routine's source and did not say so, so there was nothing to scroll.
+  - `execute_maintenance` and `call_routine` took their notices and dropped the operation, which counted them as abandoned. The footer then said so beside the notices themselves.
+  - The last tick of the busy clock arrives after the work ends, so an idle header kept a spinner and `0.0 s`.
+  - `display_signature` put `SETOF` before what `pg_get_function_result` answers, which already says it.
+- **What changed**:
+  - Every hand-built key row uses `hint_rows`, or `keycap_rows` where the keys are drawn as keycaps. `modal_inner_layout` takes the keys and gives them their rows, so a modal that uses it cannot cut one.
+  - `numbered_tabs` draws the tabs of the routine runner and of maintenance.
+  - An export and a save set the footer notice, which the next key clears.
+  - `Operation::deliver_statement` hands notices to a caller that shows them itself. Omitted and shortened notices are still owed to the next report.
+  - Maintenance and query performance mark the selected row with `>` in ASCII. They, and server activity, escape the names, payloads and statements they show.
+- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, such as 42x12, the last keys are not shown. The workbench footer still names `Esc` where the screen leaves it uncovered.
+- **Known gaps found on the way, not fixed here**:
+  - A chord whose prerequisite is missing does nothing and does not say why: `d` and `y` with no object selected, `n` with no saved profile, `:` with no watch loop. At 80 columns `v` also shows no sign that recording stopped.
+  - The chord guide at 80x24 lists the first 22 keys and does not say that there are more.
+  - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into.
+  - `SIGINT` or `SIGHUP` sent from outside ends the client without restoring the terminal. `SIGTERM` restores it. `Ctrl+C` typed in the client is a key, not a signal.
+  - The tab names of the index advisor, WAL observability and connection pool are still cut at 80x24.
+  - The notices of a maintenance run or a routine call do not scroll. At 80x24 `ANALYZE VERBOSE` of a whole database shows two of them. Each says its number and the total.
 - **Verification**: recorded in the pull request.
 
 ## The routine tables escape what the server sends - 22 December 2026
@@ -48,6 +133,22 @@ before trusting anything else.
   - `ignatius listen` panics on every call: the sleep in `run_listen` is created outside the runtime.
   - `ignatius growth` fails when a table has no TOAST table, because `toast_bytes` is NULL then.
   - A notice's `DETAIL` and `HINT` never reach a routine's result. `Session::call_routine` leaves both empty.
+- **Verification**: recorded in the pull request.
+
+## Backup, restore, import and export say and do what was asked - 24 December 2026
+
+- **What was wrong**: `pg_dump` and `pg_restore` were started with host, port, user and password only, so the TLS policy did not reach them. `restore` had no production or read-only check. A failed `backup --force` destroyed the last good backup. On PostgreSQL 14 to 16 every drill failed with client tools 17 or later. In TSV, NULL did not survive an import.
+- **What changed**:
+  - `src/transfer/client_tool.rs` turns a resolved target into the arguments and variables of the tools, and holds the rules about their versions. `src/transfer/backup_file.rs` holds the partial file. `src/cli/client_tools.rs` runs the tools.
+  - The tools' messages depend on the server's language, so they do not decide the exit code. After a failure Ignatius connects itself and reports what it finds. This means a second login attempt after a rejected one.
+  - The unknown setting is accepted by counting: `pg_restore` always sends it once, so when it counted one error in all, there was no other. The text of the errors is not trusted for this.
+  - `Session::execute_import_from` reads the source in 64 KB pieces.
+- **Decisions**: `verify-ca` without a root certificate is refused, because libpq has no such check against the system's store. `restore --clean --create` is refused. A TSV export writes `\N`, because an empty field could be NULL or an empty string.
+- **Known gaps, not fixed here**:
+  - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there. Its preview reads the whole file.
+  - An export to standard output holds the whole result in memory.
+  - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included.
+- **Not verified**: `pg_restore` 17 or later on PostgreSQL 15 and 16, and macOS and Windows.
 - **Verification**: recorded in the pull request.
 
 ## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
@@ -233,9 +334,9 @@ before trusting anything else.
   - The rollback mode has a row of its own. At 40 columns it drops its `Mode:` label, so `[PROD]` still fits. When a long status leaves fewer than ten rows, the rule under the signature goes, not the outcome of a call.
 - **Limits**: as below, a second row of keys takes one row from the body, and in a terminal too short for both the last keys are not shown.
 - **Known gaps found on the way, not fixed here**:
-  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time.
+  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time (addressed by "Every workbench screen shows its keys at 80x24" above).
   - The tab titles of the index advisor, WAL observability and connection pool are cut at 80x24, so the third tab is partly or wholly out of view. `[1/2/3]` still opens it.
-  - Maintenance and query performance mark the selected row with `▶` in ASCII mode.
+  - Maintenance and query performance mark the selected row with `▶` in ASCII mode (addressed by the same entry).
   - An empty data sync telemetry tab says to press `[s]`, which does nothing.
 - **Verification**: recorded in the pull request.
 
@@ -374,7 +475,7 @@ before trusting anything else.
 - **After it**: 108 runs of 18 kinds, on both versions, with and without rotation and in session mode, left nothing. Scripts with `--read-only` whose write got through on rotating sessions: 24 of 48 on 1.25.2 before and none since, because they are refused; none of 48 on 1.26.2, before and since. On busy pools the check was right in 180 of 180 runs on each version.
 - **Cost on a direct connection**: one request more when a single setting is asked for, none for two, and fewer from three on.
 - **Known gaps**:
-  - A setting changed in the client while it runs (`toggle-read-only`, `set-statement-timeout` and the like), or typed as `SET`, still reaches other clients.
+  - A setting changed in the client while it runs (`toggle-read-only`, `set-statement-timeout` and the like) still reaches other clients (fixed in "A setting changed in the client stays off a shared server session" above). So does one typed as `SET`, which is still open.
   - Behind PgBouncer 1.26 with PostgreSQL 18 the proxy could keep a search path, but Ignatius still refuses it.
   - On a session-mode pool with no session free, a setting that has to last is refused after 5 seconds.
   - Several PgBouncer processes with `max_prepared_statements = 0`, or a version that does not rename prepared statements, can still be taken for session mode.
@@ -405,6 +506,23 @@ before trusting anything else.
   - Live, in CI too: `a_read_only_production_write_is_refused_behind_a_transaction_pooler` puts a relay before the server that forgets session settings between transactions. It fails without the fix. CI has no PgBouncer, so the runs above were by hand.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
+
+## Production guards, connection parameters and transaction outcomes - 24 December 2026
+
+- **Production guards**: `analytics`, `plan-diff --analyze` and `profile-queries --reset` changed a production target without asking. They now share one check with `query` and `export` (`refuse_production_write`) and take `--allow-write`. In the workbench, an analysed plan comparison and a benchmark with rollback on are refused for a statement that is not a read. The unit test `every_command_declares_its_production_guard` fails for a new command that connects and declares no guard, or that takes SQL and has no flag.
+- **Connection parameters**: one table (`REFUSED_PARAMETERS`) says what is refused, from which variable, and which values are harmless. `options` is read in `connection/options.rs`, which applies the five settings this client has and refuses the rest by name, never by value. The remaining notes go to standard error from `authenticate_target`, which every command passes.
+- **Messages and history**: a malformed connection string is never repeated. The single redaction also covers a PostgreSQL URI whose password holds a raw `/`, `?` or `#`, and the history refuses a statement in which it finds something.
+- **Transaction outcome**: the vendored driver exposes the command tag. A statement that did not ask for a rollback and was answered with `ROLLBACK` ends as `RolledBack`, in the editor, plain mode, scripts and the history.
+- **Ended sessions**: `from_query_error` now gives every command the same answer when the server ends the session: a connection failure, exit `4`.
+- **Signals**: the full-screen client waits for SIGTERM, SIGINT and SIGHUP on Unix. A terminal that is already gone no longer costs the last checkpoint or causes a panic on the way out.
+- **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation. `replication` and any other parameter without effect only get a note.
+- **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it.
+- **Verification**:
+  - Focused, on PostgreSQL 18.7 and 14: `tests/guards_and_connection_contract.rs`, nine tests. All nine fail with the binary of `9a9863a`.
+  - Focused, on Linux: `sigint_and_sighup_restore_the_terminal_and_keep_the_draft` runs the client in a pty. It fails with the same old binary.
+  - Live on 18.7, old and new binary side by side: the guards, the reset with `pg_stat_statements` loaded, a typed `COMMIT` in plain mode and in the editor, and a terminated backend during `migrate apply` and `run-routine`.
+  - Unverified: macOS, hosted providers that read `options`, and a hangup from a real terminal emulator (a closed pty was used).
+  - Full suite and hosted CI: recorded in the pull request.
 
 ## `--read-only` answers the production check - 22 December 2026
 
@@ -469,6 +587,22 @@ before trusting anything else.
   - `Ctrl+C` on `restore-drill` ends the client and `pg_restore`. PostgreSQL finishes a `CREATE DATABASE` or `DROP DATABASE` that is running, and the scratch database can stay behind.
   - `ignatius growth` fails with exit `70` when the database has a table without a TOAST relation, such as one with only integer columns. `pg_total_relation_size` returns `NULL` for it and `src/postgres/growth.rs` reads a number.
   - A request that arrives while `import` or `migrate apply` waits in `COMMIT` for a synchronous standby ends only that wait. The change is kept, perhaps not yet replicated, and reported as done. `sync` avoids that with `admit_commit`.
+- **Verification**: recorded in the pull request.
+
+## `sync` copies what it says - 24 December 2026
+
+- **What was wrong**: `ignatius sync` could report `COMPLETED` when the destination did not hold the source rows. Columns were matched by position, destination triggers changed rows, a role under row-level security sent only its own rows, each table had its own snapshot, and `--table` could mean several tables or none.
+- **What changed**:
+  - `src/sync/preflight.rs` holds the checks and the choice of tables. It is free of I/O. `src/postgres/sync_tables.rs` reads what they need from each server.
+  - The source is read in one `REPEATABLE READ READ ONLY` transaction. Its locks are taken before the snapshot, so no table can change between the check and the copy. The destination is checked once before it is touched and again under its locks.
+  - Both transactions set `row_security = off`, so PostgreSQL itself refuses to filter rows.
+  - A partitioned table is one table, copied through its parent. Partitions are never listed beside it. For plain tables, `TRUNCATE` and the dry-run count use `ONLY`.
+  - `seed` uses the same choice of tables, leaves generated columns out, starts integer keys after the existing rows and refuses types without values.
+- **Two defaults that are easy to change**: `refuse_triggers` and `refuse_filtered_rows` in `src/sync/preflight.rs`. Triggers have an option, `--allow-triggers`. Row-level security has none.
+- **Not done**:
+  - Sequences are named in the report and not advanced.
+  - `seed` still fails on unique columns that are not integer keys, on `CHECK` constraints and on foreign keys to tables outside the run.
+  - The workbench screen shows the plan only, and says so. It never ran a sync.
 - **Verification**: recorded in the pull request.
 
 ## `Ctrl+C` stops `sync` on both servers - 22 December 2026

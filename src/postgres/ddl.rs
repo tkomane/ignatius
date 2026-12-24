@@ -20,10 +20,16 @@ use crate::query::identifiers::quote_literal;
 /// Members of an extension come with `CREATE EXTENSION`, the sequence behind an
 /// identity column with that column, and the constructors of a range type with
 /// that type. One that is asked for by name is still written.
+///
+/// The catalogue is read as it was when the transaction began, and the functions
+/// that write definitions look at the present. `pg_describe_object` does so too,
+/// and answers NULL for what was dropped since. That is left out here, because
+/// some of those functions fail on it.
 const NOT_IMPLIED: &str = "($2::text IS NOT NULL OR NOT EXISTS ( \
      SELECT 1 FROM pg_catalog.pg_depend e \
      WHERE e.classid = 'CATALOG'::pg_catalog.regclass AND e.objid = x.oid \
-       AND e.objsubid = 0 AND e.deptype IN (KINDS)))";
+       AND e.objsubid = 0 AND e.deptype IN (KINDS))) \
+     AND pg_catalog.pg_describe_object('CATALOG'::pg_catalog.regclass, x.oid, 0) IS NOT NULL";
 
 /// The queries that list objects, one per kind. `$1` is the schema and `$2` the
 /// name of one object, or NULL for all.
@@ -104,10 +110,13 @@ const CONSTRAINTS: &str = "SELECT t.conrelid, t.conname::text AS name, \
      FROM pg_catalog.pg_constraint t \
      WHERE t.conrelid = ANY ($1::oid[]) AND t.contype IN ('p', 'u', 'c', 'x') \
        AND t.conparentid = 0 AND t.conislocal \
+       AND pg_catalog.pg_describe_object('pg_catalog.pg_constraint'::pg_catalog.regclass, \
+                                         t.oid, 0) IS NOT NULL \
      ORDER BY t.contype <> 'p', t.conname";
 
 /// What has to wait until every object exists: the owner, the stage and the
-/// statement. `$1` holds the relations and sequences.
+/// statement. `$1` holds the relations and sequences. A part that was dropped
+/// since the transaction began is left out, as in [`NOT_IMPLIED`].
 const LATE: &str = "SELECT s.owner, s.stage, s.statement FROM ( \
      SELECT i.indrelid AS owner, 'index' AS stage, 0 AS place, x.relname::text AS name, \
             CASE WHEN x.relkind = 'I' THEN pg_catalog.regexp_replace( \
@@ -137,10 +146,14 @@ const LATE: &str = "SELECT s.owner, s.stage, s.statement FROM ( \
                 t.conrelid::pg_catalog.regclass, t.conname, pg_catalog.pg_get_constraintdef(t.oid)) \
      FROM pg_catalog.pg_constraint t \
      WHERE t.contype = 'f' AND t.conparentid = 0 AND t.conrelid = ANY ($1::oid[]) \
+       AND pg_catalog.pg_describe_object('pg_catalog.pg_constraint'::pg_catalog.regclass, \
+                                         t.oid, 0) IS NOT NULL \
      UNION ALL \
      SELECT r.ev_class, 'rule', 0, r.rulename::text, pg_catalog.pg_get_ruledef(r.oid) \
      FROM pg_catalog.pg_rewrite r \
      WHERE r.rulename <> '_RETURN' AND r.ev_class = ANY ($1::oid[]) \
+       AND pg_catalog.pg_describe_object('pg_catalog.pg_rewrite'::pg_catalog.regclass, \
+                                         r.oid, 0) IS NOT NULL \
      UNION ALL \
      SELECT r.ev_class, 'rule', 1, r.rulename::text, \
             pg_catalog.format('ALTER TABLE %s %s RULE %I', r.ev_class::pg_catalog.regclass, \
@@ -148,6 +161,8 @@ const LATE: &str = "SELECT s.owner, s.stage, s.statement FROM ( \
                                   ELSE 'ENABLE ALWAYS' END, r.rulename) \
      FROM pg_catalog.pg_rewrite r \
      WHERE r.rulename <> '_RETURN' AND r.ev_enabled <> 'O' AND r.ev_class = ANY ($1::oid[]) \
+       AND pg_catalog.pg_describe_object('pg_catalog.pg_rewrite'::pg_catalog.regclass, \
+                                         r.oid, 0) IS NOT NULL \
      UNION ALL \
      SELECT g.tgrelid, 'trigger', 0, g.tgname::text, pg_catalog.pg_get_triggerdef(g.oid) \
      FROM pg_catalog.pg_trigger g \
@@ -160,6 +175,8 @@ const LATE: &str = "SELECT s.owner, s.stage, s.statement FROM ( \
      FROM pg_catalog.pg_trigger g \
      WHERE NOT g.tgisinternal AND g.tgparentid = 0 AND g.tgenabled <> 'O' \
        AND g.tgrelid = ANY ($1::oid[]) \
+       AND pg_catalog.pg_describe_object('pg_catalog.pg_trigger'::pg_catalog.regclass, \
+                                         g.oid, 0) IS NOT NULL \
      UNION ALL \
      SELECT c.oid, 'row security', 0, v.action, \
             pg_catalog.format('ALTER TABLE %s %s ROW LEVEL SECURITY', \
@@ -180,7 +197,10 @@ const LATE: &str = "SELECT s.owner, s.stage, s.statement FROM ( \
                  FROM pg_catalog.unnest(p.polroles) AS o(role))), \
                 ' USING (' || pg_catalog.pg_get_expr(p.polqual, p.polrelid) || ')', \
                 ' WITH CHECK (' || pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) || ')') \
-     FROM pg_catalog.pg_policy p WHERE p.polrelid = ANY ($1::oid[])) s \
+     FROM pg_catalog.pg_policy p \
+     WHERE p.polrelid = ANY ($1::oid[]) \
+       AND pg_catalog.pg_describe_object('pg_catalog.pg_policy'::pg_catalog.regclass, \
+                                         p.oid, 0) IS NOT NULL) s \
      ORDER BY s.stage, s.place, s.name";
 
 /// Every catalogue row that belongs to one of the objects in `$1` and `$2`
@@ -293,8 +313,8 @@ const NOT_WRITTEN: &str = "SELECT n.note FROM ( \
            UNION ALL SELECT 'pg_catalog.pg_ts_template'::pg_catalog.regclass, oid, tmplnamespace, tmplname \
                FROM pg_catalog.pg_ts_template) o \
      UNION ALL \
-     SELECT pg_catalog.format('%s of %s', v.what, pg_catalog.pg_describe_object( \
-                'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, 0)), \
+     SELECT v.what || ' of ' || pg_catalog.pg_describe_object( \
+                'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, 0), \
             'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, c.relnamespace, c.relname \
      FROM pg_catalog.pg_class c \
      LEFT JOIN pg_catalog.pg_am m ON m.oid = c.relam AND c.relkind IN ('r', 'p', 'm') \
@@ -476,13 +496,15 @@ pub(super) async fn collect(
         .await
         .map_err(failed)?
     {
+        let Some(definition) = row.get::<_, Option<&str>>("definition") else {
+            continue;
+        };
         constraints
             .entry(row.get("conrelid"))
             .or_default()
             .push(format!(
-                "ADD CONSTRAINT {} {};",
+                "ADD CONSTRAINT {} {definition};",
                 quote_identifier(row.get("name")),
-                row.get::<_, &str>("definition")
             ));
     }
     for row in &relation_rows {
@@ -494,20 +516,22 @@ pub(super) async fn collect(
         let qualified = format!("{}.{}", quote_identifier(schema), quote_identifier(&name));
         let options = storage_options(&row.get::<_, Vec<String>>("options"));
         let definition: Option<String> = row.get("definition");
-        let definition = definition.unwrap_or_default();
-        let (category, create) = match kind {
-            ObjectKind::View => (
+        let (category, create) = match (kind, definition) {
+            (ObjectKind::View, Some(definition)) => (
                 DdlCategory::View,
                 format!("CREATE OR REPLACE VIEW {qualified}{options} AS\n{definition}"),
             ),
-            ObjectKind::MaterializedView => (
+            (ObjectKind::MaterializedView, Some(definition)) => (
                 DdlCategory::View,
                 format!("CREATE MATERIALIZED VIEW {qualified}{options} AS\n{definition}"),
             ),
-            ObjectKind::Index => (DdlCategory::Index, definition),
+            (ObjectKind::Index, Some(definition)) => (DdlCategory::Index, definition),
+            (ObjectKind::View | ObjectKind::MaterializedView | ObjectKind::Index, None) => continue,
             _ => {
                 let columns = columns.remove(&name).unwrap_or_default();
-                let mut text = create_table(row, &qualified, &columns, &options);
+                let Some(mut text) = create_table(row, &qualified, &columns, &options) else {
+                    continue;
+                };
                 for constraint in constraints
                     .remove(&row.get::<_, u32>("oid"))
                     .unwrap_or_default()
@@ -521,13 +545,18 @@ pub(super) async fn collect(
     }
 
     for row in &list(ROUTINES, "pg_catalog.pg_proc", "'e', 'i'").await? {
-        let arguments: String = row.get("arguments");
+        let (Some(definition), Some(arguments)) = (
+            row.get::<_, Option<String>>("definition"),
+            row.get::<_, Option<String>>("arguments"),
+        ) else {
+            continue;
+        };
         let mut routine = entry(
             DdlCategory::Routine,
             ObjectKind::Function,
             routines,
             row,
-            row.get("definition"),
+            definition,
         );
         routine.drop_statement = canonical_drop_statement(
             ObjectKind::Function,
@@ -550,13 +579,12 @@ pub(super) async fn collect(
     }
     let (classes, oids): (Vec<u32>, Vec<u32>) = objects.iter().map(|object| object.id).unzip();
     for row in &client.query(LATE, &[&oids]).await.map_err(failed)? {
-        if let (Some(index), Some(stage)) = (
+        if let (Some(index), Some(stage), Some(statement)) = (
             place.get(&(relations, row.get("owner"))),
             DdlStage::from_label(row.get("stage")),
+            row.get("statement"),
         ) {
-            objects[*index]
-                .late_statements
-                .push((stage, row.get("statement")));
+            objects[*index].late_statements.push((stage, statement));
         }
     }
     let mut outside = BTreeSet::new();
@@ -567,7 +595,7 @@ pub(super) async fn collect(
     {
         let needed: (u32, u32) = (row.get("needed_class"), row.get("needed"));
         if !place.contains_key(&needed) {
-            outside.insert(row.get::<_, String>("label"));
+            outside.extend(row.get::<_, Option<String>>("label"));
         } else if row.get("is_part") {
             objects[place[&(row.get("owner_class"), row.get("owner"))]]
                 .needs
@@ -579,8 +607,12 @@ pub(super) async fn collect(
         .await
         .map_err(failed)?
     {
-        let kind: String = row.get("kind");
-        let identity: String = row.get("identity");
+        let (Some(kind), Some(identity)) = (
+            row.get::<_, Option<String>>("kind"),
+            row.get::<_, Option<String>>("identity"),
+        ) else {
+            continue;
+        };
         let named = match kind.as_str() {
             "domain constraint" => format!("CONSTRAINT {}", row.get::<_, &str>("on_domain")),
             "table constraint" => format!("CONSTRAINT {identity}"),
@@ -599,8 +631,23 @@ pub(super) async fn collect(
         .await
         .map_err(failed)?
         .iter()
-        .map(|row| row.get(0))
+        .filter_map(|row| row.get(0))
         .collect();
+
+    // What is still there now was there for every statement above. The rest goes.
+    let gone: BTreeSet<(u32, u32)> = client
+        .query(
+            "SELECT o.class, o.oid FROM ROWS FROM (pg_catalog.unnest($1::oid[]), \
+                 pg_catalog.unnest($2::oid[])) AS o(class, oid) \
+             WHERE pg_catalog.pg_describe_object(o.class, o.oid, 0) IS NULL",
+            &[&classes, &oids],
+        )
+        .await
+        .map_err(failed)?
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    objects.retain(|object| !gone.contains(&object.id));
 
     Ok(DdlBundle {
         schema: schema.to_owned(),
@@ -628,12 +675,13 @@ fn storage_options(options: &[String]) -> String {
     format!(" WITH ({})", options.join(", "))
 }
 
+/// `None` for a partition that was dropped, whose bound nobody knows any more.
 fn create_table(
     row: &tokio_postgres::Row,
     qualified: &str,
     columns: &[super::metadata::ColumnRow],
     options: &str,
-) -> String {
+) -> Option<String> {
     let parents: Vec<String> = row.get("parents");
     let server: Option<String> = row.get("server");
     let mut text = format!(
@@ -648,7 +696,7 @@ fn create_table(
         text.push_str(&format!(
             " PARTITION OF {} {}",
             parents.join(", "),
-            row.get::<_, &str>("bound")
+            row.get::<_, Option<&str>>("bound")?
         ));
     } else {
         let own: Vec<(String, String)> = columns
@@ -678,5 +726,5 @@ fn create_table(
     }
     text.push_str(options);
     text.push_str(";\n");
-    text
+    Some(text)
 }

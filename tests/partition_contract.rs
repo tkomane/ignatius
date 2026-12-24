@@ -66,11 +66,13 @@ fn query(root: &Path, uri: &str, sql: &str) -> Output {
         .expect("run query")
 }
 
+/// The report cuts a partition's qualified name at 37 characters. The prefix is
+/// short so that `events_p2026_11` still fits with the longest Linux PID, 7 digits.
 fn schema_name() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!(
-        "ignatius_part_{}_{}",
+        "ig_part_{}_{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )

@@ -434,6 +434,19 @@ fn a_parameter_keeps_the_name_mode_type_and_default_the_catalog_gives() {
 }
 
 #[test]
+fn a_set_returning_signature_says_setof_once() {
+    // `pg_get_function_result` answers with the whole result clause.
+    let routine = RoutineSignature {
+        name: "f".to_owned(),
+        return_type: Some("SETOF text".to_owned()),
+        is_set_returning: true,
+        params: Vec::new(),
+        ..sample_function()
+    };
+    assert_eq!(routine.display_signature(), "public.f() -> SETOF text");
+}
+
+#[test]
 fn a_signature_quotes_a_name_that_would_not_read_as_one() {
     let routine = RoutineSignature {
         name: "f".to_owned(),

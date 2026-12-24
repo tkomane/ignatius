@@ -27,10 +27,12 @@ pub struct CheckpointerStats {
     pub buffers_checkpoint: u64,
     /// Number of buffers written by the background writer.
     pub buffers_clean: u64,
-    /// Number of buffers written directly by backend worker processes.
-    pub buffers_backend: u64,
-    /// Number of times backend workers were forced to execute fsync calls.
-    pub buffers_backend_fsync: u64,
+    /// Number of buffers written directly by backend worker processes. `None`
+    /// from PostgreSQL 17 on, which no longer counts them here.
+    pub buffers_backend: Option<u64>,
+    /// Number of times backend workers were forced to execute fsync calls, with
+    /// the same limit.
+    pub buffers_backend_fsync: Option<u64>,
     /// Total shared buffers allocated.
     pub buffers_alloc: u64,
 }
@@ -52,40 +54,45 @@ impl CheckpointerStats {
         }
     }
 
-    /// Ratio of backend-written buffers to total written buffers (0.0 to 100.0).
+    /// Ratio of backend-written buffers to total written buffers (0.0 to 100.0),
+    /// or `None` when the server does not count backend writes.
     ///
     /// Values above 5% indicate checkpointer/cleaner saturation causing transactional latency spikes.
     #[must_use]
-    pub fn backend_write_ratio(&self) -> f64 {
+    pub fn backend_write_ratio(&self) -> Option<f64> {
+        let backend = self.buffers_backend?;
         let total = self
             .buffers_checkpoint
             .saturating_add(self.buffers_clean)
-            .saturating_add(self.buffers_backend);
-        if total == 0 {
+            .saturating_add(backend);
+        Some(if total == 0 {
             0.0
         } else {
-            (self.buffers_backend as f64 / total as f64) * 100.0
-        }
+            (backend as f64 / total as f64) * 100.0
+        })
     }
 }
 
 /// Write-Ahead Logging (WAL) and archiver telemetry metrics.
+///
+/// The `pg_stat_wal` counters are `None` when that view could not be read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct WalStats {
     /// Current write-ahead log sequence number (LSN).
     pub current_lsn: String,
     /// Total WAL records written since server startup or stats reset.
-    pub wal_records: u64,
+    pub wal_records: Option<u64>,
     /// Number of full page images (FPI) written to WAL.
-    pub wal_fpi: u64,
+    pub wal_fpi: Option<u64>,
     /// Total bytes generated in the write-ahead log.
-    pub wal_bytes: u64,
+    pub wal_bytes: Option<u64>,
     /// Number of times WAL buffers became full.
-    pub wal_buffers_full: u64,
-    /// Time spent writing WAL buffers to disk in milliseconds.
-    pub wal_write_time_ms: f64,
-    /// Time spent syncing WAL buffers to disk in milliseconds.
-    pub wal_sync_time_ms: f64,
+    pub wal_buffers_full: Option<u64>,
+    /// Time spent writing WAL buffers to disk in milliseconds. `None` when
+    /// `track_wal_io_timing` is off, because the server measures nothing then.
+    pub wal_write_time_ms: Option<f64>,
+    /// Time spent syncing WAL buffers to disk in milliseconds, with the same limit.
+    pub wal_sync_time_ms: Option<f64>,
     /// Total WAL segments successfully archived.
     pub archived_count: u64,
     /// Total WAL archive failures recorded by `pg_stat_archiver`.
@@ -141,13 +148,17 @@ pub struct XidFreezeMetric {
     pub autovacuum_freeze_max_age: u64,
     /// Percentage of the 2-billion emergency wraparound ceiling consumed (0.0 to 100.0).
     pub wraparound_pct: f64,
-    /// Name of the table with the oldest `relfrozenxid` in this database.
+    /// Name of the table with the oldest `relfrozenxid`. Known only for the
+    /// connected database, because no session sees the tables of another.
     pub oldest_table_name: Option<String>,
-    /// Age of the oldest table's `relfrozenxid`.
-    pub oldest_table_age: u64,
+    /// Age of the oldest table's `relfrozenxid`, with the same limit.
+    pub oldest_table_age: Option<u64>,
 }
 
 /// Active streaming replication standby telemetry.
+///
+/// A lag is `None` when the standby has not reported that position, or when
+/// PostgreSQL hides it from this role.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ReplicationStandby {
     /// Process ID of the WAL sender backend.
@@ -163,13 +174,26 @@ pub struct ReplicationStandby {
     /// Latest LSN sent to the standby.
     pub sent_lsn: Option<String>,
     /// Unwritten lag in bytes between primary and standby.
-    pub write_lag_bytes: u64,
+    pub write_lag_bytes: Option<u64>,
     /// Unflushed lag in bytes.
-    pub flush_lag_bytes: u64,
+    pub flush_lag_bytes: Option<u64>,
     /// Unapplied replay lag in bytes.
-    pub replay_lag_bytes: u64,
+    pub replay_lag_bytes: Option<u64>,
     /// Replay latency in milliseconds if measurable.
     pub replay_lag_ms: Option<f64>,
+}
+
+impl ReplicationStandby {
+    /// The address, `local` for a Unix socket, or `unknown` when PostgreSQL
+    /// hides it together with the position it always knows.
+    #[must_use]
+    pub fn client_label(&self) -> &str {
+        match (&self.client_addr, &self.sent_lsn) {
+            (Some(address), _) => address,
+            (None, Some(_)) => "local",
+            (None, None) => "unknown",
+        }
+    }
 }
 
 /// Complete transaction and WAL observability snapshot.
@@ -273,13 +297,16 @@ impl TelemetryReport {
             );
             let _ = writeln!(
                 out,
-                "{:<20} {:<12.1} {:<12.1} {:<16} {:<16} ({:.1}%)",
+                "{:<20} {:<12.1} {:<12.1} {:<16} {:<16}{}",
                 check_counts,
                 self.checkpointer.write_time_ms,
                 self.checkpointer.sync_time_ms,
                 self.checkpointer.buffers_checkpoint,
-                self.checkpointer.buffers_backend,
-                self.checkpointer.backend_write_ratio()
+                known(self.checkpointer.buffers_backend),
+                self.checkpointer
+                    .backend_write_ratio()
+                    .map(|ratio| format!(" ({ratio:.1}%)"))
+                    .unwrap_or_default()
             );
             let _ = writeln!(out);
         }
@@ -290,14 +317,15 @@ impl TelemetryReport {
             let _ = writeln!(
                 out,
                 "WAL Bytes:        {} ({} records, {} FPI)",
-                format_bytes(self.wal.wal_bytes),
-                self.wal.wal_records,
-                self.wal.wal_fpi
+                known_bytes(self.wal.wal_bytes),
+                known(self.wal.wal_records),
+                known(self.wal.wal_fpi)
             );
             let _ = writeln!(
                 out,
-                "WAL Write/Sync:   {:.1} ms write / {:.1} ms sync",
-                self.wal.wal_write_time_ms, self.wal.wal_sync_time_ms
+                "WAL Write/Sync:   {} write / {} sync",
+                known_ms(self.wal.wal_write_time_ms),
+                known_ms(self.wal.wal_sync_time_ms)
             );
             let _ = writeln!(
                 out,
@@ -353,6 +381,7 @@ impl TelemetryReport {
                     f.wraparound_pct,
                     truncate_str(oldest_tbl, 24),
                     f.oldest_table_age
+                        .map_or_else(|| "-".to_owned(), |age| age.to_string())
                 );
             }
             let _ = writeln!(out);
@@ -382,7 +411,7 @@ impl TelemetryReport {
                     truncate_str(&s.application_name, 18),
                     s.state,
                     s.sync_state,
-                    format_bytes(s.replay_lag_bytes),
+                    known_bytes(s.replay_lag_bytes),
                     lag_ms_str
                 );
             }
@@ -452,6 +481,21 @@ impl TelemetrySection {
             _ => None,
         }
     }
+}
+
+/// A counter, or `unknown` when the server did not give it.
+pub(crate) fn known(count: Option<u64>) -> String {
+    count.map_or_else(|| "unknown".to_owned(), |count| count.to_string())
+}
+
+/// A size, or `unknown` when the server did not give it.
+pub(crate) fn known_bytes(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "unknown".to_owned(), format_bytes)
+}
+
+/// A duration, or `unknown` when the server did not give it.
+pub(crate) fn known_ms(ms: Option<f64>) -> String {
+    ms.map_or_else(|| "unknown".to_owned(), |ms| format!("{ms:.1} ms"))
 }
 
 /// Helper to format raw bytes into human readable binary units.

@@ -90,8 +90,9 @@ pub enum PerformanceOutputFormat {
 /// One query entry from `pg_stat_statements`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatStatementEntry {
-    /// Internal PostgreSQL query identifier hash.
-    pub query_id: i64,
+    /// Internal PostgreSQL query identifier hash. `None` for a statement of
+    /// another role, whose text and identifier PostgreSQL hides.
+    pub query_id: Option<i64>,
     /// Normalized query string with parameters masked.
     pub query: String,
     /// Number of times the statement has been executed.
