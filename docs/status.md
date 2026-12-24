@@ -18,6 +18,17 @@ before trusting anything else.
 - **Not proven yet**: no hosted run has used these workflows. Rehearse both on `main` before a tag, because a `v*` tag cannot be moved and signing uses the workflow file at the tag.
 - **Verification**: recorded in the pull request.
 
+## A terminal is not given SQL that would control it - 24 December 2026
+
+- **What was wrong**: `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that must stay exact, so a hostile name in it reached the terminal as it was.
+- **What changed**: before any of them prints, `refuse_unprintable_sql` in `src/cli/mod.rs` looks at the text with `first_unprintable_line` in `src/query/value.rs`. On a terminal, text with control or bidirectional characters is refused with exit code `2`, and the message shows the first such line, escaped, around the character. A pipe and a file get the exact text, as before.
+- **What still prints**: line breaks, tabs, and a carriage return at the end of a line, because function bodies hold them. A carriage return anywhere else is refused, because what follows it covers what came before.
+- **`seed --insert`**: the check runs before the rows are inserted, so a refusal has changed nothing.
+- **Decided by the owner on 24 December 2026**: refuse on a terminal, and stay exact everywhere else.
+- **The Arabic letter mark** (`U+061C`) is a bidirectional control that the escaping missed everywhere. It is now escaped, and refused here.
+- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force`. Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
+- **Verification**: recorded in the pull request.
+
 ## Reports escape what the server sends - 24 December 2026
 
 - **What was wrong**: reports wrote names and text from the server as they came, so a table name, a role or a running query could control the terminal or add a line that looks like output. `SECURITY.md` says no value can.
@@ -25,7 +36,7 @@ before trusting anything else.
 - **Found on the way and fixed**: a line break in a name ended a comment in a generated script, and the rest of the name became a statement. Applying a `diff` script could run it. Names in comments are now escaped in `diff`, `seed`, `partition plan`, `ddl`, the batch plan of the table browser, and the reviewed scripts of the activity, audit and publication screens.
 - **Output change**: a line break inside a name shows as `\n`, so each record is one line. A quote in a Mermaid table name shows as `'`. The JSON is unchanged and exact.
 - **Known gaps, not fixed here**:
-  - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters. The CSV of `seed` is exact too.
+  - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there (addressed by "A terminal is not given SQL that would control it" above). The CSV of `seed` is exact too.
   - `ignatius growth` still fails when a table has no TOAST table.
 - **Verification**: recorded in the pull request.
 
@@ -46,7 +57,7 @@ before trusting anything else.
   - `Report::render_plain` in `src/diagnostics/doctor.rs` and `write_maintenance_notices` in `src/cli/mod.rs` escape too. `maintain --verbose` also escapes the SQL it says it ran.
 - **Known gaps, not fixed here**:
   - The other reports in the entry below still print names or text from the server unescaped (addressed by "Reports escape what the server sends" above). `pool-stats` belongs on that list too, found by reading. `listen` no longer does: its table escapes the payload.
-  - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters.
+  - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. Whether a terminal should refuse such SQL was a decision for the owner (made in "A terminal is not given SQL that would control it" above).
 - **Verification**: recorded in the pull request.
 
 ## The routine tables escape what the server sends - 22 December 2026
