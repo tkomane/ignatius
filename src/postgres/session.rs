@@ -2257,7 +2257,7 @@ impl Session {
         };
 
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured_notices = operation.take_statement();
+        let captured_notices = operation.deliver_statement();
 
         let notices = captured_notices
             .into_iter()
@@ -2604,18 +2604,22 @@ impl Session {
         let start = std::time::Instant::now();
         let query_res = self.client.simple_query(&sql).await;
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured = operation.take_statement();
-        let notices: Vec<String> = captured.into_iter().map(|n| n.message).collect();
 
         match query_res {
             Ok(_) => Ok(crate::ops::MaintenanceResult {
                 executed_sql: sql,
                 success: true,
                 elapsed_ms,
-                notices,
+                notices: operation
+                    .deliver_statement()
+                    .into_iter()
+                    .map(|n| n.message)
+                    .collect(),
                 message: format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
             }),
             Err(e) => {
+                // The error shows none of them, so they count as abandoned.
+                drop(operation.take_statement());
                 let mut diagnostic = from_query_error(&e, 1);
                 if diagnostic.kind == DiagnosticKind::Connection {
                     diagnostic.headline =

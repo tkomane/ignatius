@@ -307,7 +307,10 @@ pub(crate) fn render_header(
     // first things to go on a short row; a live clock goes after the provider
     // badge, and both go before the target shortens, because the footer and
     // the Results pane carry the same clock.
-    if let Some(d) = model.running_for {
+    //
+    // The last tick outlives the work it timed, so the clock is only live
+    // while something runs.
+    if let Some(d) = model.running_for.filter(|_| model.is_busy_animating()) {
         let text = if !presentation.reduced_motion {
             format!(
                 "{} {}",

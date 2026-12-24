@@ -150,6 +150,24 @@ async fn maintenance_runs_for_as_long_as_its_own_session_allows() {
 
 /// Why the workbench does not run maintenance on the object tree's session.
 #[tokio::test]
+async fn notices_a_run_returns_are_not_counted_as_abandoned() {
+    let Some(target) = target() else { return };
+    let session = open(&target).await;
+    run(&session, "CREATE TEMP TABLE noticed (id integer)").await;
+    let before = session.notice_checkpoint().totals;
+    let result = session
+        .execute_maintenance(&MaintenanceOptions {
+            kind: MaintenanceKind::Analyze { verbose: true },
+            target: Some("pg_temp.noticed".to_owned()),
+            ..reindex()
+        })
+        .await
+        .expect("the synthetic table can be analysed");
+    assert!(!result.notices.is_empty(), "VERBOSE reports what it did");
+    assert_eq!(session.notice_checkpoint().totals, before);
+}
+
+#[tokio::test]
 async fn the_limits_read_are_the_ones_the_server_holds_for_that_session() {
     let Some(target) = target() else {
         return;

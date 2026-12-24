@@ -416,6 +416,10 @@ fn us8_header_suppresses_completed_elapsed_under_200ms_and_shows_at_or_above() {
 
     // Running duration: always displayed regardless of duration
     model.running_for = Some(Duration::from_millis(50));
+    model.phase = crate::app::QueryPhase::Running {
+        job: crate::query::JobId(1),
+        statements: 1,
+    };
     let text_running = header_text(
         &model,
         &presentation(GlyphTier::Unicode, ColorDepth::TrueColor),
@@ -424,6 +428,18 @@ fn us8_header_suppresses_completed_elapsed_under_200ms_and_shows_at_or_above() {
     assert!(
         text_running.contains("0.0 s") || text_running.contains("0.1 s"),
         "live running_for must be rendered: {text_running}"
+    );
+
+    // The ticker's last tick can land after the work ended.
+    model.phase = crate::app::QueryPhase::Idle;
+    let text_idle = header_text(
+        &model,
+        &presentation(GlyphTier::Unicode, ColorDepth::TrueColor),
+        120,
+    );
+    assert!(
+        text_idle.contains("200 ms") && !text_idle.contains("0.0 s"),
+        "an idle header must not show a running clock: {text_idle}"
     );
 }
 
