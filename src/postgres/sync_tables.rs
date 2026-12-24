@@ -47,39 +47,94 @@ const TABLES: &str = r#"
     ORDER BY wanted.position"#;
 
 /// A type is the same on two servers when its name, its modifier and its owner
-/// agree. The owner is the extension it came with, which can be installed in
-/// any schema, or else its schema. A domain also needs the same base type.
+/// agree, and what it is made of agrees in the same way. The owner is the extension
+/// it came with, which can be installed in any schema, or else its schema.
+///
+/// `made_of` walks down from the type of each column: to the base type of a domain,
+/// the element of an array, the subtype of a range, the range of a multirange and
+/// the fields of a composite type in their order. Binary COPY sends the values of
+/// those types and little else, so the same name over something else stores other
+/// values. It stops at an extension, whose name stands for what it brings.
 const COLUMNS: &str = r#"
+    WITH RECURSIVE wanted_column AS (
+        SELECT wanted.position, a.attrelid, a.attnum, a.attname, a.atttypid,
+               a.atttypmod, a.attgenerated
+        FROM pg_catalog.unnest($1::text[]) WITH ORDINALITY AS wanted(name, position)
+        JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = pg_catalog.to_regclass(wanted.name)
+         AND a.attnum > 0 AND NOT a.attisdropped
+    ),
+    described AS (
+        SELECT t.oid,
+               ext.extname IS NOT NULL AS from_extension,
+               t.typnamespace = 'pg_catalog'::pg_catalog.regnamespace
+                   AND t.typname ~ '^_?reg' AS is_object_id,
+               -- The name of an array says nothing that its element does not.
+               CASE WHEN t.typcategory = 'A' AND t.typelem <> 0 THEN 'array'
+                    ELSE pg_catalog.format('%s %I.%I',
+                        CASE WHEN ext.extname IS NULL THEN 'schema' ELSE 'extension' END,
+                        COALESCE(ext.extname, ns.nspname), t.typname)
+               END AS label
+        FROM pg_catalog.pg_type t
+        JOIN pg_catalog.pg_namespace ns ON ns.oid = t.typnamespace
+        LEFT JOIN pg_catalog.pg_depend d
+          ON d.classid = 'pg_catalog.pg_type'::pg_catalog.regclass
+         AND d.objid = t.oid AND d.deptype = 'e'
+         AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass
+        LEFT JOIN pg_catalog.pg_extension ext ON ext.oid = d.refobjid
+    ),
+    made_of(position, attnum, place, part, type, typmod) AS (
+        SELECT position, attnum, ARRAY[]::int4[], ''::text COLLATE "C", atttypid, atttypmod
+        FROM wanted_column
+        UNION ALL
+        SELECT up.position, up.attnum, up.place || inner_type.place, inner_type.part COLLATE "C",
+               inner_type.type, inner_type.typmod
+        FROM made_of up
+        JOIN pg_catalog.pg_type t ON t.oid = up.type
+        CROSS JOIN LATERAL (
+            SELECT 0 AS place, 'domain over'::text AS part,
+                   t.typbasetype AS type, t.typtypmod AS typmod
+            WHERE t.typtype = 'd'
+            UNION ALL
+            SELECT 0, 'array of', t.typelem, up.typmod
+            WHERE t.typcategory = 'A' AND t.typelem <> 0
+            UNION ALL
+            SELECT 0, 'range over', r.rngsubtype, -1
+            FROM pg_catalog.pg_range r WHERE r.rngtypid = t.oid
+            UNION ALL
+            SELECT 0, 'multirange over', r.rngtypid, -1
+            FROM pg_catalog.pg_range r WHERE r.rngmultitypid = t.oid
+            UNION ALL
+            SELECT f.attnum::int4, pg_catalog.format('field %I', f.attname),
+                   f.atttypid, f.atttypmod
+            FROM pg_catalog.pg_attribute f
+            WHERE t.typtype = 'c' AND f.attrelid = t.typrelid
+              AND f.attnum > 0 AND NOT f.attisdropped
+        ) inner_type
+        WHERE NOT EXISTS (SELECT 1 FROM described x WHERE x.oid = up.type AND x.from_extension)
+    )
     SELECT
-        wanted.position::int8 AS position,
+        a.position::int8 AS position,
         a.attname::text AS name,
         pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type,
-        ARRAY[
-            COALESCE(
-                (SELECT 'extension ' || e.extname::text
-                 FROM pg_catalog.pg_depend d
-                 JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
-                 WHERE d.classid = 'pg_catalog.pg_type'::pg_catalog.regclass
-                   AND d.objid = t.oid AND d.deptype = 'e'
-                   AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass),
-                'schema ' || ns.nspname::text),
-            t.typname::text,
-            a.atttypmod::text,
-            CASE WHEN t.typtype = 'd'
-                 THEN pg_catalog.format_type(t.typbasetype, t.typtypmod)::text END
-        ] AS type_identity,
+        parts.identity AS type_identity,
         CASE WHEN a.attgenerated <> ''
              THEN pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) END AS generated,
-        (base.typnamespace = 'pg_catalog'::pg_catalog.regnamespace
-         AND base.typname ~ '^_?reg') AS holds_object_ids
-    FROM pg_catalog.unnest($1::text[]) WITH ORDINALITY AS wanted(name, position)
-    JOIN pg_catalog.pg_attribute a
-      ON a.attrelid = pg_catalog.to_regclass(wanted.name) AND a.attnum > 0 AND NOT a.attisdropped
-    JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-    JOIN pg_catalog.pg_type base ON base.oid = COALESCE(NULLIF(t.typbasetype, 0), t.oid)
-    JOIN pg_catalog.pg_namespace ns ON ns.oid = t.typnamespace
+        parts.holds_object_ids AS holds_object_ids
+    FROM wanted_column a
+    CROSS JOIN LATERAL (
+        SELECT pg_catalog.array_agg(
+                   pg_catalog.format('%s %s %s %s',
+                       pg_catalog.cardinality(m.place), m.part, x.label, m.typmod)
+                   ORDER BY m.place
+               ) AS identity,
+               pg_catalog.bool_or(x.is_object_id) AS holds_object_ids
+        FROM made_of m
+        JOIN described x ON x.oid = m.type
+        WHERE m.position = a.position AND m.attnum = a.attnum
+    ) parts
     LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-    ORDER BY wanted.position, a.attnum"#;
+    ORDER BY a.position, a.attnum"#;
 
 /// Describes `tables` on this server, in the order given.
 pub(super) async fn read(
