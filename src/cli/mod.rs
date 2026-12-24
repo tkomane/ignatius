@@ -6896,6 +6896,18 @@ fn migrate_connect(
     Ok((runtime, session))
 }
 
+/// Names the files that look like migrations and are not read.
+fn name_ignored_migrations(directory: &Path, err: &mut impl Write) -> Result<(), Diagnostic> {
+    for name in crate::migrate::ignored(directory)? {
+        writeln!(
+            err,
+            "Ignored {name}: only file names ending in .sql are read."
+        )
+        .map_err(io_diagnostic)?;
+    }
+    Ok(())
+}
+
 fn migrate_ledger_mismatch(versions: &[&str]) -> Diagnostic {
     Diagnostic::new(
         DiagnosticKind::Usage,
@@ -6917,6 +6929,7 @@ fn run_migrate(
 ) -> Result<ExitCode, Diagnostic> {
     match &args.action {
         MigrateAction::Status { target, format } => {
+            name_ignored_migrations(&target.dir, err)?;
             let (runtime, session) = migrate_connect(target, paths, ConnectFor::Reading)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
@@ -6943,6 +6956,7 @@ fn run_migrate(
             }
         }
         MigrateAction::Plan { target, to, format } => {
+            name_ignored_migrations(&target.dir, err)?;
             let (runtime, session) = migrate_connect(target, paths, ConnectFor::Reading)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
@@ -6956,7 +6970,7 @@ fn run_migrate(
                     writeln!(
                         out,
                         "{}",
-                        crate::migrate::render_status_json(&plan).map_err(|error| {
+                        crate::migrate::render_plan_json(&plan, *to).map_err(|error| {
                             Diagnostic::new(
                                 DiagnosticKind::Internal,
                                 format!("failed to serialize migration plan: {error}"),
@@ -6979,6 +6993,7 @@ fn run_migrate(
             allow_production,
             format,
         } => {
+            name_ignored_migrations(&target.dir, err)?;
             // A dry run reads the ledger. The migrations themselves may take as
             // long as they need: under a limit, a longer one never applies.
             let purpose = if *dry_run {
@@ -7003,6 +7018,7 @@ fn run_migrate(
                         .collect();
                     return Err(migrate_ledger_mismatch(&versions));
                 }
+                plan.refuse_transaction_control(*to)?;
                 write!(out, "{}", crate::migrate::render_plan_sql(&plan, *to))
                     .map_err(io_diagnostic)?;
                 writeln!(err, "Dry run: nothing was applied.").map_err(io_diagnostic)?;
@@ -7058,17 +7074,18 @@ fn run_migrate(
             }
         }
         MigrateAction::Verify(target) => {
+            name_ignored_migrations(&target.dir, err)?;
             let (runtime, session) = migrate_connect(target, paths, ConnectFor::Reading)?;
             let files = crate::migrate::discover(&target.dir)?;
             let records = runtime.block_on(session.migration_records())?;
             let plan = crate::migrate::MigrationPlan::new(files, records)?;
             if plan.is_clean() {
-                writeln!(
-                    out,
-                    "Migration ledger matches {} file(s).",
-                    plan.entries.len()
-                )
-                .map_err(io_diagnostic)?;
+                writeln!(out, "Migration ledger matches {} file(s).", plan.applied())
+                    .map_err(io_diagnostic)?;
+                let pending = plan.pending(None).len();
+                if pending > 0 {
+                    writeln!(out, "{pending} file(s) are pending.").map_err(io_diagnostic)?;
+                }
                 return Ok(ExitCode::Success);
             }
             for entry in plan.drifted() {

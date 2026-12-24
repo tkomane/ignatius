@@ -419,6 +419,12 @@ before trusting anything else.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## `migrate`, `diff` and `ddl` say what they did - 24 December 2026
+
+- **`migrate`, what was wrong**: `ABORT;` in a file rolled it back and the ledger still recorded it as applied. `END;` committed the first half. A `SET search_path` or `SET ROLE` reached the next file. A ledger outside the `search_path` read as empty, and `apply` made a second one.
+- **`migrate`, what changed**: pending files are read for transaction control before anything runs (`migrate::transaction_control`, on the statement splitter), and `pg_current_xact_id()` is compared after each file. Role and settings go back to their starting values before the ledger row is written. The ledger's schema is resolved once (`migrate::Ledger`) and every use is qualified.
+- **`migrate`, behaviour change**: a file that relied on an earlier file's `SET` must set it itself. A role whose `search_path` does not reach the ledger is refused with exit `2`.
+
 ## Export asks before a query changes production - 22 December 2026
 
 - **What was wrong**: `COPY (WITH d AS (DELETE ... RETURNING *) SELECT ...) TO STDOUT` changes data, and `ignatius export` sent it to a production-classified target with no confirmation. `ignatius query` refuses the same text.

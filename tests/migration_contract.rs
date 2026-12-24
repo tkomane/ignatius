@@ -72,7 +72,8 @@ fn code(output: &Output) -> i32 {
 }
 
 fn cleanup(uri: &str, migrations: &Path) {
-    let sql = "DROP TABLE IF EXISTS ignatius_schema_migrations; \
+    let sql = "DROP SCHEMA IF EXISTS ignatius_mig_other CASCADE; \
+               DROP TABLE IF EXISTS ignatius_schema_migrations; \
                DROP TABLE IF EXISTS ignatius_mig_alpha; \
                DROP TABLE IF EXISTS ignatius_mig_beta; \
                DROP TABLE IF EXISTS ignatius_mig_gamma;";
@@ -379,4 +380,220 @@ fn dry_run_and_transaction_control_never_write() {
         .output()
         .expect("alpha probe");
     assert_eq!(stdout(&alpha), "to_regclass\n\n");
+}
+
+/// One value from the server, read outside the migration runner.
+fn value(uri: &str, sql: &str) -> String {
+    let output = binary(&root())
+        .args(["query", uri, "-c", sql, "--format", "csv", "--no-header"])
+        .output()
+        .expect("probe");
+    assert_eq!(code(&output), 0, "{sql}: {}", stderr(&output));
+    stdout(&output).trim_end().to_owned()
+}
+
+fn migrate(state: &Path, action: &str, uri: &str, dir: &Path, options: &[&str]) -> Output {
+    binary(state)
+        .args(["migrate", action, uri, "--dir"])
+        .arg(dir)
+        .args(options)
+        .output()
+        .expect("migrate")
+}
+
+#[test]
+fn every_file_starts_with_the_settings_and_role_the_run_started_with() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let _guard = lock();
+    let state = root();
+    let dir = state.join("migrations");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    cleanup(&uri, &dir);
+
+    write_migration(
+        &dir,
+        "9001_settings.sql",
+        "CREATE SCHEMA ignatius_mig_other; \
+         SET search_path TO ignatius_mig_other; \
+         SET statement_timeout = '7s'; \
+         SET session_replication_role = replica; \
+         SET ignatius_test.tenant = 'x'; \
+         SET ROLE pg_monitor;",
+    );
+    write_migration(
+        &dir,
+        "9002_probe.sql",
+        "CREATE TABLE ignatius_mig_alpha AS SELECT concat_ws(',', \
+             current_user = session_user, current_setting('statement_timeout'), \
+             current_setting('session_replication_role'), \
+             coalesce(current_setting('ignatius_test.tenant', true), ''), \
+             current_setting('lock_timeout')) AS seen;",
+    );
+    // What a dump writes.
+    write_migration(
+        &dir,
+        "9003_dump.sql",
+        "SELECT pg_catalog.set_config('search_path', '', false); \
+         CREATE TABLE public.ignatius_mig_beta (id integer);",
+    );
+    let apply = migrate(&state, "apply", &uri, &dir, &[]);
+    assert_eq!(code(&apply), 0, "{}", stderr(&apply));
+    assert_eq!(
+        value(&uri, "SELECT seen FROM public.ignatius_mig_alpha"),
+        "\"t,0,origin,,5s\""
+    );
+    assert_eq!(
+        value(
+            &uri,
+            "SELECT count(*) FROM public.ignatius_schema_migrations"
+        ),
+        "3"
+    );
+    cleanup(&uri, &dir);
+}
+
+#[test]
+fn transaction_control_is_refused_before_any_file_runs() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let _guard = lock();
+    let state = root();
+    let dir = state.join("migrations");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    cleanup(&uri, &dir);
+
+    write_migration(
+        &dir,
+        "9001_alpha.sql",
+        "CREATE TEMP TABLE x (release integer) ON COMMIT DROP; \
+         CREATE TABLE ignatius_mig_alpha (id integer);",
+    );
+    for word in ["ABORT", "END", "ROLLBACK", "START TRANSACTION"] {
+        write_migration(
+            &dir,
+            "9002_beta.sql",
+            &format!("CREATE TABLE ignatius_mig_beta (id integer);\n{word};"),
+        );
+        for options in [&[][..], &["--dry-run"]] {
+            let refused = migrate(&state, "apply", &uri, &dir, options);
+            assert_eq!(code(&refused), 2, "{word}: {}", stderr(&refused));
+            assert!(
+                stderr(&refused).contains(&format!(
+                    "migration 9002 contains transaction control: {word} on line 2"
+                )),
+                "{}",
+                stderr(&refused)
+            );
+        }
+    }
+    assert_eq!(
+        value(
+            &uri,
+            "SELECT count(*) FROM pg_class WHERE relname IN \
+             ('ignatius_mig_alpha', 'ignatius_mig_beta', 'ignatius_schema_migrations')"
+        ),
+        "0",
+        "the legal first file did not run either"
+    );
+
+    let first = migrate(&state, "apply", &uri, &dir, &["--to", "9001"]);
+    assert_eq!(code(&first), 0, "{}", stderr(&first));
+    cleanup(&uri, &dir);
+}
+
+/// PostgreSQL accepts a bare `case` as a column label, which a lexer cannot tell
+/// from an expression. The server then says that the transaction is another one.
+#[test]
+fn a_file_that_ended_its_transaction_is_never_recorded() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let _guard = lock();
+    let state = root();
+    let dir = state.join("migrations");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    cleanup(&uri, &dir);
+
+    write_migration(
+        &dir,
+        "9001_alpha.sql",
+        "CREATE TABLE ignatius_mig_alpha (id integer);",
+    );
+    write_migration(
+        &dir,
+        "9002_hidden.sql",
+        "CREATE FUNCTION pg_temp.f() RETURNS integer LANGUAGE sql \
+             BEGIN ATOMIC SELECT 1 case; END; ABORT;",
+    );
+    let apply = migrate(&state, "apply", &uri, &dir, &[]);
+    assert_eq!(code(&apply), 7, "{}", stderr(&apply));
+    let message = stderr(&apply);
+    assert!(
+        message.contains("migration 9002 ended the transaction it ran in and was not recorded"),
+        "{message}"
+    );
+    assert!(message.contains("already committed 9001"), "{message}");
+    assert_eq!(
+        value(
+            &uri,
+            "SELECT string_agg(version, ',') FROM ignatius_schema_migrations"
+        ),
+        "9001"
+    );
+    cleanup(&uri, &dir);
+}
+
+#[test]
+fn a_ledger_off_the_search_path_is_refused_and_not_duplicated() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let _guard = lock();
+    let state = root();
+    let dir = state.join("migrations");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    cleanup(&uri, &dir);
+
+    write_migration(
+        &dir,
+        "9001_alpha.sql",
+        "CREATE TABLE ignatius_mig_alpha (id integer);",
+    );
+    write_migration(&dir, "9002_beta.SQL", "SELECT 1;");
+    let apply = migrate(&state, "apply", &uri, &dir, &[]);
+    assert_eq!(code(&apply), 0, "{}", stderr(&apply));
+    assert!(
+        stderr(&apply).contains("Ignored 9002_beta.SQL"),
+        "{}",
+        stderr(&apply)
+    );
+    value(
+        &uri,
+        "CREATE SCHEMA ignatius_mig_other; \
+         ALTER TABLE ignatius_schema_migrations SET SCHEMA ignatius_mig_other; SELECT 1",
+    );
+    for action in ["status", "plan", "verify", "apply"] {
+        let refused = migrate(&state, action, &uri, &dir, &[]);
+        assert_eq!(code(&refused), 2, "{action}: {}", stderr(&refused));
+        assert!(
+            stderr(&refused).contains("exists in schema \"ignatius_mig_other\""),
+            "{action}: {}",
+            stderr(&refused)
+        );
+    }
+    assert_eq!(
+        value(
+            &uri,
+            "SELECT count(*) FROM pg_class WHERE relname = 'ignatius_schema_migrations'"
+        ),
+        "1"
+    );
+    cleanup(&uri, &dir);
 }
