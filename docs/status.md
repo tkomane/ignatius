@@ -4,6 +4,20 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## A tag can now lead to a signed candidate - 24 December 2026
+
+- **Question**: where would a release fail if `v0.1.0` were tagged today? The builds, archives, inventories and smoke checks pass. Everything after them failed.
+- **What was wrong**, in the order it would have shown:
+  - A dropped macOS job ended the rehearsal, because the candidate was named after the run attempt. Four macOS jobs at about three drops in ten mean that three rehearsals in four fail.
+  - `release-sign.yml` accepted only a run dispatched on `main`, so never the tag's own run. It then read the inventories from `inventory/`, which the aggregate does not keep. It has never run, so nothing had shown this.
+  - A hosted checkout is detached, so the record of a tagged candidate was `blocked`, and a blocked record can never become `ready`.
+  - The record named a changelog heading that does not exist, and an evidence file that the readiness check cannot read.
+- **What changed**: `release.yml` names the candidate once, in its first job, so running the dropped jobs again completes it. `release-sign.yml` works on `main` and on the tag. `cargo xtask release generate` counts the version's own tag as a clean source. `docs/operations/release.md` has the signing command and the steps from a signed candidate to a ready record.
+- **Why the workflow keeps `contents: read`**: asking GitHub for another machine needs `actions: write`, which ADR-0008 does not give to `release.yml`. A person starts the dropped jobs again.
+- **Licences**: the archives hold only the binary, and the notices covered 3 of the 172 crates in it. `THIRD_PARTY_LICENSES.txt` covers the rest.
+- **Not proven yet**: no hosted run has used these workflows. Rehearse both on `main` before a tag, because a `v*` tag cannot be moved and signing uses the workflow file at the tag.
+- **Verification**: recorded in the pull request.
+
 ## A terminal is not given SQL that would control it - 24 December 2026
 
 - **What was wrong**: `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that must stay exact, so a hostile name in it reached the terminal as it was.
