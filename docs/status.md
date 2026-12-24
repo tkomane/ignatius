@@ -639,8 +639,8 @@ before trusting anything else.
 - **Import wizard**: the preview hands over the delimiter it used (`ImportPreview::delimiter`). The target is the table selected in the object tree, with its schema.
 - **`--output --force`**: `check_replaceable` in `src/query/export.rs` lets an export replace a regular file and nothing else. It looks when the export begins and again before the move.
 - **`notify`**: the command goes through `refuse_production_write`, the check of `query`. The screen has no review for a notification, so on production it sends none.
+- **`mask-rules --format sql`**: a view has the schema of its table in its name.
 - **Known gaps, not fixed here**:
-  - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.
   - `Ctrl+K` wraps such as `to_jsonb(sub.*)` run on the server, where a `jsonb` object also keeps one value for each name.
   - The last seconds of `docs/assets/motion/lock-chains.gif` show the statement as it was before.

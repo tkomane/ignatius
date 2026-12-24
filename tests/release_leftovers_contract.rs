@@ -192,3 +192,35 @@ fn a_notification_to_production_needs_the_same_flag_as_a_typed_one() {
         }
     }
 }
+
+#[test]
+fn tables_of_one_name_in_two_schemas_each_keep_their_masked_view() {
+    let (Some(one), Some(two)) = (Schema::new("mask"), Schema::new("mask")) else {
+        return;
+    };
+    let uri = &one.uri;
+    let mut script = String::new();
+    for (schema, id) in [(&one, 1), (&two, 2)] {
+        let name = &schema.name;
+        run(
+            uri,
+            &format!(
+                "CREATE TABLE {name}.people (id int, email text); \
+                 INSERT INTO {name}.people VALUES ({id}, 'someone@example.com')"
+            ),
+        );
+        let rules = ignatius(&["mask-rules", uri, "--schema", name, "--format", "sql"]);
+        assert_eq!(rules.status.code(), Some(0), "{}", stderr(&rules));
+        script.push_str(&stdout(&rules));
+    }
+    run(uri, &format!(" {script}"));
+    for (schema, id) in [(&one, "1"), (&two, "2")] {
+        assert_eq!(
+            run(
+                uri,
+                &format!("SELECT id FROM {}.masked_people", schema.name)
+            ),
+            id
+        );
+    }
+}

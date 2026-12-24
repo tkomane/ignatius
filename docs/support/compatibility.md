@@ -100,7 +100,7 @@ then, and `null` in JSON, never zero.
   another name is not found. It lists the columns of every table, also those that
   the role may not read. The e-mail rule keeps the domain, and the first two
   characters of a name of four or more. Anything that is no plain address becomes
-  `***`.
+  `***`. `--format sql` makes each view in the schema of its table.
 - **`browse`.** Each row is on exactly one page while the table does not change,
   whatever the sort. Paging needs a primary key, so a view shows only its first
   page. `--after` takes the key of the last row, and with `--sort` that row must
