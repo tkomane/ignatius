@@ -20,6 +20,16 @@ ignatius connect @production-orders
 
 Multi-host lists (`host1,host2`, up to 16 endpoints) fail over sequentially alongside `target_session_attrs` (`any`, `read-write`, `read-only`, `primary`, `standby`), defaulting to `verify-full` whenever any candidate host is non-local, re-consulting `.pgpass` per endpoint, never downgrading TLS, and never retrying once a session succeeds. `--statement-timeout`, `--lock-timeout`, and `--idle-in-transaction-session-timeout` (or profile timeout settings up to 24h) enforce session timeouts at startup alongside `--search-path` (`SET search_path TO ...` using `quote_identifier`), while unsupported options such as `sslcrl` or `channel_binding` fail explicitly rather than being silently ignored.
 
+`options` and `PGOPTIONS` work for the settings Ignatius has itself: the three timeouts, `search_path` and `default_transaction_read_only=on`.
+
+```bash
+PGOPTIONS="-c search_path=tenant_a -c statement_timeout=5s" ignatius query @staging -c "SELECT count(*) FROM orders"
+```
+
+Anything else in them is refused, and so are parameters such as `hostaddr`, `require_auth` and `ssl_min_protocol_version=TLSv1.3`, which would change the server or the protection of the connection. The message names the parameter, and the environment variable if it came from one. A parameter that only tunes the connection, such as `keepalives`, is not applied, and every command says so once on standard error. [The full list](../support/compatibility.md#server-options-and-refused-parameters).
+
+In a URI, a password with special characters has to be encoded: `/` as `%2F`, `?` as `%3F`, `@` as `%40` and `%` as `%25`. A password file or the prompt takes it as it is.
+
 ## Configuration Profiles (`config.toml`)
 
 Configuration lives in `~/.config/ignatius/config.toml` on Linux and macOS, or `%APPDATA%\ignatius\config.toml` on Windows. Profiles never store passwords.

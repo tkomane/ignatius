@@ -5099,6 +5099,7 @@ pub async fn probe(target: &str, config: &Config) -> Result<Vec<Check>, Diagnost
         &EnvSnapshot::from_process(),
         &config.connection,
     )?;
+    crate::cli::report_unapplied_parameters(&resolved);
     probe_target(resolved, config).await
 }
 

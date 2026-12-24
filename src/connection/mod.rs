@@ -1,6 +1,7 @@
 //! Connection targets, precedence, TLS policy and secret references.
 
 pub mod cloud;
+mod options;
 pub mod passfile;
 pub mod service;
 pub mod target;

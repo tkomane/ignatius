@@ -7,7 +7,8 @@
 //!   by the user and readable only by them on Unix. Nothing is ever sent
 //!   anywhere.
 //! - **A statement that mentions a credential is never written.** The check is a
-//!   word list matched as substrings, and it is a heuristic rather than a
+//!   word list matched as substrings, plus the redaction every output path uses,
+//!   which finds a password inside a connection URI. It is a heuristic rather than a
 //!   guarantee, which is exactly why it is not the only control: history can be
 //!   turned off in configuration, paused for a session, and cleared.
 //! - **Nothing is recorded silently that the user cannot see.** `history list`
@@ -270,7 +271,9 @@ impl History {
         if entry.sql.trim().is_empty() {
             return Ok(Recorded::Empty);
         }
-        if mentions_a_credential(&entry.sql) {
+        // The words alone would miss a password inside a URI, as in the
+        // CONNECTION of a subscription or an argument of dblink.
+        if mentions_a_credential(&entry.sql) || redact_text(&entry.sql) != entry.sql {
             return Ok(Recorded::LooksLikeACredential);
         }
 
@@ -398,9 +401,11 @@ const CREDENTIAL_WORDS: &[&str] = &[
     "api_key",
     "credential",
     "credentials",
+    "passphrase",
     "passwd",
     "password",
     "private_key",
+    "pwd",
     "secret",
     "token",
 ];

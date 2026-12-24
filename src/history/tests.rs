@@ -78,6 +78,13 @@ fn a_statement_that_mentions_a_credential_never_reaches_the_file() {
         "SELECT * FROM users WHERE api_key = 'k'",
         "update settings set secret = 'shh'",
         "SELECT token FROM sessions",
+        "CREATE SUBSCRIPTION s CONNECTION 'postgresql://repl:hunter2@h/db' PUBLICATION p",
+        "ALTER SUBSCRIPTION s CONNECTION 'postgres://repl:hun/ter2@h/db'",
+        "ALTER SUBSCRIPTION s CONNECTION 'host=h user=repl password=hunter2'",
+        "CREATE USER MAPPING FOR app SERVER s OPTIONS (user 'a', password 'hunter2')",
+        "CREATE SERVER s FOREIGN DATA WRAPPER w OPTIONS (servername 'h', pwd 'hunter2')",
+        "SELECT * FROM dblink('postgresql://app:hunter2@h/db', 'SELECT 1') AS t(a int)",
+        "SELECT dblink_connect('c', 'host=h password=hunter2')",
     ] {
         assert_eq!(
             history.record(&entry(sql)).expect("record"),
@@ -517,4 +524,22 @@ fn parses_status_export_format_and_since_timestamps() {
     assert!(parse_since_timestamp("2026-11-28").is_ok());
     assert!(parse_since_timestamp("2026-11-28T09:30:00Z").is_ok());
     assert!(parse_since_timestamp("not-a-date").is_err());
+}
+
+#[test]
+fn statements_about_connections_without_a_password_are_kept() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let history = history(&dir, 100);
+    for sql in [
+        "CREATE SUBSCRIPTION s CONNECTION 'host=h user=repl dbname=d' PUBLICATION p",
+        "CREATE SERVER s FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'h', dbname 'd')",
+        "SELECT * FROM dblink('named', 'SELECT 1') AS t(a int)",
+        "SELECT 'postgres://app@h/db'",
+    ] {
+        assert_eq!(
+            history.record(&entry(sql)).expect("record"),
+            Recorded::Written,
+            "{sql}"
+        );
+    }
 }

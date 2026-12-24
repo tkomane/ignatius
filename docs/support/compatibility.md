@@ -191,7 +191,8 @@ that ends TLS the group describes the leg to the proxy.
 **Applied**: `service`, `passfile`, `host`, `port`, `dbname`, `user`, `password`,
 `sslmode`, `target_session_attrs`, `application_name`, `connect_timeout`,
 `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
-`search_path`.
+`search_path`, and the part of `options` described
+[below](#server-options-and-refused-parameters).
 
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
@@ -413,7 +414,8 @@ object-tree connections keep their default `search_path`.
 
 **Environment variables read**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`,
 `PGPASSWORD`, `PGAPPNAME`, `PGSSLMODE`, `PGTARGETSESSIONATTRS`,
-`PGCONNECT_TIMEOUT`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSYSCONFDIR`.
+`PGCONNECT_TIMEOUT`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, `PGSYSCONFDIR`,
+`PGOPTIONS`.
 
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
@@ -422,13 +424,57 @@ Windows.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
+`sslcertmode=disable` (`PGSSLCERTMODE`) keeps the client certificate from being
+sent.
 
-**Refused, because ignoring them would weaken security**: `sslcrl`, `sslcrldir`,
-`sslpassword`, `requiressl`, `channel_binding`, `gssencmode`, `krbsrvname`,
-`requirepeer`, `sslsni`, and the `PG*` equivalents of those.
+### Server options and refused parameters
+
+`options`, or `PGOPTIONS`, can set these with `-c name=value` or `--name=value`:
+
+- `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`,
+  in PostgreSQL's units. A bare number is milliseconds here.
+- `search_path`, with names folded to lower case unless they are quoted.
+- `default_transaction_read_only=on`, which works like `--read-only`.
+
+A flag, a profile field, or a connection parameter of the same name wins. Anything
+else in `options` is refused by name with exit `3`, because leaving it out would
+change what your SQL does. That includes `endpoint=` and `project=`, which some
+hosted providers read to find the database. When the host name already starts with
+the endpoint's name, remove `options`: the host name is sent with TLS and is enough.
+
+These parameters stop the connection with exit `3`, because going on without them
+would give weaker protection than you asked for, or another server. The message
+names the variable when the value came from one:
+
+| Parameter | Variable | Accepted, because it is what happens anyway |
+| --- | --- | --- |
+| `hostaddr` | `PGHOSTADDR` | |
+| `require_auth` | `PGREQUIREAUTH` | |
+| `ssl_min_protocol_version` | `PGSSLMINPROTOCOLVERSION` | `TLSv1`, `TLSv1.1`, `TLSv1.2` |
+| `ssl_max_protocol_version` | `PGSSLMAXPROTOCOLVERSION` | `TLSv1.3` |
+| `sslcertmode` | `PGSSLCERTMODE` | `allow`; `disable` is applied |
+| `sslnegotiation` | `PGSSLNEGOTIATION` | `postgres` |
+| `sslsni` | `PGSSLSNI` | `1` |
+| `gssencmode` | `PGGSSENCMODE` | `disable` |
+| `requiressl` | `PGREQUIRESSL` | `0` |
+| `channel_binding` | `PGCHANNELBINDING` | |
+| `sslcrl`, `sslcrldir` | `PGSSLCRL`, `PGSSLCRLDIR` | |
+| `requirepeer` | `PGREQUIREPEER` | |
+| `krbsrvname` | `PGKRBSRVNAME` | |
+| `sslpassword` | | |
+
+An empty value counts as not given, as in libpq.
 
 **Reported rather than ignored**: any other keyword in a connection string or a
-service file that this build does not apply.
+service file that this build does not apply. Every command says so once on standard
+error, before it connects: `Note: keepalives: parameter is not applied by this
+release`.
+
+A connection string that cannot be read is refused without repeating any of it. In
+a URI, write `/` in a password as `%2F`, `?` as `%3F`, `@` as `%40` and `%` as `%25`.
+
+`ignatius config validate` refuses a profile that a command naming it would refuse,
+with the same message.
 
 Precedence, highest first: command-line arguments, then a named profile or a
 connection string, then the named service, then environment variables, then

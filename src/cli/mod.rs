@@ -1103,6 +1103,27 @@ pub(crate) fn resolve_target_and_profile<'a>(
     Ok((target, args))
 }
 
+/// Refuses every profile and provider that a command naming it would refuse.
+fn validate_profiles(config: &config::Config) -> Result<(), Diagnostic> {
+    let providers = auth_providers(config)?;
+    let options = ConnectionOptions::default();
+    for (name, profile) in &config.profiles {
+        let mut args = ConnectionArgs::default();
+        options.apply_profile(&mut args, profile, name)?;
+        // An empty environment, so that only the file is judged.
+        let target =
+            crate::connection::resolve(None, &args, &EnvSnapshot::default(), &config.connection)?;
+        if let Some(provider) = &target.auth {
+            crate::connection::cloud::find(
+                &crate::connection::cloud::registry(&providers),
+                provider,
+            )
+            .map_err(|error| *error)?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether implicit interactive startup should ask for a profile before doing
 /// any target or credential work.
 #[must_use]
@@ -1557,6 +1578,7 @@ fn config_command(
             // the command would bless a file that then fails to open. The key
             // bindings are the part whose validity is more than TOML shape.
             crate::ui::keymap::Keymap::from_config(&loaded.config.keys)?;
+            validate_profiles(&loaded.config)?;
             writeln!(out, "Configuration is valid.").map_err(io_diagnostic)?;
             if let Some((from, to)) = loaded.pending_migration {
                 writeln!(
@@ -2442,8 +2464,13 @@ fn check_command(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    // A parameter without effect is said on standard error, as in every command,
+    // and in the report below.
+    let unapplied: Vec<&str> = resolved.unapplied().collect();
     for note in &resolved.notes {
-        writeln!(out, "Note: {}: {}", note.subject, note.message).map_err(io_diagnostic)?;
+        if !unapplied.contains(&note.subject.as_str()) {
+            writeln!(out, "Note: {}: {}", note.subject, note.message).map_err(io_diagnostic)?;
+        }
     }
     // `check` tests the whole route, and for a cloud target the credential is
     // part of the route. A check that skipped it would report a healthy
@@ -4145,6 +4172,27 @@ pub(crate) fn auth_providers(
     Ok(providers)
 }
 
+/// Says on standard error which connection parameters have no effect, each once.
+///
+/// It writes to the process's own standard error, before anything connects, so
+/// that no command can leave it out.
+pub(crate) fn report_unapplied_parameters(target: &crate::connection::ConnectionTarget) {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for name in target.unapplied() {
+        if said.insert(name.to_owned()) {
+            let _ = writeln!(
+                std::io::stderr(),
+                "Note: {}: parameter is not applied by this release",
+                crate::query::sanitize_for_display(name)
+            );
+        }
+    }
+}
+
 /// Gives a resolved target its cloud credential, from a synchronous caller.
 ///
 /// The asynchronous paths call `cloud::authenticate` directly. This exists so
@@ -4154,6 +4202,7 @@ pub(crate) fn authenticate_target(
     target: crate::connection::ConnectionTarget,
     config: &crate::config::schema::Config,
 ) -> Result<crate::connection::ConnectionTarget, Diagnostic> {
+    report_unapplied_parameters(&target);
     if target.auth.is_none() {
         return Ok(target);
     }

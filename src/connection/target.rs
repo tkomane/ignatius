@@ -14,9 +14,10 @@
 //! consulted only when nothing else supplied one.
 //!
 //! Parameters that libpq defines but this build does not implement are never
-//! ignored in silence. Security-relevant ones fail the connection; the rest are
-//! reported as notes. Which is which is decided by whether ignoring the parameter
-//! could weaken confidentiality or identity checking.
+//! ignored in silence. Some fail the connection; the rest are reported as notes.
+//! Which is which is decided by whether ignoring the parameter could weaken
+//! confidentiality or identity checking, reach another server, or run SQL under
+//! other settings than were asked for.
 
 use crate::config::ConnectionConfig;
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
@@ -280,12 +281,11 @@ impl EnvSnapshot {
             "PGSSLROOTCERT",
             "PGSSLCERT",
             "PGSSLKEY",
-            "PGREQUIRESSL",
-            "PGCHANNELBINDING",
-            "PGGSSENCMODE",
+            "PGOPTIONS",
         ];
         let mut values = BTreeMap::new();
-        for key in KEYS {
+        let refusable = REFUSED_PARAMETERS.iter().map(|known| &known.variable);
+        for key in KEYS.iter().chain(refusable.filter(|name| !name.is_empty())) {
             if let Ok(value) = std::env::var(key)
                 && !value.is_empty()
             {
@@ -312,6 +312,14 @@ impl EnvSnapshot {
 
     fn get(&self, key: &str) -> Option<&str> {
         self.values.get(key).map(String::as_str)
+    }
+
+    /// Refuses a variable that would change every connection and cannot be applied.
+    pub(crate) fn refuse_unsupported(&self) -> Result<(), Diagnostic> {
+        let none = BTreeMap::new();
+        reject_unsupported_parameters(&none, &none, self)?;
+        let options = self.get("PGOPTIONS").unwrap_or_default();
+        crate::connection::options::ServerOptions::parse(options, "PGOPTIONS").map(|_| ())
     }
 
     /// Names of the variables that were set, for `doctor`. Values are never shown:
@@ -2279,6 +2287,14 @@ impl ConnectionTarget {
         }
     }
 
+    /// The parameters that were given and that this client does not apply.
+    pub(crate) fn unapplied(&self) -> impl Iterator<Item = &str> {
+        self.notes
+            .iter()
+            .filter(|note| note.message == NOT_APPLIED)
+            .map(|note| note.subject.as_str())
+    }
+
     /// A display string that is safe to log: it never contains a password.
     #[must_use]
     pub fn safe_display(&self) -> String {
@@ -2325,20 +2341,63 @@ const SUPPORTED_KEYS: &[&str] = &[
     "lock_timeout",
     "idle_in_transaction_session_timeout",
     "search_path",
+    "options",
+    "sslcertmode",
 ];
 
-/// Parameters whose silent omission could weaken confidentiality or identity
-/// checking. Supplying one fails rather than proceeding with weaker protection.
-const SECURITY_KEYS: &[&str] = &[
-    "sslcrl",
-    "sslcrldir",
-    "sslpassword",
-    "requiressl",
-    "channel_binding",
-    "gssencmode",
-    "krbsrvname",
-    "requirepeer",
-    "sslsni",
+/// What a note says of a parameter that was given and has no effect.
+const NOT_APPLIED: &str = "parameter is not applied by this release";
+
+/// A parameter whose silent omission would change the protection, the server or
+/// the meaning of the connection. Supplying one fails.
+struct RefusedParameter {
+    key: &'static str,
+    /// Its environment variable, or empty when libpq has none.
+    variable: &'static str,
+    /// Values that ask for what this client does anyway, so nothing is ignored.
+    harmless: &'static [&'static str],
+}
+
+const fn refused(
+    key: &'static str,
+    variable: &'static str,
+    harmless: &'static [&'static str],
+) -> RefusedParameter {
+    RefusedParameter {
+        key,
+        variable,
+        harmless,
+    }
+}
+
+const REFUSED_PARAMETERS: &[RefusedParameter] = &[
+    refused("sslcrl", "PGSSLCRL", &[]),
+    refused("sslcrldir", "PGSSLCRLDIR", &[]),
+    refused("sslpassword", "", &[]),
+    refused("requiressl", "PGREQUIRESSL", &["0"]),
+    refused("channel_binding", "PGCHANNELBINDING", &[]),
+    // GSSAPI encryption is never used here.
+    refused("gssencmode", "PGGSSENCMODE", &["disable"]),
+    refused("krbsrvname", "PGKRBSRVNAME", &[]),
+    refused("requirepeer", "PGREQUIREPEER", &[]),
+    // The host name is always sent with TLS.
+    refused("sslsni", "PGSSLSNI", &["1"]),
+    refused("hostaddr", "PGHOSTADDR", &[]),
+    refused("require_auth", "PGREQUIREAUTH", &[]),
+    // TLS here is 1.2 or 1.3, never older.
+    refused(
+        "ssl_min_protocol_version",
+        "PGSSLMINPROTOCOLVERSION",
+        &["TLSv1", "TLSv1.1", "TLSv1.2"],
+    ),
+    refused(
+        "ssl_max_protocol_version",
+        "PGSSLMAXPROTOCOLVERSION",
+        &["TLSv1.3"],
+    ),
+    // `disable` is applied, by sending no client certificate.
+    refused("sslcertmode", "PGSSLCERTMODE", &["allow", "disable"]),
+    refused("sslnegotiation", "PGSSLNEGOTIATION", &["postgres"]),
 ];
 
 /// Resolves a connection target from every source, in precedence order.
@@ -2381,8 +2440,7 @@ pub fn resolve(
         None => BTreeMap::new(),
     };
 
-    reject_unsupported_security_parameters(&parsed, env)?;
-    reject_unsupported_security_parameters(&service_values, &EnvSnapshot::default())?;
+    reject_unsupported_parameters(&parsed, &service_values, env)?;
     collect_unsupported_notes(&parsed, &mut notes);
     collect_unsupported_notes(&service_values, &mut notes);
 
@@ -2393,6 +2451,16 @@ pub fn resolve(
             .cloned()
             .or_else(|| service_values.get(key).cloned())
             .or_else(|| env.get(variable).map(str::to_owned))
+    };
+
+    let options = match layered("options", "PGOPTIONS") {
+        Some(value) => {
+            let from_env =
+                !parsed.contains_key("options") && !service_values.contains_key("options");
+            let source = if from_env { "PGOPTIONS" } else { "options" };
+            crate::connection::options::ServerOptions::parse(&value, source)?
+        }
+        None => crate::connection::options::ServerOptions::default(),
     };
 
     let host_value = args.host.clone().or_else(|| layered("host", "PGHOST"));
@@ -2448,6 +2516,15 @@ pub fn resolve(
         .clone()
         .or_else(|| layered("dbname", "PGDATABASE"))
         .unwrap_or_else(|| user.clone());
+    // Taken as a name it would be shown in messages, password included.
+    if database.contains("://") {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Config,
+            "a connection URI was given as the database name",
+            "resolving the connection target",
+        )
+        .next_action("give the URI as the connection target, without --dbname or PGDATABASE"));
+    }
 
     let mut password = parsed
         .get("password")
@@ -2509,8 +2586,12 @@ pub fn resolve(
         layered(key, variable).map(std::path::PathBuf::from)
     };
     let root_cert = certificate_path("sslrootcert", "PGSSLROOTCERT");
-    let client_cert = certificate_path("sslcert", "PGSSLCERT");
-    let client_key = certificate_path("sslkey", "PGSSLKEY");
+    let sends_certificate = !layered("sslcertmode", "PGSSLCERTMODE")
+        .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("disable"));
+    let client_file =
+        |key: &str, variable: &str| certificate_path(key, variable).filter(|_| sends_certificate);
+    let client_cert = client_file("sslcert", "PGSSLCERT");
+    let client_key = client_file("sslkey", "PGSSLKEY");
 
     let application_name =
         layered("application_name", "PGAPPNAME").unwrap_or_else(|| config.application_name.clone());
@@ -2542,7 +2623,7 @@ pub fn resolve(
 
     let statement_timeout = match args.statement_timeout {
         Some(duration) => Some(duration),
-        None => match parse_layered_timeout("statement_timeout")? {
+        None => match parse_layered_timeout("statement_timeout")?.or(options.statement_timeout) {
             Some(duration) => Some(duration),
             None => (config.statement_timeout_seconds > 0)
                 .then(|| Duration::from_secs(config.statement_timeout_seconds)),
@@ -2551,7 +2632,7 @@ pub fn resolve(
 
     let lock_timeout = match args.lock_timeout {
         Some(duration) => Some(duration),
-        None => match parse_layered_timeout("lock_timeout")? {
+        None => match parse_layered_timeout("lock_timeout")?.or(options.lock_timeout) {
             Some(duration) => Some(duration),
             None => (config.lock_timeout_seconds > 0)
                 .then(|| Duration::from_secs(config.lock_timeout_seconds)),
@@ -2560,7 +2641,9 @@ pub fn resolve(
 
     let idle_in_transaction_session_timeout = match args.idle_in_transaction_session_timeout {
         Some(duration) => Some(duration),
-        None => match parse_layered_timeout("idle_in_transaction_session_timeout")? {
+        None => match parse_layered_timeout("idle_in_transaction_session_timeout")?
+            .or(options.idle_in_transaction_session_timeout)
+        {
             Some(duration) => Some(duration),
             None => (config.idle_in_transaction_session_timeout_seconds > 0)
                 .then(|| Duration::from_secs(config.idle_in_transaction_session_timeout_seconds)),
@@ -2584,7 +2667,7 @@ pub fn resolve(
                     "provide a comma-separated list of schema names, e.g. \"$user\", public",
                 )
             })?),
-            None => None,
+            None => options.search_path,
         },
     };
 
@@ -2595,6 +2678,7 @@ pub fn resolve(
     if !explicit_password {
         let path = parsed
             .get("passfile")
+            .or_else(|| service_values.get("passfile"))
             .map(std::path::PathBuf::from)
             .or_else(|| env.get("PGPASSFILE").map(std::path::PathBuf::from))
             .or_else(|| {
@@ -2648,7 +2732,7 @@ pub fn resolve(
         idle_in_transaction_session_timeout,
         search_path,
         environment: args.environment.clone().unwrap_or_default(),
-        read_only: args.read_only,
+        read_only: args.read_only || options.read_only,
         notes,
         // Resolution says which provider was asked for; it never runs it. The
         // credential is fetched afterwards, by a step that can be async and can
@@ -2701,24 +2785,20 @@ pub(crate) fn parse_host_list(raw: &str) -> Result<Vec<Host>, Diagnostic> {
 fn parse_port_list(raw: &str, host_count: usize) -> Result<Vec<u16>, Diagnostic> {
     let mut parsed = Vec::new();
     for segment in raw.split(',') {
-        let trimmed = segment.trim();
-        let port = trimmed.parse::<u16>().map_err(|_| {
+        let port = segment.trim().parse::<u16>().ok().filter(|port| *port != 0);
+        // The text is not repeated: in a URI whose password holds a raw `/`, what
+        // stands where the port belongs is the start of that password.
+        parsed.push(port.ok_or_else(|| {
             Diagnostic::new(
                 DiagnosticKind::Config,
-                format!("{trimmed:?} is not a valid port"),
+                "the port is not a number between 1 and 65535",
                 "resolving the connection target",
             )
-            .next_action("use a number between 1 and 65535")
-        })?;
-        if port == 0 {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Config,
-                format!("{trimmed:?} is not a valid port"),
-                "resolving the connection target",
+            .next_action(
+                "correct the port. In a URI, write a / in the password as %2F, a ? as %3F, \
+                 an @ as %40 and a % as %25",
             )
-            .next_action("use a number between 1 and 65535"));
-        }
-        parsed.push(port);
+        })?);
     }
     if parsed.len() == 1 {
         Ok(vec![parsed[0]; host_count])
@@ -2763,23 +2843,30 @@ fn default_user() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-fn reject_unsupported_security_parameters(
+/// Refuses what [`REFUSED_PARAMETERS`] lists, naming where each one came from.
+fn reject_unsupported_parameters(
     parsed: &BTreeMap<String, String>,
+    service: &BTreeMap<String, String>,
     env: &EnvSnapshot,
 ) -> Result<(), Diagnostic> {
-    let mut offenders: Vec<String> = parsed
-        .keys()
-        .filter(|k| SECURITY_KEYS.contains(&k.as_str()))
-        .cloned()
-        .collect();
-    for (key, name) in [
-        ("PGREQUIRESSL", "requiressl"),
-        ("PGCHANNELBINDING", "channel_binding"),
-        ("PGGSSENCMODE", "gssencmode"),
-    ] {
-        if env.get(key).is_some() {
-            offenders.push(format!("{name} (from {key})"));
+    let mut offenders = Vec::new();
+    let mut address = false;
+    for known in REFUSED_PARAMETERS {
+        let given = parsed.get(known.key).or_else(|| service.get(known.key));
+        let Some(value) = given.or_else(|| env.values.get(known.variable)) else {
+            continue;
+        };
+        // libpq reads an empty value as not given.
+        let value = value.trim();
+        if value.is_empty() || known.harmless.iter().any(|v| v.eq_ignore_ascii_case(value)) {
+            continue;
         }
+        address |= known.key == "hostaddr";
+        offenders.push(if given.is_some() {
+            known.key.to_owned()
+        } else {
+            format!("{} (from {})", known.key, known.variable)
+        });
     }
     if offenders.is_empty() {
         return Ok(());
@@ -2787,27 +2874,32 @@ fn reject_unsupported_security_parameters(
     Err(Diagnostic::new(
         DiagnosticKind::Config,
         format!(
-            "{} security parameter(s) are not supported yet: {}",
+            "{} connection parameter(s) are not supported yet: {}",
             offenders.len(),
             offenders.join(", ")
         ),
         "resolving the connection target",
     )
     .likely_cause(
-        "this release supports password and SCRAM authentication with system trust roots only",
+        "going on without them would give you weaker protection than you asked for, or another \
+         server",
     )
-    .next_action(
-        "remove the parameter, or keep using psql for this connection until client certificates \
-         are supported. Ignoring it would give you weaker protection than you asked for.",
-    ))
+    .next_action(if address {
+        "remove them or unset the variable, and give the address as the host. TLS then checks \
+         the certificate against the address"
+    } else {
+        "remove them or unset the variable, or use psql for this connection"
+    }))
 }
 
 fn collect_unsupported_notes(parsed: &BTreeMap<String, String>, notes: &mut Vec<ResolutionNote>) {
     for key in parsed.keys() {
-        if !SUPPORTED_KEYS.contains(&key.as_str()) && !SECURITY_KEYS.contains(&key.as_str()) {
+        if !SUPPORTED_KEYS.contains(&key.as_str())
+            && !REFUSED_PARAMETERS.iter().any(|known| known.key == key)
+        {
             notes.push(ResolutionNote {
                 subject: key.clone(),
-                message: "parameter is not applied by this release".into(),
+                message: NOT_APPLIED.into(),
             });
         }
     }
@@ -2822,6 +2914,10 @@ pub fn parse_connection_string(input: &str) -> Result<BTreeMap<String, String>, 
         parse_keyword_value(trimmed)
     } else if trimmed.is_empty() {
         Ok(BTreeMap::new())
+    } else if trimmed.contains("://") {
+        // A database name in this place would be repeated in messages, with
+        // whatever password the URI holds.
+        Err(malformed("the scheme is not postgres:// or postgresql://"))
     } else {
         // A bare word is the database name, matching psql's positional argument.
         Ok(BTreeMap::from([("dbname".to_owned(), trimmed.to_owned())]))
@@ -2851,10 +2947,10 @@ fn parse_uri(uri: &str) -> Result<BTreeMap<String, String>, Diagnostic> {
                 None => (userinfo, None),
             };
             if !user.is_empty() {
-                out.insert("user".to_owned(), percent_decode(user)?);
+                out.insert("user".to_owned(), percent_decode(user, "user name")?);
             }
             if let Some(password) = password {
-                out.insert("password".to_owned(), percent_decode(password)?);
+                out.insert("password".to_owned(), percent_decode(password, "password")?);
             }
             host_part
         }
@@ -2869,33 +2965,21 @@ fn parse_uri(uri: &str) -> Result<BTreeMap<String, String>, Diagnostic> {
 
         for segment in segments {
             if segment.is_empty() {
-                return Err(malformed_connection_string(
-                    uri,
-                    "empty host in connection URI",
-                ));
+                return Err(malformed("empty host in connection URI"));
             }
             if let Some(after_open) = segment.strip_prefix('[') {
                 let Some((host, rest)) = after_open.split_once(']') else {
-                    return Err(malformed_connection_string(
-                        uri,
-                        "unterminated IPv6 address",
-                    ));
+                    return Err(malformed("unterminated IPv6 address"));
                 };
                 if host.is_empty() {
-                    return Err(malformed_connection_string(
-                        uri,
-                        "empty IPv6 host in connection URI",
-                    ));
+                    return Err(malformed("empty IPv6 host in connection URI"));
                 }
                 let port = if rest.is_empty() {
                     None
                 } else if let Some(port) = rest.strip_prefix(':') {
                     Some(port.to_owned())
                 } else {
-                    return Err(malformed_connection_string(
-                        uri,
-                        "unexpected characters after IPv6 address",
-                    ));
+                    return Err(malformed("unexpected characters after IPv6 address"));
                 };
                 hosts.push(host.to_owned());
                 ports.push(port);
@@ -2903,19 +2987,16 @@ fn parse_uri(uri: &str) -> Result<BTreeMap<String, String>, Diagnostic> {
                 && let Some((host, port)) = segment.rsplit_once(':')
             {
                 if host.is_empty() && multi {
-                    return Err(malformed_connection_string(
-                        uri,
-                        "empty host in connection URI",
-                    ));
+                    return Err(malformed("empty host in connection URI"));
                 }
                 if !host.is_empty() {
-                    hosts.push(percent_decode(host)?);
+                    hosts.push(percent_decode(host, "host")?);
                 }
                 ports.push(Some(port.to_owned()));
             } else {
                 // Zero colons (host name / IPv4) or more than one colon without
                 // brackets (an unbracketed IPv6 literal): never split on ':'.
-                hosts.push(percent_decode(segment)?);
+                hosts.push(percent_decode(segment, "host")?);
                 ports.push(None);
             }
         }
@@ -2933,13 +3014,24 @@ fn parse_uri(uri: &str) -> Result<BTreeMap<String, String>, Diagnostic> {
     }
 
     if let Some(path) = path.filter(|p| !p.is_empty()) {
-        out.insert("dbname".to_owned(), percent_decode(path)?);
+        // The rest of a password that holds a raw `/` lands here, and the part
+        // before it was read as a port.
+        if path.contains('@') {
+            return Err(misplaced_userinfo());
+        }
+        out.insert("dbname".to_owned(), percent_decode(path, "database name")?);
     }
 
     if let Some(query) = query {
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            out.insert(key.to_ascii_lowercase(), percent_decode(value)?);
+            let key = key.to_ascii_lowercase();
+            // As above, for a password that holds a raw `?`.
+            let known = SUPPORTED_KEYS.contains(&key.as_str());
+            if key.contains('@') || (value.contains('@') && !known) {
+                return Err(misplaced_userinfo());
+            }
+            out.insert(key, percent_decode(value, "parameter value")?);
         }
     }
 
@@ -2968,7 +3060,7 @@ fn parse_keyword_value(input: &str) -> Result<BTreeMap<String, String>, Diagnost
             i += 1;
         }
         if key.is_empty() || bytes.get(i) != Some(&b'=') {
-            return Err(malformed_connection_string(input, "expected key=value"));
+            return Err(malformed("expected key=value"));
         }
         i += 1;
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -2982,8 +3074,9 @@ fn parse_keyword_value(input: &str) -> Result<BTreeMap<String, String>, Diagnost
             while i < bytes.len() {
                 match bytes[i] {
                     b'\\' if i + 1 < bytes.len() => {
-                        value.push(bytes[i + 1] as char);
-                        i += 2;
+                        let next = next_boundary(input, i + 1);
+                        value.push_str(&input[i + 1..next]);
+                        i = next;
                     }
                     b'\'' => {
                         i += 1;
@@ -2998,17 +3091,12 @@ fn parse_keyword_value(input: &str) -> Result<BTreeMap<String, String>, Diagnost
                 }
             }
             if !closed {
-                return Err(malformed_connection_string(
-                    input,
-                    "unterminated quoted value",
-                ));
+                return Err(malformed("unterminated quoted value"));
             }
         } else {
             while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
                 if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    value.push(bytes[i + 1] as char);
-                    i += 2;
-                    continue;
+                    i += 1;
                 }
                 let next = next_boundary(input, i);
                 value.push_str(&input[i..next]);
@@ -3028,7 +3116,11 @@ fn next_boundary(input: &str, i: usize) -> usize {
     next.min(input.len())
 }
 
-fn malformed_connection_string(input: &str, reason: &str) -> Diagnostic {
+/// Says what is wrong with a connection string without repeating any of it.
+///
+/// What is malformed cannot be redacted with confidence: the mistake can be the
+/// very character that would have shown where the password ends.
+fn malformed(reason: &str) -> Diagnostic {
     Diagnostic::new(
         DiagnosticKind::Config,
         format!("connection string could not be parsed: {reason}"),
@@ -3036,23 +3128,34 @@ fn malformed_connection_string(input: &str, reason: &str) -> Diagnostic {
     )
     .likely_cause("the string is neither a postgres:// URI nor libpq key=value pairs")
     .next_action("use postgres://user@host:5432/dbname, or host=... port=... dbname=...")
-    .technical("Input", crate::diagnostics::redact_text(input))
 }
 
-fn percent_decode(input: &str) -> Result<String, Diagnostic> {
+fn misplaced_userinfo() -> Diagnostic {
+    malformed("there is an @ after the host")
+        .likely_cause("the user name or password holds a character that ends that part of a URI")
+        .next_action("in a password or a name, write / as %2F, ? as %3F, @ as %40 and % as %25")
+}
+
+/// Decodes one part of a URI. `part` names it for a refusal, which never repeats it.
+fn percent_decode(input: &str, part: &str) -> Result<String, Diagnostic> {
     if !input.contains('%') {
         return Ok(input.to_owned());
     }
+    let invalid = || {
+        malformed(&format!("the {part} holds a % that is not a valid escape"))
+            .likely_cause("in a URI, a % starts an escape of two hexadecimal digits")
+            .next_action(format!("write a % in the {part} as %25"))
+    };
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'%' {
-            let hex = input
+            let value = input
                 .get(i + 1..i + 3)
-                .ok_or_else(|| malformed_connection_string(input, "truncated percent-escape"))?;
-            let value = u8::from_str_radix(hex, 16)
-                .map_err(|_| malformed_connection_string(input, "invalid percent-escape"))?;
+                .filter(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                .ok_or_else(invalid)?;
             out.push(value);
             i += 3;
         } else {
@@ -3060,8 +3163,7 @@ fn percent_decode(input: &str) -> Result<String, Diagnostic> {
             i += 1;
         }
     }
-    String::from_utf8(out)
-        .map_err(|_| malformed_connection_string(input, "escape is not valid UTF-8"))
+    String::from_utf8(out).map_err(|_| invalid())
 }
 
 #[cfg(test)]
