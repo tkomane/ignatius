@@ -1,5 +1,6 @@
-//! What the reports say when PostgreSQL has no answer, because an object was
-//! dropped while it was read or never had the part that is measured.
+//! What the reports say when PostgreSQL has no answer: an object that was dropped
+//! while it was read, a session or statement that belongs to another role, a
+//! counter that this server version does not have.
 //!
 //! PostgreSQL answers NULL in these cases. No report may fail on it or show it as
 //! zero. Set `IGNATIUS_TEST_PG_URI` to run these. Without it they skip.
@@ -40,11 +41,20 @@ fn unique(kind: &str) -> String {
     )
 }
 
-/// The same server as another role, whose password is its name.
-fn uri_as(uri: &str, user: &str) -> String {
+/// The same server as another role, in the same or another database.
+fn uri_as(uri: &str, user: Option<&str>, database: Option<&str>) -> String {
     let (scheme, rest) = uri.split_once("://").expect("a URI");
-    let (_, address) = rest.rsplit_once('@').expect("a login in the URI");
-    format!("{scheme}://{user}:{user}@{address}")
+    let (login, address) = rest.rsplit_once('@').expect("a login in the URI");
+    let login = user.map_or_else(|| login.to_owned(), |user| format!("{user}:{user}"));
+    let (host, tail) = address.split_once('/').expect("a database in the URI");
+    let options = tail.split_once('?').map(|(_, options)| options);
+    let name = tail.split('?').next().unwrap_or_default();
+    let mut result = format!("{scheme}://{login}@{host}/{}", database.unwrap_or(name));
+    if let Some(options) = options {
+        result.push('?');
+        result.push_str(options);
+    }
+    result
 }
 
 /// One connection. The runtime drives it, so the two live together.
@@ -412,7 +422,7 @@ impl Outsider {
         let role = unique("role");
         admin.run(&format!("CREATE ROLE {role} LOGIN PASSWORD '{role}'"));
         Self {
-            uri: uri_as(uri, &role),
+            uri: uri_as(uri, Some(&role), None),
             role,
         }
     }
@@ -448,4 +458,209 @@ fn the_object_tree_leaves_out_a_schema_dropped_since_the_snapshot() {
     drop(reader);
     admin.run(&format!("DROP SCHEMA {kept}"));
     outsider.drop(&admin);
+}
+
+#[test]
+fn activity_and_pool_stats_count_the_sessions_they_may_not_see() {
+    let Some(uri) = uri_or_skip() else { return };
+    let admin = Client::connect(&uri);
+    let outsider = Outsider::create(&admin, &uri);
+    let pid: i64 = admin
+        .text("SELECT pg_backend_pid()::text")
+        .parse()
+        .expect("a PID");
+
+    let activity = json(&report(&["activity", &outsider.uri, "--format", "json"]));
+    let backend = |wanted: &dyn Fn(&Value) -> bool| {
+        activity["backends"]
+            .as_array()
+            .expect("backends")
+            .iter()
+            .find(|backend| wanted(backend))
+            .expect("a backend")
+            .clone()
+    };
+    let hidden = backend(&|backend| backend["pid"].as_i64() == Some(pid));
+    assert_eq!(hidden["query_age_ms"], Value::Null, "{hidden}");
+    assert_eq!(hidden["state"], "unknown", "{hidden}");
+    assert_eq!(hidden["client_addr"], "unknown", "{hidden}");
+    let own = backend(&|backend| backend["username"] == outsider.role.as_str());
+    assert!(own["query_age_ms"].is_u64(), "{own}");
+
+    let text = report(&["activity", &outsider.uri]);
+    assert!(text.contains("pg_read_all_stats"), "{text}");
+
+    let pool = json(&report(&["pool-stats", &outsider.uri, "--format", "json"]));
+    let count = |key: &str| pool["server_stats"][key].as_u64().expect("a count");
+    assert!(count("hidden") >= 1, "{pool}");
+    assert!(count("total_connections") > count("hidden"), "{pool}");
+    let text = report(&["pool-stats", &outsider.uri]);
+    assert!(text.contains("Hidden: "), "{text}");
+
+    let text = report(&["activity", &uri]);
+    assert!(!text.contains("pg_read_all_stats"), "{text}");
+    let text = report(&["pool-stats", &uri]);
+    assert!(!text.contains("Hidden: "), "{text}");
+
+    outsider.drop(&admin);
+}
+
+#[test]
+fn maintenance_progress_of_another_role_has_an_unknown_phase() {
+    let Some(uri) = uri_or_skip() else { return };
+    let admin = Client::connect(&uri);
+    let outsider = Outsider::create(&admin, &uri);
+    let schema = unique("m");
+    admin.run(&format!(
+        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (a int);"
+    ));
+    // The index build waits for this transaction, so its progress stands still.
+    let writer = Client::connect(&uri);
+    writer.run("BEGIN");
+    writer.run(&format!("INSERT INTO {schema}.t VALUES (1)"));
+    let build = start(&[
+        "query",
+        &uri,
+        "-c",
+        &format!("CREATE INDEX CONCURRENTLY ON {schema}.t (a)"),
+    ]);
+    admin.wait_for(&format!(
+        "SELECT EXISTS (SELECT FROM pg_stat_progress_create_index \
+         WHERE relid = '{schema}.t'::regclass)"
+    ));
+    let pid: i64 = admin
+        .text(&format!(
+            "SELECT pid::text FROM pg_stat_progress_create_index \
+             WHERE relid = '{schema}.t'::regclass"
+        ))
+        .parse()
+        .expect("a PID");
+
+    let entries = json(&report(&[
+        "maintain",
+        &outsider.uri,
+        "--format",
+        "json",
+        "progress",
+    ]));
+    let text = report(&["maintain", &outsider.uri, "progress"]);
+    writer.run("COMMIT");
+    finish(build);
+
+    let entry = entries
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["pid"].as_i64() == Some(pid))
+        .expect("the index build");
+    assert_eq!(entry["phase"], Value::Null, "{entry}");
+    assert!(text.contains("unknown"), "{text}");
+    assert!(text.contains("pg_read_all_stats"), "{text}");
+
+    admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
+    outsider.drop(&admin);
+}
+
+#[test]
+fn wal_stats_shows_the_counters_this_version_has_and_no_others() {
+    let Some(uri) = uri_or_skip() else { return };
+    let admin = Client::connect(&uri);
+    let version: u32 = admin
+        .text("SELECT current_setting('server_version_num')")
+        .parse()
+        .expect("a version");
+    let timed = admin.text("SELECT current_setting('track_wal_io_timing')") == "on";
+
+    let report = json(&report(&["wal-stats", &uri, "--format", "json"]));
+    let wal = &report["wal"];
+    assert!(wal["wal_records"].as_u64() > Some(0), "{wal}");
+    assert!(wal["wal_bytes"].as_u64() > Some(0), "{wal}");
+    assert_eq!(wal["wal_write_time_ms"].is_number(), timed, "{wal}");
+    assert_eq!(wal["wal_sync_time_ms"].is_number(), timed, "{wal}");
+    assert_eq!(
+        report["checkpointer"]["buffers_backend"].is_number(),
+        version < 170_000,
+        "{}",
+        report["checkpointer"]
+    );
+    let database = admin.text("SELECT current_database()::text");
+    for metric in report["xid_freeze"].as_array().expect("xid_freeze") {
+        if metric["database_name"] != database.as_str() {
+            assert_eq!(metric["oldest_table_name"], Value::Null, "{metric}");
+            assert_eq!(metric["oldest_table_age"], Value::Null, "{metric}");
+        }
+    }
+}
+
+/// A database of its own, for objects that stand in for an extension.
+fn in_scratch_database(uri: &str, test: impl FnOnce(&Client, &str)) {
+    let admin = Client::connect(uri);
+    let database = unique("db");
+    admin.run(&format!("CREATE DATABASE {database}"));
+    let scratch = uri_as(uri, None, Some(&database));
+    let client = Client::connect(&scratch);
+    test(&client, &scratch);
+    drop(client);
+    admin.run(&format!("DROP DATABASE {database} WITH (FORCE)"));
+}
+
+/// The real view needs a preloaded library. This one gives the row that a role
+/// gets for a statement of another role.
+#[test]
+fn profile_queries_reads_a_statement_whose_identifier_is_hidden() {
+    let Some(uri) = uri_or_skip() else { return };
+    in_scratch_database(&uri, |client, scratch| {
+        client.run(
+            "CREATE SCHEMA real; CREATE EXTENSION pg_stat_statements SCHEMA real; \
+             CREATE VIEW public.pg_stat_statements AS SELECT \
+                 (SELECT oid FROM pg_database WHERE datname = current_database()) AS dbid, \
+                 NULL::bigint AS queryid, '<insufficient privilege>'::text AS query, \
+                 3::bigint AS calls, 2::bigint AS rows, \
+                 1.5::float8 AS total_exec_time, 0.5::float8 AS min_exec_time, \
+                 0.5::float8 AS max_exec_time, 0.5::float8 AS mean_exec_time, \
+                 0::float8 AS stddev_exec_time, 1::bigint AS shared_blks_hit, \
+                 0::bigint AS shared_blks_read, 0::bigint AS shared_blks_dirtied, \
+                 0::bigint AS shared_blks_written;",
+        );
+        let report = json(&report(&["profile-queries", scratch, "--format", "json"]));
+        let query = &report["queries"][0];
+        assert_eq!(query["query_id"], Value::Null, "{query}");
+        assert_eq!(query["calls"], 3, "{query}");
+    });
+}
+
+/// HypoPG is not in the test images. The stand-in builds a real index, which the
+/// plan then uses as it would use a hypothetical one.
+#[test]
+fn a_hypothetical_index_is_measured_by_its_own_name() {
+    let Some(uri) = uri_or_skip() else { return };
+    in_scratch_database(&uri, |client, _| {
+        client.run(
+            "INSERT INTO pg_catalog.pg_extension \
+                 (oid, extname, extowner, extnamespace, extrelocatable, extversion) \
+                 VALUES (99999, 'hypopg', 10, 2200, false, '1.0'); \
+             CREATE FUNCTION hypopg_create_index(sql_order text, OUT indexrelid oid, OUT indexname text) \
+                 RETURNS SETOF record LANGUAGE plpgsql AS $$ BEGIN \
+                 EXECUTE sql_order; RETURN QUERY SELECT 'hypo'::regclass::oid, 'hypo'::text; END $$; \
+             CREATE FUNCTION hypopg_reset() RETURNS void LANGUAGE sql AS 'DROP INDEX hypo'; \
+             CREATE TABLE t (id int PRIMARY KEY, a int); \
+             INSERT INTO t SELECT g, g FROM generate_series(1, 20000) g; ANALYZE t;",
+        );
+        let test = |query: &str| {
+            client
+                .runtime
+                .block_on(
+                    client
+                        .session
+                        .test_hypothetical_index(query, "CREATE INDEX hypo ON t (a)"),
+                )
+                .expect("hypothetical index")
+        };
+        let helped = test("SELECT * FROM t WHERE a = 1");
+        assert!(helped.used_in_plan, "{helped:?}");
+        assert!(helped.hypo_cost < helped.original_cost, "{helped:?}");
+        // This plan reads an index too, but not the proposed one.
+        let other = test("SELECT * FROM t WHERE id = 1");
+        assert!(!other.used_in_plan, "{other:?}");
+    });
 }

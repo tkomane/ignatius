@@ -47,6 +47,10 @@ pub struct PgBouncerPool {
 pub struct ServerConnectionStats {
     /// Total established connections to the PostgreSQL instance.
     pub total_connections: u64,
+    /// Connections of other roles whose state PostgreSQL hides from this one.
+    /// They are part of the total and of none of the states below.
+    #[serde(default)]
+    pub hidden: u64,
     /// Connections actively executing queries.
     pub active: u64,
     /// Connections idling outside of a transaction.
@@ -170,6 +174,13 @@ impl PoolReport {
             },
             self.total_client_waiting()
         );
+        if self.server_stats.hidden > 0 {
+            let _ = writeln!(
+                out,
+                "Hidden: {} of these connections belong to other roles, so their state is unknown and nothing below counts them. Membership in pg_read_all_stats shows them.",
+                self.server_stats.hidden
+            );
+        }
         let _ = writeln!(out);
 
         if matches!(section, PoolSection::All | PoolSection::Server) {

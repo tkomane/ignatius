@@ -9,7 +9,7 @@ fn sample_entry(
     read: u64,
 ) -> StatStatementEntry {
     StatStatementEntry {
-        query_id,
+        query_id: Some(query_id),
         query: query.to_owned(),
         calls,
         total_exec_time_ms: mean_ms * (calls as f64),
@@ -51,7 +51,7 @@ fn execution_time_formatting_adapts_to_magnitudes() {
     assert_eq!(moderate.format_total_time(), "1.50s");
 
     let long = StatStatementEntry {
-        query_id: 3,
+        query_id: Some(3),
         query: "VACUUM FULL".to_owned(),
         calls: 1,
         total_exec_time_ms: 7200000.0, // 2 hours
@@ -130,21 +130,21 @@ fn snapshot_aggregates_telemetry_and_orders_entries() {
         PerformanceSortOrder::MeanTime,
     );
     assert_eq!(snapshot_mean.total_calls, 111);
-    assert_eq!(snapshot_mean.queries[0].query_id, 3); // highest mean (100.0)
-    assert_eq!(snapshot_mean.queries[1].query_id, 2); // (20.0)
-    assert_eq!(snapshot_mean.queries[2].query_id, 1); // (0.5)
+    assert_eq!(snapshot_mean.queries[0].query_id, Some(3)); // highest mean (100.0)
+    assert_eq!(snapshot_mean.queries[1].query_id, Some(2)); // (20.0)
+    assert_eq!(snapshot_mean.queries[2].query_id, Some(1)); // (0.5)
 
     let mut snapshot_total = snapshot_mean.clone();
     snapshot_total.reorder(PerformanceSortOrder::TotalTime);
-    assert_eq!(snapshot_total.queries[0].query_id, 2); // highest total (200.0)
+    assert_eq!(snapshot_total.queries[0].query_id, Some(2)); // highest total (200.0)
 
     let mut snapshot_calls = snapshot_mean.clone();
     snapshot_calls.reorder(PerformanceSortOrder::Calls);
-    assert_eq!(snapshot_calls.queries[0].query_id, 1); // highest calls (100)
+    assert_eq!(snapshot_calls.queries[0].query_id, Some(1)); // highest calls (100)
 
     let mut snapshot_hit = snapshot_mean.clone();
     snapshot_hit.reorder(PerformanceSortOrder::HitRatio);
-    assert_eq!(snapshot_hit.queries[0].query_id, 3); // worst hit ratio first (10%)
+    assert_eq!(snapshot_hit.queries[0].query_id, Some(3)); // worst hit ratio first (10%)
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn both_reports_escape_every_server_text() {
         extension_available: true,
         missing_reason: None,
         queries: vec![StatStatementEntry {
-            query_id: 1,
+            query_id: Some(1),
             query: name("SELECT 1"),
             calls: 1,
             total_exec_time_ms: 1.0,

@@ -2468,6 +2468,7 @@ fn render_activity_kpi_and_bar(
         .filter(|b| b.state.starts_with("idle"))
         .count();
     let blocked_count = backends.iter().filter(|b| !b.blocked_by.is_empty()).count();
+    let hidden_count = backends.iter().filter(|b| b.is_hidden()).count();
     let waiting_count = backends
         .iter()
         .filter(|b| {
@@ -2506,6 +2507,15 @@ fn render_activity_kpi_and_bar(
         waiting_count.to_string(),
         count_token(waiting_count, Token::Warning),
     );
+    if hidden_count > 0 {
+        push_kv_capsule(
+            &mut capsules,
+            presentation,
+            "Hidden: ",
+            hidden_count.to_string(),
+            Token::Text,
+        );
+    }
     render_capsule_bar(capsules, kpi_area, buf);
 
     let bar_w = usize::from(bar_area.width).saturating_sub(26).clamp(10, 36);
@@ -2529,9 +2539,14 @@ fn render_activity_kpi_and_bar(
                 && b.state == "active"
         })
         .count();
+    // A hidden session has no known state, so the bar leaves it out.
+    let unknown_bar_count = backends
+        .iter()
+        .filter(|b| b.blocked_by.is_empty() && b.is_hidden())
+        .count();
     let idle_bar_count = backends
         .len()
-        .saturating_sub(waiting_bar_count + active_bar_count);
+        .saturating_sub(waiting_bar_count + active_bar_count + unknown_bar_count);
 
     let mut spans = vec![
         Span::styled(" State mix: ", theme.style(Token::Muted)),
@@ -4692,7 +4707,7 @@ pub(crate) fn render_maintenance_ops(
                     lines.push(Line::from(vec![
                         Span::styled(format!("{:<8}", entry.pid), style),
                         Span::styled(format!("{:<12}", entry.command), style),
-                        Span::styled(format!("{:<16}", entry.phase), style),
+                        Span::styled(format!("{:<16}", entry.phase_label()), style),
                         Span::styled(
                             format!("{:<20}", entry.relname.as_deref().unwrap_or("-")),
                             style,
@@ -5703,8 +5718,7 @@ pub(crate) fn render_wal_observability(
     let commits_cnt = report_opt.map_or(0, |r| r.total_commits());
     let rollbacks_cnt = report_opt.map_or(0, |r| r.total_rollbacks());
     let rollback_pct = report_opt.map_or(0.0, |r| r.aggregate_rollback_ratio());
-    let wal_bytes = report_opt.map_or(0, |r| r.wal.wal_bytes);
-    let wal_str = crate::telemetry::format_bytes(wal_bytes);
+    let wal_str = crate::telemetry::known_bytes(report_opt.map_or(Some(0), |r| r.wal.wal_bytes));
     let timed_pct = report_opt.map_or(100.0, |r| r.checkpointer.timed_ratio());
     let max_xid = report_opt.map_or(0, |r| r.max_xid_age());
     let standby_cnt = report_opt.map_or(0, |r| r.standbys.len());
@@ -5917,8 +5931,8 @@ pub(crate) fn render_wal_observability(
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
-                        format!("{}", chk.buffers_backend),
-                        theme.style(if chk.buffers_backend > 0 {
+                        crate::telemetry::known(chk.buffers_backend),
+                        theme.style(if chk.buffers_backend.is_some_and(|count| count > 0) {
                             Token::Warning
                         } else {
                             Token::Text
@@ -5931,11 +5945,12 @@ pub(crate) fn render_wal_observability(
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
-                        format!("{:.2}%", chk.backend_write_ratio()),
-                        theme.style(if chk.backend_write_ratio() > 5.0 {
-                            Token::Warning
-                        } else {
-                            Token::Success
+                        chk.backend_write_ratio()
+                            .map_or_else(|| "unknown".to_owned(), |ratio| format!("{ratio:.2}%")),
+                        theme.style(match chk.backend_write_ratio() {
+                            Some(ratio) if ratio > 5.0 => Token::Warning,
+                            Some(_) => Token::Success,
+                            None => Token::Text,
                         }),
                     ),
                 ]));
@@ -5962,20 +5977,30 @@ pub(crate) fn render_wal_observability(
                 ]));
                 right_lines.push(Line::from(vec![
                     Span::styled(format!("{:<26}", "WAL Records:"), theme.style(Token::Muted)),
-                    Span::styled(format!("{}", wal.wal_records), theme.style(Token::Text)),
+                    Span::styled(
+                        crate::telemetry::known(wal.wal_records),
+                        theme.style(Token::Text),
+                    ),
                 ]));
                 right_lines.push(Line::from(vec![
                     Span::styled(
                         format!("{:<26}", "Full Page Images (FPI):"),
                         theme.style(Token::Muted),
                     ),
-                    Span::styled(format!("{}", wal.wal_fpi), theme.style(Token::Text)),
+                    Span::styled(
+                        crate::telemetry::known(wal.wal_fpi),
+                        theme.style(Token::Text),
+                    ),
                 ]));
                 right_lines.push(Line::from(vec![
                     Span::styled(format!("{:<26}", "WAL Volume:"), theme.style(Token::Muted)),
                     Span::styled(
-                        crate::telemetry::format_bytes(wal.wal_bytes),
-                        theme.style(Token::Success),
+                        crate::telemetry::known_bytes(wal.wal_bytes),
+                        theme.style(if wal.wal_bytes.is_some() {
+                            Token::Success
+                        } else {
+                            Token::Text
+                        }),
                     ),
                 ]));
                 right_lines.push(Line::from(vec![
@@ -5984,11 +6009,11 @@ pub(crate) fn render_wal_observability(
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
-                        format!("{}", wal.wal_buffers_full),
-                        theme.style(if wal.wal_buffers_full > 0 {
-                            Token::Warning
-                        } else {
-                            Token::Success
+                        crate::telemetry::known(wal.wal_buffers_full),
+                        theme.style(match wal.wal_buffers_full {
+                            Some(0) => Token::Success,
+                            Some(_) => Token::Warning,
+                            None => Token::Text,
                         }),
                     ),
                 ]));
@@ -5998,7 +6023,7 @@ pub(crate) fn render_wal_observability(
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
-                        format!("{:.1} ms", wal.wal_write_time_ms),
+                        crate::telemetry::known_ms(wal.wal_write_time_ms),
                         theme.style(Token::Text),
                     ),
                 ]));
@@ -6008,7 +6033,7 @@ pub(crate) fn render_wal_observability(
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
-                        format!("{:.1} ms", wal.wal_sync_time_ms),
+                        crate::telemetry::known_ms(wal.wal_sync_time_ms),
                         theme.style(Token::Text),
                     ),
                 ]));
@@ -6154,7 +6179,8 @@ pub(crate) fn render_wal_observability(
                             theme.style(Token::Text),
                         ),
                         Span::styled(
-                            format!("{:>14}", f.oldest_table_age),
+                            f.oldest_table_age
+                                .map_or_else(|| format!("{:>14}", "-"), |age| format!("{age:>14}")),
                             theme.style(Token::Text),
                         ),
                     ]));
@@ -6216,8 +6242,7 @@ pub(crate) fn render_wal_observability(
                     for (i, s) in report.standbys.iter().enumerate() {
                         let is_sel = i == sel_idx;
                         let prefix = if is_sel { "> " } else { "  " };
-                        let client_str =
-                            format!("{prefix}{}", s.client_addr.as_deref().unwrap_or("local"));
+                        let client_str = format!("{prefix}{}", s.client_label());
                         let row_tok = if is_sel { Token::Focus } else { Token::Text };
 
                         list_lines.push(Line::from(vec![
@@ -6231,7 +6256,7 @@ pub(crate) fn render_wal_observability(
                             Span::styled(
                                 format!(
                                     "{:>14}",
-                                    crate::telemetry::format_bytes(s.replay_lag_bytes)
+                                    crate::telemetry::known_bytes(s.replay_lag_bytes)
                                 ),
                                 theme.style(Token::Text),
                             ),
@@ -6259,10 +6284,7 @@ pub(crate) fn render_wal_observability(
                                 format!("{:<20}", "Client Host:"),
                                 theme.style(Token::Muted),
                             ),
-                            Span::styled(
-                                s.client_addr.as_deref().unwrap_or("local"),
-                                theme.style(Token::Focus),
-                            ),
+                            Span::styled(s.client_label(), theme.style(Token::Focus)),
                         ]));
                         det_lines.push(Line::from(vec![
                             Span::styled(
@@ -6298,7 +6320,7 @@ pub(crate) fn render_wal_observability(
                                 theme.style(Token::Muted),
                             ),
                             Span::styled(
-                                crate::telemetry::format_bytes(s.write_lag_bytes),
+                                crate::telemetry::known_bytes(s.write_lag_bytes),
                                 theme.style(Token::Text),
                             ),
                         ]));
@@ -6308,7 +6330,7 @@ pub(crate) fn render_wal_observability(
                                 theme.style(Token::Muted),
                             ),
                             Span::styled(
-                                crate::telemetry::format_bytes(s.flush_lag_bytes),
+                                crate::telemetry::known_bytes(s.flush_lag_bytes),
                                 theme.style(Token::Text),
                             ),
                         ]));
@@ -6318,7 +6340,7 @@ pub(crate) fn render_wal_observability(
                                 theme.style(Token::Muted),
                             ),
                             Span::styled(
-                                crate::telemetry::format_bytes(s.replay_lag_bytes),
+                                crate::telemetry::known_bytes(s.replay_lag_bytes),
                                 theme.style(Token::Text),
                             ),
                         ]));
@@ -6658,6 +6680,14 @@ pub(crate) fn render_connection_pool(
                         ),
                     ]),
                     Line::from(vec![
+                        Span::styled("Hidden From This Role:         ", theme.style(Token::Muted)),
+                        Span::styled(format!("{}", s.hidden), theme.style(Token::Text)),
+                        Span::styled(
+                            "  (In the total. State unknown without pg_read_all_stats)",
+                            theme.style(Token::Muted),
+                        ),
+                    ]),
+                    Line::from(vec![
                         Span::styled("Superuser Reserved Slots:      ", theme.style(Token::Muted)),
                         Span::styled(
                             format!("{}", s.superuser_reserved_connections),
@@ -6743,11 +6773,23 @@ pub(crate) fn render_connection_pool(
             2 => {
                 // Tab 2: Client Wait Forensics (Dual Pane Table + Detail)
                 if report.waiting_clients.is_empty() {
-                    Paragraph::new(Line::from(Span::styled(
-                        "  No client connections currently blocked or waiting on pool resources.",
-                        theme.style(Token::Success),
-                    )))
-                    .render(body_area, buf);
+                    let hidden = report.server_stats.hidden;
+                    let (text, token) = if hidden == 0 {
+                        (
+                            "  No client connections currently blocked or waiting on pool resources."
+                                .to_owned(),
+                            Token::Success,
+                        )
+                    } else {
+                        (
+                            format!(
+                                "  No visible client is waiting. {hidden} connection(s) of other roles are hidden from this role."
+                            ),
+                            Token::Text,
+                        )
+                    };
+                    Paragraph::new(Line::from(Span::styled(text, theme.style(token))))
+                        .render(body_area, buf);
                 } else {
                     let split_chunks = Layout::default()
                         .direction(ratatui::layout::Direction::Horizontal)

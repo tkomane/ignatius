@@ -1705,16 +1705,23 @@ pub async fn server_activity(
          FROM pg_catalog.pg_stat_database d \
          WHERE d.datname = pg_catalog.current_database()";
 
+    // PostgreSQL gives a session of another role without its `backend_type` or
+    // anything it does. Only a session with a database and a role is listed
+    // then, which leaves out the server's own processes.
     const ACTIVITY_QUERY: &str = "SELECT \
          a.pid AS pid, \
          COALESCE(a.datname::text, '-') AS database, \
          COALESCE(a.usename::text, 'system') AS username, \
          COALESCE(a.application_name::text, '') AS application_name, \
-         COALESCE(pg_catalog.host(a.client_addr)::text, 'local') AS client_addr, \
+         COALESCE(pg_catalog.host(a.client_addr)::text, \
+             CASE WHEN a.backend_type IS NULL THEN 'unknown' ELSE 'local' END) AS client_addr, \
          COALESCE(a.state::text, 'unknown') AS state, \
          a.wait_event_type::text AS wait_event_type, \
          a.wait_event::text AS wait_event, \
-         GREATEST(0, (EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - COALESCE(a.query_start, a.backend_start))) * 1000)::bigint) AS query_age_ms, \
+         CASE \
+             WHEN COALESCE(a.query_start, a.backend_start) IS NULL THEN NULL \
+             ELSE GREATEST(0, (EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - COALESCE(a.query_start, a.backend_start))) * 1000)::bigint) \
+         END AS query_age_ms, \
          CASE \
              WHEN a.xact_start IS NULL THEN NULL \
              ELSE GREATEST(0, (EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - a.xact_start)) * 1000)::bigint) \
@@ -1732,7 +1739,8 @@ pub async fn server_activity(
          ) AS lock_summary, \
          (a.pid = pg_catalog.pg_backend_pid()) AS is_self \
          FROM pg_catalog.pg_stat_activity a \
-         WHERE a.backend_type = 'client backend' \
+         WHERE (a.backend_type = 'client backend' \
+                OR (a.backend_type IS NULL AND a.datid IS NOT NULL AND a.usesysid IS NOT NULL)) \
            AND (a.datname IS NULL OR a.datname = pg_catalog.current_database()) \
          ORDER BY a.pid";
 
@@ -2279,6 +2287,9 @@ async fn routines_matching(
 }
 
 /// Queries PostgreSQL progress reporting views for active maintenance operations (`033-listen-notify-and-maintenance-ops`).
+///
+/// The views cover every database, but only the tables of this one have a name
+/// here. For an operation of another role they give the process and database only.
 pub async fn query_maintenance_progress(
     client: &tokio_postgres::Client,
 ) -> Result<Vec<crate::ops::MaintenanceProgressEntry>, Diagnostic> {
@@ -2295,7 +2306,7 @@ pub async fn query_maintenance_progress(
             p.index_vacuum_count
         FROM pg_stat_progress_vacuum p
         JOIN pg_database d ON d.oid = p.datid
-        LEFT JOIN pg_class c ON c.oid = p.relid
+        LEFT JOIN pg_class c ON c.oid = p.relid AND d.datname = current_database()
         UNION ALL
         SELECT
             p.pid,
@@ -2309,7 +2320,7 @@ pub async fn query_maintenance_progress(
             0::bigint AS index_vacuum_count
         FROM pg_stat_progress_cluster p
         JOIN pg_database d ON d.oid = p.datid
-        LEFT JOIN pg_class c ON c.oid = p.relid
+        LEFT JOIN pg_class c ON c.oid = p.relid AND d.datname = current_database()
         UNION ALL
         SELECT
             p.pid,
@@ -2323,7 +2334,7 @@ pub async fn query_maintenance_progress(
             0::bigint AS index_vacuum_count
         FROM pg_stat_progress_create_index p
         JOIN pg_database d ON d.oid = p.datid
-        LEFT JOIN pg_class c ON c.oid = p.relid;
+        LEFT JOIN pg_class c ON c.oid = p.relid AND d.datname = current_database();
     "#;
 
     let rows = client
@@ -2337,7 +2348,7 @@ pub async fn query_maintenance_progress(
         let datname: String = row.get("datname");
         let relname: Option<String> = row.get("relname");
         let command: String = row.get("command");
-        let phase: String = row.get("phase");
+        let phase: Option<String> = row.get("phase");
         let heap_blks_total: Option<i64> = row.get("heap_blks_total");
         let heap_blks_scanned: Option<i64> = row.get("heap_blks_scanned");
         let heap_blks_vacuumed: Option<i64> = row.get("heap_blks_vacuumed");
@@ -2422,7 +2433,7 @@ pub async fn query_performance(
 
     let mut entries = Vec::new();
     for row in rows {
-        let query_id: i64 = row.get("queryid");
+        let query_id: Option<i64> = row.get("queryid");
         let query: String = row.get("query");
         let calls: i64 = row.get("calls");
         let total_exec_time: f64 = row.get("total_exec_time");
@@ -2792,33 +2803,30 @@ pub async fn test_hypothetical_index(
 
     // 1. Measure baseline plan cost
     let baseline_explain_sql = format!("EXPLAIN (FORMAT JSON) {}", query_text);
-    let baseline_rows = client
-        .query(&baseline_explain_sql, &[])
-        .await
-        .map_err(|e| from_query_error(&e, 1))?;
-    let baseline_json: String = baseline_rows[0].get(0);
-    let orig_cost = extract_total_cost(&baseline_json).unwrap_or(0.0);
+    let baseline_plan = explain_plan(client, &baseline_explain_sql).await?;
+    let orig_cost = total_cost(&baseline_plan)?;
 
     // 2. Create hypothetical index
-    client
-        .execute(
-            "SELECT * FROM hypopg_create_index($1);",
+    let created = client
+        .query(
+            "SELECT indexname::text FROM hypopg_create_index($1);",
             &[&create_index_sql],
         )
         .await
         .map_err(|e| from_query_error(&e, 1))?;
 
     // 3. Measure plan cost with hypothetical index active
-    let hypo_rows = client
-        .query(&baseline_explain_sql, &[])
-        .await
-        .map_err(|e| from_query_error(&e, 1))?;
-    let hypo_json: String = hypo_rows[0].get(0);
-    let hypo_cost = extract_total_cost(&hypo_json).unwrap_or(orig_cost);
-    let used_in_plan = hypo_json.contains("Index Scan") || hypo_json.contains("Index Only Scan");
+    let hypo_plan = explain_plan(client, &baseline_explain_sql).await;
 
     // 4. Always reset HypoPG state
     let _ = client.execute("SELECT hypopg_reset();", &[]).await;
+
+    let hypo_plan = hypo_plan?;
+    let hypo_cost = total_cost(&hypo_plan)?;
+    let used_in_plan = created.iter().any(|row| {
+        row.get::<_, Option<&str>>(0)
+            .is_some_and(|index| plan_uses_index(&hypo_plan, index))
+    });
 
     let savings_pct = if orig_cost > 0.0 && hypo_cost < orig_cost {
         ((orig_cost - hypo_cost) / orig_cost * 100.0).clamp(0.0, 100.0)
@@ -2838,13 +2846,27 @@ pub async fn test_hypothetical_index(
     })
 }
 
-fn extract_total_cost(json_str: &str) -> Option<f64> {
-    let val: serde_json::Value = serde_json::from_str(json_str).ok()?;
-    val.as_array()?
-        .first()?
-        .get("Plan")?
-        .get("Total Cost")?
-        .as_f64()
+async fn explain_plan(client: &Client, explain: &str) -> Result<serde_json::Value, Diagnostic> {
+    let json = super::plandiff::explain_json(client, explain).await?;
+    serde_json::from_str(&json).map_err(|_| super::plandiff::invalid_plan_response())
+}
+
+fn total_cost(plan: &serde_json::Value) -> Result<f64, Diagnostic> {
+    plan.pointer("/0/Plan/Total Cost")
+        .and_then(serde_json::Value::as_f64)
+        .ok_or_else(super::plandiff::invalid_plan_response)
+}
+
+/// Whether any node of the plan reads the index with this name.
+fn plan_uses_index(plan: &serde_json::Value, index: &str) -> bool {
+    match plan {
+        serde_json::Value::Object(node) => {
+            node.get("Index Name").and_then(serde_json::Value::as_str) == Some(index)
+                || node.values().any(|value| plan_uses_index(value, index))
+        }
+        serde_json::Value::Array(items) => items.iter().any(|value| plan_uses_index(value, index)),
+        _ => false,
+    }
 }
 
 /// Queries PostgreSQL telemetry catalogs for checkpointer, WAL, database transaction,
@@ -2917,8 +2939,8 @@ pub async fn wal_and_transaction_telemetry(
             sync_time_ms: s_time,
             buffers_checkpoint: ckpt_bufs,
             buffers_clean: clean_bufs,
-            buffers_backend: 0,
-            buffers_backend_fsync: 0,
+            buffers_backend: None,
+            buffers_backend_fsync: None,
             buffers_alloc: alloc_bufs,
         }
     } else {
@@ -2943,8 +2965,8 @@ pub async fn wal_and_transaction_telemetry(
                 sync_time_ms: r.get::<_, f64>(3).max(0.0),
                 buffers_checkpoint: r.get::<_, i64>(4).max(0) as u64,
                 buffers_clean: r.get::<_, i64>(5).max(0) as u64,
-                buffers_backend: r.get::<_, i64>(6).max(0) as u64,
-                buffers_backend_fsync: r.get::<_, i64>(7).max(0) as u64,
+                buffers_backend: Some(r.get::<_, i64>(6).max(0) as u64),
+                buffers_backend_fsync: Some(r.get::<_, i64>(7).max(0) as u64),
                 buffers_alloc: r.get::<_, i64>(8).max(0) as u64,
             }
         } else {
@@ -2965,31 +2987,39 @@ pub async fn wal_and_transaction_telemetry(
         .and_then(|r| r.get::<_, Option<String>>(0))
         .unwrap_or_else(|| "0/0".to_string());
 
-    let wal_row = client
-        .query_opt(
-            "SELECT wal_records::bigint, wal_fpi::bigint, wal_bytes::numeric::text, \
-             wal_buffers_full::bigint, \
-             COALESCE(wal_write_time::float8, 0.0), COALESCE(wal_sync_time::float8, 0.0) \
-             FROM pg_catalog.pg_stat_wal;",
+    // PostgreSQL 18 moved the WAL times from pg_stat_wal to pg_stat_io.
+    let version: i32 = client
+        .query_one(
+            "SELECT pg_catalog.current_setting('server_version_num')::int4",
             &[],
         )
         .await
-        .ok()
-        .flatten();
-
-    let (records, fpi, bytes, buffers_full, write_ms, sync_ms) = if let Some(r) = wal_row {
-        let b_str: Option<String> = r.get(2);
-        let b_val = b_str.and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        .map_err(|e| from_query_error(&e, 1))?
+        .get(0);
+    let (write_time, sync_time) = if version >= 180_000 {
         (
-            r.get::<_, i64>(0).max(0) as u64,
-            r.get::<_, i64>(1).max(0) as u64,
-            b_val,
-            r.get::<_, i64>(3).max(0) as u64,
-            r.get::<_, f64>(4).max(0.0),
-            r.get::<_, f64>(5).max(0.0),
+            "(SELECT sum(write_time) FROM pg_catalog.pg_stat_io WHERE object = 'wal' AND context = 'normal')",
+            "(SELECT sum(fsync_time) FROM pg_catalog.pg_stat_io WHERE object = 'wal' AND context = 'normal')",
         )
     } else {
-        (0, 0, 0, 0, 0.0, 0.0)
+        ("wal_write_time", "wal_sync_time")
+    };
+    let wal_sql = format!(
+        "SELECT wal_records::bigint, wal_fpi::bigint, wal_bytes::numeric::text, \
+         wal_buffers_full::bigint, \
+         CASE WHEN timed THEN {write_time}::float8 END, \
+         CASE WHEN timed THEN {sync_time}::float8 END \
+         FROM pg_catalog.pg_stat_wal, \
+         (SELECT pg_catalog.current_setting('track_wal_io_timing')::boolean AS timed) setting"
+    );
+    let wal_row = client.query_opt(&wal_sql, &[]).await.ok().flatten();
+    let wal_count = |index: usize| {
+        let count = wal_row.as_ref()?.get::<_, Option<i64>>(index)?;
+        Some(count.max(0) as u64)
+    };
+    let wal_time = |index: usize| {
+        let time = wal_row.as_ref()?.get::<_, Option<f64>>(index)?;
+        Some(time.max(0.0))
     };
 
     let arch_row = client
@@ -3016,12 +3046,14 @@ pub async fn wal_and_transaction_telemetry(
 
     let wal = WalStats {
         current_lsn,
-        wal_records: records,
-        wal_fpi: fpi,
-        wal_bytes: bytes,
-        wal_buffers_full: buffers_full,
-        wal_write_time_ms: write_ms,
-        wal_sync_time_ms: sync_ms,
+        wal_records: wal_count(0),
+        wal_fpi: wal_count(1),
+        wal_bytes: wal_row
+            .as_ref()
+            .and_then(|row| row.get::<_, Option<String>>(2)?.parse().ok()),
+        wal_buffers_full: wal_count(3),
+        wal_write_time_ms: wal_time(4),
+        wal_sync_time_ms: wal_time(5),
         archived_count: arch_count,
         failed_count: fail_count,
         last_archived_wal: last_arch,
@@ -3059,7 +3091,8 @@ pub async fn wal_and_transaction_telemetry(
     let freeze_rows = client
         .query(
             "SELECT d.datname::text, age(d.datfrozenxid)::bigint AS datfrozenxid_age, \
-             current_setting('autovacuum_freeze_max_age')::bigint AS autovacuum_freeze_max_age \
+             current_setting('autovacuum_freeze_max_age')::bigint AS autovacuum_freeze_max_age, \
+             d.datname = current_database() \
              FROM pg_catalog.pg_database d \
              WHERE d.datallowconn \
              ORDER BY age(d.datfrozenxid) DESC;",
@@ -3083,14 +3116,8 @@ pub async fn wal_and_transaction_telemetry(
         .ok()
         .flatten();
 
-    let (oldest_tbl_name, oldest_tbl_age) = if let Some(r) = oldest_table_row {
-        (
-            Some(r.get::<_, String>(0)),
-            r.get::<_, i64>(1).max(0) as u64,
-        )
-    } else {
-        (None, 0)
-    };
+    let oldest_table =
+        oldest_table_row.map(|r| (r.get::<_, String>(0), r.get::<_, i64>(1).max(0) as u64));
 
     const EMERGENCY_AUTOVAC_LIMIT: f64 = 2_000_000_000.0;
     let mut xid_freeze = Vec::with_capacity(freeze_rows.len());
@@ -3098,13 +3125,14 @@ pub async fn wal_and_transaction_telemetry(
         let age_val = r.get::<_, i64>(1).max(0) as u64;
         let freeze_max = r.get::<_, i64>(2).max(1) as u64;
         let wraparound_pct = ((age_val as f64 / EMERGENCY_AUTOVAC_LIMIT) * 100.0).clamp(0.0, 100.0);
+        let oldest = oldest_table.as_ref().filter(|_| r.get(3));
         xid_freeze.push(XidFreezeMetric {
             database_name: r.get::<_, String>(0),
             datfrozenxid_age: age_val,
             autovacuum_freeze_max_age: freeze_max,
             wraparound_pct,
-            oldest_table_name: oldest_tbl_name.clone(),
-            oldest_table_age: oldest_tbl_age,
+            oldest_table_name: oldest.map(|(name, _)| name.clone()),
+            oldest_table_age: oldest.map(|(_, age)| *age),
         });
     }
 
@@ -3112,11 +3140,11 @@ pub async fn wal_and_transaction_telemetry(
     let rep_rows = client
         .query(
             "SELECT pid::int4, client_addr::text, COALESCE(application_name, '')::text, \
-             COALESCE(state, 'unknown')::text, COALESCE(sync_state, 'async')::text, \
+             COALESCE(state, 'unknown')::text, COALESCE(sync_state, 'unknown')::text, \
              sent_lsn::text, \
-             COALESCE(pg_wal_lsn_diff(sent_lsn, write_lsn)::bigint, 0), \
-             COALESCE(pg_wal_lsn_diff(sent_lsn, flush_lsn)::bigint, 0), \
-             COALESCE(pg_wal_lsn_diff(sent_lsn, replay_lsn)::bigint, 0), \
+             pg_wal_lsn_diff(sent_lsn, write_lsn)::bigint, \
+             pg_wal_lsn_diff(sent_lsn, flush_lsn)::bigint, \
+             pg_wal_lsn_diff(sent_lsn, replay_lsn)::bigint, \
              EXTRACT(EPOCH FROM (now() - reply_time))::float8 * 1000.0 \
              FROM pg_catalog.pg_stat_replication;",
             &[],
@@ -3127,6 +3155,10 @@ pub async fn wal_and_transaction_telemetry(
 
     let mut standbys = Vec::with_capacity(rep_rows.len());
     for r in rep_rows {
+        let lag = |index: usize| {
+            r.get::<_, Option<i64>>(index)
+                .map(|bytes| bytes.max(0) as u64)
+        };
         standbys.push(ReplicationStandby {
             pid: r.get::<_, i32>(0).max(0) as u32,
             client_addr: r.get::<_, Option<String>>(1),
@@ -3134,9 +3166,9 @@ pub async fn wal_and_transaction_telemetry(
             state: r.get::<_, String>(3),
             sync_state: r.get::<_, String>(4),
             sent_lsn: r.get::<_, Option<String>>(5),
-            write_lag_bytes: r.get::<_, i64>(6).max(0) as u64,
-            flush_lag_bytes: r.get::<_, i64>(7).max(0) as u64,
-            replay_lag_bytes: r.get::<_, i64>(8).max(0) as u64,
+            write_lag_bytes: lag(6),
+            flush_lag_bytes: lag(7),
+            replay_lag_bytes: lag(8),
             replay_lag_ms: r.get::<_, Option<f64>>(9),
         });
     }
@@ -3242,7 +3274,9 @@ pub async fn connection_pool_telemetry(
         }
     };
 
-    // 2. Server connection capacity, state breakdown, and headroom.
+    // 2. Server connection capacity, state breakdown, and headroom. PostgreSQL
+    // hides the type and state of other roles' sessions from a role without
+    // pg_read_all_stats. Those with a database and a role still hold a slot.
     let server_stats = {
         let stats_query = "SELECT \
             COUNT(*)::bigint AS total_connections, \
@@ -3253,13 +3287,16 @@ pub async fn connection_pool_telemetry(
             COUNT(*) FILTER (WHERE state = 'fastpath function call')::bigint AS fastpath, \
             COUNT(*) FILTER (WHERE state = 'disabled')::bigint AS disabled, \
             current_setting('max_connections')::bigint AS max_connections, \
-            current_setting('superuser_reserved_connections')::bigint AS superuser_reserved_connections \
+            current_setting('superuser_reserved_connections')::bigint AS superuser_reserved_connections, \
+            COUNT(*) FILTER (WHERE backend_type IS NULL)::bigint AS hidden \
             FROM pg_catalog.pg_stat_activity \
-            WHERE backend_type = 'client backend';";
+            WHERE backend_type = 'client backend' \
+               OR (backend_type IS NULL AND datid IS NOT NULL AND usesysid IS NOT NULL);";
 
         if let Ok(row) = client.query_one(stats_query, &[]).await {
             ServerConnectionStats {
                 total_connections: row.get::<_, i64>(0).max(0) as u64,
+                hidden: row.get::<_, i64>(9).max(0) as u64,
                 active: row.get::<_, i64>(1).max(0) as u64,
                 idle: row.get::<_, i64>(2).max(0) as u64,
                 idle_in_transaction: row.get::<_, i64>(3).max(0) as u64,
@@ -3278,6 +3315,7 @@ pub async fn connection_pool_telemetry(
             let idle = pools.iter().map(|p| p.sv_idle).sum();
             ServerConnectionStats {
                 total_connections: total,
+                hidden: 0,
                 active,
                 idle,
                 idle_in_transaction: 0,
