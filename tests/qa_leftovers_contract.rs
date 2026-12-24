@@ -210,13 +210,11 @@ fn no_screen_touches_the_open_transaction_of_the_user() {
             session.analyze_data_masking(Some("not_there")),
             session.query_performance(ignatius::perf::PerformanceSortOrder::Calls, 5),
             session.reset_performance_stats(),
-            session.server_activity(),
             session.security_audit(None),
             session.schema_graph(None),
             session.schema_diff(name, "not_there"),
             session.cluster_overview(),
             session.replication_overview(),
-            session.capture_schema_snapshot(None),
             session.discover_routines(None, None),
             session.discover_table_dependencies(None),
             session.analyze_seed_plan(None),
@@ -224,6 +222,11 @@ fn no_screen_touches_the_open_transaction_of_the_user() {
             session.listen_channel("events"),
             session.notify_channel("events", None),
         );
+        // These two read the catalogue there on purpose, and leave it open.
+        session.server_activity().await.expect("the sessions");
+        let snapshot = session.capture_schema_snapshot(Some(name)).await;
+        snapshot.expect("a snapshot");
+        assert_eq!(run("SELECT 1").await.transaction, TransactionState::Open);
         let end = run("COMMIT").await;
         assert!(matches!(end.status, ExecutionStatus::Succeeded), "{end:?}");
         // Outside a transaction they answer again.

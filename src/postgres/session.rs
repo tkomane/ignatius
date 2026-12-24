@@ -1366,7 +1366,6 @@ impl Session {
     pub async fn server_activity(
         &self,
     ) -> Result<crate::activity::ServerActivitySnapshot, Diagnostic> {
-        self.refuse_in_open_transaction("the activity list").await?;
         crate::postgres::metadata::server_activity(&self.client).await
     }
 
@@ -1493,7 +1492,9 @@ impl Session {
     ///
     /// A screen uses the user's session only when the server allowed no second
     /// connection. Its request would then run inside that transaction, and one
-    /// that fails would undo the user's work.
+    /// that fails would undo the user's work. The activity list and the schema
+    /// snapshot are read there all the same: they ask the catalogue alone, and
+    /// who waits for a lock of this transaction is a fair question inside it.
     async fn refuse_in_open_transaction(&self, what: &str) -> Result<(), Diagnostic> {
         use crate::query::result::TransactionState;
         match self.transaction_state().await {
@@ -1605,7 +1606,6 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::snapshot::SchemaSnapshot, Diagnostic> {
-        self.refuse_in_open_transaction("the snapshot").await?;
         crate::postgres::snapshot::capture_schema_snapshot(&self.client, schema).await
     }
 
