@@ -1433,6 +1433,65 @@ mod with_server {
         }
     }
 
+    /// Error text and maintenance reports are the server's words, so whoever can
+    /// name a table or raise an exception chooses part of them.
+    #[test]
+    fn errors_and_maintenance_reports_cannot_control_the_terminal() {
+        let uri = uri_or_skip!();
+        let schema = format!("hostile_text_{}", std::process::id());
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; \
+                 CREATE TABLE {schema}.U&\"t\\001b[2J\\000aforged\" (id int); \
+                 CREATE FUNCTION {schema}.fails() RETURNS int LANGUAGE plpgsql AS $$ BEGIN \
+                   RAISE EXCEPTION USING \
+                     MESSAGE = 'head' || chr(27) || '[2J' || chr(10) || '  Next: forged', \
+                     DETAIL = 'more' || chr(155) || '2J' || chr(8238); \
+                 END $$;"
+            ),
+            format!("DROP SCHEMA {schema} CASCADE"),
+        );
+        let safe = |text: &str| {
+            assert!(
+                !text
+                    .chars()
+                    .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+                "{text:?}"
+            );
+        };
+
+        let call = format!("SELECT {schema}.fails()");
+        let failed = binary()
+            .args(["--verbose", "query", &uri, "-c", &call])
+            .output()
+            .expect("run query");
+        assert_eq!(code(&failed), 7, "{}", stderr(&failed));
+        let text = stderr(&failed);
+        safe(&text);
+        assert!(
+            text.contains("head\\x1B[2J\n  |   Next: forged\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Detail: more\\u{009B}2J\\u{202E}\n"),
+            "{text}"
+        );
+
+        let table = format!("{schema}.\"t\u{1b}[2J\nforged\"");
+        let vacuumed = binary()
+            .args(["--verbose", "maintain", &uri, "vacuum", "--verbose"])
+            .arg(&table)
+            .output()
+            .expect("run maintain");
+        assert_eq!(code(&vacuumed), 0, "{}", stderr(&vacuumed));
+        let text = stderr(&vacuumed);
+        safe(&text);
+        safe(&stdout(&vacuumed));
+        assert!(text.contains("t\\x1B[2J\n  | forged"), "{text}");
+        assert!(text.contains("t\\x1B[2J\\nforged"), "{text}");
+    }
+
     /// The offline test proves the guard; this proves what reaches the server.
     #[test]
     fn an_export_that_writes_to_production_changes_data_only_when_asked() {

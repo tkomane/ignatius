@@ -10,6 +10,7 @@
 
 use crate::ExitCode;
 use crate::diagnostics::redaction::redact_text;
+use crate::query::value::{sanitize_for_display, sanitize_lines_for_display};
 use std::fmt;
 
 /// The class of failure. Determines the process exit code and the headline tone.
@@ -278,14 +279,25 @@ impl Diagnostic {
 
     /// Renders the human-facing form written to stderr.
     ///
+    /// Every part is escaped here, because a server chooses its own error text and
+    /// could otherwise control the terminal. The fields themselves stay exact, for
+    /// [`Self::to_json`].
+    ///
     /// `verbose` controls whether the technical section is expanded; the headline,
     /// attempted action, cause and next action are always shown because they are
     /// what makes the failure actionable.
     #[must_use]
     pub fn render_plain(&self, verbose: bool) -> String {
         let mut out = String::new();
-        out.push_str(&format!("{}: {}\n", self.kind.label(), self.headline));
-        out.push_str(&format!("  While: {}\n", self.attempted));
+        // The server chose some of this text, and `gutter` keeps its extra
+        // lines apart from the labels below.
+        let field = |text: &str, gutter: &str| sanitize_lines_for_display(text, gutter);
+        out.push_str(&format!(
+            "{}: {}\n",
+            self.kind.label(),
+            field(&self.headline, "  | ")
+        ));
+        out.push_str(&format!("  While: {}\n", field(&self.attempted, "    | ")));
         if let Some(statement_number) = self.statement_number {
             if let Some(position) = self.position {
                 out.push_str(&format!(
@@ -302,15 +314,19 @@ impl Diagnostic {
             out.push_str(&format!("  Object: {}\n", object.plain_summary()));
         }
         if let Some(cause) = &self.likely_cause {
-            out.push_str(&format!("  Likely cause: {cause}\n"));
+            out.push_str(&format!("  Likely cause: {}\n", field(cause, "    | ")));
         }
         if let Some(action) = &self.next_action {
-            out.push_str(&format!("  Next: {action}\n"));
+            out.push_str(&format!("  Next: {}\n", field(action, "    | ")));
         }
         if verbose && !self.technical.is_empty() {
             out.push_str("  Details:\n");
-            for field in &self.technical {
-                out.push_str(&format!("    {}: {}\n", field.label, field.value));
+            for detail in &self.technical {
+                out.push_str(&format!(
+                    "    {}: {}\n",
+                    sanitize_for_display(&detail.label),
+                    field(&detail.value, "      | ")
+                ));
             }
         } else if !self.technical.is_empty() {
             out.push_str(&format!(
@@ -349,7 +365,12 @@ impl Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.kind.label(), self.headline)
+        write!(
+            f,
+            "{}: {}",
+            self.kind.label(),
+            sanitize_for_display(&self.headline)
+        )
     }
 }
 

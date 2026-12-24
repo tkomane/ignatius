@@ -138,6 +138,66 @@ fn absent_object_fields_are_not_invented() {
     assert_eq!(object.constraint, None);
 }
 
+/// Text as a hostile server could send it, with a line made to look like ours.
+fn hostile(field: &str) -> String {
+    format!("{field}\u{1b}[2J\u{9b}31m\r\n  Next: forged {field}\u{202e}")
+}
+
+#[test]
+fn server_text_cannot_control_the_terminal_or_forge_a_line() {
+    let diagnostic = Diagnostic::new(
+        DiagnosticKind::Query,
+        hostile("headline"),
+        hostile("attempted"),
+    )
+    .likely_cause(hostile("cause"))
+    .next_action(hostile("action"))
+    .technical(hostile("label"), hostile("value"))
+    .object_context(
+        ObjectContext::from_server_fields(Some(&hostile("schema")), None, None, None)
+            .expect("one object field"),
+    );
+
+    for verbose in [false, true] {
+        let plain = diagnostic.render_plain(verbose);
+        assert!(
+            !plain
+                .chars()
+                .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+            "{plain:?}"
+        );
+        // The only line that starts as advice is the one that is advice.
+        let advice: Vec<&str> = plain
+            .lines()
+            .filter(|line| line.trim_start().starts_with("Next:"))
+            .collect();
+        assert_eq!(advice, ["  Next: action\\x1B[2J\\u{009B}31m"], "{plain}");
+        assert!(
+            plain.contains("    |   Next: forged action\\u{202E}"),
+            "{plain}"
+        );
+    }
+    let shown = diagnostic.to_string();
+    assert!(!shown.chars().any(char::is_control), "{shown:?}");
+    // JSON is read by programs, which need the text as the server sent it.
+    assert_eq!(
+        diagnostic.to_json()["headline"],
+        serde_json::json!(hostile("headline"))
+    );
+}
+
+#[test]
+fn a_call_stack_keeps_its_lines() {
+    let diagnostic = Diagnostic::new(DiagnosticKind::Query, "division by zero", "running")
+        .technical(
+            "Where",
+            "PL/pgSQL function a() line 3\nSQL statement \"SELECT a()\"",
+        );
+    assert!(diagnostic.render_plain(true).contains(
+        "    Where: PL/pgSQL function a() line 3\n      | SQL statement \"SELECT a()\"\n"
+    ));
+}
+
 #[test]
 fn position_marker_points_at_the_right_line_and_column() {
     let sql = "SELECT 1\nFROM no_such_table\nWHERE x = 1";

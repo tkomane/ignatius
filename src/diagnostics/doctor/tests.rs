@@ -365,3 +365,19 @@ fn configured_session_timeouts_appear_in_environment_report_and_default_omits_th
         "statement_timeout=30s, lock_timeout=5s, idle_in_transaction_session_timeout=2m"
     );
 }
+
+#[test]
+fn a_check_cannot_control_the_terminal() {
+    let report = Report {
+        checks: vec![
+            Check::ok("server", "one\u{1b}[2J\nFAIL    forged"),
+            Check::fail("server", "two\u{9b}2J", "three\rfour"),
+        ],
+    };
+    let plain = report.render_plain();
+    assert!(
+        !plain.chars().any(|c| c.is_control() && c != '\n'),
+        "{plain:?}"
+    );
+    assert!(plain.contains("one\\x1B[2J\\nFAIL    forged"), "{plain}");
+}
