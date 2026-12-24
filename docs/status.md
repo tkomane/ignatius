@@ -406,6 +406,23 @@ before trusting anything else.
   - Full suite and hosted CI: recorded in the pull request.
   - Toolchain: Homebrew `rustc` 1.100.1, not the pinned 1.97.1.
 
+## Production guards, connection parameters and transaction outcomes - 24 December 2026
+
+- **Production guards**: `analytics`, `plan-diff --analyze` and `profile-queries --reset` changed a production target without asking. They now share one check with `query` and `export` (`refuse_production_write`) and take `--allow-write`. In the workbench, an analysed plan comparison and a benchmark with rollback on are refused for a statement that is not a read. The unit test `every_command_declares_its_production_guard` fails for a new command that connects and declares no guard, or that takes SQL and has no flag.
+- **Connection parameters**: one table (`REFUSED_PARAMETERS`) says what is refused, from which variable, and which values are harmless. `options` is read in `connection/options.rs`, which applies the five settings this client has and refuses the rest by name, never by value. The remaining notes go to standard error from `authenticate_target`, which every command passes.
+- **Messages and history**: a malformed connection string is never repeated. The single redaction also covers a PostgreSQL URI whose password holds a raw `/`, `?` or `#`, and the history refuses a statement in which it finds something.
+- **Transaction outcome**: the vendored driver exposes the command tag. A statement that did not ask for a rollback and was answered with `ROLLBACK` ends as `RolledBack`, in the editor, plain mode, scripts and the history.
+- **Ended sessions**: `from_query_error` now gives every command the same answer when the server ends the session: a connection failure, exit `4`.
+- **Signals**: the full-screen client waits for SIGTERM, SIGINT and SIGHUP on Unix. A terminal that is already gone no longer costs the last checkpoint or causes a panic on the way out.
+- **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation. `replication` and any other parameter without effect only get a note.
+- **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it.
+- **Verification**:
+  - Focused, on PostgreSQL 18.7 and 14: `tests/guards_and_connection_contract.rs`, nine tests. All nine fail with the binary of `9a9863a`.
+  - Focused, on Linux: `sigint_and_sighup_restore_the_terminal_and_keep_the_draft` runs the client in a pty. It fails with the same old binary.
+  - Live on 18.7, old and new binary side by side: the guards, the reset with `pg_stat_statements` loaded, a typed `COMMIT` in plain mode and in the editor, and a terminated backend during `migrate apply` and `run-routine`.
+  - Unverified: macOS, hosted providers that read `options`, and a hangup from a real terminal emulator (a closed pty was used).
+  - Full suite and hosted CI: recorded in the pull request.
+
 ## `--read-only` answers the production check - 22 December 2026
 
 - **What was wrong**: the refusal in `query`, `export` and `bench` suggested `--read-only`, but the check ignored it, so following the advice gave the same refusal.

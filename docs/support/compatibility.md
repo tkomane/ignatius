@@ -1119,11 +1119,12 @@ statements. PgBouncer does so by default in both versions above, and not with
 
 A connection is classified only by `--environment`, never inferred from a host
 name. When it is classified as production, anything that is not a read is held
-back: refused in `query` and `export` unless `--allow-write` is given, and held
+back: refused in `query`, `export`, `analytics`, `bench` and
+`plan-diff --analyze` unless `--allow-write` is given, and held
 for confirmation in the client, where a statement that destroys data also needs the
 database's own name typed.
 
-In `query` and `export`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
+In all of these but `bench`, `--read-only` also lets one `WITH`, `SELECT`, `TABLE`,
 `VALUES`, `INSERT`, `UPDATE`, `DELETE` or `MERGE` statement run, because
 PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
 keyword check mistakes for a write, such as a `WITH` query with `update` in a
@@ -1131,6 +1132,11 @@ string. Everything else still needs `--allow-write`: a script can switch
 read-only off, `DO` and `CALL` can commit and start a writable transaction, and
 PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
 session. `bench` does not accept it, because its runs share one session.
+
+`profile-queries --reset` needs `--allow-write` on a production target too. With
+`--read-only` it is always refused, since PostgreSQL resets the statistics in a
+read-only session as well. The Query Performance screen follows the second rule,
+and asks before every reset.
 
 Behind a proxy that pools by transaction, `--read-only` works as described in
 [connection poolers](#connection-poolers).
@@ -1275,9 +1281,10 @@ ones. The table escapes control characters in a payload. `jsonl` and `plain` giv
 the payload exactly, so read them with a program rather than in a terminal.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
-rollback mode and never runs anything by itself. With rollback off every run
-commits, so a statement that is not a read is refused on a production
-connection and in a read-only session. Query A and Query B run one after the
+rollback mode and never runs anything by itself. A statement that is not a read
+is refused on a production connection in either mode, because a run that is
+rolled back still holds its locks until then. With rollback off every run
+commits, so it is refused in a read-only session too. Query A and Query B run one after the
 other and B is skipped if A fails or is cancelled. Each run holds the session for its whole
 length, so workbench statements, `\watch` iterations and other benchmarks wait
 for it rather than landing between its `BEGIN` and `ROLLBACK`, and it waits for
@@ -1296,7 +1303,8 @@ connection is lost), so no benchmark can be left running unseen behind a closed
 overlay. Quitting Ignatius stops later runs, but a statement already executing
 may still finish on the server. An analysed plan comparison (`EXPLAIN ANALYZE` in plan
 diff) takes the session the same way and refuses to start inside a transaction
-for the same reason; its overlay can still be closed mid-run, the comparison
+for the same reason. On a production connection it is refused for a statement that
+is not a read. Its overlay can still be closed mid-run, the comparison
 continues, and statements started afterwards wait for it. A workbench Cancel
 pressed while a statement waits behind it cancels whatever the server is
 running at that moment, which may be the comparison.
@@ -2171,7 +2179,9 @@ Non-interactive M12-M14 subcommands (`ignatius replication`, `cluster`, `browse`
 read/write safety contract:
 
 - **Read vs write guards.** `replication`, `cluster`, `browse` reads,
-  `plan-diff` (`ROLLBACK`-wrapped `EXPLAIN (ANALYZE, BUFFERS, WAL, SETTINGS)`),
+  `plan-diff` (`ROLLBACK`-wrapped `EXPLAIN (ANALYZE, BUFFERS, WAL, SETTINGS)`,
+  which with `--analyze` refuses non-read statements against production targets
+  unless `--allow-write` is passed), `analytics` (the same refusal),
   `bench` (default transaction rollback isolation unless `--no-rollback`, and
   refuses non-read statements against production targets in either rollback mode
   before credential fetch or connection unless `--allow-write` is passed),

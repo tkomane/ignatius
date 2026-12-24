@@ -1515,6 +1515,7 @@ fn browse_table_name_and_m13_cli_helpers_validate_and_render() {
         format: CliTelemetryFormat::Table,
         output: None,
         force: false,
+        allow_write: false,
         connection: ConnectionOptions::default(),
     };
     assert_eq!(
@@ -2631,4 +2632,156 @@ fn a_routine_argument_given_twice_is_refused_even_with_the_same_value() {
             format!("the routine was not called: {given}")
         );
     }
+}
+
+/// How each command that can connect is kept from changing production unasked.
+///
+/// A new command has to be added here. If it takes SQL, it needs a flag, and code
+/// that refuses without it: `refuse_production_write` for the user's own SQL.
+#[test]
+fn every_command_declares_its_production_guard() {
+    enum Guard {
+        /// Refused on production without this flag.
+        Flag(&'static str),
+        /// Runs SQL of its own that reads, or that is rolled back.
+        Reads,
+        /// Does something else, for the reason given.
+        Other(&'static str),
+    }
+    use Guard::{Flag, Other, Reads};
+    let declared = [
+        (
+            "connect",
+            Other("asks before each statement that is not a read"),
+        ),
+        ("query", Flag("allow-write")),
+        ("export", Flag("allow-write")),
+        ("analytics", Flag("allow-write")),
+        ("bench", Flag("allow-write")),
+        ("plan-diff", Flag("allow-write")),
+        ("profile-queries", Flag("allow-write")),
+        ("runbook", Flag("allow-writes")),
+        ("import", Flag("confirm-production")),
+        ("sync", Flag("confirm-production")),
+        ("seed", Flag("confirm-production")),
+        ("maintain", Flag("confirm-production")),
+        ("run-routine", Flag("confirm-production")),
+        ("restore-drill", Flag("allow-production")),
+        ("migrate apply", Flag("allow-production")),
+        ("migrate status", Reads),
+        ("migrate plan", Reads),
+        ("migrate verify", Reads),
+        ("activity", Reads),
+        ("audit", Reads),
+        ("browse", Reads),
+        ("cluster", Reads),
+        ("ddl", Reads),
+        ("diagram", Reads),
+        ("diff", Reads),
+        ("docs", Reads),
+        ("growth", Reads),
+        ("index-advisor", Reads),
+        ("mask-rules", Reads),
+        ("partition status", Reads),
+        ("partition plan", Reads),
+        ("plan-history capture", Reads),
+        ("pool-stats", Reads),
+        ("profile-routine", Reads),
+        ("replication", Reads),
+        ("snapshot capture", Reads),
+        ("snapshot check", Reads),
+        ("wal-stats", Reads),
+        ("listen", Other("waits for notifications")),
+        ("notify", Other("sends a notification and changes no data")),
+        ("backup", Other("runs pg_dump")),
+        ("restore", Other("runs pg_restore")),
+    ];
+
+    /// Every command that takes a connection, by its full name.
+    fn connecting<'a>(
+        command: &'a clap::Command,
+        path: &str,
+        found: &mut Vec<(String, &'a clap::Command)>,
+    ) {
+        for child in command.get_subcommands() {
+            let name = format!("{path} {}", child.get_name()).trim().to_owned();
+            if child.get_arguments().any(|arg| arg.get_id() == "sslmode") {
+                found.push((name, child));
+            } else {
+                connecting(child, &name, found);
+            }
+        }
+    }
+    let root = Cli::command();
+    let mut found = Vec::new();
+    connecting(&root, "", &mut found);
+
+    for (name, command) in &found {
+        let guard = declared
+            .iter()
+            .find(|(declared, _)| declared == name)
+            .unwrap_or_else(|| panic!("`{name}` connects but declares no production guard"));
+        let has = |id: &str| {
+            command
+                .get_arguments()
+                .any(|arg| arg.get_long() == Some(id))
+        };
+        let takes_sql = command.get_arguments().any(|arg| {
+            arg.get_value_names()
+                .is_some_and(|names| names.iter().any(|value| value.as_str() == "SQL"))
+        });
+        match guard.1 {
+            Flag(flag) => assert!(has(flag), "`{name}` has no --{flag}"),
+            // It plans the statement in a read-only session and never runs it.
+            Reads => assert!(
+                !takes_sql || *name == "plan-history capture",
+                "`{name}` takes SQL, so it needs a flag"
+            ),
+            Other(reason) => assert!(!takes_sql, "`{name}` takes SQL, though it {reason}"),
+        }
+    }
+    for (name, _) in declared {
+        assert!(
+            found.iter().any(|(command, _)| command == name),
+            "`{name}` is declared but does not exist"
+        );
+    }
+}
+
+#[test]
+fn a_production_write_needs_the_flag_or_a_read_only_session_that_holds_it() {
+    let target = |environment: &str, read_only: bool| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            read_only,
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+    let delete = "DELETE FROM orders";
+    let production = target("production", false);
+    let held = target("production", true);
+
+    let error = refuse_production_write(&production, false, &["SELECT 1", delete])
+        .expect_err("the second statement writes");
+    assert_eq!(error.kind, DiagnosticKind::Usage);
+    assert!(refuse_production_write(&production, true, &[delete]).is_ok());
+    assert!(refuse_production_write(&production, false, &["SELECT 1"]).is_ok());
+    assert!(refuse_production_write(&target("staging", false), false, &[delete]).is_ok());
+    // PostgreSQL refuses this one itself, and a script could switch that off.
+    assert!(refuse_production_write(&held, false, &[delete]).is_ok());
+    assert!(refuse_production_write(&held, false, &["SET a.b = 1; DELETE FROM orders"]).is_err());
+
+    assert!(check_statistics_reset(&production, false).is_err());
+    assert!(check_statistics_reset(&production, true).is_ok());
+    assert!(check_statistics_reset(&target("staging", false), false).is_ok());
+    let error = check_statistics_reset(&held, true).expect_err("read-only was asked for");
+    assert!(error.headline.contains("read-only"), "{}", error.headline);
 }

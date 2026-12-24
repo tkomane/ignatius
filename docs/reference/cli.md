@@ -75,7 +75,7 @@ A table trigger function is checked against each table whose trigger uses it, be
 - The extension does not know which event runs which branch. A function that reads the old rows only for `UPDATE` still gets an error for its `INSERT` trigger, which has none. The finding names that trigger.
 - An event trigger function has no table and is checked without one.
 
-Against a production-classified target, `ignatius query`, `ignatius export` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed. In `query` and `export`, `--read-only` also lets a single data statement run, and the server refuses the write.
+Against a production-classified target, `ignatius query`, `export`, `analytics`, `bench` and `plan-diff --analyze` refuse any non-read statement unless `--allow-write` is passed, and so does `profile-queries --reset`. In `query`, `export`, `analytics` and `plan-diff`, `--read-only` also lets a single data statement run, and the server refuses the write.
 
 ## Exit Codes
 
