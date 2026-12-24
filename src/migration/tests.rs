@@ -56,6 +56,7 @@ fn table(name: &str, columns: Vec<ColumnDef>) -> TableDef {
         constraints: Vec::new(),
         indexes: Vec::new(),
         partition_key: None,
+        partitions: Vec::new(),
     }
 }
 
@@ -339,10 +340,10 @@ fn a_column_change_is_written_in_an_order_the_server_accepts() {
         &sql,
         &[
             "DROP COLUMN \"half\";",
-            "DROP COLUMN IF EXISTS \"legacy_fax\";",
             "ALTER COLUMN \"email\" DROP DEFAULT;",
+            "DROP COLUMN IF EXISTS \"legacy_fax\";",
             "ADD COLUMN \"phone\" text;",
-            "ALTER COLUMN \"email\" TYPE text USING \"email\"::text;",
+            "ALTER COLUMN \"email\" TYPE text;",
             "ALTER COLUMN \"email\" SET NOT NULL;",
             "ALTER COLUMN \"email\" SET DEFAULT ''::text;",
             "ALTER COLUMN \"id\" TYPE bigint",
@@ -502,6 +503,7 @@ fn the_diff_tree_and_the_script_comments_escape_every_server_text() {
             ..table(&name("new"), vec![made_column(name)])
         }],
         dropped_tables: vec![name("old")],
+        dropped_partitions: vec![name("old_1")],
         modified_tables: vec![TableDiff {
             table_name: name("changed"),
             added_columns: vec![made_column(name)],
@@ -549,5 +551,23 @@ fn the_diff_tree_and_the_script_comments_escape_every_server_text() {
                 .is_some_and(|line| line.starts_with("--")),
             "{sql}"
         );
+    }
+}
+
+#[test]
+fn a_type_is_changed_with_a_cast_only_where_postgres_needs_one() {
+    for (old, new, cast) in [
+        ("character varying(9)", "character varying(3)", false),
+        ("text", "character varying(3) COLLATE \"C\"", false),
+        ("character varying(9)[]", "character varying(3)[]", false),
+        ("integer[]", "text[]", false),
+        ("bit(4)", "bit(2)", false),
+        ("integer", "character(2)", false),
+        ("text", "integer", true),
+        ("text", "text[]", true),
+        ("bit varying(4)", "bit(2)", true),
+        ("text", "\"character varying\"", true),
+    ] {
+        assert_eq!(!converts_without_cast(old, new), cast, "{old} -> {new}");
     }
 }

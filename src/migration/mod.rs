@@ -24,21 +24,23 @@ pub const COMPARED: &str = "tables, columns, constraints, indexes and sequences"
 
 /// What a comparison never covers. Every output names it, so that no output can
 /// be read as "the schemas are the same" about something nobody looked at.
-pub const NOT_COMPARED: [&str; 16] = [
+pub const NOT_COMPARED: [&str; 18] = [
     "column order",
-    "names of NOT NULL constraints",
+    "names, validation and inheritance of NOT NULL constraints",
+    "names of sequences behind identity columns",
     "views",
     "functions and procedures",
     "triggers",
     "rules",
-    "types and domains",
+    "types, domains, collations, operators and text search objects",
     "row-level security",
     "partitions and inherited tables",
     "foreign tables",
     "objects of extensions",
     "comments",
     "owners and privileges",
-    "storage settings",
+    "storage settings, UNLOGGED and CLUSTER",
+    "replica identity",
     "statistics objects",
     "current values of sequences",
 ];
@@ -246,6 +248,8 @@ pub struct TableDef {
     pub indexes: Vec<IndexDef>,
     /// Partition key, for example `RANGE (day)`, of a partitioned table.
     pub partition_key: Option<String>,
+    /// Every table below a partitioned one, in any schema, as SQL names it.
+    pub partitions: Vec<String>,
 }
 
 /// Snapshot of all tables, columns, constraints, indexes and sequences in a schema.
@@ -432,7 +436,8 @@ impl TableDiff {
 pub struct Rebuilt {
     /// Generated columns that use a column whose type changes.
     pub columns: Vec<(String, ColumnDef)>,
-    /// Constraints on a replaced column, and foreign keys to a replaced key.
+    /// Constraints on a replaced column, and foreign keys on a column whose type
+    /// changes or to a replaced key.
     pub constraints: Vec<(String, ConstraintDef)>,
     /// Indexes on a replaced column.
     pub indexes: Vec<(String, IndexDef)>,
@@ -449,6 +454,9 @@ pub struct SchemaDiff {
     pub added_tables: Vec<TableDef>,
     /// Tables dropped from source.
     pub dropped_tables: Vec<String>,
+    /// Partitions of the dropped tables. PostgreSQL drops them too, in any
+    /// schema and with their rows, without `CASCADE`.
+    pub dropped_partitions: Vec<String>,
     /// Tables present in both with internal column, constraint, or index differences.
     pub modified_tables: Vec<TableDiff>,
     /// Sequences only the target has.
@@ -496,6 +504,12 @@ impl SchemaDiff {
             limits.push(format!(
                 "Tables left out for that reason: {}.",
                 self.left_out.join(", ")
+            ));
+        }
+        if !self.dropped_partitions.is_empty() {
+            limits.push(format!(
+                "Partitions that are dropped with their table, rows included: {}.",
+                self.dropped_partitions.join(", ")
             ));
         }
         if !self.missing.is_empty() {
@@ -553,6 +567,8 @@ pub fn compute_schema_diff(source: &SchemaSnapshot, target: &SchemaSnapshot) -> 
     for present in source.tables.iter().filter(|t| !left_out(&t.name)) {
         if target.find_table(&present.name).is_none() {
             diff.dropped_tables.push(present.name.clone());
+            diff.dropped_partitions
+                .extend(present.partitions.iter().cloned());
         }
     }
 
@@ -574,6 +590,7 @@ pub fn compute_schema_diff(source: &SchemaSnapshot, target: &SchemaSnapshot) -> 
 
     diff.added_tables.sort_by(|a, b| a.name.cmp(&b.name));
     diff.dropped_tables.sort();
+    diff.dropped_partitions.sort();
     diff.modified_tables
         .sort_by(|a, b| a.table_name.cmp(&b.table_name));
     diff.rebuilt = compute_rebuilt(source, target, &diff.modified_tables);
@@ -629,9 +646,14 @@ fn compute_table_diff(source: &TableDef, target: &TableDef) -> TableDiff {
             }
         }
     }
-    for present in &source.columns {
-        if !target.columns.iter().any(|c| c.name == present.name) {
-            diff.dropped_columns.push(present.name.clone());
+    // Generated columns first, as the script has to drop them.
+    for generated in [true, false] {
+        for present in &source.columns {
+            if present.generated.is_some() == generated
+                && !target.columns.iter().any(|c| c.name == present.name)
+            {
+                diff.dropped_columns.push(present.name.clone());
+            }
         }
     }
     (diff.added_constraints, diff.dropped_constraints) = compare_named(
@@ -700,7 +722,8 @@ fn compute_rebuilt(
                     .iter()
                     .any(|name| generated.expression.contains(name))
             });
-            if uses_retyped && !changed(&column.name) {
+            let is_new = !present.columns.iter().any(|c| c.name == column.name);
+            if uses_retyped && !is_new && !changed(&column.name) {
                 replaced.push(&column.name);
                 rebuilt.columns.push((wanted.name.clone(), column.clone()));
             }
@@ -709,8 +732,18 @@ fn compute_rebuilt(
             |columns: &[String]| columns.iter().any(|c| replaced.contains(&c.as_str()));
         gone.extend(diff.dropped_constraints.iter().map(|c| c.name.as_str()));
         gone.extend(diff.dropped_indexes.iter().map(|i| i.name.as_str()));
+        // Both ends of a foreign key can change their type, and one of them is first.
+        let on_retyped = |constraint: &ConstraintDef| {
+            constraint.kind == ConstraintKind::ForeignKey
+                && constraint
+                    .columns
+                    .iter()
+                    .any(|c| retyped.contains(&c.as_str()))
+        };
         for constraint in &present.constraints {
-            if on_replaced(&constraint.columns) && !diff.dropped_constraints.contains(constraint) {
+            if (on_replaced(&constraint.columns) || on_retyped(constraint))
+                && !diff.dropped_constraints.contains(constraint)
+            {
                 gone.insert(&constraint.name);
                 rebuilt
                     .constraints
@@ -827,8 +860,15 @@ impl Script {
             })
             .chain(diff.rebuilt.constraints.iter().map(|(t, c)| (t, c)))
             .collect();
-        // Foreign keys first: they rely on the keys.
+        // Foreign keys first: they rely on the keys. Then the tables, because one of
+        // them can have a foreign key to a key that is dropped after it.
         for foreign in [true, false] {
+            if !foreign && !diff.dropped_tables.is_empty() {
+                // One statement, because they may refer to each other. Without
+                // CASCADE it stops at a view or table that this diff did not name.
+                let names: Vec<String> = diff.dropped_tables.iter().map(|t| self.name(t)).collect();
+                self.line(&format!("DROP TABLE IF EXISTS {}", names.join(", ")));
+            }
             for (table, constraint) in &constraints {
                 if (constraint.kind == ConstraintKind::ForeignKey) == foreign {
                     self.alter(
@@ -850,12 +890,6 @@ impl Script {
             let statement = format!("DROP INDEX IF EXISTS {}", self.name(&index.name));
             self.line(&statement);
         }
-        if !diff.dropped_tables.is_empty() {
-            // One statement, because they may refer to each other. Without
-            // CASCADE it stops at a view or table that this diff did not name.
-            let names: Vec<String> = diff.dropped_tables.iter().map(|t| self.name(t)).collect();
-            self.line(&format!("DROP TABLE IF EXISTS {}", names.join(", ")));
-        }
         for (table, column) in &diff.rebuilt.columns {
             self.comment(&format!(
                 "Generated column {table}.{} uses a column whose type changes; it is dropped and added again",
@@ -868,31 +902,39 @@ impl Script {
         }
         for table in &diff.modified_tables {
             let name = &table.table_name;
+            // PostgreSQL does not drop a column that a generated one uses. So the
+            // columns that stop being generated come first, then the generated
+            // ones that go, then the others.
             for column in &table.modified_columns {
-                if column.needs_replacement() {
-                    self.comment(&format!(
-                        "PostgreSQL cannot change how {name}.{} is generated; it is dropped and added again",
-                        column.new.name
-                    ));
-                    self.alter(
-                        name,
-                        &format!("DROP COLUMN {}", quote_identifier(&column.new.name)),
-                    );
-                }
+                self.drop_old_attributes(name, column);
             }
+            self.drop_replaced(name, &table.modified_columns, true);
             for column in &table.dropped_columns {
                 self.alter(
                     name,
                     &format!("DROP COLUMN IF EXISTS {}", quote_identifier(column)),
                 );
             }
-            for column in &table.modified_columns {
-                self.drop_old_attributes(name, column);
-            }
+            self.drop_replaced(name, &table.modified_columns, false);
         }
         for sequence in &diff.dropped_sequences {
             let statement = format!("DROP SEQUENCE IF EXISTS {}", self.name(sequence));
             self.line(&statement);
+        }
+    }
+
+    fn drop_replaced(&mut self, table: &str, columns: &[ColumnDiff], generated: bool) {
+        for column in columns {
+            if column.needs_replacement() && column.old.generated.is_some() == generated {
+                self.comment(&format!(
+                    "PostgreSQL cannot change how {table}.{} is generated; it is dropped and added again",
+                    column.new.name
+                ));
+                self.alter(
+                    table,
+                    &format!("DROP COLUMN {}", quote_identifier(&column.new.name)),
+                );
+            }
         }
     }
 
@@ -995,16 +1037,20 @@ impl Script {
     fn change_column(&mut self, table: &str, column: &ColumnDiff) {
         let (old, new) = (&column.old, &column.new);
         if column.type_changed() {
-            self.alter_column(
-                table,
-                &new.name,
-                &format!(
-                    "TYPE {} USING {}::{}",
-                    new.data_type,
+            let mut action = format!("TYPE {}", new.data_type);
+            if !converts_without_cast(&old.data_type, &new.data_type) {
+                self.comment(&format!(
+                    "The values of {table}.{} are cast from {} to {}, which can shorten or round them",
+                    new.name, old.data_type, new.data_type
+                ));
+                let _ = write!(
+                    action,
+                    " USING {}::{}",
                     quote_identifier(&new.name),
                     new.data_type
-                ),
-            );
+                );
+            }
+            self.alter_column(table, &new.name, &action);
         }
         if column.nullability_changed() {
             let action = if new.is_nullable { "DROP" } else { "SET" };
@@ -1067,6 +1113,22 @@ impl Script {
             self.add_constraint(table, constraint);
         }
     }
+}
+
+/// Whether PostgreSQL changes the type without `USING`: between two lengths of
+/// one type, and to a character type. A value that is too long then stops the
+/// script, where a cast would cut it off and say nothing.
+fn converts_without_cast(old: &str, new: &str) -> bool {
+    // `character varying(3)[]` is `character varying` and an array.
+    let parts = |data_type: &str| {
+        let plain = data_type.split(" COLLATE ").next().unwrap_or_default();
+        let element = plain.trim_end_matches("[]");
+        let name = element.split('(').next().unwrap_or_default().to_owned();
+        (name, element.len() < plain.len())
+    };
+    let ((old, old_array), (new, new_array)) = (parts(old), parts(new));
+    old_array == new_array
+        && (old == new || matches!(new.as_str(), "text" | "character varying" | "character"))
 }
 
 /// Generates a reviewable, transactional SQL migration script that changes the
@@ -1356,6 +1418,7 @@ pub fn render_diff_json(diff: &SchemaDiff) -> String {
         total_changes: usize,
         added_tables: Vec<Added<'a>>,
         dropped_tables: &'a [String],
+        dropped_partitions: &'a [String],
         modified_tables: Vec<Modified<'a>>,
         added_sequences: Vec<&'a str>,
         dropped_sequences: &'a [String],
@@ -1378,6 +1441,7 @@ pub fn render_diff_json(diff: &SchemaDiff) -> String {
             })
             .collect(),
         dropped_tables: &diff.dropped_tables,
+        dropped_partitions: &diff.dropped_partitions,
         modified_tables: diff
             .modified_tables
             .iter()

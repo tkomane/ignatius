@@ -1855,6 +1855,8 @@ pub async fn schema_snapshot(
 
     const TABLES_QUERY: &str = "SELECT c.relname::text AS table_name, \
          pg_catalog.pg_get_partkeydef(c.oid) AS partition_key, \
+         ARRAY(SELECT member.relid::text FROM pg_catalog.pg_partition_tree(c.oid) member \
+               WHERE c.relkind = 'p' AND member.level > 0 ORDER BY 1) AS partitions, \
          (c.relkind = 'f' OR c.relispartition OR c.reloftype <> 0 \
           OR EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhrelid = c.oid) \
           OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend e \
@@ -1987,6 +1989,7 @@ pub async fn schema_snapshot(
             constraints: Vec::new(),
             indexes: Vec::new(),
             partition_key: row.get("partition_key"),
+            partitions: row.get("partitions"),
         });
     }
     let mut constraints = std::collections::BTreeMap::<String, Vec<ConstraintDef>>::new();
