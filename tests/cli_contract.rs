@@ -7532,6 +7532,9 @@ FOR EACH ROW EXECUTE FUNCTION public.wait();"
                  WHERE state = 'active' AND query LIKE '%{name}%' AND pid <> pg_backend_pid()"
             );
             assert_eq!(count(&uri, &stop), "1", "{command}");
+            // The signal is not the end of it, and the next round counts again.
+            let left = stop.replace("count(pg_terminate_backend(pid))", "count(*)");
+            wait_for_count(&uri, &left, "0", "the statement ends");
         }
     }
 }
