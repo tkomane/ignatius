@@ -1105,7 +1105,7 @@ fn a_signal_registration_failure_never_acquires_the_terminal() {
     assert!(!acquired.get(), "no terminal mode may be taken");
     assert_eq!(error.kind, DiagnosticKind::Internal);
     assert_eq!(error.kind.exit_code(), ExitCode::Internal);
-    assert_eq!(error.headline, "could not prepare SIGTERM handling");
+    assert_eq!(error.headline, "could not prepare signal handling");
     assert_eq!(error.attempted, "opening the interactive client");
     assert!(
         error

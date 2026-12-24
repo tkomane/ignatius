@@ -648,7 +648,7 @@ async fn event_loop(
     open_setup: bool,
     no_setup: bool,
     guard: &mut crate::ui::TerminalGuard,
-    #[cfg(unix)] termination: tokio::signal::unix::Signal,
+    #[cfg(unix)] termination: Termination,
 ) -> Result<ExitCode, Diagnostic> {
     let crate::config::Loaded {
         config,
@@ -1897,6 +1897,20 @@ async fn event_loop(
 
     Ok(ExitCode::Success)
     }.await;
+
+    // A terminal that is gone, as after a hangup, can fail the next frame before
+    // the signal is read. The drafts are kept all the same.
+    if result.is_err()
+        && let Some(recovery) = recovery.as_mut()
+    {
+        let _ = recovery.checkpoint(&model.buffers, true);
+    }
+    // Dropping the renderer shows the cursor, and prints a failure to do so. When
+    // the terminal has gone, standard error can be gone with it, and that print
+    // would panic.
+    if terminal.show_cursor().is_err() {
+        std::mem::forget(terminal);
+    }
     install_rx.close();
     let installed = retire_notice_sources(&mut model, &session, &metadata).await;
     shutdown_pending_installs(
@@ -2417,31 +2431,61 @@ fn mouse_modifiers(modifiers: event::KeyModifiers) -> crate::app::message::Mouse
     }
 }
 
+/// The signals that ask the whole client to end: SIGTERM, SIGINT and SIGHUP.
+///
+/// Ctrl+C typed in the client is not one of them. The terminal is in raw mode, so
+/// it arrives as a key and keeps its own meaning. A SIGINT comes from outside.
+#[cfg(unix)]
+#[derive(Debug)]
+struct Termination {
+    terminate: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
+    hangup: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Termination {
+    fn register() -> std::io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self {
+            terminate: signal(SignalKind::terminate())?,
+            interrupt: signal(SignalKind::interrupt())?,
+            hangup: signal(SignalKind::hangup())?,
+        })
+    }
+
+    /// Waits for the first of them.
+    async fn recv(&mut self) -> Option<()> {
+        tokio::select! {
+            signal = self.terminate.recv() => signal,
+            signal = self.interrupt.recv() => signal,
+            signal = self.hangup.recv() => signal,
+        }
+    }
+}
+
 /// Registers termination before acquisition, while the runtime is entered but
 /// does not need to have polled its driver or any spawned task.
 #[cfg(unix)]
 fn prepare_terminal<G>(
     runtime: &tokio::runtime::Runtime,
     acquire: impl FnOnce() -> Result<G, Diagnostic>,
-) -> Result<(G, tokio::signal::unix::Signal), Diagnostic> {
+) -> Result<(G, Termination), Diagnostic> {
     let _entered = runtime.enter();
-    register_then_acquire(
-        || tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()),
-        acquire,
-    )
+    register_then_acquire(Termination::register, acquire)
 }
 
 /// The constructor boundary keeps a registration failure ahead of every
 /// terminal side effect without adding an application flag or signal mode.
 #[cfg(unix)]
 fn register_then_acquire<G>(
-    register: impl FnOnce() -> std::io::Result<tokio::signal::unix::Signal>,
+    register: impl FnOnce() -> std::io::Result<Termination>,
     acquire: impl FnOnce() -> Result<G, Diagnostic>,
-) -> Result<(G, tokio::signal::unix::Signal), Diagnostic> {
+) -> Result<(G, Termination), Diagnostic> {
     let termination = register().map_err(|error| {
         Diagnostic::new(
             DiagnosticKind::Internal,
-            "could not prepare SIGTERM handling",
+            "could not prepare signal handling",
             "opening the interactive client",
         )
         .likely_cause(error.to_string())
@@ -2453,10 +2497,7 @@ fn register_then_acquire<G>(
 
 /// Routes Unix termination to cleanup regardless of the active input surface.
 /// Windows retains its existing Ctrl+C receiver.
-fn spawn_signal_watcher(
-    tx: mpsc::UnboundedSender<Message>,
-    #[cfg(unix)] mut term: tokio::signal::unix::Signal,
-) {
+fn spawn_signal_watcher(tx: mpsc::UnboundedSender<Message>, #[cfg(unix)] mut term: Termination) {
     #[cfg(unix)]
     tokio::spawn(async move {
         if term.recv().await.is_some() {

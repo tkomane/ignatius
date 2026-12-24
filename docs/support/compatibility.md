@@ -2060,9 +2060,10 @@ preserves the terminal's native text selection even when mouse capture is active
 Bracketed paste is enabled during full-screen sessions and cleanly restored on exit,
 with pasted payloads capped at 1 MiB.
 
-Unix SIGTERM closes the workbench even while a key chord or modal is active.
-It restores the terminal and leaves interrupted drafts available in the
-recovery journal when recovery is enabled. Owned macOS PTY checks cover a
+On Unix, SIGTERM, SIGINT and SIGHUP from outside close the workbench even while a
+key chord or modal is active. `Ctrl+C` typed in the workbench is a key and keeps its
+own meaning. The signal restores the terminal and leaves interrupted drafts available in the
+recovery journal when recovery is enabled. Owned macOS PTY checks of SIGTERM cover a
 successful exit, restored modes and cooked input after a single signal, and
 reopening a preserved draft.
 

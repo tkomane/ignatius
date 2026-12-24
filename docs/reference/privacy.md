@@ -33,7 +33,7 @@ If recovery retained only the beginning of a draft, the capsule, recovery
 status and SQL export identify the missing tail. The warning stays with
 the recovered draft through later edits and checkpoints.
 
-On Unix, an external `SIGTERM` closes the workbench and keeps interrupted
+On Unix, an external `SIGTERM`, `SIGINT` or `SIGHUP` closes the workbench and keeps interrupted
 drafts available for recovery. Deliberate Quit records a clean exit after any
 earlier recovery decision has been resolved.
 
