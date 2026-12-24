@@ -15,6 +15,7 @@ fn target(sslmode: SslMode) -> ConnectionTarget {
         root_cert: None,
         client_cert: None,
         client_key: None,
+        withhold_client_cert: false,
         application_name: "ignatius".into(),
         connect_timeout: Duration::from_secs(5),
         statement_timeout: None,

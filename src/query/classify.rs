@@ -22,7 +22,7 @@
 //! A cleverer version would be wrong in subtler ways, which is worse.
 
 use crate::query::statements::{
-    Statement, Strings, legacy_reading, single_statement, split, strip_comments_in,
+    Statement, Strings, legacy_reading, single_statement, split, strip_comments_in, unquoted_text,
 };
 
 /// What a statement appears to do.
@@ -90,6 +90,14 @@ fn classify_in(statement: &Statement, strings: Strings) -> Impact {
         return Impact::Read;
     };
 
+    // `SELECT ... INTO orders_copy` creates a table. INTO is a reserved word, so
+    // outside quotes a query has it nowhere else.
+    let creates_a_table = matches!(first, "select" | "with")
+        && contains_word(
+            &unquoted_text(&statement.text, strings).to_lowercase(),
+            "into",
+        );
+
     // A CTE can hide a write in its tail, and that is common enough to handle.
     if first == "with" {
         let text = strip_comments_in(&statement.text, strings).to_lowercase();
@@ -102,6 +110,11 @@ fn classify_in(statement: &Statement, strings: Strings) -> Impact {
                 };
             }
         }
+    }
+    if creates_a_table {
+        return Impact::Structural;
+    }
+    if first == "with" {
         return Impact::Read;
     }
 
