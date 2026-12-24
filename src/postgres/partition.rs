@@ -74,13 +74,17 @@ pub async fn partition_snapshot(
     let mut parents = Vec::with_capacity(parent_rows.len().min(MAX_PARENTS));
     let mut index_by_oid: HashMap<u32, usize> = HashMap::new();
     for row in parent_rows.iter().take(MAX_PARENTS) {
+        // NULL when the table was dropped after the statement listed it.
+        let Some(key_def) = get(row, "key_def")? else {
+            continue;
+        };
         let oid: u32 = get(row, "parent_oid")?;
         index_by_oid.insert(oid, parents.len());
         parents.push(PartitionParent {
             schema: get(row, "schema")?,
             table: get(row, "table_name")?,
             strategy: PartitionStrategy::from_catalog(&get::<String>(row, "strategy")?),
-            key_def: get(row, "key_def")?,
+            key_def,
             key_type: get(row, "key_type")?,
             partitions: Vec::new(),
         });
@@ -100,11 +104,18 @@ pub async fn partition_snapshot(
         let Some(index) = index_by_oid.get(&parent_oid).copied() else {
             continue;
         };
+        // The size is NULL when the partition was dropped after the statement
+        // listed it, the bound when it was attached after that.
+        let (Some(bound), Some(total_bytes)) =
+            (get(row, "bound")?, get::<Option<i64>>(row, "total_bytes")?)
+        else {
+            continue;
+        };
         parents[index].partitions.push(PartitionEntry {
             schema: get(row, "child_schema")?,
             name: get(row, "child")?,
-            bound: get(row, "bound")?,
-            total_bytes: get::<i64>(row, "total_bytes")?.max(0) as u64,
+            bound,
+            total_bytes: total_bytes.max(0) as u64,
             estimated_rows: get(row, "estimated_rows")?,
         });
     }

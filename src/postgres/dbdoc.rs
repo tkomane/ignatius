@@ -163,10 +163,14 @@ impl Session {
             .map_err(|error| from_query_error(&error, 1))?;
         for row in rows {
             let relation: String = row.get(0);
+            // NULL when the index was dropped after the statement listed it.
+            let Some(definition) = row.get(2) else {
+                continue;
+            };
             if let Some(table) = document.relations.iter_mut().find(|r| r.name == relation) {
                 table.indexes.push(IndexDocument {
                     name: row.get(1),
-                    definition: row.get(2),
+                    definition,
                     unique: row.get(3),
                     primary: row.get(4),
                 });
@@ -196,11 +200,15 @@ impl Session {
             .map_err(|error| from_query_error(&error, 1))?;
         for row in rows {
             let relation: String = row.get(0);
+            // NULL when the constraint was dropped after the statement listed it.
+            let Some(definition) = row.get(3) else {
+                continue;
+            };
             if let Some(table) = document.relations.iter_mut().find(|r| r.name == relation) {
                 table.constraints.push(ConstraintDocument {
                     name: row.get(1),
                     kind: row.get(2),
-                    definition: row.get(3),
+                    definition,
                 });
             }
         }

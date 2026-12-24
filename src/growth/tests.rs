@@ -10,7 +10,7 @@ fn relation(name: &str, total: u64) -> RelationGrowth {
         total_bytes: total,
         heap_bytes: total / 2,
         index_bytes: total / 4,
-        toast_bytes: total - (total / 2) - (total / 4),
+        toast_bytes: Some(total - (total / 2) - (total / 4)),
         estimated_rows: Some(1000),
         live_tuples: 1000,
         dead_tuples: 0,

@@ -76,8 +76,15 @@ pub(super) async fn explain_single(
     analyze: bool,
     label: &str,
 ) -> Result<PlanSnapshot, Diagnostic> {
+    let json = explain_json(client, &explain_sql(stmt_text, analyze)).await?;
+    parse_extended_explain_json(label, &json)
+}
+
+/// Run one `EXPLAIN` that asks for `FORMAT JSON`. Its column has the type `json`,
+/// which the driver does not read as a string.
+pub(super) async fn explain_json(client: &Client, explain: &str) -> Result<String, Diagnostic> {
     let row = client
-        .query_one(&explain_sql(stmt_text, analyze), &[])
+        .query_one(explain, &[])
         .await
         .map_err(|error| from_query_error(&error, 1))?;
     if row.len() != 1 {
@@ -87,8 +94,9 @@ pub(super) async fn explain_single(
     if bytes.len() > MAX_PLAN_JSON_BYTES {
         return Err(plan_too_large());
     }
-    let json = std::str::from_utf8(bytes).map_err(|_| invalid_plan_response())?;
-    parse_extended_explain_json(label, json)
+    std::str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|_| invalid_plan_response())
 }
 
 /// PostgreSQL's binary JSON format is UTF-8 text. Borrow it until size admission.
@@ -116,7 +124,7 @@ fn explain_sql(statement: &str, analyze: bool) -> String {
     format!("EXPLAIN ({options}) {statement}")
 }
 
-fn invalid_plan_response() -> Diagnostic {
+pub(super) fn invalid_plan_response() -> Diagnostic {
     Diagnostic::new(
         DiagnosticKind::Query,
         "PostgreSQL returned an invalid JSON plan row",

@@ -11,18 +11,18 @@ fn checkpointer_stats_timed_and_backend_ratios() {
         sync_time_ms: 3500.0,
         buffers_checkpoint: 8000,
         buffers_clean: 1500,
-        buffers_backend: 500,
-        buffers_backend_fsync: 0,
+        buffers_backend: Some(500),
+        buffers_backend_fsync: Some(0),
         buffers_alloc: 25000,
     };
 
     assert!((stats.timed_ratio() - 90.0).abs() < 0.001);
     // Total written = 8000 + 1500 + 500 = 10000. Backend = 500 => 5.0%
-    assert!((stats.backend_write_ratio() - 5.0).abs() < 0.001);
+    assert!((stats.backend_write_ratio().expect("counted") - 5.0).abs() < 0.001);
 
     let empty = CheckpointerStats::default();
     assert_eq!(empty.timed_ratio(), 100.0);
-    assert_eq!(empty.backend_write_ratio(), 0.0);
+    assert_eq!(empty.backend_write_ratio(), None);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn format_bytes_handles_various_scales() {
 fn telemetry_report_renders_table_json_and_plain() {
     let mut report = TelemetryReport::default();
     report.wal.current_lsn = "0/15A20B0".to_string();
-    report.wal.wal_bytes = 1024 * 1024 * 15;
+    report.wal.wal_bytes = Some(1024 * 1024 * 15);
     report.wal.archived_count = 142;
     report.checkpointer.timed_checkpoints = 100;
     report.checkpointer.requested_checkpoints = 5;
@@ -148,7 +148,7 @@ fn telemetry_report_renders_table_json_and_plain() {
         autovacuum_freeze_max_age: 200_000_000,
         wraparound_pct: 0.75,
         oldest_table_name: Some("orders".to_string()),
-        oldest_table_age: 14_900_000,
+        oldest_table_age: Some(14_900_000),
     });
 
     report.standbys.push(ReplicationStandby {
@@ -158,9 +158,9 @@ fn telemetry_report_renders_table_json_and_plain() {
         state: "streaming".to_string(),
         sync_state: "async".to_string(),
         sent_lsn: Some("0/15A20B0".to_string()),
-        write_lag_bytes: 0,
-        flush_lag_bytes: 0,
-        replay_lag_bytes: 128,
+        write_lag_bytes: Some(0),
+        flush_lag_bytes: Some(0),
+        replay_lag_bytes: Some(128),
         replay_lag_ms: Some(1.2),
     });
 
@@ -213,4 +213,34 @@ fn the_report_escapes_every_server_text() {
         }
         .render_plain(TelemetrySection::All)
     });
+}
+
+#[test]
+fn what_the_server_did_not_give_reads_unknown_and_not_zero() {
+    let report = TelemetryReport {
+        standbys: vec![ReplicationStandby {
+            sync_state: "unknown".to_string(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let text = report.render_table(TelemetrySection::All);
+    for line in [
+        "WAL Bytes:        unknown (unknown records, unknown FPI)",
+        "WAL Write/Sync:   unknown write / unknown sync",
+    ] {
+        assert!(text.contains(line), "missing {line:?} in:\n{text}");
+    }
+    let checkpoints = text
+        .lines()
+        .find(|line| line.starts_with("0 / 0"))
+        .expect("the checkpoint counters");
+    assert!(checkpoints.trim_end().ends_with("unknown"), "{checkpoints}");
+    let standby = text
+        .lines()
+        .rfind(|line| !line.is_empty())
+        .expect("the standby");
+    assert!(standby.contains(" unknown "), "{standby}");
+    assert!(!standby.contains("0 B"), "{standby}");
+    assert_eq!(report.standbys[0].client_label(), "unknown");
 }

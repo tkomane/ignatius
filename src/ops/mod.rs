@@ -244,8 +244,9 @@ pub struct MaintenanceProgressEntry {
     pub relname: Option<String>,
     /// Command being executed (`VACUUM`, `CREATE INDEX`, `CLUSTER`).
     pub command: String,
-    /// Current execution phase.
-    pub phase: String,
+    /// Current execution phase. `None` when PostgreSQL hides it, as it does for
+    /// an operation of another role.
+    pub phase: Option<String>,
     /// Total number of heap blocks to process.
     pub heap_blks_total: Option<i64>,
     /// Heap blocks already scanned.
@@ -256,6 +257,14 @@ pub struct MaintenanceProgressEntry {
     pub index_vacuum_count: Option<i64>,
     /// Computed progress percentage if total blocks is non-zero.
     pub percent: Option<f64>,
+}
+
+impl MaintenanceProgressEntry {
+    /// The phase, or `unknown` when PostgreSQL hides it.
+    #[must_use]
+    pub fn phase_label(&self) -> &str {
+        self.phase.as_deref().unwrap_or("unknown")
+    }
 }
 
 /// Result summary of an executed maintenance operation.
@@ -517,7 +526,17 @@ pub fn render_maintenance_progress_table(entries: &[MaintenanceProgressEntry]) -
         let _ = writeln!(
             out,
             "{:<6} │ {:<7} │ {:<20} │ {:<20} │ {:<9} │ {}",
-            e.pid, e.command, rel, e.phase, pct_str, blks
+            e.pid,
+            e.command,
+            rel,
+            e.phase_label(),
+            pct_str,
+            blks
+        );
+    }
+    if entries.iter().any(|entry| entry.phase.is_none()) {
+        out.push_str(
+            "Another role runs the operations with an unknown phase. Membership in pg_read_all_stats shows their progress.\n",
         );
     }
     out.into_string()

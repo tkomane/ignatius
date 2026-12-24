@@ -46,6 +46,32 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
+## What a report cannot see
+
+PostgreSQL gives no answer in some cases. Ignatius shows `unknown`, `-` or `?`
+then, and `null` in JSON, never zero.
+
+- **Sessions and statements of other roles.** A role sees what its own sessions
+  do. `pg_read_all_stats` shows the rest. Without it:
+  - `activity` lists the other sessions of the database with their process and
+    role, but not their state, age, wait or query, and says how many there are.
+    Lock chains still name the session that blocks.
+  - `pool-stats` counts them as connections, and in no state. A parallel or
+    replication worker of another role cannot be told from a client then, and is
+    counted too.
+  - `profile-queries` has no text or identifier for their statements.
+  - `maintain progress` has no phase, table or progress for their operations.
+  - `wal-stats` has no state or lag for a standby.
+- **Counters the version does not have.** `pg_stat_bgwriter` stopped counting the
+  buffers that backends write in PostgreSQL 17. The WAL write and sync times are
+  measured only with `track_wal_io_timing` on. PostgreSQL 18 keeps them in
+  `pg_stat_io`, and `wal-stats` reads them there.
+- **Other databases.** `wal-stats` names the oldest table, and `maintain progress`
+  the table it works on, only in the connected database.
+- **Objects dropped while a report reads them.** They are left out. When PostgreSQL
+  raises an error instead of giving no answer, the report ends with that error.
+  Running it again works.
+
 ## Authentication
 
 | Method | Status |

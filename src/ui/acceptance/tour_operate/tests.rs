@@ -48,7 +48,7 @@ fn backend(
         state: state.into(),
         wait_event_type: Some("Client".into()),
         wait_event: Some("ClientRead".into()),
-        query_age_ms: age_ms,
+        query_age_ms: Some(age_ms),
         xact_age_ms: None,
         query: query.into(),
         blocked_by: Vec::new(),
@@ -61,7 +61,7 @@ fn backend(
 fn waiting(mut process: BackendProcess, blocker: i32, lock: &str) -> BackendProcess {
     process.wait_event_type = Some("Lock".into());
     process.wait_event = Some("relation".into());
-    process.xact_age_ms = Some(process.query_age_ms);
+    process.xact_age_ms = process.query_age_ms;
     process.blocked_by = vec![blocker];
     process.lock_summary = Some(lock.into());
     process
