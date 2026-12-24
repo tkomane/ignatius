@@ -346,21 +346,27 @@ fn a_report_reaches_the_reader_of_a_named_pipe() {
 
     let deadline = Instant::now() + Duration::from_secs(30);
     let ended = loop {
-        if let Some(status) = sync.try_wait().expect("wait") {
-            break Some(status);
+        if sync.try_wait().expect("wait").is_some() {
+            break true;
         }
         if Instant::now() > deadline {
             let _ = sync.kill();
-            let _ = sync.wait();
-            break None;
+            break false;
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    if ended.is_none() {
+    let done = sync.wait_with_output().expect("sync");
+    // A command that failed before it opened the pipe leaves its reader waiting
+    // for a writer for ever.
+    if !done.status.success() {
         let _ = reader.kill();
     }
     let report = stdout(&reader.wait_with_output().expect("cat"));
-    let ended = ended.expect("the sync waits for a reader that it has sent away");
-    assert_eq!(ended.code(), Some(0));
+    assert!(
+        ended,
+        "the sync waits for a reader that it has sent away: {}",
+        stderr(&done)
+    );
+    assert_eq!(done.status.code(), Some(0), "{}", stderr(&done));
     assert!(report.contains("COMPLETED"), "{report:?}");
 }
