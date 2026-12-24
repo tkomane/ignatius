@@ -194,6 +194,78 @@ fn a_shorter_type_does_not_cut_values_off() {
     assert!(source.diff(&target, "sql").contains("No differences in"));
 }
 
+/// A number or a time loses digits without a word when its type keeps fewer of
+/// them. The script names each such column, and only those.
+#[test]
+fn a_type_that_rounds_values_is_announced() {
+    // The column's type, a value, the new type, and whether the value changes.
+    let changes = [
+        ("numeric(10,2)", "1.55", "numeric(5,0)", true),
+        ("numeric", "1.55", "numeric(5,1)", true),
+        ("numeric(10,2)[]", "{1.55,NULL}", "numeric(5,1)[]", true),
+        ("numeric(5,1)", "1.5", "numeric(10,1)", false),
+        ("numeric(10,2)", "1.55", "numeric(5,2)", false),
+        ("timestamp", "2026-12-24 10:00:00.75", "timestamp(0)", true),
+        (
+            "timestamptz(3)",
+            "2026-12-24 10:00:00.75+00",
+            "timestamptz(0)",
+            true,
+        ),
+        (
+            "timestamptz(3)",
+            "2026-12-24 10:00:00.75+00",
+            "timestamp(3)",
+            true,
+        ),
+        ("timestamp(0)", "2026-12-24 10:00:00", "timestamp(3)", false),
+        ("time(3)[]", "{10:00:00.75}", "time(0)[]", true),
+        (
+            "time(3) with time zone",
+            "10:00:00.75+02",
+            "time(0) with time zone",
+            true,
+        ),
+        ("interval", "1 day 00:00:01.75", "interval(0)", true),
+        ("interval second(3)", "1.755", "interval second(2)", true),
+        (
+            "interval second(3)[]",
+            "{1.755}",
+            "interval second(0)[]",
+            true,
+        ),
+        ("interval", "1 day 02:00", "interval day", true),
+        ("interval second(0)", "2", "interval second(3)", false),
+        ("varchar(5)", "abc", "varchar(9)", false),
+    ];
+    let columns = |types: Vec<&str>| {
+        let columns: Vec<String> = types
+            .iter()
+            .enumerate()
+            .map(|(at, data_type)| format!("c{at} {data_type}"))
+            .collect();
+        format!("CREATE TABLE t ({})", columns.join(", "))
+    };
+    let Some(source) = Database::new(&columns(changes.map(|c| c.0).to_vec())) else {
+        return;
+    };
+    let target = Database::new(&columns(changes.map(|c| c.2).to_vec())).expect("server");
+    let values = changes.map(|c| format!("'{}'", c.1)).join(", ");
+    source.sql(&format!("INSERT INTO t VALUES ({values})"));
+    let read = |at: usize| source.sql(&format!("SELECT c{at}::text FROM t"));
+    let before: Vec<String> = (0..changes.len()).map(read).collect();
+
+    let script = source.diff(&target, "sql");
+    source.sql(&script);
+    assert!(source.diff(&target, "sql").contains("No differences in"));
+    let said = words(&script);
+    for (at, (old, _, new, changed)) in changes.into_iter().enumerate() {
+        assert_eq!(read(at) != before[at], changed, "c{at}: {old} to {new}");
+        let announced = said.contains(&format!("The values of t.c{at} "));
+        assert_eq!(announced, changed, "c{at}: {old} to {new}\n{script}");
+    }
+}
+
 /// Dropping a partitioned table drops its partitions, also those in another schema,
 /// and no `CASCADE` is needed for it.
 #[test]

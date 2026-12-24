@@ -567,7 +567,49 @@ fn a_type_is_changed_with_a_cast_only_where_postgres_needs_one() {
         ("text", "text[]", true),
         ("bit varying(4)", "bit(2)", true),
         ("text", "\"character varying\"", true),
+        (
+            "timestamp without time zone",
+            "timestamp(0) without time zone",
+            false,
+        ),
+        (
+            "time(3) with time zone[]",
+            "time(0) with time zone[]",
+            false,
+        ),
+        // Both begin with `timestamp(3)`, and the time zone is lost.
+        (
+            "timestamp(3) with time zone",
+            "timestamp(3) without time zone",
+            true,
+        ),
+        ("interval", "interval day", true),
     ] {
         assert_eq!(!converts_without_cast(old, new), cast, "{old} -> {new}");
+    }
+}
+
+#[test]
+fn a_lower_precision_rounds_and_a_higher_one_does_not() {
+    for (old, new, rounded) in [
+        ("numeric(10,2)", "numeric(5,0)", true),
+        ("numeric", "numeric(5,2)[]", true),
+        ("numeric(5,0)", "numeric(5,-2)", true),
+        ("numeric(10,2)", "numeric(5,2)", false),
+        ("numeric(5,0)", "numeric(10,2)", false),
+        ("numeric(5,0)", "numeric", false),
+        (
+            "timestamp without time zone",
+            "timestamp(0) without time zone",
+            true,
+        ),
+        ("time(3) with time zone", "time(0) with time zone", true),
+        ("time without time zone", "time(6) without time zone", false),
+        ("interval second(3)", "interval second(2)", true),
+        ("interval day to second(2)", "interval day to second", false),
+        ("character varying(9)", "character varying(3)", false),
+        ("\"timeline\"(3)", "\"timeline\"(2)", false),
+    ] {
+        assert_eq!(rounds(old, new), rounded, "{old} -> {new}");
     }
 }
