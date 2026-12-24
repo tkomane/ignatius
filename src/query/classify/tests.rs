@@ -35,6 +35,29 @@ fn writes_are_recognised_as_writes() {
 }
 
 #[test]
+fn a_query_that_creates_a_table_is_not_a_read() {
+    for sql in [
+        "SELECT id INTO copy FROM orders",
+        "select * into temp copy from orders",
+        "WITH x AS (SELECT 1 AS id) SELECT id/**/INTO copy FROM x",
+        "EXPLAIN ANALYZE SELECT id INTO copy FROM orders",
+        "SELECT E'\\'' INTO copy",
+    ] {
+        assert_eq!(impact(sql), Impact::Structural, "{sql}");
+    }
+    for sql in [
+        "SELECT 'moved into place'",
+        "SELECT \"into\" FROM orders -- into",
+        "SELECT $$into$$, $t$ into $t$, $1",
+        "SELECT intoxicated, into_date FROM orders",
+        "WITH x AS (SELECT 'go into') SELECT * FROM x",
+        "EXPLAIN SELECT id INTO copy FROM orders",
+    ] {
+        assert_eq!(impact(sql), Impact::Read, "{sql}");
+    }
+}
+
+#[test]
 fn the_statements_people_regret_are_marked_destructive() {
     for sql in [
         "DROP TABLE orders",

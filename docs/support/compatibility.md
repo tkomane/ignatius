@@ -489,7 +489,8 @@ Windows.
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
 `sslcertmode=disable` (`PGSSLCERTMODE`) keeps the client certificate from being
-sent.
+sent. `backup` and `restore` pass it on, and the PostgreSQL client tools know it
+from version 16.
 
 ### Server options and refused parameters
 
@@ -1224,8 +1225,9 @@ The classification reads leading keywords. It handles comments and writes hidden
 in a common table expression, and it treats anything it does not recognise as a
 write. `EXPLAIN` is a read, but `EXPLAIN ANALYZE` (in either the word form or the
 parenthesised option list) executes its statement, so it is judged by that
-statement: `EXPLAIN ANALYZE DELETE ...` is destructive. It cannot see inside a
-function, so `SELECT wipe_all()` is a read as far as it can tell. The one function
+statement: `EXPLAIN ANALYZE DELETE ...` is destructive. `SELECT ... INTO` creates
+a table and counts as a change of structure. It cannot see inside a function, so
+`SELECT wipe_all()` is a read as far as it can tell. The one function
 it knows is `pg_terminate_backend`: a statement that calls it ends a session, and
 asks first on production. `--read-only` does not stand in for that answer. **It is
 advisory and is described that way wherever it appears.**
