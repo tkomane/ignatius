@@ -1934,11 +1934,12 @@ fn plan_rows_use_tree_chevrons_and_compact_observed_metrics_in_ascii() {
 fn modal_fitting_falls_back_to_the_tallest_box_when_content_depends_on_height() {
     let area = Rect::new(0, 0, 100, 30);
     let pres = ascii_presentation();
+    let keys = ModalKeys::brackets(&[("Esc", "Close")]);
     // A body whose first row reports its own height would read differently
     // in a shorter box, so the fitted box must not be used.
     let render = |fit: &ModalFit, target: &mut Buffer| {
-        if let Some((_, _, body, _, _)) =
-            modal_inner_layout(" Probe ".to_owned(), &pres, area, target, fit)
+        if let Some((_, _, body, _)) =
+            modal_inner_layout(" Probe ".to_owned(), &keys, &pres, area, target, fit)
         {
             Paragraph::new(format!("{} rows fit", body.height)).render(body, target);
         }
@@ -1951,8 +1952,8 @@ fn modal_fitting_falls_back_to_the_tallest_box_when_content_depends_on_height() 
 
     // A body that does not depend on its height is fitted.
     let steady = |fit: &ModalFit, target: &mut Buffer| {
-        if let Some((_, _, body, _, _)) =
-            modal_inner_layout(" Probe ".to_owned(), &pres, area, target, fit)
+        if let Some((_, _, body, _)) =
+            modal_inner_layout(" Probe ".to_owned(), &keys, &pres, area, target, fit)
         {
             Paragraph::new("one line").render(body, target);
         }

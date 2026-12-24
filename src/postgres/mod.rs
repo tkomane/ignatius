@@ -7,6 +7,7 @@ pub mod bench;
 pub mod cluster;
 pub mod crud;
 mod dbdoc;
+mod ddl;
 pub mod drill;
 pub mod error;
 mod fleet;
@@ -22,6 +23,7 @@ pub mod session;
 mod settings;
 pub mod snapshot;
 mod structured;
+mod sync_tables;
 pub mod tls;
 
 pub use bench::BenchmarkCancelHandle;

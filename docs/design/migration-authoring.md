@@ -8,19 +8,35 @@ and refuses to guess when the files and the ledger disagree.
 A migration is named `<version>_<name>.sql`, for example
 `001_create_users.sql`. The version must be numeric; files are ordered by its
 numeric value, so `2_` follows `1_` and `010_` follows `9_`. Duplicate versions
-are refused before anything runs.
+are refused before anything runs. Only names that end in `.sql` are read. A file
+that looks like a migration but ends otherwise, such as `001_a.SQL`, is named on
+standard error.
 
 ## The runner owns the transaction
 
-Every migration and its ledger row commit together. A file must not contain
-`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT` or `RELEASE`; the runner refuses such
-a file before writing. String literals, quoted identifiers, comments and
-dollar-quoted function bodies are ignored by that check, so a PL/pgSQL body may
-still contain `BEGIN ... END`.
+Every migration and its ledger row commit together. A file must not contain a
+statement that begins or ends a transaction: `BEGIN`, `START TRANSACTION`,
+`COMMIT`, `END`, `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE` or
+`PREPARE TRANSACTION`. The runner reads every pending file first and refuses the
+whole run before it writes anything. It names the file, the statement and the
+line. Only the words that open a statement count, so `ON COMMIT DROP`, a column
+called `release`, a PL/pgSQL body and a `BEGIN ATOMIC` body are accepted.
+
+After each file the runner also asks the server whether the transaction is still
+the one it started. If it is not, the file is not recorded as applied and the
+run stops.
 
 If any statement in a migration fails, the whole migration rolls back and the
 runner stops. Earlier migrations in the same run remain applied and ledgered;
-that is the forward-only contract. Fix the failing file with a new version.
+that is the forward-only contract, and the error names them. Fix the failing file
+and run again.
+
+## Every file starts the same way
+
+The role, `search_path` and every other setting a file changes with `SET` or
+`set_config` go back to their starting values before the next file. A migration
+therefore does the same whether it runs alone or after others. A file that needs
+a `search_path` sets its own.
 
 ## Checksums and drift
 
@@ -61,7 +77,13 @@ sessions no longer than that. Once it has its locks, it keeps them until it ends
 
 ## Ledger
 
-The table is `ignatius_schema_migrations`:
+The table is `ignatius_schema_migrations`. The first `apply` creates it in the
+first schema of the `search_path`. The runner finds it once per run and uses its
+full name from then on. If a ledger exists only in a schema that the
+`search_path` does not reach, every `migrate` command refuses and names that
+schema: reading the ledger as empty would run applied migrations again. To keep a
+separate ledger for another schema of the same database, create the table there
+first.
 
 | Column | Meaning |
 | --- | --- |

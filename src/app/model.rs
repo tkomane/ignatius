@@ -1955,10 +1955,6 @@ pub struct DataSyncState {
     pub selected_idx: usize,
     /// Target connection target or string.
     pub target_endpoint: String,
-    /// Whether dry-run mode is enabled (default true for safety).
-    pub dry_run: bool,
-    /// Whether truncate target tables before insertion is requested.
-    pub truncate: bool,
     /// Whether an asynchronous operation is in flight.
     pub loading: bool,
     /// Status or diagnostic message shown in footer.
@@ -1975,8 +1971,6 @@ impl Default for DataSyncState {
             active_tab: 0,
             selected_idx: 0,
             target_endpoint: String::new(),
-            dry_run: true,
-            truncate: false,
             loading: true,
             status_message: None,
             sync_report: None,
@@ -2014,26 +2008,6 @@ impl DataSyncState {
     pub fn set_tab(&mut self, tab: usize) {
         self.active_tab = tab;
         self.selected_idx = 0;
-    }
-
-    /// Toggles the dry-run safety flag.
-    pub fn toggle_dry_run(&mut self) {
-        self.dry_run = !self.dry_run;
-        self.status_message = Some(if self.dry_run {
-            "Dry-run mode ENABLED: verification queries only (no writes)".to_string()
-        } else {
-            "Dry-run mode DISABLED: live streaming writes enabled".to_string()
-        });
-    }
-
-    /// Toggles the truncate-before-insertion flag.
-    pub fn toggle_truncate(&mut self) {
-        self.truncate = !self.truncate;
-        self.status_message = Some(if self.truncate {
-            "Truncate target tables ENABLED (in reverse topological order)".to_string()
-        } else {
-            "Truncate target tables DISABLED".to_string()
-        });
     }
 }
 

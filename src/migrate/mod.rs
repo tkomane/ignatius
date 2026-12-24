@@ -4,7 +4,9 @@
 //! with ledger rows supplied by the session layer; it never applies SQL.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
-use crate::query::value::ReportText;
+use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
+use crate::query::statements;
+use crate::query::value::{ReportText, sanitize_for_display};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,65 @@ pub const MAX_MIGRATIONS: usize = 1000;
 
 /// Largest migration file accepted.
 pub const MAX_MIGRATION_BYTES: usize = 4 * 1024 * 1024;
+
+/// Where the ledger is, or where the first apply creates it.
+///
+/// Resolved once per run, so a migration that changes `search_path` cannot
+/// change which table the runner reads and writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ledger {
+    /// The ledger exists in this schema.
+    Found(String),
+    /// No ledger exists. The first apply creates it in this schema, the first
+    /// one on the search path, when there is one.
+    Absent(Option<String>),
+}
+
+impl Ledger {
+    /// Decides from every ledger table in the database, given in search path
+    /// order with whether that path reaches it, and the current schema.
+    ///
+    /// # Errors
+    ///
+    /// Refuses when a ledger exists only where the search path does not reach:
+    /// reading it as absent would run applied migrations again.
+    pub fn locate(
+        ledgers: Vec<(String, bool)>,
+        current_schema: Option<String>,
+    ) -> Result<Self, Diagnostic> {
+        if let Some((schema, _)) = ledgers.iter().find(|(_, reached)| *reached) {
+            return Ok(Self::Found(schema.clone()));
+        }
+        let Some((first, _)) = ledgers.first() else {
+            return Ok(Self::Absent(current_schema));
+        };
+        let schemas: Vec<String> = ledgers
+            .iter()
+            .map(|(schema, _)| quote_identifier(schema))
+            .collect();
+        Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "a migration ledger exists in schema {}, which this session's search_path does not reach",
+                schemas.join(", ")
+            ),
+            "finding the migration ledger",
+        )
+        .likely_cause(
+            "this role has another search_path than the one that applied the migrations, or no USAGE on the schema",
+        )
+        .next_action(format!(
+            "connect with a search_path that includes {}; for a separate ledger, first create {LEDGER_TABLE} in the schema that should hold it",
+            quote_identifier(first)
+        )))
+    }
+
+    /// The qualified, quoted ledger table in `schema`.
+    #[must_use]
+    pub fn table(schema: &str) -> String {
+        format!("{}.{LEDGER_TABLE}", quote_identifier(schema))
+    }
+}
 
 /// One migration file on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +330,110 @@ impl MigrationPlan {
     pub fn is_clean(&self) -> bool {
         self.drifted().is_empty() && self.missing().is_empty()
     }
+
+    /// Refuses when a pending file would begin or end a transaction.
+    ///
+    /// # Errors
+    ///
+    /// Names the first such file, statement and line.
+    pub fn refuse_transaction_control(&self, up_to: Option<u64>) -> Result<(), Diagnostic> {
+        for file in self
+            .pending(up_to)
+            .into_iter()
+            .filter_map(|e| e.file.as_ref())
+        {
+            if let Some(found) = transaction_control(&file.sql) {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    format!(
+                        "migration {} contains transaction control: {} on line {}",
+                        file.raw_version, found.statement, found.line
+                    ),
+                    "applying migrations",
+                )
+                .likely_cause("the runner owns the transaction around each migration")
+                .next_action("remove that statement from the file; nothing was applied"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Adds to a failure which migrations of the run were already committed.
+#[must_use]
+pub fn with_committed(mut failure: Diagnostic, committed: &[AppliedMigration]) -> Diagnostic {
+    let versions: Vec<&str> = committed
+        .iter()
+        .map(|migration| migration.version.as_str())
+        .collect();
+    let committed = match versions[..] {
+        [] => "this run committed no earlier migration".to_owned(),
+        _ => format!(
+            "this run already committed {}, which stay applied",
+            versions.join(", ")
+        ),
+    };
+    failure.next_action = Some(match failure.next_action {
+        Some(next) => format!("{committed}; {next}"),
+        None => committed,
+    });
+    failure
+}
+
+/// Names of files that look like migrations but are not read, because their
+/// name does not end in `.sql`, sorted.
+///
+/// # Errors
+///
+/// Returns a usage diagnostic when the directory cannot be read.
+pub fn ignored(directory: &Path) -> Result<Vec<String>, Diagnostic> {
+    let mut names: Vec<String> = directory_paths(directory)?
+        .into_iter()
+        .filter(|path| {
+            let numbered = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.split_once('_'))
+                .is_some_and(|(version, _)| {
+                    !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
+                });
+            let sql = path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"));
+            path.is_file() && !is_sql(path) && (numbered || sql)
+        })
+        .filter_map(|path| {
+            path.file_name()
+                .map(|name| sanitize_for_display(&name.to_string_lossy()))
+        })
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+fn is_sql(path: &Path) -> bool {
+    path.extension().and_then(|extension| extension.to_str()) == Some("sql")
+}
+
+fn directory_paths(directory: &Path) -> Result<Vec<PathBuf>, Diagnostic> {
+    std::fs::read_dir(directory)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect()
+        })
+        .map_err(|error| {
+            Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!(
+                    "failed to read migration directory {}: {error}",
+                    directory.display()
+                ),
+                "discovering migrations",
+            )
+            .likely_cause("the directory does not exist or cannot be read")
+            .next_action("pass an existing directory with --dir")
+        })
 }
 
 /// Discovers and parses every `.sql` file in a directory.
@@ -278,27 +443,8 @@ impl MigrationPlan {
 /// Returns a usage diagnostic for an unreadable directory, a bad file name, a
 /// file over [`MAX_MIGRATION_BYTES`], too many files, or invalid UTF-8.
 pub fn discover(directory: &Path) -> Result<Vec<MigrationFile>, Diagnostic> {
-    let entries = std::fs::read_dir(directory).map_err(|error| {
-        Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!(
-                "failed to read migration directory {}: {error}",
-                directory.display()
-            ),
-            "discovering migrations",
-        )
-        .likely_cause("the directory does not exist or cannot be read")
-        .next_action("pass an existing directory with --dir")
-    })?;
-
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path.extension().and_then(|extension| extension.to_str()) == Some("sql")
-        })
-        .collect();
+    let mut paths = directory_paths(directory)?;
+    paths.retain(|path| path.is_file() && is_sql(path));
     paths.sort();
     if paths.len() > MAX_MIGRATIONS {
         return Err(Diagnostic::new(
@@ -407,62 +553,120 @@ pub fn checksum(bytes: &[u8]) -> String {
     output
 }
 
-/// Returns the byte offset of the first top-level transaction control word.
-///
-/// Protected literals, identifiers and comments are masked first, so a
-/// `BEGIN` inside a function body is not a refusal.
-#[must_use]
-pub fn transaction_control(sql: &str) -> Option<usize> {
-    let masked = mask(sql);
-    let upper = masked.to_ascii_uppercase();
-    ["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"]
-        .iter()
-        .filter_map(|word| first_word(&upper, word))
-        .min()
+/// A statement that begins or ends a transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransactionControl {
+    /// The words that open the statement, for example `END`.
+    pub statement: &'static str,
+    /// One-based line it starts on.
+    pub line: usize,
 }
 
-fn mask(sql: &str) -> String {
-    let mut bytes = sql.as_bytes().to_vec();
-    for token in crate::query::highlight::tokens(sql) {
-        if matches!(
-            token.kind,
-            crate::query::highlight::TokenKind::Literal
-                | crate::query::highlight::TokenKind::Comment
-                | crate::query::highlight::TokenKind::Identifier
-        ) {
-            for byte in &mut bytes[token.start..token.end] {
-                if *byte != b'\n' && *byte != b'\r' {
-                    *byte = b' ';
-                }
+/// Finds the first statement that begins or ends a transaction.
+///
+/// Only the words that open a statement count, so `ON COMMIT DROP` and a column
+/// called `release` are not refused. The statements inside a `BEGIN ATOMIC`
+/// body belong to the function. SQL is also read as PostgreSQL reads it with
+/// `standard_conforming_strings` off.
+#[must_use]
+pub fn transaction_control(sql: &str) -> Option<TransactionControl> {
+    let (start, statement) = control_in(&statements::split(sql))
+        .or_else(|| control_in(&statements::legacy_reading(sql)?))?;
+    Some(TransactionControl {
+        statement,
+        line: 1 + sql[..start].matches('\n').count(),
+    })
+}
+
+fn control_in(statements: &[statements::Statement]) -> Option<(usize, &'static str)> {
+    // How many `BEGIN ATOMIC` and `CASE` are open where a statement starts.
+    let mut open = 0;
+    for statement in statements {
+        let words = bare_words(&statement.text);
+        let opening: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        if open == 0 {
+            let found = match opening[..] {
+                ["BEGIN", ..] => Some("BEGIN"),
+                ["START", ..] => Some("START TRANSACTION"),
+                ["COMMIT", ..] => Some("COMMIT"),
+                ["END", ..] => Some("END"),
+                ["ROLLBACK", ..] => Some("ROLLBACK"),
+                ["ABORT", ..] => Some("ABORT"),
+                ["SAVEPOINT", ..] => Some("SAVEPOINT"),
+                ["RELEASE", ..] => Some("RELEASE"),
+                ["PREPARE", "TRANSACTION", ..] => Some("PREPARE TRANSACTION"),
+                _ => None,
+            };
+            if let Some(found) = found {
+                return Some((statement.start + words[0].start, found));
             }
         }
-    }
-    for byte in &mut bytes {
-        if !byte.is_ascii() {
-            *byte = b' ';
+        let routine = matches!(
+            opening[..],
+            ["CREATE", "FUNCTION" | "PROCEDURE", ..]
+                | ["CREATE", "OR", "REPLACE", "FUNCTION" | "PROCEDURE", ..]
+        );
+        for (index, word) in words.iter().enumerate() {
+            let next = words.get(index + 1).map(|word| word.text.as_str());
+            match word.text.as_str() {
+                "BEGIN" if open == 0 && routine && next == Some("ATOMIC") => open = 1,
+                "CASE" if open > 0 && !word.label => open += 1,
+                "END" if open > 0 && !word.label => open -= 1,
+                _ => {}
+            }
         }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| sql.to_owned())
-}
-
-fn first_word(haystack: &str, word: &str) -> Option<usize> {
-    let bytes = haystack.as_bytes();
-    let mut start = 0;
-    while let Some(found) = haystack[start..].find(word) {
-        let position = start + found;
-        let end = position + word.len();
-        let before = position == 0 || !word_byte(bytes[position - 1]);
-        let after = bytes.get(end).is_none_or(|byte| !word_byte(*byte));
-        if before && after {
-            return Some(position);
-        }
-        start = end;
     }
     None
 }
 
-const fn word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
+/// An unquoted word outside parentheses.
+struct BareWord {
+    /// The word in upper case.
+    text: String,
+    /// Byte offset in the statement.
+    start: usize,
+    /// Whether it can only be a name, because it follows `AS` or a dot.
+    label: bool,
+}
+
+fn bare_words(statement: &str) -> Vec<BareWord> {
+    let bytes = statement.as_bytes();
+    let mut words: Vec<BareWord> = Vec::new();
+    let mut depth = 0usize;
+    let mut dot = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        i = match bytes[i] {
+            b'-' if bytes.get(i + 1) == Some(&b'-') => statements::skip_line_comment(statement, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => statements::skip_block_comment(statement, i),
+            b'\'' => statements::skip_single_quoted(statement, i),
+            b'"' => statements::skip_double_quoted(statement, i),
+            b'$' => statements::skip_dollar_quoted(statement, i).max(i + 1),
+            byte if is_identifier_start(byte) => {
+                let end = unquoted_identifier_end(bytes, i);
+                if depth == 0 {
+                    let label = dot || words.last().is_some_and(|word| word.text == "AS");
+                    words.push(BareWord {
+                        text: statement[i..end].to_ascii_uppercase(),
+                        start: i,
+                        label,
+                    });
+                }
+                dot = false;
+                end
+            }
+            byte => {
+                match byte {
+                    b'(' => depth += 1,
+                    b')' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                dot = byte == b'.' || (dot && byte.is_ascii_whitespace());
+                i + 1
+            }
+        };
+    }
+    words
 }
 
 /// Renders the plan as a table.
@@ -494,6 +698,18 @@ pub fn render_status_table(plan: &MigrationPlan) -> String {
 ///
 /// Returns the serializer error, which for this model means a defect.
 pub fn render_status_json(plan: &MigrationPlan) -> Result<String, serde_json::Error> {
+    render_plan_json(plan, None)
+}
+
+/// Renders the plan as JSON without the pending migrations after `up_to`.
+///
+/// # Errors
+///
+/// Returns the serializer error, which for this model means a defect.
+pub fn render_plan_json(
+    plan: &MigrationPlan,
+    up_to: Option<u64>,
+) -> Result<String, serde_json::Error> {
     #[derive(Serialize)]
     struct Entry<'a> {
         version: &'a str,
@@ -516,6 +732,10 @@ pub fn render_status_json(plan: &MigrationPlan) -> Result<String, serde_json::Er
     let entries = plan
         .entries
         .iter()
+        .filter(|entry| {
+            entry.state != MigrationState::Pending
+                || up_to.is_none_or(|version| entry.version <= version)
+        })
         .map(|entry| Entry {
             version: entry.raw_version(),
             name: entry.name(),
@@ -532,7 +752,7 @@ pub fn render_status_json(plan: &MigrationPlan) -> Result<String, serde_json::Er
         version: 1,
         clean: plan.is_clean(),
         applied: plan.applied(),
-        pending: plan.pending(None).len(),
+        pending: plan.pending(up_to).len(),
         drifted: plan.drifted().len(),
         missing: plan.missing().len(),
         entries,
@@ -553,7 +773,9 @@ pub fn render_plan_sql(plan: &MigrationPlan, up_to: Option<u64>) -> String {
         };
         output.push_str(&format!(
             "-- ---- {} {} ({}) ----\n",
-            file.raw_version, file.name, file.checksum
+            file.raw_version,
+            sanitize_for_display(&file.name),
+            file.checksum
         ));
         output.push_str(file.sql.trim_end());
         if !file.sql.trim_end().ends_with(';') {

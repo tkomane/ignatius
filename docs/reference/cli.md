@@ -45,6 +45,8 @@ A signature chooses the routine, but PostgreSQL still picks what the SQL runs. I
 
 The tables of `run-routine` and `profile-routine` escape control characters in what the server sends, on the terminal and in an `--output` file alike: a line break in a value shows as `\n`. Use `--format json` for the exact values.
 
+`ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that has to stay exact, so they cannot escape a name. When their output holds hidden control or bidirectional characters, in any format, they refuse to show it on a terminal and stop with exit code `2`. Send it to a file or a pipe to get it exactly.
+
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
 `profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
@@ -75,7 +77,9 @@ A table trigger function is checked against each table whose trigger uses it, be
 - The extension does not know which event runs which branch. A function that reads the old rows only for `UPDATE` still gets an error for its `INSERT` trigger, which has none. The finding names that trigger.
 - An event trigger function has no table and is checked without one.
 
-Against a production-classified target, `ignatius query`, `ignatius export` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed. In `query` and `export`, `--read-only` also lets a single data statement run, and the server refuses the write.
+Against a production-classified target, `ignatius query`, `export`, `analytics`, `bench` and `plan-diff --analyze` refuse any non-read statement unless `--allow-write` is passed, and so does `profile-queries --reset`. In `query`, `export`, `analytics` and `plan-diff`, `--read-only` also lets a single data statement run, and the server refuses the write. `ignatius import` and `ignatius restore` need `--confirm-production` there.
+
+`ignatius restore` is not one transaction: after an error the database may hold a part of the archive. `--create` restores into the database named in the archive, not into the target. [Compatibility](../support/compatibility.md#backup-and-restore) has the details, with the TLS policy that `pg_dump` and `pg_restore` get.
 
 ## Exit Codes
 
@@ -98,6 +102,8 @@ Descriptions match each command's `--help`.
 `Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running. `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse` and `plan-diff` do the same, and send no further statement. [Compatibility](../support/compatibility.md#connection-parameters) lists which commands limit how long a statement may take.
 
 `Ctrl+C` during `sync` does the same on the source and the destination, and rolls the destination back. Once the commit was sent it can no longer be cancelled: `sync` waits for the answer, and a second `Ctrl+C` exits `4` with the outcome unknown.
+
+`sync` copies only between tables with the same columns and types, and `--table` stands for exactly one table, as `name` or `schema.name`. It refuses before it writes if a trigger on the destination would run, unless you pass `--allow-triggers`, or if row-level security would hide rows. [Compatibility](../support/compatibility.md#binary-sync-transactions-and-diagnostics) has the details.
 
 `listen` writes what arrived however it ends: exit `0` after the whole `--timeout`, `8` after `Ctrl+C`, and `4` if the connection was lost, when notifications may be missing.
 
@@ -140,6 +146,7 @@ ignatius import "$DATABASE_URL" --table orders --file orders.csv --dry-run
 ignatius export "$DATABASE_URL" "SELECT * FROM orders" --format csv --output orders.csv
 ignatius backup "$DATABASE_URL" --output orders.dump --format custom
 ignatius restore "$DATABASE_URL" --input orders.dump --dry-run
+# The script changes the source schema (public) into the shape of the target schema (reporting)
 ignatius diff "$DATABASE_URL" --source-schema public --target-schema reporting
 
 # Server activity and locks, roles and RLS, routines, LISTEN and NOTIFY, maintenance

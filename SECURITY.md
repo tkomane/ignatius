@@ -37,7 +37,10 @@ untested.
   and that this build does not implement fails the connection rather than being
   ignored.
 - Values and identifiers from the database are escaped before display, so a
-  hostile value cannot emit terminal control sequences.
+  hostile value cannot emit terminal control sequences. Generated SQL has to stay
+  exact, so `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` refuse to
+  show their output on a terminal when it holds any. The program formats of other
+  commands, such as `query --format csv`, are exact on a terminal too.
 - Configuration is written atomically with owner-only permissions where the
   platform enforces them, and contains no secret values.
 - Ignatius has no telemetry, update check or query-upload service. A selected

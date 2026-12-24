@@ -323,22 +323,134 @@ fn after_a_drop(test: impl FnOnce(&Client, &str)) {
     admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
 }
 
-#[test]
-fn the_schema_diff_leaves_out_a_dropped_index() {
-    after_a_drop(|reader, schema| {
-        let snapshot = reader
-            .runtime
-            .block_on(reader.session.schema_snapshot(schema))
-            .expect("a schema to compare");
-        let table = snapshot.tables.iter().find(|table| table.name == "t");
-        let indexes: Vec<_> = table
-            .expect("t")
-            .indexes
-            .iter()
-            .map(|index| index.name.as_str())
-            .collect();
-        assert_eq!(indexes, ["kept"]);
+/// Reads the catalogue as `diff` and `ddl` do, on a transaction that began before
+/// `change` was committed. Their own transaction opens and ends inside one call,
+/// so the test holds one open itself.
+fn read_after<T>(
+    setup: &str,
+    change: &str,
+    read: impl AsyncFnOnce(&tokio_postgres::Client, &str) -> T,
+) -> Option<T> {
+    let uri = uri_or_skip()?;
+    let admin = Client::connect(&uri);
+    let schema = unique("s");
+    admin.run(&format!(
+        "CREATE SCHEMA {schema}; {}",
+        setup.replace("SCHEMA", &schema)
+    ));
+    let answer = admin.runtime.block_on(async {
+        let (client, connection) = tokio_postgres::connect(&uri, tokio_postgres::NoTls)
+            .await
+            .expect("connect");
+        tokio::spawn(connection);
+        client
+            .batch_execute(
+                "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY; SELECT count(*) FROM pg_class",
+            )
+            .await
+            .expect("a snapshot of the catalogue");
+        let execution = admin
+            .session
+            .execute(&change.replace("SCHEMA", &schema), 1, JobId(2))
+            .await;
+        assert!(
+            matches!(execution.status, ExecutionStatus::Succeeded),
+            "{change}: {:?}",
+            execution.error
+        );
+        let answer = read(&client, &schema).await;
+        client.batch_execute("ROLLBACK").await.expect("rollback");
+        answer
     });
+    admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
+    Some(answer)
+}
+
+/// One of everything that `ddl` or `diff` writes, called `gone`, next to one that
+/// stays and is called `kept`.
+const KEPT_AND_GONE: &str = "\
+    CREATE TYPE SCHEMA.kept_enum AS ENUM ('a'); CREATE TYPE SCHEMA.gone_enum AS ENUM ('a'); \
+    CREATE DOMAIN SCHEMA.gone_domain AS int CONSTRAINT gone_check CHECK (VALUE > 0); \
+    COMMENT ON CONSTRAINT gone_check ON DOMAIN SCHEMA.gone_domain IS 'gone'; \
+    CREATE SEQUENCE SCHEMA.kept_sequence; CREATE SEQUENCE SCHEMA.gone_sequence; \
+    CREATE TABLE SCHEMA.kept (a int CONSTRAINT kept_key PRIMARY KEY, b int DEFAULT 1, \
+        CONSTRAINT kept_check CHECK (b > 0), CONSTRAINT gone_check CHECK (a > 0)); \
+    CREATE TABLE SCHEMA.gone_table (a serial PRIMARY KEY, b int GENERATED ALWAYS AS (1) STORED, \
+        c SCHEMA.gone_domain CHECK (c > 0), r int REFERENCES SCHEMA.kept); \
+    CREATE UNLOGGED TABLE SCHEMA.gone_noted (a int); \
+    ALTER TABLE SCHEMA.gone_noted REPLICA IDENTITY FULL; \
+    COMMENT ON TABLE SCHEMA.gone_noted IS 'gone'; \
+    ALTER TABLE SCHEMA.kept ADD CONSTRAINT gone_foreign_key FOREIGN KEY (b) REFERENCES SCHEMA.gone_table; \
+    CREATE INDEX kept_index ON SCHEMA.kept (b); CREATE INDEX gone_index ON SCHEMA.kept (b, a); \
+    CREATE STATISTICS SCHEMA.gone_statistics ON a, b FROM SCHEMA.kept; \
+    CREATE VIEW SCHEMA.kept_view AS SELECT a FROM SCHEMA.kept; \
+    CREATE VIEW SCHEMA.gone_view AS SELECT a FROM SCHEMA.gone_table; \
+    CREATE MATERIALIZED VIEW SCHEMA.gone_matview AS SELECT 1 AS a; \
+    CREATE RULE gone_rule AS ON DELETE TO SCHEMA.kept DO INSTEAD NOTHING; \
+    ALTER TABLE SCHEMA.kept DISABLE RULE gone_rule; \
+    CREATE FUNCTION SCHEMA.kept_function() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; \
+    CREATE FUNCTION SCHEMA.gone_function(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; \
+    CREATE AGGREGATE SCHEMA.gone_aggregate(int) (SFUNC = int4pl, STYPE = int); \
+    CREATE TRIGGER gone_trigger BEFORE INSERT ON SCHEMA.kept FOR EACH ROW EXECUTE FUNCTION SCHEMA.kept_function(); \
+    ALTER TABLE SCHEMA.kept DISABLE TRIGGER gone_trigger; \
+    CREATE POLICY gone_policy ON SCHEMA.kept USING (a > 0); \
+    CREATE TABLE SCHEMA.kept_parent (d int) PARTITION BY RANGE (d); \
+    CREATE TABLE SCHEMA.gone_part PARTITION OF SCHEMA.kept_parent FOR VALUES FROM (0) TO (10); \
+    CREATE TABLE SCHEMA.gone_parent (d int) PARTITION BY RANGE (d);";
+
+const DROP_GONE: &str = "\
+    DROP TABLE SCHEMA.gone_table, SCHEMA.gone_noted, SCHEMA.gone_part, SCHEMA.gone_parent CASCADE; \
+    ALTER TABLE SCHEMA.kept DROP CONSTRAINT gone_check; \
+    DROP INDEX SCHEMA.gone_index; DROP STATISTICS SCHEMA.gone_statistics; \
+    DROP MATERIALIZED VIEW SCHEMA.gone_matview; DROP RULE gone_rule ON SCHEMA.kept; \
+    DROP TRIGGER gone_trigger ON SCHEMA.kept; DROP POLICY gone_policy ON SCHEMA.kept; \
+    DROP FUNCTION SCHEMA.gone_function(int); DROP AGGREGATE SCHEMA.gone_aggregate(int); \
+    DROP SEQUENCE SCHEMA.gone_sequence; DROP TYPE SCHEMA.gone_enum; DROP DOMAIN SCHEMA.gone_domain;";
+
+#[test]
+fn the_schema_diff_leaves_out_what_was_dropped_while_it_was_read() {
+    let Some(snapshot) = read_after(KEPT_AND_GONE, DROP_GONE, async |client, schema| {
+        ignatius::postgres::metadata::schema_snapshot(client, schema, None)
+            .await
+            .expect("a schema to compare")
+    }) else {
+        return;
+    };
+    let text = format!("{snapshot:?}");
+    assert!(!text.contains("gone"), "{text}");
+    let tables: Vec<_> = snapshot.tables.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tables, ["kept", "kept_parent"]);
+    let kept = &snapshot.tables[0];
+    let indexes: Vec<_> = kept.indexes.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(indexes, ["kept_index"]);
+    let constraints: Vec<_> = kept.constraints.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(constraints, ["kept_check", "kept_key"]);
+    assert_eq!(snapshot.sequences.len(), 1);
+}
+
+#[test]
+fn the_ddl_script_leaves_out_what_was_dropped_while_it_was_read() {
+    let Some(bundle) = read_after(KEPT_AND_GONE, DROP_GONE, async |client, schema| {
+        ignatius::postgres::metadata::generate_ddl(client, schema, None)
+            .await
+            .expect("a script")
+    }) else {
+        return;
+    };
+    let script = bundle.render_sql(true);
+    assert!(!script.contains("gone"), "{script}");
+    for kept in [
+        "kept_enum",
+        "kept_sequence",
+        "kept_key",
+        "kept_check",
+        "kept_index",
+        "kept_view",
+        "kept_function",
+        "kept_parent",
+    ] {
+        assert!(script.contains(kept), "{kept} is missing:\n{script}");
+    }
 }
 
 #[test]

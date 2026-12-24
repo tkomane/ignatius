@@ -958,126 +958,25 @@ async fn assemble_relation(
     schema: &str,
     relation: &str,
 ) -> Result<String, Diagnostic> {
-    let columns = columns(client, schema, relation).await?;
-    if columns.is_empty() {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Query,
-            format!(
-                "no columns for {}.{}",
-                quote_identifier(schema),
-                quote_identifier(relation)
-            ),
-            "reading an object definition",
-        )
-        .likely_cause("the object is gone, or the role may not see its columns")
-        .next_action("reload the object tree"));
-    }
-
-    let mut text = format!(
-        "CREATE TABLE {}.{} (\n",
-        quote_identifier(schema),
-        quote_identifier(relation)
-    );
-    let width = columns
+    super::ddl::collect(client, schema, Some(relation))
+        .await?
+        .objects
         .iter()
-        .map(|column| quote_identifier(&column.name).chars().count())
-        .max()
-        .unwrap_or(0);
-    for (index, column) in columns.iter().enumerate() {
-        let quoted = quote_identifier(&column.name);
-        text.push_str(&format!("    {quoted:width$} {}", column.data_type));
-        if let Some(default) = &column.default {
-            text.push_str(&format!(" DEFAULT {default}"));
-        }
-        if !column.nullable {
-            text.push_str(" NOT NULL");
-        }
-        if index + 1 < columns.len() {
-            text.push(',');
-        }
-        text.push('\n');
-    }
-    text.push_str(");\n");
-
-    let constraints = client
-        .query(
-            "SELECT pg_catalog.pg_get_constraintdef(t.oid)::text AS definition, \
-                    t.conname::text AS name \
-             FROM pg_catalog.pg_constraint t \
-             JOIN pg_catalog.pg_class c ON c.oid = t.conrelid \
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND c.relname = $2 \
-             ORDER BY t.conname",
-            &[&schema, &relation],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    if !constraints.is_empty() {
-        text.push('\n');
-        for row in &constraints {
-            let name: String = row.get("name");
-            let Some(definition) = row.get::<_, Option<String>>("definition") else {
-                continue;
-            };
-            text.push_str(&format!(
-                "ALTER TABLE {}.{} ADD CONSTRAINT {} {definition};\n",
-                quote_identifier(schema),
-                quote_identifier(relation),
-                quote_identifier(&name)
-            ));
-        }
-    }
-
-    let indexes = client
-        .query(
-            "SELECT pg_catalog.pg_get_indexdef(i.indexrelid)::text AS definition \
-             FROM pg_catalog.pg_index i \
-             JOIN pg_catalog.pg_class c ON c.oid = i.indrelid \
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND c.relname = $2 \
-               AND NOT i.indisprimary \
-               AND NOT EXISTS ( \
-                   SELECT 1 FROM pg_catalog.pg_constraint con \
-                   WHERE con.conindid = i.indexrelid \
-               ) \
-             ORDER BY i.indexrelid",
-            &[&schema, &relation],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    if !indexes.is_empty() {
-        text.push('\n');
-        for row in &indexes {
-            let Some(definition) = row.get::<_, Option<String>>("definition") else {
-                continue;
-            };
-            text.push_str(&format!("{definition};\n"));
-        }
-    }
-
-    let triggers = client
-        .query(
-            "SELECT pg_catalog.pg_get_triggerdef(t.oid, true)::text AS definition \
-             FROM pg_catalog.pg_trigger t \
-             JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid \
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND c.relname = $2 AND NOT t.tgisinternal \
-             ORDER BY t.tgname",
-            &[&schema, &relation],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    if !triggers.is_empty() {
-        text.push('\n');
-        for row in &triggers {
-            let Some(definition) = row.get::<_, Option<String>>("definition") else {
-                continue;
-            };
-            text.push_str(&format!("{definition};\n"));
-        }
-    }
-
-    Ok(text)
+        .find(|object| object.category == crate::ddl::DdlCategory::Table)
+        .map(|object| object.render_sql(false))
+        .ok_or_else(|| {
+            Diagnostic::new(
+                DiagnosticKind::Query,
+                format!(
+                    "no table {}.{}",
+                    quote_identifier(schema),
+                    quote_identifier(relation)
+                ),
+                "reading an object definition",
+            )
+            .likely_cause("the object is gone")
+            .next_action("reload the object tree")
+        })
 }
 
 /// Assembles a `CREATE SEQUENCE` statement from `pg_sequence`.
@@ -1475,212 +1374,36 @@ pub async fn schema_graph(
 
 /// Generates a deterministic [`crate::ddl::DdlBundle`] for either one named object
 /// (`object = Some(...)`) or all user objects in `schema` (`027-deep-catalog-and-ddl-generator`).
+///
+/// The session must be in a transaction. Every name in the script has its
+/// schema, so it means the same under any `search_path`.
 pub async fn generate_ddl(
     client: &Client,
     schema: &str,
     object: Option<&str>,
 ) -> Result<crate::ddl::DdlBundle, Diagnostic> {
-    use crate::ddl::{
-        DdlBundle, DdlCategory, DdlObject, canonical_drop_statement, format_enum_ddl,
-        format_sequence_ddl,
+    require_schema(client, schema, "generating DDL").await?;
+    set_catalogue_path(client, &[]).await?;
+    let bundle = super::ddl::collect(client, schema, object).await?;
+    let Some(name) = object.filter(|_| bundle.objects.is_empty()) else {
+        return Ok(bundle);
     };
-
-    let mut objects: Vec<DdlObject> = Vec::new();
-
-    // 1. Custom ENUM types in schema
-    let enum_rows = client
-        .query(
-            "SELECT t.typname::text AS name, \
-                    ARRAY( \
-                        SELECT e.enumlabel::text \
-                        FROM pg_catalog.pg_enum e \
-                        WHERE e.enumtypid = t.oid \
-                        ORDER BY e.enumsortorder \
-                    ) AS labels \
-             FROM pg_catalog.pg_type t \
-             JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace \
-             WHERE n.nspname = $1 \
-               AND t.typtype = 'e' \
-               AND ($2::text IS NULL OR t.typname::text = $2::text) \
-             ORDER BY t.typname",
-            &[&schema, &object],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    for row in &enum_rows {
-        let name: String = row.get("name");
-        let labels: Vec<String> = row.get("labels");
-        objects.push(DdlObject {
-            category: DdlCategory::Type,
-            kind: ObjectKind::Table,
-            schema: schema.to_owned(),
-            name: name.clone(),
-            drop_statement: format!(
-                "DROP TYPE IF EXISTS {}.{} CASCADE;",
-                quote_identifier(schema),
-                quote_identifier(&name)
-            ),
-            create_statement: format_enum_ddl(schema, &name, &labels),
-            dependent_statements: Vec::new(),
-        });
-    }
-
-    // 2. Sequences in schema (when requested directly or for whole-schema export)
-    let seq_rows = client
-        .query(
-            "SELECT c.relname::text AS name, \
-                    pg_catalog.format_type(s.seqtypid, NULL)::text AS data_type, \
-                    s.seqstart AS start_value, \
-                    s.seqincrement AS increment_by, \
-                    s.seqmin AS min_value, \
-                    s.seqmax AS max_value, \
-                    s.seqcache AS cache_size, \
-                    s.seqcycle AS is_cycled \
-             FROM pg_catalog.pg_sequence s \
-             JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid \
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 \
-               AND ($2::text IS NULL OR c.relname::text = $2::text) \
-             ORDER BY c.relname",
-            &[&schema, &object],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    for row in &seq_rows {
-        let name: String = row.get("name");
-        objects.push(DdlObject {
-            category: DdlCategory::Sequence,
-            kind: ObjectKind::Sequence,
-            schema: schema.to_owned(),
-            name: name.clone(),
-            drop_statement: canonical_drop_statement(ObjectKind::Sequence, schema, &name, None),
-            create_statement: format_sequence_ddl(crate::ddl::SequenceDdlSpec {
-                schema,
-                name: &name,
-                data_type: &row.get::<_, String>("data_type"),
-                start_value: row.get::<_, i64>("start_value"),
-                increment_by: row.get::<_, i64>("increment_by"),
-                min_value: row.get::<_, i64>("min_value"),
-                max_value: row.get::<_, i64>("max_value"),
-                cache_size: row.get::<_, i64>("cache_size"),
-                is_cycled: row.get::<_, bool>("is_cycled"),
-            }),
-            dependent_statements: Vec::new(),
-        });
-    }
-
-    // 3. Relations (Tables, Partitioned Tables, Foreign Tables, Views, Materialized Views, standalone Indexes)
-    let rel_rows = client
-        .query(
-            "SELECT c.relname::text AS name, c.relkind::text AS relkind \
-             FROM pg_catalog.pg_class c \
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 \
-               AND c.relkind IN ('r', 'p', 'f', 'v', 'm', 'i') \
-               AND ($2::text IS NULL OR c.relname::text = $2::text) \
-             ORDER BY c.relname",
-            &[&schema, &object],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-
-    for row in &rel_rows {
-        let name: String = row.get("name");
-        let relkind: String = row.get("relkind");
-        let Some(kind) = ObjectKind::from_relkind(&relkind) else {
-            continue;
-        };
-        // In whole-schema mode, skip standalone indexes because table DDL already includes them.
-        if object.is_none() && kind == ObjectKind::Index {
-            continue;
-        }
-        let summary = ObjectSummary {
-            kind,
-            schema: schema.to_owned(),
-            name: name.clone(),
-            readable: true,
-            detail: None,
-        };
-        let def = definition(client, &summary).await?;
-        let category = match kind {
-            ObjectKind::View | ObjectKind::MaterializedView => DdlCategory::View,
-            ObjectKind::Index => DdlCategory::Index,
-            _ => DdlCategory::Table,
-        };
-        objects.push(DdlObject {
-            category,
-            kind,
-            schema: schema.to_owned(),
-            name: name.clone(),
-            drop_statement: canonical_drop_statement(kind, schema, &name, None),
-            create_statement: def.text,
-            dependent_statements: Vec::new(),
-        });
-    }
-
-    // 4. Functions & Procedures (supporting overloaded signatures)
-    let fn_rows = client
-        .query(
-            "SELECT p.proname::text AS name, \
-                    pg_catalog.pg_get_functiondef(p.oid)::text AS definition, \
-                    pg_catalog.pg_get_function_identity_arguments(p.oid)::text AS identity_args \
-             FROM pg_catalog.pg_proc p \
-             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
-             WHERE n.nspname = $1 \
-               AND p.prokind IN ('f', 'p') \
-               AND ($2::text IS NULL OR p.proname::text = $2::text) \
-             ORDER BY p.proname, p.oid",
-            &[&schema, &object],
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    for row in &fn_rows {
-        let name: String = row.get("name");
-        let (Some(def_text), Some(identity_args)) = (
-            row.get::<_, Option<String>>("definition"),
-            row.get::<_, Option<String>>("identity_args"),
-        ) else {
-            continue;
-        };
-        objects.push(DdlObject {
-            category: DdlCategory::Routine,
-            kind: ObjectKind::Function,
-            schema: schema.to_owned(),
-            name: name.clone(),
-            drop_statement: canonical_drop_statement(
-                ObjectKind::Function,
-                schema,
-                &name,
-                Some(&identity_args),
-            ),
-            create_statement: def_text,
-            dependent_statements: Vec::new(),
-        });
-    }
-
-    if let Some(target_name) = object
-        && objects.is_empty()
-    {
+    let qualified = format!("{}.{}", quote_identifier(schema), quote_identifier(name));
+    if !bundle.not_written.is_empty() {
         return Err(Diagnostic::new(
             DiagnosticKind::Query,
-            format!(
-                "no DDL definition found for {}.{}",
-                quote_identifier(schema),
-                quote_identifier(target_name)
-            ),
+            format!("ddl does not write {}", bundle.not_written.join(", ")),
             "generating object DDL",
         )
-        .likely_cause("the object does not exist in that schema, or the role may not see it")
-        .next_action("check the schema and object name with ignatius query or the object tree"));
+        .next_action("use `ignatius backup` for a copy that holds it"));
     }
-
-    Ok(DdlBundle {
-        schema: schema.to_owned(),
-        target_object: object.map(str::to_owned),
-        objects,
-        truncated_from: None,
-    }
-    .bounded())
+    Err(Diagnostic::new(
+        DiagnosticKind::Query,
+        format!("no DDL definition found for {qualified}"),
+        "generating object DDL",
+    )
+    .likely_cause("the object does not exist in that schema, or the role may not see it")
+    .next_action("check the schema and object name with ignatius query or the object tree"))
 }
 
 /// Reads the live server activity, lock contention (`pg_blocking_pids` / `pg_locks`),
@@ -1976,169 +1699,382 @@ pub async fn security_audit(
     .bounded())
 }
 
-/// Reads the complete schema definition (tables, columns, constraints, indexes)
-/// from `pg_catalog` for schema diffing and migrations (`030-visual-schema-designer-and-migrations`).
+/// Refuses a schema that does not exist: read as empty, it would make every
+/// object of the other side a difference.
+async fn require_schema(client: &Client, schema: &str, attempted: &str) -> Result<(), Diagnostic> {
+    let row = client
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1), \
+                    pg_catalog.current_database()::text",
+            &[&schema],
+        )
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    if row.get(0) {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!(
+            "schema {} does not exist in database {}",
+            quote_identifier(schema),
+            quote_identifier(row.get(1))
+        ),
+        attempted,
+    )
+    .likely_cause("the name is misspelled, or it is in another database")
+    .next_action("check the name; upper and lower case matter"))
+}
+
+/// Limits name lookup to `path` until the transaction ends, so that the server
+/// writes every other schema's objects with their schema. Temporary tables come
+/// last, or one of them would hide a table of the same name.
+async fn set_catalogue_path(client: &Client, path: &[&str]) -> Result<(), Diagnostic> {
+    let mut names: Vec<String> = path.iter().map(|schema| quote_identifier(schema)).collect();
+    names.push("pg_temp".to_owned());
+    client
+        .execute(
+            "SELECT pg_catalog.set_config('search_path', $1, true)",
+            &[&names.join(", ")],
+        )
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    Ok(())
+}
+
+/// The columns of one relation, or of every relation in a schema, by relation.
+pub(super) async fn column_definitions(
+    client: &Client,
+    schema: &str,
+    relation: Option<&str>,
+) -> Result<std::collections::BTreeMap<String, Vec<ColumnRow>>, Diagnostic> {
+    use crate::migration::{ColumnDef, GeneratedDef, IdentityDef, SequenceOptions};
+
+    let rows = client
+        .query(
+            "SELECT c.relname::text AS relation, \
+                    a.attname::text AS name, \
+                    pg_catalog.format_type(a.atttypid, a.atttypmod) || \
+                        CASE WHEN a.attcollation NOT IN (0, t.typcollation) \
+                             THEN ' COLLATE ' || a.attcollation::pg_catalog.regcollation::text \
+                             ELSE '' END AS data_type, \
+                    NOT a.attnotnull AS is_nullable, \
+                    pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS expression, \
+                    a.attgenerated::text AS generated, \
+                    a.attidentity::text AS identity, \
+                    a.attislocal AS is_local, \
+                    pg_catalog.format_type(s.seqtypid, NULL) AS seq_type, \
+                    s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle, \
+                    EXISTS (SELECT 1 FROM pg_catalog.pg_index i \
+                            WHERE i.indrelid = c.oid AND i.indisprimary \
+                              AND a.attnum = ANY (i.indkey)) AS is_pk \
+             FROM pg_catalog.pg_class c \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             JOIN pg_catalog.pg_attribute a \
+               ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+             JOIN pg_catalog.pg_type t ON t.oid = a.atttypid \
+             LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum \
+             LEFT JOIN (pg_catalog.pg_depend dep \
+                        JOIN pg_catalog.pg_sequence s ON s.seqrelid = dep.objid) \
+               ON a.attidentity <> '' AND dep.deptype = 'i' \
+              AND dep.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+              AND dep.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+              AND dep.refobjid = c.oid AND dep.refobjsubid = a.attnum \
+             WHERE n.nspname = $1 AND ($2::text IS NULL OR c.relname::text = $2) \
+               AND c.relkind IN ('r', 'p', 'f') \
+             ORDER BY c.relname, a.attnum",
+            &[&schema, &relation],
+        )
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    let mut found = std::collections::BTreeMap::<String, Vec<ColumnRow>>::new();
+    for row in &rows {
+        let expression: Option<String> = row.get("expression");
+        let kind: String = row.get("generated");
+        let (default_expr, generated) = match kind.as_str() {
+            "" => (expression, None),
+            kind => (
+                None,
+                expression.map(|expression| GeneratedDef {
+                    expression,
+                    stored: kind == "s",
+                }),
+            ),
+        };
+        let identity: String = row.get("identity");
+        let sequence: Option<String> = row.get("seq_type");
+        let identity = sequence.map(|data_type| IdentityDef {
+            always: identity == "a",
+            options: SequenceOptions {
+                data_type,
+                start: row.get("seqstart"),
+                increment: row.get("seqincrement"),
+                min: row.get("seqmin"),
+                max: row.get("seqmax"),
+                cache: row.get("seqcache"),
+                cycle: row.get("seqcycle"),
+            },
+        });
+        found
+            .entry(row.get("relation"))
+            .or_default()
+            .push(ColumnRow {
+                is_local: row.get("is_local"),
+                column: ColumnDef {
+                    name: row.get("name"),
+                    data_type: row.get("data_type"),
+                    is_nullable: row.get("is_nullable"),
+                    default_expr,
+                    identity,
+                    generated,
+                    is_pk: row.get("is_pk"),
+                },
+            });
+    }
+    Ok(found)
+}
+
+/// One column as [`column_definitions`] reads it.
+pub(super) struct ColumnRow {
+    pub(super) column: crate::migration::ColumnDef,
+    /// Whether the relation defines the column itself and does not only inherit it.
+    pub(super) is_local: bool,
+}
+
+/// Reads tables, columns, constraints, indexes and sequences of one schema from
+/// `pg_catalog` for schema diffing and migrations (`030-visual-schema-designer-and-migrations`).
+///
+/// The session must be in a transaction. Definitions name objects of `schema`,
+/// and those of `beside` that `schema` does not hide, without their schema, so
+/// that two schemas with other names can be compared.
 pub async fn schema_snapshot(
     client: &Client,
     schema: &str,
+    beside: Option<&str>,
 ) -> Result<crate::migration::SchemaSnapshot, Diagnostic> {
     use crate::migration::{
-        ColumnDef, ConstraintDef, ConstraintKind, IndexDef, SchemaSnapshot, TableDef,
+        ConstraintDef, ConstraintKind, IndexDef, SchemaSnapshot, SequenceDef, SequenceOptions,
+        TableDef,
     };
 
-    const TABLES_QUERY: &str = "SELECT \
-         c.relname::text AS table_name, \
-         n.nspname::text AS schema_name, \
-         obj_description(c.oid, 'pg_class')::text AS comment \
+    const TABLES_QUERY: &str = "SELECT c.relname::text AS table_name, \
+         pg_catalog.pg_get_partkeydef(c.oid) AS partition_key, \
+         (c.relkind = 'f' OR c.relispartition OR c.reloftype <> 0 \
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhrelid = c.oid) \
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend e \
+                     WHERE e.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+                       AND e.objid = c.oid AND e.deptype = 'e')) AS left_out \
          FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE c.relkind IN ('r', 'p') \
-           AND n.nspname = $1 \
+         WHERE c.relkind IN ('r', 'p', 'f') AND n.nspname = $1 \
          ORDER BY c.relname";
 
-    const COLUMNS_QUERY: &str = "SELECT \
-         c.relname::text AS table_name, \
-         a.attname::text AS column_name, \
-         pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
-         NOT a.attnotnull AS is_nullable, \
-         pg_catalog.pg_get_expr(d.adbin, d.adrelid)::text AS default_expression, \
-         (a.attidentity = 'a' OR a.attidentity = 'd') AS is_identity, \
-         COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
-         COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary), false) AS is_unique \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
-         LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum \
-         LEFT JOIN pg_catalog.pg_index i ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
-         WHERE c.relkind IN ('r', 'p') \
-           AND n.nspname = $1 \
-         GROUP BY c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull, a.attidentity, d.adbin, d.adrelid \
-         ORDER BY c.relname, a.attnum";
-
-    const CONSTRAINTS_QUERY: &str = "SELECT \
-         c.relname::text AS table_name, \
+    // A NOT NULL constraint has a row of its own from PostgreSQL 18 on; the
+    // column says the same on every version. A constraint with a parent is made
+    // by PostgreSQL together with that parent. One that was dropped since the
+    // transaction began is left out first, because writing its definition fails.
+    const CONSTRAINTS_QUERY: &str = "SELECT c.relname::text AS table_name, \
          con.conname::text AS constraint_name, \
          con.contype::text AS constraint_type, \
-         pg_catalog.pg_get_constraintdef(con.oid)::text AS definition \
+         pg_catalog.pg_get_constraintdef(con.oid)::text AS definition, \
+         ARRAY(SELECT a.attname::text FROM pg_catalog.pg_attribute a \
+               WHERE a.attrelid = con.conrelid AND a.attnum = ANY (con.conkey)) AS columns, \
+         (SELECT i.relname::text FROM pg_catalog.pg_class i \
+          WHERE con.contype = 'f' AND i.oid = con.conindid \
+            AND i.relnamespace = c.relnamespace) AS relies_on \
          FROM pg_catalog.pg_constraint con \
          JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname = $1 \
+         WHERE n.nspname = $1 AND con.conparentid = 0 \
+           AND con.contype IN ('p', 'u', 'c', 'f', 'x') \
+           AND pg_catalog.pg_describe_object('pg_catalog.pg_constraint'::pg_catalog.regclass, \
+                                             con.oid, 0) IS NOT NULL \
          ORDER BY c.relname, con.conname";
 
-    const INDEXES_QUERY: &str = "SELECT \
-         c.relname::text AS table_name, \
+    // For a partitioned table the server writes ON ONLY, which would make an
+    // index that its partitions do not have.
+    const INDEXES_QUERY: &str = "SELECT c.relname::text AS table_name, \
          i.relname::text AS index_name, \
-         idx.indisunique AS is_unique, \
-         pg_catalog.pg_get_indexdef(idx.indexrelid)::text AS definition \
+         idx.indisvalid AS is_valid, \
+         CASE WHEN i.relkind = 'I' \
+              THEN pg_catalog.regexp_replace(def.text, ' ON ONLY ', ' ON ') \
+              ELSE def.text END AS definition, \
+         ARRAY(SELECT DISTINCT a.attname::text FROM pg_catalog.pg_depend d \
+               JOIN pg_catalog.pg_attribute a \
+                 ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
+               WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+                 AND d.objid = i.oid AND d.refobjid = c.oid AND d.refobjsubid > 0 \
+                 AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass) AS columns \
          FROM pg_catalog.pg_index idx \
          JOIN pg_catalog.pg_class c ON c.oid = idx.indrelid \
          JOIN pg_catalog.pg_class i ON i.oid = idx.indexrelid \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname = $1 \
-           AND NOT idx.indisprimary \
-           AND NOT EXISTS ( \
-               SELECT 1 FROM pg_catalog.pg_constraint con \
-               WHERE con.conindid = idx.indexrelid \
-           ) \
+         CROSS JOIN LATERAL (SELECT pg_catalog.pg_get_indexdef(i.oid, 0, true)) AS def(text) \
+         WHERE n.nspname = $1 AND NOT idx.indisprimary \
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint con \
+                           WHERE con.conindid = idx.indexrelid AND con.contype <> 'f') \
          ORDER BY c.relname, i.relname";
 
-    let tbl_rows = client
-        .query(TABLES_QUERY, &[&schema])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    let col_rows = client
-        .query(COLUMNS_QUERY, &[&schema])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    let con_rows = client
-        .query(CONSTRAINTS_QUERY, &[&schema])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    let idx_rows = client
-        .query(INDEXES_QUERY, &[&schema])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
+    const SEQUENCES_QUERY: &str = "SELECT c.relname::text AS name, \
+         pg_catalog.format_type(s.seqtypid, NULL) AS data_type, \
+         s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle, \
+         o.relname::text AS owner_table, a.attname::text AS owner_column \
+         FROM pg_catalog.pg_sequence s \
+         JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         LEFT JOIN pg_catalog.pg_depend d \
+           ON d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid \
+          AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.deptype IN ('a', 'i') \
+         LEFT JOIN pg_catalog.pg_class o \
+           ON o.oid = d.refobjid AND o.relnamespace = c.relnamespace \
+         LEFT JOIN pg_catalog.pg_attribute a \
+           ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid \
+         WHERE n.nspname = $1 AND d.deptype IS DISTINCT FROM 'i' \
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e \
+                           WHERE e.classid = 'pg_catalog.pg_class'::pg_catalog.regclass \
+                             AND e.objid = c.oid AND e.deptype = 'e') \
+         ORDER BY c.relname";
 
-    let mut tables = Vec::with_capacity(tbl_rows.len());
-    for row in &tbl_rows {
+    const OTHERS_QUERY: &str = "SELECT pg_catalog.pg_describe_object(o.class, o.oid, 0) \
+         FROM (SELECT 'pg_catalog.pg_type'::pg_catalog.regclass AS class, t.oid, t.typnamespace AS schema \
+               FROM pg_catalog.pg_type t \
+               LEFT JOIN pg_catalog.pg_class c ON c.oid = t.typrelid \
+               WHERE t.typtype IN ('e', 'd', 'r') OR c.relkind = 'c' \
+               UNION ALL \
+               SELECT 'pg_catalog.pg_proc'::pg_catalog.regclass, p.oid, p.pronamespace \
+               FROM pg_catalog.pg_proc p \
+               UNION ALL \
+               SELECT 'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, c.relnamespace \
+               FROM pg_catalog.pg_class c WHERE c.relkind IN ('v', 'm')) o \
+         JOIN pg_catalog.pg_namespace n ON n.oid = o.schema \
+         WHERE n.nspname = $1 \
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e \
+                           WHERE e.classid = o.class AND e.objid = o.oid \
+                             AND (e.deptype = 'e' OR e.deptype = 'i' \
+                                  AND e.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass))";
+
+    // What the statements above listed and is not there any more.
+    const GONE_QUERY: &str = "SELECT c.relname::text \
+         FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         WHERE c.relkind IN ('r', 'p', 'f', 'S') AND n.nspname = $1 \
+           AND pg_catalog.pg_describe_object('pg_catalog.pg_class'::pg_catalog.regclass, \
+                                             c.oid, 0) IS NULL";
+
+    require_schema(client, schema, "reading a schema to compare").await?;
+    let path: Vec<&str> = std::iter::once(schema).chain(beside).collect();
+    set_catalogue_path(client, &path).await?;
+
+    let query = async |sql: &str| {
+        client
+            .query(sql, &[&schema])
+            .await
+            .map_err(|err| from_query_error(&err, 0))
+    };
+    let mut snapshot = SchemaSnapshot::empty(schema);
+    let mut columns = column_definitions(client, schema, None).await?;
+    for row in &query(TABLES_QUERY).await? {
         let name: String = row.get("table_name");
-        let comment: Option<String> = row.get("comment");
-        tables.push(TableDef {
+        if row.get("left_out") {
+            snapshot.left_out.push(name);
+            continue;
+        }
+        snapshot.tables.push(TableDef {
             schema: schema.to_owned(),
+            columns: columns
+                .remove(&name)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| row.column)
+                .collect(),
             name,
-            columns: Vec::new(),
             constraints: Vec::new(),
             indexes: Vec::new(),
-            comment,
+            partition_key: row.get("partition_key"),
         });
     }
-
-    for row in &col_rows {
-        let tbl_name: String = row.get("table_name");
-        if let Some(tbl) = tables.iter_mut().find(|t| t.name == tbl_name) {
-            tbl.columns.push(ColumnDef {
-                name: row.get("column_name"),
-                data_type: row.get("data_type"),
-                is_nullable: row.get("is_nullable"),
-                default_expr: row.get("default_expression"),
-                is_identity: row.get("is_identity"),
-                is_pk: row.get("is_pk"),
-                is_unique: row.get("is_unique"),
-            });
-        }
-    }
-
-    for row in &con_rows {
-        let tbl_name: String = row.get("table_name");
+    let mut constraints = std::collections::BTreeMap::<String, Vec<ConstraintDef>>::new();
+    for row in &query(CONSTRAINTS_QUERY).await? {
         let Some(definition) = row.get("definition") else {
             continue;
         };
-        if let Some(tbl) = tables.iter_mut().find(|t| t.name == tbl_name) {
-            let ctype: String = row.get("constraint_type");
-            let kind = match ctype.as_str() {
-                "p" => ConstraintKind::PrimaryKey,
-                "f" => ConstraintKind::ForeignKey,
-                "u" => ConstraintKind::Unique,
-                "c" => ConstraintKind::Check,
-                _ => ConstraintKind::Other,
-            };
-            tbl.constraints.push(ConstraintDef {
+        let kind = match row.get::<_, String>("constraint_type").as_str() {
+            "p" => ConstraintKind::PrimaryKey,
+            "f" => ConstraintKind::ForeignKey,
+            "u" => ConstraintKind::Unique,
+            "c" => ConstraintKind::Check,
+            _ => ConstraintKind::Other,
+        };
+        constraints
+            .entry(row.get("table_name"))
+            .or_default()
+            .push(ConstraintDef {
                 name: row.get("constraint_name"),
                 kind,
                 definition,
+                columns: row.get("columns"),
+                relies_on: row.get("relies_on"),
             });
-        }
     }
-
-    for row in &idx_rows {
-        let tbl_name: String = row.get("table_name");
+    let mut indexes = std::collections::BTreeMap::<String, Vec<IndexDef>>::new();
+    for row in &query(INDEXES_QUERY).await? {
         let Some(definition) = row.get("definition") else {
             continue;
         };
-        if let Some(tbl) = tables.iter_mut().find(|t| t.name == tbl_name) {
-            tbl.indexes.push(IndexDef {
+        indexes
+            .entry(row.get("table_name"))
+            .or_default()
+            .push(IndexDef {
                 name: row.get("index_name"),
                 definition,
-                is_unique: row.get("is_unique"),
+                columns: row.get("columns"),
+                is_valid: row.get("is_valid"),
             });
-        }
     }
-
-    Ok(SchemaSnapshot {
-        schema: schema.to_owned(),
-        tables,
-    })
+    for table in &mut snapshot.tables {
+        table.constraints = constraints.remove(&table.name).unwrap_or_default();
+        table.indexes = indexes.remove(&table.name).unwrap_or_default();
+    }
+    for row in &query(SEQUENCES_QUERY).await? {
+        let table: Option<String> = row.get("owner_table");
+        let column: Option<String> = row.get("owner_column");
+        snapshot.sequences.push(SequenceDef {
+            name: row.get("name"),
+            options: SequenceOptions {
+                data_type: row.get("data_type"),
+                start: row.get("seqstart"),
+                increment: row.get("seqincrement"),
+                min: row.get("seqmin"),
+                max: row.get("seqmax"),
+                cache: row.get("seqcache"),
+                cycle: row.get("seqcycle"),
+            },
+            owned_by: table.zip(column),
+        });
+    }
+    for row in &query(OTHERS_QUERY).await? {
+        snapshot.others.extend(row.get::<_, Option<String>>(0));
+    }
+    for row in &query(GONE_QUERY).await? {
+        let gone: String = row.get(0);
+        snapshot.tables.retain(|table| table.name != gone);
+        snapshot.sequences.retain(|sequence| sequence.name != gone);
+        snapshot.left_out.retain(|name| *name != gone);
+    }
+    Ok(snapshot)
 }
 
-/// Computes the diff between two schemas using the provided client.
+/// Computes the diff between two schemas of the connected database. The session
+/// must be in a transaction.
 pub async fn schema_diff(
     client: &Client,
     source_schema: &str,
     target_schema: &str,
 ) -> Result<crate::migration::SchemaDiff, Diagnostic> {
-    let source = schema_snapshot(client, source_schema).await?;
-    let target = schema_snapshot(client, target_schema).await?;
+    let source = schema_snapshot(client, source_schema, None).await?;
+    // A type or function of the source schema that the target uses is the one
+    // that the source names without its schema.
+    let target = schema_snapshot(client, target_schema, Some(source_schema)).await?;
     Ok(crate::migration::compute_schema_diff(&source, &target))
 }
 
@@ -3574,6 +3510,9 @@ pub async fn analyze_data_masking(
 }
 
 /// Discovers table dependencies (foreign keys) and constructs a topological graph.
+///
+/// A partitioned table is one table here. Its partitions are never listed beside
+/// it, and a foreign key of a partition counts for the whole table.
 pub async fn discover_table_dependencies(
     client: &Client,
     schema: Option<&str>,
@@ -3586,7 +3525,8 @@ pub async fn discover_table_dependencies(
             c.relname::text AS table_name
         FROM pg_class c
         JOIN pg_namespace ns ON ns.oid = c.relnamespace
-        WHERE c.relkind = 'r'
+        WHERE c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
           AND c.relpersistence IN ('p', 'u')
           AND ($1::text IS NULL OR ns.nspname = $1)
           AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
@@ -3612,9 +3552,9 @@ pub async fn discover_table_dependencies(
             ns_dst.nspname::text AS to_schema,
             c_dst.relname::text AS to_table
         FROM pg_constraint con
-        JOIN pg_class c_src ON c_src.oid = con.conrelid
+        JOIN pg_class c_src ON c_src.oid = COALESCE(pg_partition_root(con.conrelid), con.conrelid)
         JOIN pg_namespace ns_src ON ns_src.oid = c_src.relnamespace
-        JOIN pg_class c_dst ON c_dst.oid = con.confrelid
+        JOIN pg_class c_dst ON c_dst.oid = COALESCE(pg_partition_root(con.confrelid), con.confrelid)
         JOIN pg_namespace ns_dst ON ns_dst.oid = c_dst.relnamespace
         WHERE con.contype = 'f'
           AND c_src.relpersistence IN ('p', 'u')
@@ -3646,13 +3586,106 @@ pub async fn discover_table_dependencies(
     Ok(DependencyGraph::build(&tables, &edges))
 }
 
+/// Discovers the tables that `schema` and `names` stand for.
+///
+/// # Errors
+///
+/// Refuses a name that fits no table or several, and a schema without tables.
+pub async fn discover_selected_tables(
+    client: &Client,
+    schema: Option<&str>,
+    names: &[String],
+) -> Result<crate::sync::DependencyGraph, Diagnostic> {
+    use crate::sync::preflight::{SelectionError, select_tables};
+
+    // Every schema is read, so that a name can be refused as ambiguous.
+    let graph = discover_table_dependencies(client, None).await?;
+    let known: Vec<_> = graph.nodes.iter().map(|node| node.key.clone()).collect();
+    let refuse =
+        |headline: String| Diagnostic::new(DiagnosticKind::Usage, headline, "choosing the tables");
+    match select_tables(&known, schema, names) {
+        Ok(chosen) => Ok(graph.restricted_to(&chosen)),
+        Err(SelectionError::Unusable(reason)) => Err(refuse(format!("cannot use --table {reason}"))
+            .next_action(
+                "pass name or schema.name, and quote a part that contains a dot, for example '\"my.schema\".orders'",
+            )),
+        Err(SelectionError::Ambiguous(tables)) => {
+            let shown: Vec<_> = tables.iter().map(crate::sync::TableKey::display).collect();
+            Err(refuse(format!(
+                "--table {} fits more than one table",
+                tables[0].table
+            ))
+            .likely_cause(format!("it could mean {}", shown.join(" or ")))
+            .next_action("pass schema.name, or add --schema"))
+        }
+        Err(SelectionError::EmptySchema(schema)) => {
+            let exists = client
+                .query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&schema])
+                .await
+                .map_err(|e| from_query_error(&e, 0))?
+                .is_some();
+            Err(refuse(if exists {
+                format!("the schema {schema} has no tables of its own to use")
+            } else {
+                format!("there is no schema named {schema}")
+            })
+            .likely_cause(if exists {
+                "only ordinary and partitioned tables count; a partition belongs to its partitioned table"
+            } else {
+                "--schema takes the exact name, with the same upper and lower case"
+            }))
+        }
+        Err(SelectionError::NoMatch { schema, table }) => {
+            // The same name can still be something else, such as a partition.
+            let other = client
+                .query_opt(
+                    r#"
+        SELECT c.relkind::text AS relkind, c.relispartition,
+               root_ns.nspname::text AS root_schema, root.relname::text AS root_table
+        FROM pg_class c
+        JOIN pg_namespace ns ON ns.oid = c.relnamespace
+        LEFT JOIN pg_class root ON root.oid = pg_partition_root(c.oid)
+        LEFT JOIN pg_namespace root_ns ON root_ns.oid = root.relnamespace
+        WHERE c.relname = $1 AND ($2::text IS NULL OR ns.nspname = $2)
+        ORDER BY c.relispartition DESC, ns.nspname
+        LIMIT 1"#,
+                    &[&table, &schema],
+                )
+                .await
+                .map_err(|e| from_query_error(&e, 0))?;
+            let shown = match &schema {
+                Some(schema) => format!("{schema}.{table}"),
+                None => table,
+            };
+            let diagnostic = refuse(format!("no table is named {shown}"));
+            Err(match other {
+                Some(row) if row.get("relispartition") => {
+                    let root = crate::sync::TableKey::new(
+                        row.get::<_, String>("root_schema"),
+                        row.get::<_, String>("root_table"),
+                    )
+                    .display();
+                    diagnostic
+                        .likely_cause(format!("it is a partition, and its rows belong to {root}"))
+                        .next_action(format!("pass --table {root}"))
+                }
+                Some(_) => diagnostic
+                    .likely_cause("something has this name, but not an ordinary, partitioned or permanent table"),
+                None => diagnostic.likely_cause(
+                    "--table takes the exact name, with the same upper and lower case, or schema.name",
+                ),
+            })
+        }
+    }
+}
+
 /// Analyzes PostgreSQL tables, constraints, foreign keys, and column types to build
 /// an ordered synthetic fixture generation plan respecting referential integrity.
 pub async fn analyze_seed_plan(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
-    use crate::seed::{ColumnGenerator, TableGenerator};
+    use crate::seed::{ColumnGenerator, SeedStrategy, TableGenerator};
     use crate::sync::TableKey;
     use std::collections::HashMap;
 
@@ -3662,48 +3695,39 @@ pub async fn analyze_seed_plan(
     }
     let plan = graph.compute_sync_plan();
 
-    // Discover enum choices from pg_enum
-    let enum_sql = r#"
-        SELECT
-            t.typname::text AS enum_name,
-            array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS choices
-        FROM pg_type t
-        JOIN pg_enum e ON t.oid = e.enumtypid
-        GROUP BY t.typname;
-    "#;
-    let mut enum_map: HashMap<String, Vec<String>> = HashMap::new();
-    if let Ok(enum_rows) = client.query(enum_sql, &[]).await {
-        for row in enum_rows {
-            let name: String = row.get("enum_name");
-            let choices: Vec<String> = row.get("choices");
-            enum_map.insert(name, choices);
-        }
-    }
-
     // Discover columns, data types, nullability, primary keys, and foreign keys
     let cols_sql = r#"
         SELECT
             ns.nspname::text AS schema_name,
             c.relname::text AS table_name,
             a.attname::text AS column_name,
-            format_type(a.atttypid, a.atttypmod)::text AS data_type,
+            format_type(COALESCE(NULLIF(t.typbasetype, 0), t.oid),
+                        CASE WHEN t.typbasetype <> 0 THEN t.typtypmod ELSE a.atttypmod END)::text AS data_type,
             NOT a.attnotnull AS is_nullable,
+            a.attidentity <> '' AS is_identity,
             COALESCE(pk.is_pk, false) AS is_pk,
+            ARRAY(
+                SELECT e.enumlabel::text FROM pg_enum e
+                WHERE e.enumtypid = COALESCE(NULLIF(t.typbasetype, 0), t.oid)
+                ORDER BY e.enumsortorder
+            ) AS enum_choices,
             fk.parent_schema,
             fk.parent_table,
             fk.parent_column
         FROM pg_class c
         JOIN pg_namespace ns ON ns.oid = c.relnamespace
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            AND a.attgenerated = '' -- PostgreSQL computes these and refuses a value
+        JOIN pg_type t ON t.oid = a.atttypid
         LEFT JOIN (
             SELECT conrelid, unnest(conkey) AS attnum, true AS is_pk
             FROM pg_constraint
             WHERE contype = 'p'
         ) pk ON pk.conrelid = c.oid AND pk.attnum = a.attnum
-        LEFT JOIN (
+        -- At most one, so that a column with two foreign keys is listed once. A
+        -- foreign key to a partitioned table has a copy for each partition.
+        LEFT JOIN LATERAL (
             SELECT
-                con.conrelid,
-                con.conkey[1] AS attnum,
                 ns_dst.nspname::text AS parent_schema,
                 c_dst.relname::text AS parent_table,
                 a_dst.attname::text AS parent_column
@@ -3712,9 +3736,14 @@ pub async fn analyze_seed_plan(
             JOIN pg_namespace ns_dst ON ns_dst.oid = c_dst.relnamespace
             JOIN pg_attribute a_dst ON a_dst.attrelid = con.confrelid AND a_dst.attnum = con.confkey[1]
             WHERE con.contype = 'f' AND array_length(con.conkey, 1) = 1
+              AND con.conparentid = 0
+              AND con.conrelid = c.oid AND con.conkey[1] = a.attnum
               AND c_dst.relpersistence IN ('p', 'u')
-        ) fk ON fk.conrelid = c.oid AND fk.attnum = a.attnum
-        WHERE c.relkind = 'r'
+            ORDER BY con.conname
+            LIMIT 1
+        ) fk ON true
+        WHERE c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
           AND c.relpersistence IN ('p', 'u')
           AND ($1::text IS NULL OR ns.nspname = $1)
           AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
@@ -3725,7 +3754,7 @@ pub async fn analyze_seed_plan(
         .await
         .map_err(|e| from_query_error(&e, 0))?;
 
-    let mut table_cols: HashMap<TableKey, Vec<ColumnGenerator>> = HashMap::new();
+    let mut table_cols: HashMap<TableKey, TableGenerator> = HashMap::new();
     for row in col_rows {
         let schema_name: String = row.get("schema_name");
         let table_name: String = row.get("table_name");
@@ -3743,36 +3772,41 @@ pub async fn analyze_seed_plan(
             _ => None,
         };
 
-        let enum_choices = enum_map.get(&data_type);
+        let enum_choices: Vec<String> = row.get("enum_choices");
 
-        let col = ColumnGenerator::infer(
+        let mut col = ColumnGenerator::infer(
             &col_name,
             &data_type,
             is_pk,
             is_nullable,
             parent_ref.as_ref().map(|(tk, c)| (tk, c.as_str())),
-            enum_choices.map(|v| v.as_slice()),
+            Some(&enum_choices),
         );
+        let is_identity: bool = row.get("is_identity");
+        if is_identity && parent_ref.is_none() {
+            col.strategy = SeedStrategy::IntegerSequence { start: 1, step: 1 };
+        }
 
         let key = TableKey::new(schema_name, table_name);
-        table_cols.entry(key).or_default().push(col);
+        let table = table_cols
+            .entry(key.clone())
+            .or_insert_with(|| TableGenerator {
+                key,
+                columns: Vec::new(),
+                has_identity: false,
+            });
+        table.has_identity |= is_identity;
+        table.columns.push(col);
     }
 
     // Assemble in topological insertion order (parents first)
     let mut result = Vec::with_capacity(plan.insert_order.len());
     for key in &plan.insert_order {
-        if let Some(cols) = table_cols.remove(key) {
-            result.push(TableGenerator {
-                key: key.clone(),
-                columns: cols,
-            });
-        }
+        result.extend(table_cols.remove(key));
     }
 
     // Append any remaining tables
-    for (key, cols) in table_cols {
-        result.push(TableGenerator { key, columns: cols });
-    }
+    result.extend(table_cols.into_values());
 
     Ok(result)
 }

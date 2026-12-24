@@ -121,6 +121,11 @@ during the export. `--force` authorizes replacement of the final path after
 the new file is flushed and synced. An interrupted export reports the recovery
 path and leaves the partial available for inspection.
 
+`ignatius backup` works the same way: `pg_dump` writes to a private `.partial`
+file or directory, which takes the final name only when the backup is complete.
+Unlike an export, a failed or cancelled backup is removed, because it cannot be
+restored.
+
 Interactive export chooses CSV, TSV, JSON, NDJSON or Markdown before the path is
 accepted. The choice and retained-row scope are ephemeral model state; they do
 not contact PostgreSQL, add history, transfer clipboard data or expose row
@@ -350,9 +355,11 @@ holds no result rows and no password: the target goes through the same single
 redaction implementation as every other output path before it is written.
 
 **A statement that mentions a credential is never written.** The check looks for
-`password`, `passwd`, `secret`, `token`, `credential`, `api_key`, `apikey` and
-`private_key` as substrings, so `password_hash` and `access_token` are caught
-too. It over-refuses on purpose: a query about a `tokens_used` column is not
+`password`, `passwd`, `pwd`, `passphrase`, `secret`, `token`, `credential`,
+`api_key`, `apikey` and `private_key` as substrings, so `password_hash` and
+`access_token` are caught too. A statement in which the redaction below finds
+something, such as a password in the connection URI of a subscription or of
+`dblink`, is not written either. It over-refuses on purpose: a query about a `tokens_used` column is not
 recorded either. A missing entry costs a retype; a password in a file that
 outlives the session costs more.
 
@@ -394,7 +401,8 @@ outside the logging descriptor.
 One implementation (`diagnostics::redaction`) processes every displayable string
 that may carry a credential: connection URIs, libpq keyword/value strings,
 environment and argument renderings, provider standard error, and complete log
-events. It recognises URI userinfo passwords, the values of libpq secret
+events. It recognises URI userinfo passwords, in a PostgreSQL URI also those that
+hold an unencoded `/`, `?` or `#`, the values of libpq secret
 keywords, inline `Authorization` and `Proxy-Authorization` header values
 including quoted and repr-style forms, and bare `Bearer` tokens of at least
 sixteen bytes. A known authorization scheme (`Bearer`, `Basic`, `Digest`,
@@ -402,9 +410,10 @@ sixteen bytes. A known authorization scheme (`Bearer`, `Basic`, `Digest`,
 
 It cannot recognise a password that appears as bare prose, an unusual
 credential format, a credential folded onto a header continuation line, or a
-secret split across writes. Callers therefore must never place a bare secret
-into a message and must not build a second redaction path; there is exactly
-one, and a divergence between two would be a leak.
+secret split across writes. A connection string that cannot be parsed is therefore
+never repeated, not even redacted: the message says which part is wrong. Callers
+must never place a bare secret into a message and must not build a second redaction
+path; there is exactly one, and a divergence between two would be a leak.
 
 ## In memory
 

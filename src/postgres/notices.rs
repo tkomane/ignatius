@@ -283,6 +283,24 @@ impl Operation<'_> {
         entries.into_iter().map(|entry| entry.notice).collect()
     }
 
+    /// Takes the statement's notices for a caller that shows them itself.
+    ///
+    /// Such a caller builds no [`NoticeReport`], and dropping the operation
+    /// after [`Self::take_statement`] would count what it shows as abandoned.
+    /// Omitted and shortened notices are still owed to the next report.
+    pub(super) fn deliver_statement(self) -> Vec<Notice> {
+        let notices = self.take_statement();
+        if let Ok(mut state) = self.notices.state.lock()
+            && let Some(active) = state
+                .active
+                .as_mut()
+                .filter(|active| Some(active.token) == self.token)
+        {
+            active.drained = 0;
+        }
+        notices
+    }
+
     /// Preserve pre-query/probe/describe observations without attributing them
     /// to the successful query-phase payload. No allowance is replenished.
     pub(super) fn hold_unattributed(&self) {

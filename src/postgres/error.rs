@@ -118,6 +118,31 @@ pub fn from_connect_error(err: &tokio_postgres::Error, target: &ConnectionTarget
     .technical("Timeout", format!("{:?}", target.connect_timeout))
 }
 
+/// Whether PostgreSQL ended the session with this error, as when it is shut down
+/// or an administrator terminates the backend.
+///
+/// A terminal ErrorResponse can reach the statement before the connection task
+/// observes EOF. An ordinary ERROR can carry the same SQLSTATE.
+pub(super) fn backend_reported_termination(err: &tokio_postgres::Error) -> bool {
+    use tokio_postgres::error::Severity;
+    matches!(
+        err.as_db_error().and_then(|db| db.parsed_severity()),
+        Some(Severity::Fatal | Severity::Panic)
+    )
+}
+
+/// Turns the diagnostic of a statement into the one for a session that ended.
+fn session_ended(mut diagnostic: Diagnostic) -> Diagnostic {
+    diagnostic.kind = DiagnosticKind::Connection;
+    diagnostic.headline = "connection lost - statement outcome unknown".to_owned();
+    diagnostic
+        .likely_cause("the backend ended the session before confirming the statement's outcome")
+        .next_action(
+            "reconnect and check the data before running it again. Nothing is retried \
+             automatically.",
+        )
+}
+
 /// Builds a diagnostic for a failure while running a statement.
 #[must_use]
 pub fn from_query_error(err: &tokio_postgres::Error, statement_number: usize) -> Diagnostic {
@@ -137,6 +162,9 @@ pub fn from_query_error(err: &tokio_postgres::Error, statement_number: usize) ->
         );
         if let Some(ErrorPosition::Original(position)) = db.position() {
             diagnostic = diagnostic.at_position(*position);
+        }
+        if backend_reported_termination(err) {
+            diagnostic = session_ended(diagnostic).technical("Server message", db.message());
         }
         return diagnostic;
     }
@@ -181,6 +209,9 @@ pub(crate) fn from_parameterized_query_error(
         );
         if let Some(ErrorPosition::Original(position)) = db.position() {
             diagnostic = diagnostic.at_position(*position);
+        }
+        if backend_reported_termination(err) {
+            diagnostic = session_ended(diagnostic);
         }
         return diagnostic;
     }

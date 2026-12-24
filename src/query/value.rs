@@ -139,8 +139,10 @@ pub fn sanitize_for_display(value: &str) -> String {
             c if (0x80..=0x9f).contains(&(c as u32)) => {
                 out.push_str(&format!("\\u{{{:04X}}}", c as u32));
             }
-            // Bidirectional overrides and isolates, which can reorder what is read.
-            c if matches!(c as u32, 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069) => {
+            // Bidirectional marks, overrides and isolates, which can reorder what
+            // is read.
+            c if matches!(c as u32, 0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069) =>
+            {
                 out.push_str(&format!("\\u{{{:04X}}}", c as u32));
             }
             c => out.push(c),
@@ -169,6 +171,42 @@ pub fn sanitize_lines_for_display(value: &str, gutter: &str) -> String {
         ));
     }
     out
+}
+
+/// The first line, counted from 1, that holds something a terminal would act on
+/// or hide, with the text around it escaped.
+///
+/// For text that has to stay exact, such as generated SQL, and so cannot go
+/// through [`sanitize_for_display`]. Line breaks and tabs are part of such text.
+/// A carriage return is one only at the end of a line, because anywhere else
+/// what follows it covers what came before.
+#[must_use]
+pub fn first_unprintable_line(text: &str) -> Option<(usize, String)> {
+    text.split('\n').enumerate().find_map(|(index, line)| {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let visible = line.replace('\t', " ");
+        if sanitize_for_display(&visible) == visible {
+            return None;
+        }
+        // A line can be long, so show the part that holds the character.
+        let at = visible.chars().position(|c| {
+            let mut buffer = [0; 4];
+            let alone: &str = c.encode_utf8(&mut buffer);
+            sanitize_for_display(alone) != alone
+        })?;
+        let start = at.saturating_sub(40);
+        let around: String = visible.chars().skip(start).take(80).collect();
+        let before = if start > 0 { "..." } else { "" };
+        let after = if visible.chars().nth(start + 80).is_some() {
+            "..."
+        } else {
+            ""
+        };
+        Some((
+            index + 1,
+            format!("{before}{}{after}", sanitize_for_display(&around)),
+        ))
+    })
 }
 
 /// The text of a report, built one line at a time and safe to print.

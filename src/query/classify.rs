@@ -278,6 +278,14 @@ fn leading_words(text: &str, strings: Strings) -> Vec<String> {
     words
 }
 
+/// Whether a statement asks for a rollback itself, by its first word. PostgreSQL
+/// can also answer `COMMIT` with one.
+pub(crate) fn asks_to_roll_back(sql: &str) -> bool {
+    leading_words(sql, Strings::Standard)
+        .first()
+        .is_some_and(|word| matches!(word.as_str(), "rollback" | "abort"))
+}
+
 /// What an `EXPLAIN` will do with the statement it describes.
 enum ExplainTarget {
     /// Plain `EXPLAIN`: the statement is planned, never executed.

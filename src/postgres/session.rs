@@ -19,7 +19,7 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
-use crate::postgres::settings::SessionSettings;
+use crate::postgres::settings::{Leaves, Probe, READ_ONLY_PROBE, SessionSettings};
 use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
@@ -31,6 +31,7 @@ use crate::query::result::{
 };
 use crate::query::statements;
 use crate::query::value::Cell;
+use crate::sync::preflight::TableShape;
 use crate::sync::{SyncTableProgress, SyncTableStatus, TableKey};
 use futures_util::StreamExt;
 use secrecy::ExposeSecret;
@@ -110,6 +111,9 @@ pub struct Session {
     connection_lost: Arc<AtomicBool>,
     /// What was not sent, because a proxy lends the server session to others.
     held_back: SessionSettings,
+    /// Where to open a second connection to the proxy that answers this one. `None`
+    /// if the server session is this client's own until it disconnects.
+    lent_by: Option<Box<ConnectionTarget>>,
 }
 
 /// The revision of user SQL on one backend and whether it still holds the gate.
@@ -183,35 +187,22 @@ struct BufferedQuery {
     structure: Option<super::structured::EditSettings>,
 }
 
-impl QueryPrivacy {
-    fn diagnostic(self, error: &tokio_postgres::Error, statement_number: usize) -> Diagnostic {
-        let mut diagnostic = match self {
-            Self::Ordinary => from_query_error(error, statement_number),
-            Self::Parameterized => from_parameterized_query_error(error, statement_number),
-        };
-        if backend_reported_termination(error) {
-            if matches!(self, Self::Ordinary) {
-                let message = std::mem::take(&mut diagnostic.headline);
-                diagnostic = diagnostic.technical("Server message", message);
-            }
-            diagnostic.kind = DiagnosticKind::Connection;
-            diagnostic.headline = "connection lost - statement outcome unknown".to_owned();
-            diagnostic = diagnostic
-                .likely_cause("the backend ended the session before confirming the statement's outcome")
-                .next_action("reconnect and check the data before running it again. Nothing is retried automatically.");
-        }
-        diagnostic
-    }
+/// What PostgreSQL answered to one statement.
+struct Answer {
+    result_set: Option<ResultSet>,
+    rows_affected: Option<u64>,
+    notices: Vec<Notice>,
+    /// It asked to commit, and the transaction was rolled back instead.
+    rolled_back: bool,
 }
 
-fn backend_reported_termination(error: &tokio_postgres::Error) -> bool {
-    use tokio_postgres::error::Severity;
-    // A terminal ErrorResponse can reach the statement before the connection
-    // task observes EOF. An ordinary ERROR can carry the same SQLSTATE.
-    matches!(
-        error.as_db_error().and_then(|db| db.parsed_severity()),
-        Some(Severity::Fatal | Severity::Panic)
-    )
+impl QueryPrivacy {
+    fn diagnostic(self, error: &tokio_postgres::Error, statement_number: usize) -> Diagnostic {
+        match self {
+            Self::Ordinary => from_query_error(error, statement_number),
+            Self::Parameterized => from_parameterized_query_error(error, statement_number),
+        }
+    }
 }
 
 pub(super) const PRIVATE_NOTICE_MESSAGE: &str =
@@ -550,7 +541,7 @@ enum TransferOperation {
 }
 
 impl TransferOperation {
-    fn error(self, err: &tokio_postgres::Error, phase: &'static str) -> Diagnostic {
+    fn error(self, err: &tokio_postgres::Error, phase: &str) -> Diagnostic {
         let (attempted, unknown_outcome, next_action) = match self {
             Self::Import => (
                 "importing data",
@@ -638,7 +629,7 @@ impl TransferOperation {
 fn transfer_commit_error(
     error: &tokio_postgres::Error,
     operation: TransferOperation,
-    phase: &'static str,
+    phase: &str,
 ) -> Diagnostic {
     let mut diagnostic = operation.error(error, phase);
     let unknown = diagnostic.kind == DiagnosticKind::Connection
@@ -688,6 +679,79 @@ fn sync_cancelled(source_stopped: bool, destination_rolled_back: Option<bool>) -
     ))
 }
 
+/// A failure while working on one table. Its name is not a copied value.
+fn sync_table_error(error: &tokio_postgres::Error, phase: &str, table: &TableKey) -> Diagnostic {
+    TransferOperation::Sync.error(error, &format!("{phase} of {}", table.display()))
+}
+
+/// What one sync did, or what its dry run counted.
+#[derive(Default)]
+struct SyncedTables {
+    progress: Vec<SyncTableProgress>,
+    triggers: Vec<String>,
+    sequences: Vec<String>,
+}
+
+/// Reads the destination tables and refuses what could not hold the source rows.
+async fn check_sync_destination(
+    transaction: &Transaction<'_>,
+    source: &[TableShape],
+    options: &crate::sync::SyncOptions<'_>,
+) -> Result<Vec<TableShape>, Diagnostic> {
+    let keys: Vec<TableKey> = source.iter().map(|table| table.key.clone()).collect();
+    let shapes = crate::postgres::sync_tables::read(transaction, &keys, options.truncate)
+        .await
+        .map_err(|e| TransferOperation::Sync.error(&e, "destination table check"))?;
+    crate::sync::preflight::check_destination(source, &shapes, options.allow_triggers)?;
+    Ok(shapes)
+}
+
+/// Truncates the destination tables together, or locks them against a change of
+/// their columns or triggers. `ONLY` leaves inheritance children alone, because
+/// they were not selected.
+async fn hold_sync_destination(
+    transaction: &Transaction<'_>,
+    shapes: &[TableShape],
+    truncate_order: &[TableKey],
+    options: &crate::sync::SyncOptions<'_>,
+) -> Result<(), Diagnostic> {
+    if !options.truncate {
+        for table in shapes {
+            let lock = format!(
+                "LOCK TABLE {} IN ROW EXCLUSIVE MODE",
+                table.key.qualified_sql()
+            );
+            transaction
+                .batch_execute(&lock)
+                .await
+                .map_err(|e| sync_table_error(&e, "destination lock", &table.key))?;
+        }
+        return Ok(());
+    }
+    let names = truncate_order
+        .iter()
+        .filter_map(|key| shapes.iter().find(|table| table.key == *key))
+        .map(TableShape::own_rows_sql)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cascade = if options.cascade { " CASCADE" } else { "" };
+    transaction
+        .batch_execute(&format!("TRUNCATE TABLE {names}{cascade}"))
+        .await
+        .map_err(|error| {
+            let diagnostic = TransferOperation::Sync.error(&error, "destination truncate");
+            if error.code() == Some(&tokio_postgres::error::SqlState::FEATURE_NOT_SUPPORTED) {
+                diagnostic
+                    .likely_cause(
+                        "a table outside the selection references one that would be truncated",
+                    )
+                    .next_action("select that table too, or pass --cascade to empty it as well")
+            } else {
+                diagnostic
+            }
+        })
+}
+
 impl Session {
     /// The driver client, for catalog readers in sibling modules.
     #[must_use]
@@ -723,6 +787,43 @@ impl Session {
         self.client.is_closed() || self.connection_lost.load(Ordering::SeqCst)
     }
 
+    /// Takes the gate for a change that stays on the server session.
+    ///
+    /// Everything that sets or resets something for the rest of the session goes
+    /// through here, so that nothing reaches another client of a proxy. It is
+    /// refused before anything is sent. Callers must be in autocommit.
+    async fn lock_to_leave(&self, change: Leaves) -> Result<UserSqlGuard<'_>, Diagnostic> {
+        let guard = self.user_sql_gate.lock().await;
+        self.check_lasts(change).await?;
+        Ok(guard)
+    }
+
+    /// Refuses `change` if a proxy lends the server session to other clients and
+    /// does not keep such a change for each of them.
+    async fn check_lasts(&self, change: Leaves) -> Result<(), Diagnostic> {
+        let Some(target) = &self.lent_by else {
+            return Ok(());
+        };
+        let probe = change.probe();
+        match what_lasts(&self.client, target, &self.tls, probe).await {
+            Some(Lasts::Everything | Lasts::TheSetting) => Ok(()),
+            // The request that follows says so better.
+            _ if self.is_closed() => Ok(()),
+            found => Err(change.refused_when_shared(target, found.is_some())),
+        }
+    }
+
+    /// As [`Self::lock_to_leave`], for a control of the client.
+    ///
+    /// The connection works, and the client takes [`DiagnosticKind::Connection`]
+    /// for one that does not.
+    async fn lock_to_set(&self, change: Leaves) -> Result<UserSqlGuard<'_>, Diagnostic> {
+        self.lock_to_leave(change).await.map_err(|mut refusal| {
+            refusal.kind = DiagnosticKind::Usage;
+            refusal
+        })
+    }
+
     /// Updates the session's PostgreSQL `search_path` safely via
     /// [`crate::connection::format_set_search_path_sql`]. `SHOW` reads the
     /// authoritative setting while preserving transaction setup.
@@ -737,7 +838,7 @@ impl Session {
                 "updating session search_path",
             ));
         }
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Setting("search_path")).await?;
         let sql = crate::connection::format_set_search_path_sql(schemas);
         self.client
             .batch_execute(&sql)
@@ -831,7 +932,7 @@ impl Session {
         &self,
         level: crate::query::tx::IsolationLevel,
     ) -> Result<String, Diagnostic> {
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Isolation).await?;
         let sql = crate::query::tx::format_set_session_isolation_sql(level);
         self.client
             .batch_execute(&sql)
@@ -868,7 +969,9 @@ impl Session {
                 format!("updating session {}", kind.setting_name()),
             ));
         }
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self
+            .lock_to_set(Leaves::Setting(kind.setting_name()))
+            .await?;
         let sql = kind.format_set_sql(duration);
         self.client
             .batch_execute(&sql)
@@ -892,7 +995,7 @@ impl Session {
     /// under `user_sql_gate` and returns the effective read-only state observed
     /// from `default_transaction_read_only` and `pg_is_in_recovery()`.
     pub async fn set_session_read_only(&self, read_only: bool) -> Result<bool, Diagnostic> {
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::ReadOnly).await?;
         let sql = crate::connection::format_set_read_only_sql(read_only);
         self.client
             .batch_execute(sql)
@@ -927,7 +1030,7 @@ impl Session {
         setting: &'static str,
         validated: Option<String>,
     ) -> Result<String, Diagnostic> {
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Setting(setting)).await?;
         match validated {
             Some(value) => {
                 self.client
@@ -1000,7 +1103,7 @@ impl Session {
             })?,
             None => None,
         };
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Role).await?;
         let sql = match validated {
             Some(name) => format!("SET ROLE {}", crate::query::quote_identifier(&name)),
             None => "RESET ROLE".to_owned(),
@@ -1249,7 +1352,12 @@ impl Session {
         schema: &str,
         object: Option<&str>,
     ) -> Result<crate::ddl::DdlBundle, Diagnostic> {
-        crate::postgres::metadata::generate_ddl(&self.client, schema, object).await
+        self.read_catalogue(
+            "the DDL script",
+            "generating DDL",
+            crate::postgres::metadata::generate_ddl(&self.client, schema, object),
+        )
+        .await
     }
 
     /// Reads the live server activity, lock contention, and database health telemetry.
@@ -1516,7 +1624,12 @@ impl Session {
         &self,
         schema: &str,
     ) -> Result<crate::migration::SchemaSnapshot, Diagnostic> {
-        crate::postgres::metadata::schema_snapshot(&self.client, schema).await
+        self.read_catalogue(
+            "the schema comparison",
+            "comparing schemas",
+            crate::postgres::metadata::schema_snapshot(&self.client, schema, None),
+        )
+        .await
     }
 
     /// Computes structural differences between two schemas.
@@ -1525,7 +1638,35 @@ impl Session {
         source_schema: &str,
         target_schema: &str,
     ) -> Result<crate::migration::SchemaDiff, Diagnostic> {
-        crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema).await
+        self.read_catalogue(
+            "the schema comparison",
+            "comparing schemas",
+            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema),
+        )
+        .await
+    }
+
+    /// Runs catalogue reads in one read-only transaction of their own: they see
+    /// one state of the catalogue, and the `search_path` they set ends with it.
+    async fn read_catalogue<T>(
+        &self,
+        what: &str,
+        task: &str,
+        reads: impl Future<Output = Result<T, Diagnostic>>,
+    ) -> Result<T, Diagnostic> {
+        let _gate = self.user_sql_gate.lock().await;
+        self.require_autocommit(what, task, "catalogue query")
+            .await?;
+        self.client
+            .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let result = reads.await;
+        self.client
+            .batch_execute("ROLLBACK")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        result
     }
 
     /// Reads live query execution statistics from pg_stat_statements.
@@ -1567,6 +1708,7 @@ impl Session {
         query_text: &str,
         create_index_sql: &str,
     ) -> Result<crate::advisor::HypoIndexTestResult, Diagnostic> {
+        self.check_lasts(Leaves::HypotheticalIndex).await?;
         crate::postgres::metadata::test_hypothetical_index(
             &self.client,
             query_text,
@@ -1604,6 +1746,17 @@ impl Session {
         crate::postgres::metadata::discover_table_dependencies(&self.client, schema).await
     }
 
+    /// Discovers exactly the tables that `schema` and `names` stand for, and
+    /// refuses a name that fits no table or more than one.
+    pub async fn discover_selected_tables(
+        &self,
+        schema: Option<&str>,
+        names: &[String],
+    ) -> Result<crate::sync::DependencyGraph, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        crate::postgres::metadata::discover_selected_tables(&self.client, schema, names).await
+    }
+
     /// Analyzes database catalog to build a synthetic seeding plan with inferred generators.
     pub async fn analyze_seed_plan(
         &self,
@@ -1611,6 +1764,39 @@ impl Session {
     ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
         crate::postgres::metadata::analyze_seed_plan(&self.client, schema).await
+    }
+
+    /// Makes a seed plan fit for a direct insert: refuses columns it has no
+    /// values for, and starts each generated key after the rows already there.
+    pub async fn prepare_seed_insert(
+        &self,
+        tables: &mut [crate::seed::TableGenerator],
+    ) -> Result<(), Diagnostic> {
+        crate::seed::refuse_unsupported_columns(tables)?;
+        let _guard = self.user_sql_gate.lock().await;
+        for table in tables {
+            let key = table.key.clone();
+            for column in &mut table.columns {
+                let crate::seed::SeedStrategy::IntegerSequence { start, .. } = &mut column.strategy
+                else {
+                    continue;
+                };
+                let sql = format!(
+                    "SELECT max({})::int8 FROM {}",
+                    crate::query::identifiers::quote_identifier(&column.name),
+                    key.qualified_sql()
+                );
+                let phase = format!("reading the last key of {}", key.display());
+                let last: Option<i64> = self
+                    .client
+                    .query_one(&sql, &[])
+                    .await
+                    .map_err(|e| TransferOperation::Seed.error(&e, &phase))?
+                    .get(0);
+                *start = (*start).max(last.unwrap_or(0).saturating_add(1));
+            }
+        }
+        Ok(())
     }
 
     /// Commits the generated inserts together and returns their server-reported row count.
@@ -1633,15 +1819,16 @@ impl Session {
             .await
             .map_err(|e| TransferOperation::Seed.error(&e, "synthetic seed begin"))?;
         let mut inserted = 0;
-        for statement in report
-            .tables
-            .iter()
-            .flat_map(|table| table.insert_statements())
-        {
+        for (key, statement) in report.tables.iter().flat_map(|table| {
+            table
+                .insert_statements()
+                .map(|statement| (&table.key, statement))
+        }) {
             match transaction.execute_typed(&statement, &[]).await {
                 Ok(rows) => inserted += rows,
                 Err(error) => {
-                    let diagnostic = TransferOperation::Seed.error(&error, "synthetic seed insert");
+                    let phase = format!("synthetic seed insert into {}", key.display());
+                    let diagnostic = TransferOperation::Seed.error(&error, &phase);
                     return Err(if transaction.rollback().await.is_ok() {
                         diagnostic.likely_cause("PostgreSQL confirmed the synthetic seed rollback")
                     } else {
@@ -1671,41 +1858,26 @@ impl Session {
         cascade: bool,
         dry_run: bool,
     ) -> Result<SyncTableProgress, Diagnostic> {
-        if dry_run {
-            return self.count_sync_table(table).await;
-        }
         let tables = std::slice::from_ref(table);
-        let truncate_order = if truncate { tables } else { &[] };
-        let mut progress = self
-            .write_sync_tables(
-                target_session,
+        let options = crate::sync::SyncOptions {
+            truncate,
+            cascade,
+            dry_run,
+            ..Default::default()
+        };
+        let mut copied = self
+            .copy_from_snapshot(
+                Some(target_session),
                 tables,
-                truncate_order,
-                cascade,
-                table.schema == "pg_temp",
+                tables,
+                &options,
                 &StatementCancellation::new(),
             )
             .await?;
-        Ok(progress.pop().expect("single-table sync returns one table"))
-    }
-
-    async fn count_sync_table(&self, table: &TableKey) -> Result<SyncTableProgress, Diagnostic> {
-        let start = Instant::now();
-        let count_sql = format!("SELECT count(*) FROM {}", table.qualified_sql());
-        let row = self
-            .client
-            .query_one(&count_sql, &[])
-            .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "source dry-run count"))?;
-        let count: i64 = row.get(0);
-        Ok(SyncTableProgress {
-            key: table.clone(),
-            status: SyncTableStatus::Completed,
-            rows_copied: count as u64,
-            bytes_transferred: 0,
-            duration_ms: start.elapsed().as_millis() as u64,
-            message: Some("Dry-run verified".to_string()),
-        })
+        Ok(copied
+            .progress
+            .pop()
+            .expect("single-table sync returns one table"))
     }
 
     /// Runs reads that need only the source. Once cancelled, this returns after
@@ -1728,17 +1900,81 @@ impl Session {
         }
     }
 
-    /// The COPY resources leave scope before the caller can roll back the transaction.
-    async fn stream_sync_table(
+    /// Runs the whole copy, or the count of a dry run, in one read-only snapshot
+    /// of the source, so that the tables agree with each other.
+    async fn copy_from_snapshot(
         &self,
-        transaction: &Transaction<'_>,
-        table: &TableKey,
+        destination: Option<&mut Session>,
+        insert_order: &[TableKey],
+        truncate_order: &[TableKey],
+        options: &crate::sync::SyncOptions<'_>,
         cancellation: &StatementCancellation,
-    ) -> Result<SyncTableProgress, Diagnostic> {
-        use futures_util::SinkExt;
+    ) -> Result<SyncedTables, Diagnostic> {
+        self.require_autocommit("the sync", "synchronizing data", "source read")
+            .await?;
+        let copied = async {
+            let source = self
+                .read_sync_source(cancellation, self.open_sync_source(insert_order))
+                .await?;
+            let Some(destination) = destination else {
+                return self
+                    .read_sync_source(cancellation, async {
+                        let mut progress = Vec::with_capacity(source.len());
+                        for table in &source {
+                            progress.push(self.count_sync_table(table).await?);
+                        }
+                        Ok(SyncedTables {
+                            progress,
+                            ..Default::default()
+                        })
+                    })
+                    .await;
+            };
+            self.write_sync_tables(destination, &source, truncate_order, options, cancellation)
+                .await
+        }
+        .await;
+        // Read only, so there is nothing to keep. If the connection is gone, the
+        // server has ended the transaction already.
+        let _ = self.client.batch_execute("ROLLBACK").await;
+        copied
+    }
 
-        let start = Instant::now();
-        let source_executing = cancellation
+    /// Opens the source transaction and describes its tables.
+    ///
+    /// The locks come before the first query, which takes the snapshot, so no
+    /// table can be altered or truncated between the two. As in `pg_dump`,
+    /// `row_security = off` makes PostgreSQL refuse to filter rows, and the
+    /// transaction may wait idle while the destination works.
+    async fn open_sync_source(&self, tables: &[TableKey]) -> Result<Vec<TableShape>, Diagnostic> {
+        self.client
+            .batch_execute(
+                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; \
+                 SET LOCAL row_security = off; \
+                 SET LOCAL idle_in_transaction_session_timeout = 0",
+            )
+            .await
+            .map_err(|e| TransferOperation::Sync.error(&e, "source begin"))?;
+        for table in tables {
+            let lock = format!("LOCK TABLE {} IN ACCESS SHARE MODE", table.qualified_sql());
+            self.client
+                .batch_execute(&lock)
+                .await
+                .map_err(|e| sync_table_error(&e, "source lock", table))?;
+        }
+        let shapes = crate::postgres::sync_tables::read(&self.client, tables, false)
+            .await
+            .map_err(|e| TransferOperation::Sync.error(&e, "source table check"))?;
+        crate::sync::preflight::check_source(&shapes)?;
+        Ok(shapes)
+    }
+
+    /// Lets a cancellation reach the source while the guard lives.
+    fn admit_sync_source<'a>(
+        &self,
+        cancellation: &'a StatementCancellation,
+    ) -> Result<ExecutingCancelGuard<'a>, Diagnostic> {
+        cancellation
             .admit(self.cancel_handle().on("the source"))
             .ok_or_else(|| {
                 Diagnostic::new(
@@ -1746,41 +1982,74 @@ impl Session {
                     "the copy was cancelled before it was sent",
                     "synchronizing data",
                 )
-            })?;
-        let copy_out_sql = format!("COPY {} TO STDOUT (FORMAT BINARY)", table.qualified_sql());
-        let copy_in_sql = format!("COPY {} FROM STDIN (FORMAT BINARY)", table.qualified_sql());
+            })
+    }
+
+    async fn count_sync_table(&self, table: &TableShape) -> Result<SyncTableProgress, Diagnostic> {
+        let start = Instant::now();
+        let count_sql = format!("SELECT count(*) FROM {}", table.own_rows_sql());
+        let row = self
+            .client
+            .query_one(&count_sql, &[])
+            .await
+            .map_err(|e| sync_table_error(&e, "source dry-run count", &table.key))?;
+        let count: i64 = row.get(0);
+        Ok(SyncTableProgress {
+            key: table.key.clone(),
+            status: SyncTableStatus::DryRun,
+            rows_copied: count as u64,
+            bytes_transferred: 0,
+            duration_ms: start.elapsed().as_millis() as u64,
+            message: Some("Dry run: rows counted, nothing written".to_string()),
+        })
+    }
+
+    /// The COPY resources leave scope before the caller can roll back the transaction.
+    async fn stream_sync_table(
+        &self,
+        transaction: &Transaction<'_>,
+        table: &TableShape,
+        cancellation: &StatementCancellation,
+    ) -> Result<SyncTableProgress, Diagnostic> {
+        use futures_util::SinkExt;
+
+        let start = Instant::now();
+        let source_executing = self.admit_sync_source(cancellation)?;
+        let key = &table.key;
+        let (copy_out_sql, copy_in_sql) = table.copy_statements();
 
         let stream = self
             .client
             .copy_out(&copy_out_sql)
             .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "source COPY startup"))?;
+            .map_err(|e| sync_table_error(&e, "source COPY startup", key))?;
         let sink = transaction
             .copy_in(&copy_in_sql)
             .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY startup"))?;
+            .map_err(|e| sync_table_error(&e, "destination COPY startup", key))?;
 
         let mut stream = std::pin::pin!(stream);
         let mut sink = std::pin::pin!(sink);
 
         let mut bytes_transferred: u64 = 0;
         while let Some(chunk_res) = stream.next().await {
-            let chunk =
-                chunk_res.map_err(|e| TransferOperation::Sync.error(&e, "source COPY read"))?;
+            let chunk = chunk_res.map_err(|e| sync_table_error(&e, "source COPY read", key))?;
             bytes_transferred += chunk.len() as u64;
-            sink.as_mut()
-                .send(chunk)
-                .await
-                .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY write"))?;
+            if let Err(error) = sink.as_mut().send(chunk).await {
+                // Otherwise the source would send the rest of the table before
+                // it reads the ROLLBACK.
+                let _ = self.cancel_handle().cancel().await;
+                return Err(sync_table_error(&error, "destination COPY write", key));
+            }
         }
         drop(source_executing);
         let rows_copied = sink
             .finish()
             .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY completion"))?;
+            .map_err(|e| sync_table_error(&e, "destination COPY completion", key))?;
 
         Ok(SyncTableProgress {
-            key: table.clone(),
+            key: key.clone(),
             status: SyncTableStatus::Completed,
             rows_copied,
             bytes_transferred,
@@ -1790,6 +2059,7 @@ impl Session {
     }
 
     /// The exclusive borrow owns every request on the destination through COMMIT.
+    /// A dry run makes the same checks in a read-only transaction and ends it.
     ///
     /// A cancellation drops the statements that are still running, which also
     /// ends an unfinished COPY FROM. `ROLLBACK` then waits behind them, so its
@@ -1798,12 +2068,11 @@ impl Session {
     async fn write_sync_tables(
         &self,
         destination: &mut Session,
-        insert_order: &[TableKey],
+        source: &[TableShape],
         truncate_order: &[TableKey],
-        cascade: bool,
-        session_local_table: bool,
+        options: &crate::sync::SyncOptions<'_>,
         cancellation: &StatementCancellation,
-    ) -> Result<Vec<SyncTableProgress>, Diagnostic> {
+    ) -> Result<SyncedTables, Diagnostic> {
         destination
             .require_autocommit(
                 "the destination sync",
@@ -1814,11 +2083,14 @@ impl Session {
         let destination_handle = destination.cancel_handle().on("the destination");
         let transaction = destination
             .client
-            .transaction()
+            .build_transaction()
+            .read_only(options.dry_run)
+            .start()
             .await
             .map_err(|e| TransferOperation::Sync.error(&e, "destination begin"))?;
         let copy = async {
-            if !session_local_table && self.same_sync_database(&transaction).await? {
+            let session_local = source.iter().all(|table| table.key.schema == "pg_temp");
+            if !session_local && self.same_sync_database(&transaction).await? {
                 return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
                     "source and destination are the same PostgreSQL database",
@@ -1826,35 +2098,45 @@ impl Session {
                 )
                 .next_action("select a different destination database"));
             }
-            if !truncate_order.is_empty() {
-                let names = truncate_order
+            transaction
+                .batch_execute("SET LOCAL row_security = off")
+                .await
+                .map_err(|e| TransferOperation::Sync.error(&e, "destination setup"))?;
+            let shapes = check_sync_destination(&transaction, source, options).await?;
+            let mut copied = SyncedTables {
+                sequences: shapes
                     .iter()
-                    .map(TableKey::qualified_sql)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let cascade_clause = if cascade { " CASCADE" } else { "" };
-                let sql = format!("TRUNCATE TABLE {names}{cascade_clause}");
-                transaction
-                    .batch_execute(&sql)
-                    .await
-                    .map_err(|e| TransferOperation::Sync.error(&e, "destination truncate"))?;
+                    .flat_map(|table| table.sequences.iter().cloned())
+                    .collect(),
+                ..Default::default()
+            };
+            if options.dry_run {
+                let _executing = self.admit_sync_source(cancellation)?;
+                for table in source {
+                    copied.progress.push(self.count_sync_table(table).await?);
+                }
+                return Ok(copied);
             }
-            let mut progress = Vec::with_capacity(insert_order.len());
-            for table in insert_order {
-                progress.push(
+            hold_sync_destination(&transaction, &shapes, truncate_order, options).await?;
+            // Nothing can change the tables now, so this check is the one that counts.
+            // The first one refused before anything was locked or truncated.
+            let shapes = check_sync_destination(&transaction, source, options).await?;
+            copied.triggers = crate::sync::preflight::triggers_of(&shapes);
+            for table in source {
+                copied.progress.push(
                     self.stream_sync_table(&transaction, table, cancellation)
                         .await?,
                 );
             }
-            Ok(progress)
+            Ok(copied)
         };
         let copied = {
             // Withdrawn before ROLLBACK or COMMIT, so that neither is cancelled.
             let _executing = cancellation.admit(destination_handle);
             cancellation.until_requested(copy).await
         };
-        let progress = match copied {
-            Some(Ok(progress)) if cancellation.admit_commit() => progress,
+        let copied = match copied {
+            Some(Ok(copied)) if cancellation.admit_commit() => copied,
             Some(Err(mut diagnostic)) if !cancellation.is_cancelled() => {
                 if transaction.rollback().await.is_err() {
                     diagnostic = diagnostic
@@ -1878,7 +2160,7 @@ impl Session {
         transaction.commit().await.map_err(|error| {
             transfer_commit_error(&error, TransferOperation::Sync, "destination commit")
         })?;
-        Ok(progress)
+        Ok(copied)
     }
 
     /// A fresh database-scoped marker identifies the actual destination through aliases.
@@ -1940,39 +2222,10 @@ impl Session {
         let graph = self
             .read_sync_source(
                 cancellation,
-                self.discover_table_dependencies(options.schema),
+                self.discover_selected_tables(options.schema, options.tables),
             )
             .await?;
-
-        let filtered_graph = if options.tables.is_empty() {
-            graph
-        } else {
-            let requested_tables: std::collections::HashSet<&str> =
-                options.tables.iter().map(String::as_str).collect();
-            let matched_tables: Vec<crate::sync::TableKey> = graph
-                .nodes
-                .iter()
-                .filter(|n| requested_tables.contains(n.key.table.as_str()))
-                .map(|n| n.key.clone())
-                .collect();
-            let mut matched_edges = Vec::new();
-            for n in &graph.nodes {
-                if requested_tables.contains(n.key.table.as_str()) {
-                    for p in &n.parents {
-                        if requested_tables.contains(p.table.as_str()) {
-                            matched_edges.push(crate::sync::ForeignKeyEdge {
-                                from: n.key.clone(),
-                                to: p.clone(),
-                                constraint_name: String::new(),
-                            });
-                        }
-                    }
-                }
-            }
-            crate::sync::DependencyGraph::build(&matched_tables, &matched_edges)
-        };
-
-        let plan = filtered_graph.compute_sync_plan();
+        let plan = graph.compute_sync_plan();
 
         let target_endpoint = target_session
             .as_deref()
@@ -1980,49 +2233,38 @@ impl Session {
             .info
             .target
             .clone();
-        let table_progress = if options.dry_run {
-            self.read_sync_source(cancellation, async {
-                let mut progress = Vec::with_capacity(plan.insert_order.len());
-                for table in &plan.insert_order {
-                    progress.push(self.count_sync_table(table).await?);
-                }
-                Ok(progress)
-            })
-            .await?
-        } else if plan.insert_order.is_empty() {
-            Vec::new()
+        let copied = if plan.insert_order.is_empty() {
+            SyncedTables::default()
         } else {
-            let destination = target_session.ok_or_else(|| {
-                Diagnostic::new(
+            if target_session.is_none() && !options.dry_run {
+                return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
                     "a target database connection is required for data synchronization",
                     "synchronizing data",
-                )
-            })?;
-            let truncate_order = if options.truncate {
-                plan.truncate_order.as_slice()
-            } else {
-                &[]
-            };
-            self.write_sync_tables(
-                destination,
+                ));
+            }
+            self.copy_from_snapshot(
+                target_session,
                 &plan.insert_order,
-                truncate_order,
-                options.cascade,
-                false,
+                &plan.truncate_order,
+                options,
                 cancellation,
             )
             .await?
         };
 
+        let progress = &copied.progress;
         Ok(crate::sync::SyncReport {
             source_endpoint: self.info.target.clone(),
             target_endpoint,
-            total_rows: table_progress.iter().map(|p| p.rows_copied).sum(),
-            total_bytes: table_progress.iter().map(|p| p.bytes_transferred).sum(),
+            total_rows: progress.iter().map(|p| p.rows_copied).sum(),
+            total_bytes: progress.iter().map(|p| p.bytes_transferred).sum(),
             total_duration_ms: start.elapsed().as_millis() as u64,
             has_cycles: plan.has_cycles,
-            table_progress,
+            dry_run: options.dry_run,
+            triggers: copied.triggers,
+            sequences: copied.sequences,
+            table_progress: copied.progress,
         })
     }
 
@@ -2225,7 +2467,7 @@ impl Session {
         };
 
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured_notices = operation.take_statement();
+        let captured_notices = operation.deliver_statement();
 
         let notices = captured_notices
             .into_iter()
@@ -2572,19 +2814,22 @@ impl Session {
         let start = std::time::Instant::now();
         let query_res = self.client.simple_query(&sql).await;
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured = operation.take_statement();
-        let outcome = crate::ops::MaintenanceOutcome::read(&options, &captured);
-        let notices: Vec<String> = captured.into_iter().map(|n| n.message).collect();
 
         match query_res {
-            Ok(_) => Ok(crate::ops::MaintenanceResult {
-                executed_sql: sql,
-                success: outcome != crate::ops::MaintenanceOutcome::TargetSkipped,
-                elapsed_ms,
-                notices,
-                message: outcome.message(elapsed_ms),
-            }),
+            Ok(_) => {
+                let captured = operation.deliver_statement();
+                let outcome = crate::ops::MaintenanceOutcome::read(&options, &captured);
+                Ok(crate::ops::MaintenanceResult {
+                    executed_sql: sql,
+                    success: outcome != crate::ops::MaintenanceOutcome::TargetSkipped,
+                    elapsed_ms,
+                    notices: captured.into_iter().map(|n| n.message).collect(),
+                    message: outcome.message(elapsed_ms),
+                })
+            }
             Err(e) => {
+                // The error shows none of them, so they count as abandoned.
+                drop(operation.take_statement());
                 let mut diagnostic = from_query_error(&e, 1);
                 if diagnostic.kind == DiagnosticKind::Connection {
                     diagnostic.headline =
@@ -2605,6 +2850,7 @@ impl Session {
 
     /// Subscribes to an asynchronous pub/sub channel using LISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn listen_channel(&self, channel: &str) -> Result<(), Diagnostic> {
+        self.check_lasts(Leaves::Subscription).await?;
         let sql = crate::ops::build_listen_sql(channel);
         self.client
             .batch_execute(&sql)
@@ -2614,6 +2860,7 @@ impl Session {
 
     /// Unsubscribes from an asynchronous pub/sub channel using UNLISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn unlisten_channel(&self, channel: &str) -> Result<(), Diagnostic> {
+        self.check_lasts(Leaves::Subscription).await?;
         let sql = crate::ops::build_unlisten_sql(channel);
         self.client
             .batch_execute(&sql)
@@ -2636,15 +2883,24 @@ impl Session {
 
     /// Executes a bulk data import using `COPY ... FROM STDIN`.
     ///
-    /// Streams input chunks into the database. A transactional import owns its
-    /// transaction and must start in autocommit. Dry-run requires acknowledged
-    /// rollback.
+    /// A transactional import owns its transaction and must start in autocommit.
+    /// Dry-run requires acknowledged rollback.
     pub async fn execute_import(
         &self,
         options: &crate::transfer::ImportOptions,
         data: &[u8],
     ) -> Result<crate::transfer::ImportResult, Diagnostic> {
-        self.execute_import_while_current(options, data, || true)
+        self.execute_import_from(options, data).await
+    }
+
+    /// [`Self::execute_import`] from a source that is read as it is sent, so its
+    /// size is not a limit. A source that fails part way loads nothing.
+    pub async fn execute_import_from(
+        &self,
+        options: &crate::transfer::ImportOptions,
+        source: impl std::io::Read,
+    ) -> Result<crate::transfer::ImportResult, Diagnostic> {
+        self.execute_import_while_current(options, source, || true)
             .await
     }
 
@@ -2652,7 +2908,7 @@ impl Session {
     pub(crate) async fn execute_import_while_current(
         &self,
         options: &crate::transfer::ImportOptions,
-        data: &[u8],
+        source: impl std::io::Read,
         current: impl Fn() -> bool,
     ) -> Result<crate::transfer::ImportResult, Diagnostic> {
         if options.dry_run && !options.transactional {
@@ -2686,14 +2942,12 @@ impl Session {
         // BEGIN may have waited for the server after admission. Only this empty,
         // client-owned wrapper may be rolled back when the approval has expired.
         let copied = if current() {
-            self.copy_import(options, data)
-                .await
-                .map_err(|error| TransferOperation::Import.error(&error, "COPY import"))
+            self.copy_import(options, source).await
         } else {
             Err(import_session_changed())
         };
-        let rows = match copied {
-            Ok(rows) => rows,
+        let (rows, bytes_processed) = match copied {
+            Ok(counts) => counts,
             Err(mut diagnostic) => {
                 if options.transactional && self.client.batch_execute("ROLLBACK;").await.is_err() {
                     diagnostic
@@ -2730,7 +2984,7 @@ impl Session {
 
         Ok(crate::transfer::ImportResult {
             rows_imported: rows,
-            bytes_processed: data.len() as u64,
+            bytes_processed,
             elapsed_ms: start.elapsed().as_millis() as u64,
             status,
         })
@@ -2740,24 +2994,43 @@ impl Session {
     async fn copy_import(
         &self,
         options: &crate::transfer::ImportOptions,
-        data: &[u8],
-    ) -> Result<u64, tokio_postgres::Error> {
+        source: impl std::io::Read,
+    ) -> Result<(u64, u64), Diagnostic> {
         use futures_util::SinkExt;
+        use std::io::BufRead;
 
-        let data = if options.format == crate::transfer::TransferFormat::Tsv && options.has_header {
-            crate::transfer::without_text_header(data)
-        } else {
-            data
+        let refused = |error| TransferOperation::Import.error(&error, "COPY import");
+        let unreadable = |error: std::io::Error| {
+            Diagnostic::new(
+                DiagnosticKind::Usage,
+                "the import file could not be read to its end; nothing was imported",
+                "importing data",
+            )
+            .likely_cause(error.to_string())
+            .next_action("check the file, then import it again")
         };
-        let copy_sql = crate::transfer::build_copy_from_sql(options);
-        let sink = self.client.copy_in(&copy_sql).await?;
-        let mut sink = std::pin::pin!(sink.with_completion());
-        for chunk in data.chunks(64 * 1024) {
-            sink.as_mut()
-                .send(bytes::Bytes::copy_from_slice(chunk))
-                .await?;
+        let mut source = std::io::BufReader::with_capacity(64 * 1024, source);
+        let mut bytes = 0;
+        if options.format == crate::transfer::TransferFormat::Tsv && options.has_header {
+            bytes += crate::transfer::skip_text_header(&mut source).map_err(unreadable)?;
         }
-        sink.finish().await
+        let copy_sql = crate::transfer::build_copy_from_sql(options);
+        let sink = self.client.copy_in(&copy_sql).await.map_err(refused)?;
+        let mut sink = std::pin::pin!(sink.with_completion());
+        loop {
+            // Returning drops the sink, which makes PostgreSQL discard the COPY.
+            let chunk = source.fill_buf().map_err(unreadable)?;
+            let length = chunk.len();
+            if length == 0 {
+                break;
+            }
+            let chunk = bytes::Bytes::copy_from_slice(chunk);
+            sink.as_mut().send(chunk).await.map_err(refused)?;
+            source.consume(length);
+            bytes += length as u64;
+        }
+        let rows = sink.finish().await.map_err(refused)?;
+        Ok((rows, bytes))
     }
 
     /// Executes a bulk data export using `COPY ... TO STDOUT`.
@@ -3337,7 +3610,7 @@ impl Session {
             .await
             .map_err(|error| {
                 let mut diagnostic = from_parameterized_query_error(&error, statement_number);
-                if self.is_closed() || backend_reported_termination(&error) {
+                if self.is_closed() || super::error::backend_reported_termination(&error) {
                     diagnostic.kind = DiagnosticKind::Connection;
                 }
                 diagnostic.attempted = format!(
@@ -3479,12 +3752,20 @@ impl Session {
                 )
                 .await
             {
-                Ok((result_set, rows_affected, notices)) => {
+                Ok(answer) => {
+                    if answer.rolled_back {
+                        let diagnostic = rolled_back_diagnostic(index + 1);
+                        let mut execution = self
+                            .failed_execution(job, started, results, diagnostic)
+                            .await;
+                        execution.status = ExecutionStatus::RolledBack;
+                        return execution;
+                    }
                     results.push(StatementResult {
-                        result_set,
-                        rows_affected,
+                        result_set: answer.result_set,
+                        rows_affected: answer.rows_affected,
                         elapsed: statement_started.elapsed(),
-                        notices,
+                        notices: answer.notices,
                     });
                 }
                 Err(diagnostic) => {
@@ -3516,7 +3797,7 @@ impl Session {
         query: BufferedQuery,
         operation: &Operation<'_>,
         budget: &mut RetentionBudget,
-    ) -> Result<(Option<ResultSet>, Option<u64>, Vec<Notice>), Diagnostic> {
+    ) -> Result<Answer, Diagnostic> {
         let stream = self
             .client
             .simple_query_raw(sql)
@@ -3556,6 +3837,11 @@ impl Session {
             }
         }
 
+        // PostgreSQL answers a COMMIT in a failed transaction with a rollback and
+        // no error. Only the command tag tells.
+        let rolled_back = stream.command_tag() == Some("ROLLBACK")
+            && !crate::query::classify::asks_to_roll_back(sql);
+
         // Capture only the completed query phase before prepare/describe.
         // This is an observation boundary, not a causal protocol fence.
         let notices = operation.take_statement();
@@ -3573,7 +3859,12 @@ impl Session {
         }
 
         operation.hold_unattributed();
-        Ok((result_set, rows_affected, notices))
+        Ok(Answer {
+            result_set,
+            rows_affected,
+            notices,
+            rolled_back,
+        })
     }
 
     /// Describes one already-received result without replaying its SQL.
@@ -3630,29 +3921,62 @@ impl Session {
     /// Reads every applied migration ledger row.
     ///
     /// A missing ledger table is an empty ledger, not an error: a database that
-    /// has never used this runner is a normal starting state.
+    /// has never used this runner is a normal starting state. A ledger that the
+    /// search path does not reach is refused, see [`crate::migrate::Ledger`].
     pub async fn migration_records(
         &self,
     ) -> Result<Vec<crate::migrate::MigrationRecord>, Diagnostic> {
+        let ledger = self.migration_ledger().await?;
+        self.ledger_records(&ledger).await
+    }
+
+    async fn migration_ledger(&self) -> Result<crate::migrate::Ledger, Diagnostic> {
         let rows = self
             .client
             .query(
-                "SELECT version, name, checksum, applied_at::text, execution_ms \
-                 FROM ignatius_schema_migrations ORDER BY version",
+                "SELECT found.schema, found.place IS NOT NULL \
+                 FROM (SELECT n.nspname::text AS schema, pg_catalog.array_position( \
+                           pg_catalog.current_schemas(false)::text[], n.nspname::text) AS place \
+                       FROM pg_catalog.pg_class c \
+                       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                       WHERE c.relname = $1 AND c.relkind IN ('r', 'p') \
+                         AND n.nspname !~ '^pg_') found \
+                 ORDER BY found.place NULLS LAST, found.schema",
+                &[&crate::migrate::LEDGER_TABLE],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let current: Option<String> = self
+            .client
+            .query_one("SELECT pg_catalog.current_schema()::text", &[])
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .get(0);
+        crate::migrate::Ledger::locate(
+            rows.iter().map(|row| (row.get(0), row.get(1))).collect(),
+            current,
+        )
+    }
+
+    async fn ledger_records(
+        &self,
+        ledger: &crate::migrate::Ledger,
+    ) -> Result<Vec<crate::migrate::MigrationRecord>, Diagnostic> {
+        let crate::migrate::Ledger::Found(schema) = ledger else {
+            return Ok(Vec::new());
+        };
+        let rows = self
+            .client
+            .query(
+                &format!(
+                    "SELECT version, name, checksum, applied_at::text, execution_ms \
+                     FROM {} ORDER BY version",
+                    crate::migrate::Ledger::table(schema)
+                ),
                 &[],
             )
-            .await;
-        let rows = match rows {
-            Ok(rows) => rows,
-            Err(error)
-                if error.code().is_some_and(|code| {
-                    *code == tokio_postgres::error::SqlState::UNDEFINED_TABLE
-                }) =>
-            {
-                return Ok(Vec::new());
-            }
-            Err(error) => return Err(from_query_error(&error, 1)),
-        };
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
         Ok(rows
             .into_iter()
             .map(|row| crate::migrate::MigrationRecord {
@@ -3670,6 +3994,10 @@ impl Session {
     /// The ledger is read again after the advisory lock, so a second runner
     /// cannot apply the same version between planning and writing. Drift or a
     /// missing applied file refuses the whole run before the first write.
+    ///
+    /// Every file starts with the settings and role this session had before the
+    /// first one, so a run applies the same schema whether files go together or
+    /// one at a time.
     ///
     /// Cancelling rolls back the migration that is running and starts no other.
     /// Those already committed stay, as they do when a later one fails.
@@ -3689,7 +4017,7 @@ impl Session {
             .likely_cause("the target is classified as production")
             .next_action("review `ignatius migrate plan` first, then pass --allow-production"));
         }
-        let _gate = self.user_sql_gate.lock().await;
+        let _gate = self.lock_to_leave(Leaves::MigrationLock).await?;
         self.client
             .execute(
                 "SELECT pg_advisory_lock($1)",
@@ -3717,7 +4045,8 @@ impl Session {
         up_to: Option<u64>,
         cancellation: &StatementCancellation,
     ) -> Result<crate::migrate::MigrationApplyReport, Diagnostic> {
-        let records = self.migration_records().await?;
+        let ledger = self.migration_ledger().await?;
+        let records = self.ledger_records(&ledger).await?;
         let plan = crate::migrate::MigrationPlan::new(files, records)?;
         let drifted = plan.drifted();
         let missing = plan.missing();
@@ -3739,21 +4068,38 @@ impl Session {
             .next_action("restore the exact applied bytes before applying anything"));
         }
 
+        plan.refuse_transaction_control(up_to)?;
+        let schema = match ledger {
+            crate::migrate::Ledger::Found(schema)
+            | crate::migrate::Ledger::Absent(Some(schema)) => schema,
+            crate::migrate::Ledger::Absent(None) => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "there is no schema to create the migration ledger in",
+                    "applying migrations",
+                )
+                .likely_cause("this session's search_path names no schema that exists")
+                .next_action("connect with a search_path that names an existing schema"));
+            }
+        };
+        let table = crate::migrate::Ledger::table(&schema);
+
         // Only after the ledger and files agree does anything write. The
         // table is created here rather than before the check so a refused run
         // leaves the schema untouched.
         self.client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS ignatius_schema_migrations (
+            .batch_execute(&format!(
+                "CREATE TABLE IF NOT EXISTS {table} (
                     version text PRIMARY KEY,
                     name text NOT NULL,
                     checksum text NOT NULL,
                     applied_at timestamptz NOT NULL DEFAULT now(),
                     execution_ms bigint NOT NULL
-                )",
-            )
+                )"
+            ))
             .await
             .map_err(|error| from_query_error(&error, 1))?;
+        let baseline = self.migration_baseline().await?;
 
         let pending = plan.pending(up_to);
         let skipped = plan.pending(None).len().saturating_sub(pending.len());
@@ -3762,87 +4108,199 @@ impl Session {
             let Some(file) = entry.file.as_ref() else {
                 continue;
             };
-            if crate::migrate::transaction_control(&file.sql).is_some() {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    format!(
-                        "migration {} contains transaction control",
-                        file.raw_version
-                    ),
-                    "applying migrations",
-                )
-                .likely_cause("the runner owns the transaction around each migration")
-                .next_action(
-                    "remove BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE from the file",
-                ));
-            }
-            // A request that arrived between two statements stopped neither.
-            if cancellation.is_cancelled() {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Cancelled,
-                    format!(
-                        "cancelled before migration {} was sent; {} earlier migration(s) were applied",
-                        file.raw_version,
-                        applied.len()
-                    ),
-                    "applying migrations",
-                )
-                .next_action("run `ignatius migrate status` to see what is pending"));
-            }
-            let started = std::time::Instant::now();
-            if let Err(error) = self
-                .client
-                .batch_execute(&format!(
-                    "BEGIN; SET LOCAL lock_timeout = '5s'; {}",
-                    file.sql
-                ))
+            match self
+                .apply_migration(file, &table, &baseline, cancellation)
                 .await
             {
-                let _ = self.client.batch_execute("ROLLBACK;").await;
-                let mut diagnostic = from_query_error(&error, 1);
-                diagnostic.headline = format!(
-                    "migration {} failed: {}",
-                    file.raw_version, diagnostic.headline
-                );
-                diagnostic.attempted = format!("applying migration {}", file.raw_version);
-                return Err(diagnostic);
-            }
-            let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-            let inserted = self
-                .client
-                .execute(
-                    "INSERT INTO ignatius_schema_migrations \
-                     (version, name, checksum, execution_ms) VALUES ($1, $2, $3, $4)",
-                    &[&file.raw_version, &file.name, &file.checksum, &elapsed],
-                )
-                .await;
-            let inserted = match inserted {
-                Ok(rows) => rows,
+                Ok(done) => applied.push(done),
                 Err(error) => {
                     let _ = self.client.batch_execute("ROLLBACK;").await;
-                    let mut diagnostic = from_query_error(&error, 1);
-                    diagnostic.headline = format!(
-                        "migration {} could not be recorded: {}",
-                        file.raw_version, diagnostic.headline
-                    );
-                    diagnostic.attempted = format!("recording migration {}", file.raw_version);
-                    return Err(diagnostic);
+                    return Err(crate::migrate::with_committed(error, &applied));
                 }
-            };
-            debug_assert_eq!(inserted, 1);
-            if let Err(error) = self.client.batch_execute("COMMIT;").await {
-                let _ = self.client.batch_execute("ROLLBACK;").await;
-                return Err(from_query_error(&error, 1));
             }
-            applied.push(crate::migrate::AppliedMigration {
-                version: file.raw_version.clone(),
-                name: file.name.clone(),
-                checksum: file.checksum.clone(),
-                execution_ms: elapsed,
-            });
         }
         Ok(crate::migrate::MigrationApplyReport { applied, skipped })
     }
+
+    /// Applies one file and its ledger row in one transaction. On an error the
+    /// caller rolls back.
+    async fn apply_migration(
+        &self,
+        file: &crate::migrate::MigrationFile,
+        table: &str,
+        baseline: &MigrationBaseline,
+        cancellation: &StatementCancellation,
+    ) -> Result<crate::migrate::AppliedMigration, Diagnostic> {
+        const LOCK_LIMIT: &str = "SET LOCAL lock_timeout = '5s'";
+        let failed = |what: &str, attempted: &str, mut diagnostic: Diagnostic| {
+            diagnostic.headline = format!(
+                "migration {} {what}: {}",
+                file.raw_version, diagnostic.headline
+            );
+            diagnostic.attempted = format!("{attempted} migration {}", file.raw_version);
+            diagnostic
+        };
+        let query_failed = |what: &'static str, attempted: &'static str| {
+            move |error: tokio_postgres::Error| failed(what, attempted, from_query_error(&error, 1))
+        };
+        self.client
+            .batch_execute(&format!("BEGIN; {LOCK_LIMIT}"))
+            .await
+            .map_err(query_failed("did not start", "applying"))?;
+        let transaction = self
+            .transaction_id()
+            .await
+            .map_err(query_failed("did not start", "applying"))?;
+        // A request that arrived between two statements stopped neither.
+        if cancellation.is_cancelled() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                format!("cancelled before migration {} was sent", file.raw_version),
+                "applying migrations",
+            )
+            .next_action("run `ignatius migrate status` to see what is pending"));
+        }
+        let started = std::time::Instant::now();
+        self.client
+            .batch_execute(&file.sql)
+            .await
+            .map_err(query_failed("failed", "applying"))?;
+        // The file was read for transaction control before the run. This asks
+        // the server, so that no reading of the file has to be trusted.
+        if self
+            .transaction_id()
+            .await
+            .map_err(query_failed("failed", "applying"))?
+            != transaction
+        {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                format!(
+                    "migration {} ended the transaction it ran in and was not recorded",
+                    file.raw_version
+                ),
+                format!("applying migration {}", file.raw_version),
+            )
+            .likely_cause("a statement in the file commits or rolls back")
+            .next_action("check what the file changed before running it again: a part of it may be committed"));
+        }
+        // Deferred checks run under the file's own settings, not the restored ones.
+        self.client
+            .batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
+            .await
+            .map_err(query_failed("failed", "applying"))?;
+        let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.restore_migration_baseline(baseline)
+            .await
+            .map_err(|error| {
+                failed(
+                    "was rolled back, because the session settings could not be restored",
+                    "applying",
+                    error,
+                )
+            })?;
+        self.client
+            .batch_execute(LOCK_LIMIT)
+            .await
+            .map_err(query_failed("could not be recorded", "recording"))?;
+        self.client
+            .execute(
+                &format!(
+                    "INSERT INTO {table} (version, name, checksum, execution_ms) \
+                     VALUES ($1, $2, $3, $4)"
+                ),
+                &[&file.raw_version, &file.name, &file.checksum, &elapsed],
+            )
+            .await
+            .map_err(query_failed("could not be recorded", "recording"))?;
+        self.client
+            .batch_execute("COMMIT;")
+            .await
+            .map_err(|error| {
+                query_failed("could not be committed", "committing")(error)
+                    .next_action("run `ignatius migrate status` to see whether it was kept")
+            })?;
+        Ok(crate::migrate::AppliedMigration {
+            version: file.raw_version.clone(),
+            name: file.name.clone(),
+            checksum: file.checksum.clone(),
+            execution_ms: elapsed,
+        })
+    }
+
+    async fn transaction_id(&self) -> Result<String, tokio_postgres::Error> {
+        self.client
+            .query_one("SELECT pg_catalog.pg_current_xact_id()::text", &[])
+            .await
+            .map(|row| row.get(0))
+    }
+
+    async fn migration_baseline(&self) -> Result<MigrationBaseline, Diagnostic> {
+        let role = self
+            .client
+            .query_one("SELECT pg_catalog.current_setting('role')", &[])
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .get(0);
+        Ok(MigrationBaseline {
+            role,
+            settings: self.changeable_settings().await?,
+        })
+    }
+
+    async fn changeable_settings(&self) -> Result<Vec<(String, String)>, Diagnostic> {
+        Ok(self
+            .client
+            .query(
+                "SELECT s.name::text, pg_catalog.current_setting(s.name) \
+                 FROM pg_catalog.pg_settings s \
+                 WHERE s.context IN ('user', 'superuser') AND s.name !~ '^transaction_' \
+                 ORDER BY s.name",
+                &[],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect())
+    }
+
+    /// Puts role and settings back to what they were before the first file.
+    async fn restore_migration_baseline(
+        &self,
+        baseline: &MigrationBaseline,
+    ) -> Result<(), Diagnostic> {
+        // `RESET ALL` also clears custom settings, which pg_settings does not list.
+        self.client
+            .batch_execute("RESET SESSION AUTHORIZATION; RESET ALL")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let mut restore = vec![("role".to_owned(), baseline.role.clone())];
+        let now = self.changeable_settings().await?;
+        restore.extend(
+            baseline
+                .settings
+                .iter()
+                .filter(|setting| !now.contains(setting))
+                .cloned(),
+        );
+        for (name, value) in &restore {
+            self.client
+                .execute(
+                    "SELECT pg_catalog.set_config($1, $2, false)",
+                    &[name, value],
+                )
+                .await
+                .map_err(|error| from_query_error(&error, 1))?;
+        }
+        Ok(())
+    }
+}
+
+/// The role and settings every migration starts with.
+struct MigrationBaseline {
+    role: String,
+    settings: Vec<(String, String)>,
 }
 
 /// The actual borrowed-name admission boundary, before owned names/type slots.
@@ -3897,6 +4355,23 @@ fn validate_parameter_semantics(
     .in_statement(statement_number)
     .likely_cause("the server did not confirm the supported string-literal semantics")
     .next_action("restore standard_conforming_strings = on separately, then run the statement again; nothing was changed or retried"))
+}
+
+/// For a `COMMIT`, `END` or `PREPARE TRANSACTION` that was answered with a rollback.
+fn rolled_back_diagnostic(statement_number: usize) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Query,
+        "the transaction was rolled back, not committed",
+        format!("running statement {statement_number}"),
+    )
+    .in_statement(statement_number)
+    .likely_cause(
+        "the transaction had failed before this statement, so PostgreSQL answered with ROLLBACK",
+    )
+    .next_action(
+        "none of its changes were kept. Find the statement that failed, then run the whole \
+         transaction again",
+    )
 }
 
 fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Diagnostic {
@@ -4069,23 +4544,29 @@ async fn connect_candidate(
     let mut settings = asked.clone();
     settings.limit_statements(statement_timeout);
     let mut held_back = SessionSettings::default();
+    let mut own = None;
     if !settings.is_empty() {
-        let own = server_process_id(&client)
+        let direct = server_process_id(&client)
             .await
             .map_err(|err| from_connect_error(&err, target))?
             == client.process_id();
-        if !own {
+        own = Some(direct);
+        if !direct {
             if when_shared == WhenShared::Read {
                 asked.read_only = false;
             }
             let lasts = match when_shared {
                 WhenShared::HoldBack => Some(Lasts::Nothing),
                 WhenShared::Read if asked.is_empty() => Some(Lasts::Nothing),
-                WhenShared::Read | WhenShared::Refuse => what_lasts(&client, target, &tls).await,
+                WhenShared::Read | WhenShared::Refuse => {
+                    let probe = target.read_only.then_some(READ_ONLY_PROBE);
+                    what_lasts(&client, target, &tls, probe).await
+                }
             };
+            own = Some(lasts == Some(Lasts::Everything));
             let kept = match lasts {
                 Some(Lasts::Everything) => settings.clone(),
-                Some(Lasts::ReadOnly) if asked == SessionSettings::READ_ONLY => asked,
+                Some(Lasts::TheSetting) if asked == SessionSettings::READ_ONLY => asked,
                 // The caller's own limit is not worth refusing to connect for.
                 found if when_shared != WhenShared::HoldBack && !asked.is_empty() => {
                     return Err(asked.refused_when_shared(target, found.is_some()));
@@ -4109,14 +4590,18 @@ async fn connect_candidate(
         drop(client);
         return Err(diagnostic);
     }
+    // With no setting to send, only the facts just read tell.
+    let own = own.unwrap_or_else(|| info.backend_pid == client.process_id().to_string());
+    let connected_endpoint = Endpoint {
+        host: target.host.clone(),
+        port: target.port,
+    };
     Ok(Session {
+        lent_by: (!own).then(|| Box::new(target.for_endpoint(&connected_endpoint))),
         client,
         user_sql_gate: UserSqlGate::default(),
         info,
-        connected_endpoint: Endpoint {
-            host: target.host.clone(),
-            port: target.port,
-        },
+        connected_endpoint,
         tls,
         notices,
         notifications,
@@ -4127,16 +4612,23 @@ async fn connect_candidate(
 }
 
 /// Opens one connection, and says how its TLS handshake exchanged keys.
-/// `options` go to the server as the connection starts.
+/// `setting` goes to the server as the connection starts.
 async fn open(
     target: &ConnectionTarget,
     tls: &crate::postgres::tls::TlsOptions,
     notice_privacy: &Arc<AtomicBool>,
-    options: Option<&str>,
+    setting: Option<(&str, &str)>,
 ) -> Result<(Established, KeyExchange), Diagnostic> {
     let mut config = build_config(target);
-    if let Some(options) = options {
-        config.options(options);
+    match setting {
+        // Every connection has one, and it wins over the options.
+        Some(("application_name", value)) => {
+            config.application_name(value);
+        }
+        Some((name, value)) => {
+            config.options(format!("-c {name}={}", value.replace(' ', "")));
+        }
+        None => {}
     }
     let notice_privacy = Arc::clone(notice_privacy);
     // Read once the connection is open, from the handshake that opened it. With
@@ -4159,9 +4651,9 @@ async fn open(
 enum Lasts {
     /// The client has one server session until it disconnects.
     Everything,
-    /// Sessions are shared, but the proxy keeps read-only for each client, as
-    /// PgBouncer does from version 1.26.
-    ReadOnly,
+    /// Sessions are shared, but the proxy keeps the setting asked about for each
+    /// client. PgBouncer does so for read-only from version 1.26.
+    TheSetting,
     Nothing,
 }
 
@@ -4175,10 +4667,10 @@ enum Lasts {
 /// one or are moved about. Each asks twice in a row at first, because a proxy that
 /// goes round two sessions would otherwise give each connection its own.
 ///
-/// Where read-only was asked for, the second connection asks for it as it opens.
-/// A proxy that does not keep it for each client refuses or ignores that, so
-/// nothing is left on a server session. One that does shows it to the second
-/// connection alone.
+/// To find out about one setting, the second connection asks for another value of it
+/// than `client` has, as it opens. A proxy that does not keep it for each client
+/// refuses or ignores that, so nothing is left on a server session. One that does
+/// shows it to the second connection alone.
 ///
 /// `None` if it could not be found out, for example because the pool has no
 /// session left for the second connection.
@@ -4186,39 +4678,43 @@ async fn what_lasts(
     client: &Client,
     target: &ConnectionTarget,
     tls: &crate::postgres::tls::TlsOptions,
+    probe: Option<Probe>,
 ) -> Option<Lasts> {
-    const ASK: &str = "SELECT pg_catalog.pg_backend_pid(), \
-         pg_catalog.current_setting('default_transaction_read_only')";
+    let (name, values) = probe.unwrap_or(READ_ONLY_PROBE);
+    let ask = format!("SELECT pg_catalog.pg_backend_pid(), pg_catalog.current_setting('{name}')");
     let compare = async {
         let shared = renames_statements(client).await;
-        if shared && !target.read_only {
+        if shared && probe.is_none() {
             return Some(Lasts::Nothing);
         }
         let privacy = Arc::default();
-        let read_only = if target.read_only {
-            let option = Some("-c default_transaction_read_only=on");
-            open(target, tls, &privacy, option).await.ok()
-        } else {
-            None
-        };
-        let mut apart = read_only.is_some();
-        let ((second, ..), _) = match read_only {
+        let mut expected = [String::new(), String::new()];
+        let mut opened = None;
+        if probe.is_some() {
+            let here = single_row(client, &ask).await.ok()??;
+            let here = here.get(1).unwrap_or_default();
+            let other = values.into_iter().find(|value| *value != here)?;
+            expected = [here.to_owned(), other.to_owned()];
+            opened = open(target, tls, &privacy, Some((name, other))).await.ok();
+        }
+        let mut apart = opened.is_some();
+        let ((second, ..), _) = match opened {
             Some(opened) => opened,
             None => open(target, tls, &privacy, None).await.ok()?,
         };
         let mut answered_by = [None, None];
         let mut moved = shared;
         for turn in [0, 0, 1, 1, 0, 1] {
-            let row = single_row([client, &second][turn], ASK).await.ok()??;
+            let row = single_row([client, &second][turn], &ask).await.ok()??;
             let process = row.get(0).map(str::to_owned);
             moved |= answered_by[turn].is_some() && answered_by[turn] != process;
             answered_by[turn] = process;
-            apart &= row.get(1) == Some(["off", "on"][turn]);
+            apart &= row.get(1) == Some(expected[turn].as_str());
         }
         Some(if !moved && answered_by[0] != answered_by[1] {
             Lasts::Everything
         } else if apart {
-            Lasts::ReadOnly
+            Lasts::TheSetting
         } else {
             Lasts::Nothing
         })

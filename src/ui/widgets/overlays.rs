@@ -1900,12 +1900,30 @@ pub(crate) fn render_schema_diagram(
         inner.y
     };
 
+    let keys = hint_rows(
+        &[
+            (arrow_keys(presentation), "Table"),
+            ("1", "1-hop"),
+            ("2", "2-hop"),
+            ("a", "All"),
+            ("m", "Format"),
+            ("Esc", "Close"),
+        ],
+        inner.width - 1,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 4 + u16::from(show_summary_pills));
     let body_height = inner
         .height
-        .saturating_sub(1)
+        .saturating_sub(keys_height)
         .saturating_sub(u16::from(show_summary_pills));
     let body_area = Rect::new(inner.x, body_top, inner.width, body_height);
-    let footer_area = Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1);
+    let footer_area = Rect::new(
+        inner.x + 1,
+        body_area.bottom(),
+        inner.width - 1,
+        keys_height,
+    );
 
     let left_width = (body_area.width.saturating_mul(28) / 100)
         .max(16)
@@ -2019,44 +2037,7 @@ pub(crate) fn render_schema_diagram(
     }
     Paragraph::new(diagram_lines).render(right_area, buf);
 
-    let nav_key = if presentation.glyphs.is_ascii() {
-        " [Up/Down] "
-    } else {
-        " [\u{2191}/\u{2193}] "
-    };
-    let footer_hints = vec![
-        Span::styled(
-            nav_key,
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Table  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[1] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("1-hop  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[2] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("2-hop  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[a] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("All  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[m] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Format  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 fn is_card_top_rule(line: &str) -> bool {
@@ -2300,12 +2281,31 @@ pub(crate) fn render_server_activity(
         inner.y
     };
 
+    let header_height = if show_telemetry_header { 2 } else { 0 };
+    let keys = hint_rows(
+        &[
+            (arrow_keys(presentation), "Backend"),
+            ("l", "Toggle Locks Tree"),
+            ("r", "Refresh"),
+            ("c/Enter", "Draft Cancel SQL"),
+            ("x", "Draft Terminate SQL"),
+            ("Esc", "Close"),
+        ],
+        inner.width - 1,
+        presentation,
+    );
+    let keys_height = hint_rows_height(&keys, inner.height, 4 + header_height);
     let body_height = inner
         .height
-        .saturating_sub(1)
-        .saturating_sub(if show_telemetry_header { 2 } else { 0 });
+        .saturating_sub(keys_height)
+        .saturating_sub(header_height);
     let body_area = Rect::new(inner.x, body_top, inner.width, body_height);
-    let footer_area = Rect::new(inner.x, inner.bottom().saturating_sub(1), inner.width, 1);
+    let footer_area = Rect::new(
+        inner.x + 1,
+        body_area.bottom(),
+        inner.width - 1,
+        keys_height,
+    );
 
     let left_width = 28u16.min(body_area.width.saturating_sub(4)).max(16);
     let right_width = body_area.width.saturating_sub(left_width).saturating_sub(1);
@@ -2342,7 +2342,11 @@ pub(crate) fn render_server_activity(
         } else {
             ""
         };
-        let label = format!("{prefix}PID {} ({}){blocked_tag}", b.pid, b.username);
+        let label = format!(
+            "{prefix}PID {} ({}){blocked_tag}",
+            b.pid,
+            sanitize_for_display(&b.username)
+        );
         let styled_line = if is_selected {
             Line::from(Span::styled(
                 label,
@@ -2413,44 +2417,7 @@ pub(crate) fn render_server_activity(
     }
     Paragraph::new(activity_lines).render(right_area, buf);
 
-    let nav_key = if presentation.glyphs.is_ascii() {
-        " [Up/Down] "
-    } else {
-        " [\u{2191}/\u{2193}] "
-    };
-    let footer_hints = vec![
-        Span::styled(
-            nav_key,
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Backend  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[l] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Toggle Locks Tree  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[c/Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Draft Cancel SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[x] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Draft Terminate SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_hints)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 fn render_activity_kpi_and_bar(
@@ -3743,54 +3710,27 @@ pub(crate) fn render_routine_runner(
     let vbar = if unicode { "\u{2502}" } else { "|" };
     let col_vbar = format!("{vbar} ");
     let rule_line = |width: usize| hairline_rule(presentation).repeat(width);
-    let step_tabs = |short: bool, pad: &str| {
-        let mut tabs = Line::default();
-        for (step, number, label, short_label) in [
+    let tabs = numbered_tabs(
+        [
             (
-                crate::app::model::RoutineRunnerStep::Routines,
-                1,
+                state.step == crate::app::model::RoutineRunnerStep::Routines,
                 "Select Routine",
                 "Routine",
             ),
             (
-                crate::app::model::RoutineRunnerStep::Arguments,
-                2,
+                state.step == crate::app::model::RoutineRunnerStep::Arguments,
                 "Arguments & Test Harness",
                 "Arguments",
             ),
             (
-                crate::app::model::RoutineRunnerStep::Profile,
-                3,
+                state.step == crate::app::model::RoutineRunnerStep::Profile,
                 "Profiler & Findings",
                 "Profiler",
             ),
-        ] {
-            if number > 1 {
-                tabs.push_span(Span::styled(
-                    format!("{pad}{vbar}{pad}"),
-                    theme.style(Token::Border),
-                ));
-            }
-            let label = if short { short_label } else { label };
-            let (text, style) = if state.step == step {
-                (
-                    format!("{pad}[{number}] {label}{pad}"),
-                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-                )
-            } else {
-                (
-                    format!("{pad} {number}  {label}{pad}"),
-                    theme.style(Token::Muted),
-                )
-            };
-            tabs.push_span(Span::styled(text, style));
-        }
-        tabs
-    };
-    let tabs = [step_tabs(false, " "), step_tabs(true, " ")]
-        .into_iter()
-        .find(|tabs| tabs.width() <= usize::from(step_area.width))
-        .unwrap_or_else(|| step_tabs(true, ""));
+        ],
+        step_area.width,
+        presentation,
+    );
     Paragraph::new(tabs).render(step_area, buf);
 
     // 2. Body Area
@@ -4078,10 +4018,18 @@ pub(crate) fn render_routine_runner(
                         theme.style(Token::Muted),
                     ),
                 ]));
-                for notice in &res.notices {
+                let total = res.notices.len();
+                for (number, notice) in (1..).zip(&res.notices) {
+                    // Those past the last row are cut, so the number says that
+                    // there are more.
+                    let place = if total == 1 {
+                        String::new()
+                    } else {
+                        format!(" {number} of {total}")
+                    };
                     lines.push(Line::from(vec![
                         Span::styled(
-                            format!("  [{}] ", sanitize_for_display(&notice.severity)),
+                            format!("  [{}{place}] ", sanitize_for_display(&notice.severity)),
                             theme.style(Token::Warning),
                         ),
                         Span::styled(
@@ -4238,7 +4186,7 @@ pub(crate) fn render_routine_runner(
                         format!("{}{}{}", dash.repeat(3), hdr, dash.repeat(trail.min(37))),
                         theme.style(Token::Border),
                     )));
-                    for line in prof.routine.source.lines().take(10) {
+                    for line in prof.routine.source.lines() {
                         lines.push(Line::from(Span::styled(
                             sanitize_for_display(line),
                             theme.style(Token::Text),
@@ -4312,14 +4260,58 @@ pub(crate) fn render_maintenance_ops(
         return;
     }
 
+    // The keys that act on this tab.
+    let hints: &[(&str, &str)] = match state.step {
+        crate::app::model::MaintenanceOpsStep::Maintain if state.run.is_some() => {
+            &[("Ctrl+C", "Cancel run"), ("3", "Progress")]
+        }
+        crate::app::model::MaintenanceOpsStep::Maintain => &[
+            ("r/Enter", "Run"),
+            ("t", "Table"),
+            ("d", "Database"),
+            ("v", "Kind"),
+            ("e", "Editor"),
+            ("Esc", "Close"),
+        ],
+        crate::app::model::MaintenanceOpsStep::PubSub
+        | crate::app::model::MaintenanceOpsStep::Progress => &[
+            ("Tab/1-3", "Tabs"),
+            ("k/j", "Select"),
+            ("r/Enter", "Run/Poll"),
+            ("l", "Listen"),
+            ("n", "Notify"),
+            ("Esc", "Close"),
+        ],
+    };
+    let keys = hint_rows(hints, inner.width, presentation);
+    let status_lines: Vec<Line<'_>> = state
+        .status_message
+        .iter()
+        .map(|message| {
+            Line::from(vec![
+                Span::styled("Status: ", theme.style(Token::Muted)),
+                Span::styled(
+                    sanitize_for_display(message),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                ),
+            ])
+        })
+        .collect();
+    let status_height = super::wrapped_line_count(&status_lines, inner.width).clamp(1, 2);
+    // The tabs, four rows of body and the status come before a second row of
+    // keys, and the spacer goes first.
+    let rest = 5 + status_height;
+    let keys_height = hint_rows_height(&keys, inner.height, rest);
+    let spacer_height = u16::from(inner.height > rest + keys_height);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Step tabs
-            Constraint::Length(1), // Spacer
-            Constraint::Min(4),    // Body
-            Constraint::Length(2), // Status message, wrapped
-            Constraint::Length(1), // Footer hints
+            Constraint::Length(1),             // Step tabs
+            Constraint::Length(spacer_height), // Spacer
+            Constraint::Min(4),                // Body
+            Constraint::Length(status_height), // Status message, wrapped
+            Constraint::Length(keys_height),   // Footer hints
         ])
         .split(inner);
 
@@ -4328,62 +4320,29 @@ pub(crate) fn render_maintenance_ops(
     let status_area = chunks[3];
     let footer_area = chunks[4];
 
-    // 1. Step Tab bar
-    let tab_spans = vec![
-        Span::styled(
-            if state.step == crate::app::model::MaintenanceOpsStep::PubSub {
-                " [1] Pub/Sub Monitor "
-            } else {
-                "  1  Pub/Sub Monitor "
-            },
-            if state.step == crate::app::model::MaintenanceOpsStep::PubSub {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(
-            if presentation.glyphs.is_ascii() {
-                " | "
-            } else {
-                " \u{2502} "
-            },
-            theme.style(Token::Border),
-        ),
-        Span::styled(
-            if state.step == crate::app::model::MaintenanceOpsStep::Maintain {
-                " [2] Maintenance Runner "
-            } else {
-                "  2  Maintenance Runner "
-            },
-            if state.step == crate::app::model::MaintenanceOpsStep::Maintain {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(
-            if presentation.glyphs.is_ascii() {
-                " | "
-            } else {
-                " \u{2502} "
-            },
-            theme.style(Token::Border),
-        ),
-        Span::styled(
-            if state.step == crate::app::model::MaintenanceOpsStep::Progress {
-                " [3] Live Progress Telemetry "
-            } else {
-                "  3  Live Progress Telemetry "
-            },
-            if state.step == crate::app::model::MaintenanceOpsStep::Progress {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-    ];
-    Paragraph::new(Line::from(tab_spans)).render(step_area, buf);
+    // 1. Step Tab bar, with the longest labels its one row can hold
+    let tabs = numbered_tabs(
+        [
+            (
+                state.step == crate::app::model::MaintenanceOpsStep::PubSub,
+                "Pub/Sub Monitor",
+                "Pub/Sub",
+            ),
+            (
+                state.step == crate::app::model::MaintenanceOpsStep::Maintain,
+                "Maintenance Runner",
+                "Maintain",
+            ),
+            (
+                state.step == crate::app::model::MaintenanceOpsStep::Progress,
+                "Live Progress Telemetry",
+                "Progress",
+            ),
+        ],
+        step_area.width,
+        presentation,
+    );
+    Paragraph::new(tabs).render(step_area, buf);
 
     // 2. Body Area
     let visible_rows = usize::from(body_area.height);
@@ -4479,12 +4438,16 @@ pub(crate) fn render_maintenance_ops(
                         theme.style(Token::Text)
                     };
 
-                    let prefix = if is_sel { "▶ " } else { "  " };
+                    let prefix = if is_sel {
+                        selected_row(presentation)
+                    } else {
+                        "  "
+                    };
                     lines.push(Line::from(vec![
                         Span::styled(format!("{}{:<18}", prefix, n.timestamp), style),
-                        Span::styled(format!("{:<16}", n.channel), style),
+                        Span::styled(format!("{:<16}", sanitize_for_display(&n.channel)), style),
                         Span::styled(format!("{:<8}", n.sender_pid), style),
-                        Span::styled(n.payload.clone(), style),
+                        Span::styled(sanitize_for_display(&n.payload), style),
                     ]));
                 }
             }
@@ -4631,11 +4594,24 @@ pub(crate) fn render_maintenance_ops(
                             .add_modifier(Modifier::BOLD),
                     ),
                 ]));
-                for notice in &res.notices {
-                    lines.push(Line::from(vec![
-                        Span::styled("  Notice: ", theme.style(Token::Muted)),
-                        Span::styled(notice, theme.style(Token::Text)),
-                    ]));
+                let total = res.notices.len();
+                for (number, notice) in (1..).zip(&res.notices) {
+                    // VERBOSE reports several lines in one notice.
+                    for (index, line) in notice.lines().enumerate() {
+                        // Those past the last row are cut, so the number says
+                        // that there are more.
+                        let label = if index > 0 {
+                            "          ".to_owned()
+                        } else if total == 1 {
+                            "  Notice: ".to_owned()
+                        } else {
+                            format!("  Notice {number} of {total}: ")
+                        };
+                        lines.push(Line::from(vec![
+                            Span::styled(label, theme.style(Token::Muted)),
+                            Span::styled(sanitize_for_display(line), theme.style(Token::Text)),
+                        ]));
+                    }
                 }
             } else {
                 lines.push(Line::from(Span::styled(
@@ -4715,7 +4691,10 @@ pub(crate) fn render_maintenance_ops(
                         Span::styled(format!("{:<12}", entry.command), style),
                         Span::styled(format!("{:<16}", entry.phase_label()), style),
                         Span::styled(
-                            format!("{:<20}", entry.relname.as_deref().unwrap_or("-")),
+                            format!(
+                                "{:<20}",
+                                sanitize_for_display(entry.relname.as_deref().unwrap_or("-"))
+                            ),
                             style,
                         ),
                         Span::styled(format!("{:<16}", blocks), style),
@@ -4727,52 +4706,10 @@ pub(crate) fn render_maintenance_ops(
         }
     }
 
-    // 3. Status message line
-    if let Some(ref msg) = state.status_message {
-        Paragraph::new(Line::from(vec![
-            Span::styled("Status: ", theme.style(Token::Muted)),
-            Span::styled(
-                sanitize_for_display(msg),
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-        ]))
+    Paragraph::new(status_lines)
         .wrap(Wrap { trim: true })
         .render(status_area, buf);
-    }
-
-    // 4. Footer Hints, for the keys that act on this tab.
-    let hints: &[(&str, &str)] = match state.step {
-        crate::app::model::MaintenanceOpsStep::Maintain if state.run.is_some() => {
-            &[("[Ctrl+C] ", "Cancel run  "), ("[3] ", "Progress")]
-        }
-        crate::app::model::MaintenanceOpsStep::Maintain => &[
-            ("[r/Enter] ", "Run  "),
-            ("[t] ", "Table  "),
-            ("[d] ", "Database  "),
-            ("[v] ", "Kind  "),
-            ("[e] ", "Editor  "),
-            ("[Esc] ", "Close"),
-        ],
-        crate::app::model::MaintenanceOpsStep::PubSub
-        | crate::app::model::MaintenanceOpsStep::Progress => &[
-            ("[Tab/1-3] ", "Tabs  "),
-            ("[k/j] ", "Select  "),
-            ("[r/Enter] ", "Run/Poll  "),
-            ("[l] ", "Listen  "),
-            ("[n] ", "Notify  "),
-            ("[Esc] ", "Close"),
-        ],
-    };
-    let footer_spans: Vec<Span<'_>> = hints
-        .iter()
-        .flat_map(|(key, label)| {
-            [
-                Span::styled(*key, theme.style(Token::Focus).add_modifier(Modifier::BOLD)),
-                Span::styled(*label, theme.style(Token::Muted)),
-            ]
-        })
-        .collect();
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Renders the Query Performance & pg_stat_statements Forensics overlay (`034-query-performance-and-stat-statements`).
@@ -4821,14 +4758,64 @@ pub(crate) fn render_query_performance(
         return;
     }
 
+    // The key that keeps the statistics must be as readable as the one that
+    // clears them, so the reset prompt wraps.
+    let status_lines: Vec<Line<'_>> = if state.confirm_reset {
+        let key = |key| Span::styled(key, theme.style(Token::Focus).add_modifier(Modifier::BOLD));
+        let text = |text| Span::styled(text, theme.style(Token::Text));
+        vec![Line::from(vec![
+            Span::styled(
+                "HAZARD: ",
+                theme.style(Token::Warning).add_modifier(Modifier::BOLD),
+            ),
+            text("Reset all pg_stat_statements metrics? Press "),
+            key("[Enter]"),
+            text(" to execute SELECT pg_stat_statements_reset() or "),
+            key("[!]"),
+            text(" to cancel."),
+        ])]
+    } else {
+        state
+            .status_message
+            .iter()
+            .map(|status| {
+                Line::from(Span::styled(
+                    sanitize_for_display(status),
+                    theme.style(Token::Focus),
+                ))
+            })
+            .collect()
+    };
+    let status_height = super::wrapped_line_count(&status_lines, inner.width).clamp(1, 4);
+    let mut keys = hint_rows(
+        &[
+            ("m", "Mean Time"),
+            ("t", "Total Time"),
+            ("c", "Calls"),
+            ("r", "Rows"),
+            ("h", "Hit Ratio"),
+            ("e", "Editor"),
+            ("!", "Reset Stats"),
+            ("Esc", "Close"),
+        ],
+        inner.width,
+        presentation,
+    );
+    for key in keys.iter_mut().flat_map(|row| &mut row.spans) {
+        if key.content == "[!] " {
+            key.style = theme.style(Token::Warning).add_modifier(Modifier::BOLD);
+        }
+    }
+    let keys_height = hint_rows_height(&keys, inner.height, 8 + status_height);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // Hardware capsules bar
-            Constraint::Length(1), // Spacer
-            Constraint::Min(6),    // Main workspace (table + inspector split)
-            Constraint::Length(1), // Status / Reset prompt
-            Constraint::Length(1), // Footer hotkey hints
+            Constraint::Length(1),             // Hardware capsules bar
+            Constraint::Length(1),             // Spacer
+            Constraint::Min(6),                // Main workspace (table + inspector split)
+            Constraint::Length(status_height), // Status / Reset prompt
+            Constraint::Length(keys_height),   // Footer hotkey hints
         ])
         .split(inner);
 
@@ -4919,11 +4906,10 @@ pub(crate) fn render_query_performance(
                 "  3. Run SQL: CREATE EXTENSION IF NOT EXISTS pg_stat_statements;",
                 theme.style(Token::Focus),
             )));
-            Paragraph::new(lines).render(body_area, buf);
-            return;
-        }
-
-        if snapshot.queries.is_empty() {
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .render(body_area, buf);
+        } else if snapshot.queries.is_empty() {
             let lines = vec![
                 Line::from(""),
                 Line::from(Span::styled(
@@ -4976,7 +4962,7 @@ pub(crate) fn render_query_performance(
                     theme.style(Token::Muted).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
-                    format!("{:<9}", "CACHE HIT"),
+                    format!("{:<10}", "CACHE HIT"),
                     theme.style(Token::Muted).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
@@ -5013,9 +4999,10 @@ pub(crate) fn render_query_performance(
                     crate::perf::format_duration_ms(entry.mean_exec_time_ms)
                 );
                 let hit_ratio = entry.hit_ratio();
-                let hit_str = format!("{:<9}", format!("{hit_ratio:.1}%"));
+                let hit_str = format!("{:<10}", format!("{hit_ratio:.1}%"));
 
-                let query_snippet = crate::perf::format_query_snippet(&entry.query, 60);
+                let query_snippet =
+                    sanitize_for_display(&crate::perf::format_query_snippet(&entry.query, 60));
 
                 let line_style = if is_sel {
                     theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -5023,7 +5010,11 @@ pub(crate) fn render_query_performance(
                     theme.style(Token::Text)
                 };
 
-                let marker = if is_sel { "▶ " } else { "  " };
+                let marker = if is_sel {
+                    selected_row(presentation)
+                } else {
+                    "  "
+                };
 
                 table_lines.push(Line::from(vec![
                     Span::styled(
@@ -5080,21 +5071,26 @@ pub(crate) fn render_query_performance(
                     entry.shared_blks_written,
                 );
 
-                detail_lines.push(Line::from(vec![
-                    Span::styled(timing_row, theme.style(Token::Text)),
-                    Span::styled("   ", theme.style(Token::Muted)),
-                    Span::styled(io_row, theme.style(Token::Muted)),
-                ]));
+                let mut timing = Line::from(Span::styled(timing_row, theme.style(Token::Text)));
+                let io = Line::from(Span::styled(io_row, theme.style(Token::Muted)));
+                if timing.width() + 3 + io.width() <= usize::from(detail_area.width) {
+                    timing.push_span("   ");
+                    timing.spans.extend(io.spans);
+                    detail_lines.push(timing);
+                } else {
+                    detail_lines.extend([timing, io]);
+                }
 
                 detail_lines.push(Line::from(Span::styled(
                     "FULL STATEMENT (press [e] to load into editor):",
                     theme.style(Token::Muted),
                 )));
 
-                let max_detail_lines = detail_area.height.saturating_sub(2) as usize;
+                let max_detail_lines =
+                    usize::from(detail_area.height).saturating_sub(detail_lines.len());
                 for query_line in entry.query.lines().take(max_detail_lines.max(1)) {
                     detail_lines.push(Line::from(Span::styled(
-                        query_line,
+                        sanitize_for_display(query_line),
                         theme.style(Token::Focus),
                     )));
                 }
@@ -5113,81 +5109,10 @@ pub(crate) fn render_query_performance(
         Paragraph::new(lines).render(body_area, buf);
     }
 
-    // Status Area / Reset Confirmation Banner
-    if state.confirm_reset {
-        let warn_line = Line::from(vec![
-            Span::styled(
-                " HAZARD: ",
-                theme.style(Token::Warning).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                "Reset all pg_stat_statements metrics? Press ",
-                theme.style(Token::Text),
-            ),
-            Span::styled(
-                "[Enter]",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " to execute SELECT pg_stat_statements_reset() or ",
-                theme.style(Token::Text),
-            ),
-            Span::styled(
-                "[!]",
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" to cancel.", theme.style(Token::Text)),
-        ]);
-        Paragraph::new(warn_line).render(status_area, buf);
-    } else if let Some(status) = &state.status_message {
-        Paragraph::new(Line::from(Span::styled(status, theme.style(Token::Focus))))
-            .render(status_area, buf);
-    }
-
-    // Footer Hotkey Hints
-    let footer_spans = vec![
-        Span::styled(
-            "[m] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Mean Time  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[t] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Total Time  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[c] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Calls  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Rows  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[h] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Hit Ratio  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[e] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Editor  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[!] ",
-            theme.style(Token::Warning).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Reset Stats  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+    Paragraph::new(status_lines)
+        .wrap(Wrap { trim: true })
+        .render(status_area, buf);
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 /// Renders the interactive Index Advisor & Bloat Forensics overlay.
@@ -7288,8 +7213,6 @@ pub(crate) fn render_data_sync(
         &[
             ("1/2", "Tabs"),
             (arrows.as_str(), "Navigate"),
-            ("d", "Toggle Dry-Run"),
-            ("t", "Toggle Truncate"),
             ("r", "Refresh"),
             ("Esc", "Close"),
         ],
@@ -7330,19 +7253,6 @@ pub(crate) fn render_data_sync(
         "STRICT DAG"
     };
 
-    let mode_token = if state.dry_run {
-        Token::Success
-    } else {
-        Token::Warning
-    };
-    let mode_label = if state.dry_run {
-        "DRY-RUN (SAFE)"
-    } else {
-        "LIVE STREAM"
-    };
-
-    let trunc_label = if state.truncate { "ENABLED" } else { "OFF" };
-
     let mut capsules = Vec::new();
     push_kv_capsule(
         &mut capsules,
@@ -7362,19 +7272,8 @@ pub(crate) fn render_data_sync(
         &mut capsules,
         presentation,
         "MODE: ",
-        mode_label.to_owned(),
-        mode_token,
-    );
-    push_kv_capsule(
-        &mut capsules,
-        presentation,
-        "TRUNCATE: ",
-        trunc_label.to_owned(),
-        if state.truncate {
-            Token::Warning
-        } else {
-            Token::Text
-        },
+        "PLAN ONLY".to_owned(),
+        Token::Success,
     );
     push_kv_capsule(
         &mut capsules,
@@ -7538,7 +7437,8 @@ pub(crate) fn render_data_sync(
                             crate::sync::SyncTableStatus::Failed => {
                                 theme.style(Token::Danger).add_modifier(Modifier::BOLD)
                             }
-                            crate::sync::SyncTableStatus::Pending => theme.style(Token::Muted),
+                            crate::sync::SyncTableStatus::Pending
+                            | crate::sync::SyncTableStatus::DryRun => theme.style(Token::Muted),
                         };
                         lines.push(Line::from(vec![
                             Span::styled(
@@ -7564,7 +7464,7 @@ pub(crate) fn render_data_sync(
                     Paragraph::new(lines).render(body_area, buf);
                 } else {
                     Paragraph::new(Line::from(Span::styled(
-                        "  No sync pipeline execution has been triggered yet. Press [s] or pass to CLI.",
+                        "  This screen shows the plan and copies nothing. To copy, run ignatius sync.",
                         theme.style(Token::Muted),
                     )))
                     .render(body_area, buf);
@@ -8011,13 +7911,31 @@ pub(crate) fn render_snippet_library(
     }
 
     let short = inner.height < 10;
+    let close = action_key_label(keymap, &Action::Dismiss);
+    let keys = hint_rows(
+        &[
+            ("Enter", "Insert at Cursor"),
+            ("n", "Open in Tab"),
+            ("Tab", "Cycle Category"),
+            ("a", "Add Buffer"),
+            ("d", "Review Removal"),
+            (close.as_str(), "Close"),
+        ],
+        inner.width - 1,
+        presentation,
+    );
+    let keys_height = if short {
+        0
+    } else {
+        hint_rows_height(&keys, inner.height, 7)
+    };
     // Keep one row for a storage outcome even in the smallest usable window.
     let [capsule_area, _, body_area, status_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(u16::from(!short)),
         Constraint::Fill(1),
         Constraint::Length(u16::from(!short || state.status_message.is_some())),
-        Constraint::Length(u16::from(!short)),
+        Constraint::Length(keys_height),
     ])
     .areas(inner);
 
@@ -8223,39 +8141,15 @@ pub(crate) fn render_snippet_library(
         return;
     }
 
-    let footer_spans = vec![
-        Span::styled(
-            " [Enter] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+    Paragraph::new(keys).render(
+        Rect::new(
+            footer_area.x + 1,
+            footer_area.y,
+            footer_area.width - 1,
+            footer_area.height,
         ),
-        Span::styled("Insert at Cursor  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[n] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Open in Tab  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Tab] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Cycle Category  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[a] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Add Buffer  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[d] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Review Removal  ", theme.style(Token::Muted)),
-        Span::styled(
-            format!("[{}] ", action_key_label(keymap, &Action::Dismiss)),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ];
-    Paragraph::new(Line::from(footer_spans)).render(footer_area, buf);
+        buf,
+    );
 }
 
 /// Builds a single-line row bounded to `max_width`, optionally padded with a full-width selection bar.
@@ -8405,19 +8299,25 @@ pub(crate) fn render_lint_findings(
         buf,
     );
 
-    let footer_area = Rect::new(
-        inner.x,
-        inner.y + inner.height.saturating_sub(1),
+    let keys = keycap_rows(
+        &[
+            ("Enter", "Jump"),
+            ("r", "Re-lint"),
+            ("Up/Down", "Move"),
+            ("Esc", "Close"),
+        ],
         inner.width,
-        1,
+        presentation,
     );
-    let body_height = usize::from(inner.height.saturating_sub(3));
+    let keys_height = hint_rows_height(&keys, inner.height, 4);
     let body_area = Rect::new(
         inner.x,
         inner.y.saturating_add(2),
         inner.width,
-        inner.height.saturating_sub(3),
+        inner.height.saturating_sub(2 + keys_height),
     );
+    let body_height = usize::from(body_area.height);
+    let footer_area = Rect::new(inner.x, body_area.bottom(), inner.width, keys_height);
 
     if state.findings.is_empty() {
         Paragraph::new(Line::from(Span::styled(
@@ -8502,17 +8402,7 @@ pub(crate) fn render_lint_findings(
         Paragraph::new(lines).render(body_area, buf);
     }
 
-    render_footer_hints(
-        &[
-            ("Enter", "Jump"),
-            ("r", "Re-lint"),
-            ("Up/Down", "Move"),
-            ("Esc", "Close"),
-        ],
-        presentation,
-        footer_area,
-        buf,
-    );
+    Paragraph::new(keys).render(footer_area, buf);
 }
 
 fn format_optional_wal_bytes(bytes: Option<i64>) -> String {
@@ -8529,10 +8419,41 @@ fn fit_cell(raw: &str, width: usize, unicode: bool) -> String {
 }
 
 /// Rows the modal shell spends around its body: two borders, the capsule
-/// bar, the tab strip, the hairline rule, the status line and the key rail.
-const MODAL_CHROME_ROWS: u16 = 7;
+/// bar, the tab strip, the hairline rule and the status line. The key rail
+/// comes on top, in as many rows as its keys need.
+const MODAL_CHROME_ROWS: u16 = 6;
 /// The fewest body rows a fitted modal is given.
 const MODAL_MIN_BODY_ROWS: u16 = 4;
+
+/// The keys a modal names on its last rows, and how it draws them.
+struct ModalKeys<'a> {
+    hints: &'a [(&'a str, &'a str)],
+    keycaps: bool,
+}
+
+impl<'a> ModalKeys<'a> {
+    const fn brackets(hints: &'a [(&'a str, &'a str)]) -> Self {
+        Self {
+            hints,
+            keycaps: false,
+        }
+    }
+
+    const fn keycaps(hints: &'a [(&'a str, &'a str)]) -> Self {
+        Self {
+            hints,
+            keycaps: true,
+        }
+    }
+
+    fn rows(&self, width: u16, presentation: &Presentation) -> Vec<Line<'static>> {
+        if self.keycaps {
+            keycap_rows(self.hints, width, presentation)
+        } else {
+            hint_rows(self.hints, width, presentation)
+        }
+    }
+}
 
 /// How tall [`modal_inner_layout`] makes its box, and what it measured.
 ///
@@ -8647,21 +8568,27 @@ fn modal_title_line(title: &str, presentation: &Presentation) -> Line<'static> {
     Line::from(Span::styled(trimmed.to_owned(), title_style))
 }
 
+/// Draws the shell of a modal and its keys. Returns the areas of the capsule
+/// bar, the tabs, the body and the status line.
 fn modal_inner_layout(
     title: String,
+    keys: &ModalKeys<'_>,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
     fit: &ModalFit,
-) -> Option<(Rect, Rect, Rect, Rect, Rect)> {
+) -> Option<(Rect, Rect, Rect, Rect)> {
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
         .min(area.width);
     let tallest = (area.height.saturating_mul(88) / 100)
         .max(20)
         .min(area.height);
+    let keys = keys.rows(modal_width.saturating_sub(2), presentation);
+    let keys_height = hint_rows_height(&keys, tallest, MODAL_CHROME_ROWS + MODAL_MIN_BODY_ROWS);
     let modal_height = fit.rows.map_or(tallest, |rows| {
         MODAL_CHROME_ROWS
+            .saturating_add(keys_height)
             .saturating_add(rows.max(MODAL_MIN_BODY_ROWS))
             .min(tallest)
     });
@@ -8696,12 +8623,13 @@ fn modal_inner_layout(
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
-            Constraint::Min(4),
+            Constraint::Min(MODAL_MIN_BODY_ROWS),
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(keys_height),
         ])
         .split(inner);
 
+    Paragraph::new(keys).render(chunks[5], buf);
     Paragraph::new(Line::from(Span::styled(
         hairline_rule(presentation).repeat(usize::from(chunks[2].width)),
         presentation.theme.style(Token::Border),
@@ -8713,7 +8641,7 @@ fn modal_inner_layout(
         .cell((chunks[3].x, chunks[3].y))
         .map_or(Color::Reset, |cell| cell.bg);
     fit.body.set(Some((chunks[3], background)));
-    Some((chunks[0], chunks[1], chunks[3], chunks[4], chunks[5]))
+    Some((chunks[0], chunks[1], chunks[3], chunks[4]))
 }
 
 /// Renders the Logical Replication & Replication Slots Manager overlay (`051`).
@@ -8741,8 +8669,15 @@ fn render_logical_replication_frame(
         " {} LOGICAL REPLICATION & SLOTS ",
         presentation.icon(Icon::Database)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::brackets(&[
+        ("1-3", "Tabs"),
+        ("j/k", "Select"),
+        ("Enter/g", "Load Reviewed SQL"),
+        ("r", "Refresh"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -9173,35 +9108,6 @@ fn render_logical_replication_frame(
         theme.style(status_token),
     )))
     .render(status_area, buf);
-
-    Paragraph::new(Line::from(vec![
-        Span::styled(
-            "[1-3] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Select  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Enter/g] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Load Reviewed SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ]))
-    .render(footer_area, buf);
 }
 
 /// Renders the Server Settings, HBA Auth, Extensions, Tablespaces & FDWs overlay (`052`).
@@ -9229,8 +9135,16 @@ fn render_cluster_config_frame(
         " {} CLUSTER CONFIG, HBA & INFRASTRUCTURE ",
         presentation.icon(Icon::Database)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::brackets(&[
+        ("1-5", "Tabs"),
+        ("m", "Modified/Risk"),
+        ("j/k", "Select"),
+        ("Enter/g", "Load Reviewed SQL"),
+        ("r", "Refresh"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -9835,40 +9749,6 @@ fn render_cluster_config_frame(
         theme.style(status_token),
     )))
     .render(status_area, buf);
-
-    Paragraph::new(Line::from(vec![
-        Span::styled(
-            "[1-5] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Tabs  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[m] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Modified/Risk  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[j/k] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Select  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Enter/g] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Load Reviewed SQL  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[r] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Refresh  ", theme.style(Token::Muted)),
-        Span::styled(
-            "[Esc] ",
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("Close", theme.style(Token::Muted)),
-    ]))
-    .render(footer_area, buf);
 }
 
 /// Renders the Live Data Browser & Batch CRUD overlay (`053`).
@@ -9896,8 +9776,18 @@ fn render_data_browser_frame(
         " {} LIVE DATA BROWSER & CRUD ",
         presentation.icon(Icon::Table)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::brackets(&[
+        ("j/k", "Row"),
+        ("h/l", "Col"),
+        ("n/p", "Next/Prev Keyset Page"),
+        ("s", "Sort"),
+        ("Enter/g", "Load CRUD SQL"),
+        ("d", "Load DELETE SQL"),
+        ("r", "Refresh"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -10168,59 +10058,6 @@ fn render_data_browser_frame(
         theme.style(status_token),
     )))
     .render(status_area, buf);
-
-    let footer_segments = vec![
-        (
-            "[j/k] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Row  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[h/l] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Col  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[n/p] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        (
-            "Next/Prev Keyset Page  ".to_owned(),
-            theme.style(Token::Muted),
-        ),
-        (
-            "[s] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Sort  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[Enter/g] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Load CRUD SQL  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[d] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Load DELETE SQL  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[r] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Refresh  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[Esc] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Close".to_owned(), theme.style(Token::Muted)),
-    ];
-    Paragraph::new(bounded_row(
-        footer_segments,
-        usize::from(footer_area.width),
-        unicode,
-        None,
-    ))
-    .render(footer_area, buf);
 }
 
 fn format_browser_cell(raw: Option<&str>) -> String {
@@ -10280,8 +10117,17 @@ fn render_plan_diff_frame(
         " {} EXTENDED EXPLAIN & PLAN DIFF ",
         presentation.icon(Icon::Database)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::brackets(&[
+        ("1-3", "Tabs"),
+        ("a", "Capture Baseline A"),
+        ("b", "Capture Candidate B"),
+        ("m", "Toggle Analyze+Buffers+WAL"),
+        ("j/k", "Select"),
+        ("r", "Refresh"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -11006,57 +10852,6 @@ fn render_plan_diff_frame(
         theme.style(status_token),
     )))
     .render(status_area, buf);
-
-    let footer_segments = vec![
-        (
-            "[1-3] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Tabs  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[a] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Capture Baseline A  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[b] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        (
-            "Capture Candidate B  ".to_owned(),
-            theme.style(Token::Muted),
-        ),
-        (
-            "[m] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        (
-            "Toggle Analyze+Buffers+WAL  ".to_owned(),
-            theme.style(Token::Muted),
-        ),
-        (
-            "[j/k] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Select  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[r] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Refresh  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[Esc] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Close".to_owned(), theme.style(Token::Muted)),
-    ];
-    Paragraph::new(bounded_row(
-        footer_segments,
-        usize::from(footer_area.width),
-        unicode,
-        None,
-    ))
-    .render(footer_area, buf);
 }
 
 fn format_signed_bytes(delta: i64) -> String {
@@ -11103,8 +10898,14 @@ fn render_result_analytics_frame(
         " {} RESULT ANALYTICS (ZERO-QUERY) ",
         presentation.icon(Icon::Rows)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::brackets(&[
+        ("1-2", "Tabs"),
+        ("j/k", "Column"),
+        ("e", "Export CSV/HTML/Parquet"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -11462,39 +11263,6 @@ fn render_result_analytics_frame(
         theme.style(status_token),
     )))
     .render(status_area, buf);
-
-    let footer_segments = vec![
-        (
-            "[1-2] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Tabs  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[j/k] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Column  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[e] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        (
-            "Export CSV/HTML/Parquet  ".to_owned(),
-            theme.style(Token::Muted),
-        ),
-        (
-            "[Esc] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Close".to_owned(), theme.style(Token::Muted)),
-    ];
-    Paragraph::new(bounded_row(
-        footer_segments,
-        usize::from(footer_area.width),
-        unicode,
-        None,
-    ))
-    .render(footer_area, buf);
 }
 
 fn proportional_meter(value: usize, max: usize, width_cells: usize, unicode: bool) -> String {
@@ -11643,34 +11411,57 @@ fn render_overlay_tabs(
     Paragraph::new(Line::from(tab_spans)).render(area, buf);
 }
 
-fn render_footer_hints(
-    hints: &[(&str, &str)],
+/// The tabs of a screen in one row of `width`, with the longest labels that
+/// fit. Each tab is whether it is open, its label and a shorter one.
+fn numbered_tabs(
+    tabs: [(bool, &str, &str); 3],
+    width: u16,
     presentation: &Presentation,
-    area: Rect,
-    buf: &mut Buffer,
-) {
+) -> Line<'static> {
     let theme = &presentation.theme;
-    let unicode = !presentation.glyphs.is_ascii();
-    let keycap = theme.recessed_pill(Token::Focus);
-    // The workbench footer's separator, so key and action still pair up when
-    // the keycap fill is gone at 16 colours, colour off or ASCII. The keycap's
-    // own leading pad supplies the space after it.
-    let separator = if unicode { " \u{00b7}" } else { " |" };
-    let mut segments = Vec::with_capacity(hints.len() * 3);
-    for (idx, (key, desc)) in hints.iter().enumerate() {
-        if idx > 0 {
-            segments.push((separator.to_owned(), theme.style(Token::Border)));
+    let vbar = if presentation.glyphs.is_ascii() {
+        "|"
+    } else {
+        "\u{2502}"
+    };
+    let row = |short: bool, pad: &str| {
+        let mut row = Line::default();
+        for (number, (open, label, short_label)) in (1..).zip(tabs) {
+            if number > 1 {
+                row.push_span(Span::styled(
+                    format!("{pad}{vbar}{pad}"),
+                    theme.style(Token::Border),
+                ));
+            }
+            let label = if short { short_label } else { label };
+            let (text, style) = if open {
+                (
+                    format!("{pad}[{number}] {label}{pad}"),
+                    theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                (
+                    format!("{pad} {number}  {label}{pad}"),
+                    theme.style(Token::Muted),
+                )
+            };
+            row.push_span(Span::styled(text, style));
         }
-        segments.push((format!(" {key} "), keycap));
-        segments.push(((*desc).to_owned(), theme.style(Token::Text)));
+        row
+    };
+    [row(false, " "), row(true, " ")]
+        .into_iter()
+        .find(|row| row.width() <= usize::from(width))
+        .unwrap_or_else(|| row(true, ""))
+}
+
+/// The mark before the selected row of a list.
+const fn selected_row(presentation: &Presentation) -> &'static str {
+    if presentation.glyphs.is_ascii() {
+        "> "
+    } else {
+        "\u{25b6} "
     }
-    Paragraph::new(bounded_row(
-        segments,
-        usize::from(area.width),
-        unicode,
-        None,
-    ))
-    .render(area, buf);
 }
 
 /// The arrow keys for a `[key]` hint, in words where the glyph tier is ASCII.
@@ -11692,8 +11483,7 @@ fn hint_rows(
     presentation: &Presentation,
 ) -> Vec<Line<'static>> {
     let theme = &presentation.theme;
-    let mut rows: Vec<Line<'static>> = Vec::new();
-    for (key, label) in hints {
+    let hints = hints.iter().map(|(key, label)| {
         let mut hint = Line::default();
         if !key.is_empty() {
             hint.push_span(Span::styled(
@@ -11702,9 +11492,50 @@ fn hint_rows(
             ));
         }
         hint.push_span(Span::styled((*label).to_owned(), theme.style(Token::Muted)));
+        hint
+    });
+    wrap_hints(hints, &Span::raw("  "), width)
+}
+
+/// As [`hint_rows`], with each key on a keycap instead of in brackets.
+fn keycap_rows(
+    hints: &[(&str, &str)],
+    width: u16,
+    presentation: &Presentation,
+) -> Vec<Line<'static>> {
+    let theme = &presentation.theme;
+    let keycap = theme.recessed_pill(Token::Focus);
+    // The workbench footer's separator, so key and action still pair up when
+    // the keycap fill is gone at 16 colours, colour off or ASCII. The keycap's
+    // own leading pad supplies the space after it.
+    let separator = if presentation.glyphs.is_ascii() {
+        " |"
+    } else {
+        " \u{00b7}"
+    };
+    let hints = hints.iter().map(|(key, label)| {
+        Line::from(vec![
+            Span::styled(format!(" {key} "), keycap),
+            Span::styled((*label).to_owned(), theme.style(Token::Text)),
+        ])
+    });
+    wrap_hints(
+        hints,
+        &Span::styled(separator, theme.style(Token::Border)),
+        width,
+    )
+}
+
+fn wrap_hints(
+    hints: impl Iterator<Item = Line<'static>>,
+    separator: &Span<'static>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    for hint in hints {
         match rows.last_mut() {
-            Some(row) if row.width() + 2 + hint.width() <= usize::from(width) => {
-                row.push_span("  ");
+            Some(row) if row.width() + separator.width() + hint.width() <= usize::from(width) => {
+                row.push_span(separator.clone());
                 row.spans.extend(hint.spans);
             }
             _ => rows.push(hint),
@@ -11875,9 +11706,26 @@ fn render_query_bench_frame(
         " {}Query benchmark & A/B regression suite ",
         presentation.icon(Icon::Clock)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
-    else {
+    // While a run is in flight m, r and Esc wait, while Ctrl+C cancels.
+    let hints: &[(&str, &str)] = if state.loading {
+        &[("1-2", "Tabs"), ("Up/Down", "Select"), ("Ctrl+C", "Cancel")]
+    } else {
+        &[
+            ("1-2", "Tabs"),
+            ("Up/Down", "Select"),
+            ("m", "Toggle rollback"),
+            ("r", "Re-run"),
+            ("Esc", "Close"),
+        ]
+    };
+    let Some((capsule_area, tab_area, body_area, status_area)) = modal_inner_layout(
+        title,
+        &ModalKeys::keycaps(hints),
+        presentation,
+        area,
+        buf,
+        fit,
+    ) else {
         return;
     };
 
@@ -12104,20 +11952,6 @@ fn render_query_bench_frame(
         theme.style(status_token)
     };
     render_overlay_status_styled(&status_text, status_style, presentation, status_area, buf);
-
-    // While a run is in flight m, r and Esc wait, while Ctrl+C cancels.
-    let hints: &[(&str, &str)] = if state.loading {
-        &[("1-2", "Tabs"), ("Up/Down", "Select"), ("Ctrl+C", "Cancel")]
-    } else {
-        &[
-            ("1-2", "Tabs"),
-            ("Up/Down", "Select"),
-            ("m", "Toggle rollback"),
-            ("r", "Re-run"),
-            ("Esc", "Close"),
-        ]
-    };
-    render_footer_hints(hints, presentation, footer_area, buf);
 }
 
 fn render_query_bench_summary(
@@ -12600,8 +12434,16 @@ fn render_schema_snapshot_frame(
         " {}Schema snapshot & drift guard ",
         presentation.icon(Icon::Schema)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::keycaps(&[
+        ("1-2", "Tabs"),
+        ("b", "Pin baseline"),
+        ("c", "Copy SHA-256"),
+        ("Up/Down", "Select"),
+        ("r", "Refresh"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -12738,20 +12580,6 @@ fn render_schema_snapshot_frame(
         )
     };
     render_overlay_status(&status_text, status_token, presentation, status_area, buf);
-
-    render_footer_hints(
-        &[
-            ("1-2", "Tabs"),
-            ("b", "Pin baseline"),
-            ("c", "Copy SHA-256"),
-            ("Up/Down", "Select"),
-            ("r", "Refresh"),
-            ("Esc", "Close"),
-        ],
-        presentation,
-        footer_area,
-        buf,
-    );
 }
 
 fn render_schema_snapshot_overview(
@@ -13142,8 +12970,15 @@ fn render_sql_runbook_frame(
         " {}SQL runbook & write-guard planner ",
         presentation.icon(Icon::Editor)
     );
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::keycaps(&[
+        ("1-2", "Tabs"),
+        ("w", "Allow writes"),
+        ("Up/Down", "Select cell"),
+        ("Enter", "Jump to cell"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -13253,19 +13088,6 @@ fn render_sql_runbook_frame(
         )
     };
     render_overlay_status(&status_text, status_token, presentation, status_area, buf);
-
-    render_footer_hints(
-        &[
-            ("1-2", "Tabs"),
-            ("w", "Allow writes"),
-            ("Up/Down", "Select cell"),
-            ("Enter", "Jump to cell"),
-            ("Esc", "Close"),
-        ],
-        presentation,
-        footer_area,
-        buf,
-    );
 }
 
 fn runbook_access_badge(is_write: bool, is_destructive: bool) -> (&'static str, Token) {
@@ -13591,8 +13413,15 @@ fn render_result_diff_frame(
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
     let title = format!(" {} RESULT SNAPSHOT DIFF ", presentation.icon(Icon::Rows));
-    let Some((capsule_area, tab_area, body_area, status_area, footer_area)) =
-        modal_inner_layout(title, presentation, area, buf, fit)
+    let keys = ModalKeys::brackets(&[
+        ("f", "Filter"),
+        ("k", "Key col"),
+        ("Up/Down", "Scroll"),
+        ("Left/Right", "Cols"),
+        ("Esc", "Close"),
+    ]);
+    let Some((capsule_area, tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, presentation, area, buf, fit)
     else {
         return;
     };
@@ -13894,41 +13723,6 @@ fn render_result_diff_frame(
         theme.style(status_token),
     )))
     .render(status_area, buf);
-
-    let footer_segments = vec![
-        (
-            "[f] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Filter  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[k] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Key col  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[Up/Down] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Scroll  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[Left/Right] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Cols  ".to_owned(), theme.style(Token::Muted)),
-        (
-            "[Esc] ".to_owned(),
-            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-        ),
-        ("Close".to_owned(), theme.style(Token::Muted)),
-    ];
-    Paragraph::new(bounded_row(
-        footer_segments,
-        usize::from(footer_area.width),
-        unicode,
-        None,
-    ))
-    .render(footer_area, buf);
 
     fn fmt_diff_opt_cell(cell: Option<&Cell>) -> String {
         match cell {
