@@ -336,7 +336,7 @@ fn check_names(
 /// Refuses a destination that holds something other than a regular file. The
 /// finished export is moved over that name, which would remove a device such as
 /// `/dev/null`, a pipe or a link rather than write to it.
-fn check_replaceable(destination: &Path) -> Result<(), Diagnostic> {
+pub(crate) fn check_replaceable(destination: &Path) -> Result<(), Diagnostic> {
     let what = match destination.symlink_metadata() {
         Ok(found) if found.is_symlink() => "a link",
         Ok(found) if found.is_dir() => "a directory",

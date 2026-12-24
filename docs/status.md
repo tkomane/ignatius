@@ -26,7 +26,7 @@ before trusting anything else.
 - **`seed --insert`**: the check runs before the rows are inserted, so a refusal has changed nothing.
 - **Decided by the owner on 24 December 2026**: refuse on a terminal, and stay exact everywhere else.
 - **The Arabic letter mark** (`U+061C`) is a bidirectional control that the escaping missed everywhere. It is now escaped, and refused here.
-- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force` (such a path is refused since "Commands no longer claim an answer that is wrong or cut" below). Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
+- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force` (such a path is refused since "Commands no longer claim an answer that is wrong or cut" below, except by the commands that write straight to it, such as `seed` and `mask-rules`). Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
 - **Verification**: recorded in the pull request.
 
 ## Reports escape what the server sends - 24 December 2026
@@ -634,10 +634,10 @@ before trusting anything else.
 - **Reports with a failed part**: `src/telemetry/missing.rs` holds the reason, for `index-advisor`, `wal-stats` and `pool-stats`.
 - **Signals**: the drafted statement selects from `pg_stat_activity` by PID and start times. When PostgreSQL hides the start time from the role there is no statement, only the reason. `Impact::EndsSession` in `src/query/classify.rs` makes production ask for `pg_terminate_backend`. `pg_cancel_backend` does not ask.
 - **Hypothetical index test**: `CHANGELOG.md`, the key guide and the help no longer promise it. Nothing reaches it.
-- **Column types in a transaction**: `describe_columns` in `src/postgres/session.rs` sends its `prepare` only when the server is idle after the statement. The driver copy now tells that from the answer. In a transaction the numbers of the types come with the rows, and only built-in ones have a name here.
+- **Column types in a transaction**: `describe_columns` in `src/postgres/session.rs` sends its `prepare` only when the server is idle after the statement. The driver copy now tells that from the answer. In a transaction the numbers of the types come with the rows, and only built-in ones have a name here. `refuse_in_open_transaction` keeps the requests of the screens out of it when they share the connection.
 - **`BEGIN ATOMIC` bodies**: the lexer in `src/query/statements.rs` follows `CREATE [OR REPLACE] FUNCTION | PROCEDURE` up to its body. The `END` that closes it is the one that stands where a statement would begin, so neither `CASE` nor a column called `end` is counted. `migrate` used to count for itself and now relies on this.
 - **Import wizard**: the preview hands over the delimiter it used (`ImportPreview::delimiter`). The target is the table selected in the object tree, with its schema.
-- **`--output --force`**: `check_replaceable` in `src/query/export.rs` lets an export replace a regular file and nothing else. It looks when the export begins and again before the move.
+- **`--output --force`**: `check_replaceable` in `src/query/export.rs` lets an export replace a regular file and nothing else. It looks when the export begins and again before the move. `docs` and `lint` use it too, and `backup` has its own check. Commands that write a report with `std::fs::write` replace nothing and do not use it.
 - **`notify`**: the command goes through `refuse_production_write`, the check of `query`. The screen has no review for a notification, so on production it sends none.
 - **`mask-rules --format sql`**: a view has the schema of its table in its name.
 - **Known gaps, not fixed here**:

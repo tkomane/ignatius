@@ -1843,7 +1843,11 @@ atomic move that preserves a destination created during the export. A filesystem
 that refuses that move leaves the partial available for recovery. `--force`
 authorizes atomic replacement of a regular file after successful writing. A link,
 a directory, a device such as `/dev/null` or a pipe is refused, with and without
-`--force`, for every `--output` that writes this way.
+`--force`, for every `--output` that writes this way. `index-advisor`, `listen`,
+`maintain progress`, `mask-rules`, `pool-stats`, `profile-queries`,
+`profile-routine`, `run-routine`, `seed`, `sync` and `wal-stats` write straight to
+the path instead: with `--force` they write to a device or through a link, and a
+failure can leave a part of the report.
 
 An interrupted export exits 9 and leaves the partial file. Progress counts only
 complete row encodings accepted by the writer. When the partial-file flush

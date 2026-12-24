@@ -56,7 +56,7 @@ pub fn check_destination(
             ));
         }
     } else if destination
-        .metadata()
+        .symlink_metadata()
         .is_ok_and(|metadata| !metadata.is_file())
     {
         return Err(refusal(

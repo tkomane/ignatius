@@ -5500,6 +5500,7 @@ fn write_checked_report(path: &Path, contents: &str, done: Option<&str>) -> Resu
 fn write_report_atomic(path: &Path, contents: &str) -> Result<(), Diagnostic> {
     use std::io::Write as _;
 
+    crate::query::export::check_replaceable(path)?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
