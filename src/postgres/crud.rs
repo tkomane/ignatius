@@ -61,8 +61,8 @@ SELECT EXISTS (
 
 /// Which of these columns the session prints in a way that does not lead back to
 /// the stored value: floats with `extra_float_digits` below 1 (`float4`,
-/// `float8`), and `timestamptz` with a time zone abbreviation. A domain, an array
-/// or a range of such a type counts as one.
+/// `float8`), and `timestamptz` with a time zone abbreviation. A domain, an array,
+/// a range, a multirange or a composite type that holds such a type counts as one.
 const INEXACT_TEXT_SQL: &str = r#"
 WITH RECURSIVE part AS (
     SELECT a.attnum, a.attname, a.atttypid AS oid
@@ -77,8 +77,14 @@ WITH RECURSIVE part AS (
     SELECT part.attnum, part.attname, inner_type.oid
     FROM part
     JOIN pg_catalog.pg_type t ON t.oid = part.oid
-    LEFT JOIN pg_catalog.pg_range r ON r.rngtypid = t.oid
-    CROSS JOIN LATERAL (VALUES (t.typbasetype), (t.typelem), (r.rngsubtype)) AS inner_type(oid)
+    LEFT JOIN pg_catalog.pg_range r ON t.oid IN (r.rngtypid, r.rngmultitypid)
+    CROSS JOIN LATERAL (
+        VALUES (t.typbasetype), (t.typelem), (r.rngsubtype)
+        UNION ALL
+        SELECT f.atttypid
+        FROM pg_catalog.pg_attribute f
+        WHERE f.attrelid = t.typrelid AND f.attnum > 0 AND NOT f.attisdropped
+    ) AS inner_type(oid)
     WHERE inner_type.oid <> 0
 )
 SELECT attname::text AS column_name
