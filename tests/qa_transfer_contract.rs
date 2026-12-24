@@ -7,7 +7,7 @@
 #![allow(clippy::print_stderr)]
 
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 fn binary(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
@@ -307,8 +307,8 @@ fn an_interrupted_backup_keeps_the_good_one_and_leaves_no_partial_file() {
         .env("PATH", path)
         .args(["backup", "postgres://u:p@127.0.0.1:1/d", "--force", "-o"])
         .arg(&destination)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn");
 
