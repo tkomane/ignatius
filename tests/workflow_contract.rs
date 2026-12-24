@@ -969,6 +969,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "IGNATIUS_TEST_PG_TLS_URI: postgres://",
         "--test postgres_integration",
         "--test cli_contract",
+        "--test terminal_sql_contract",
         "--test password_prompt",
         "--test cloud_identity_integration",
         "--test parameter_semantics_contract",
