@@ -266,3 +266,15 @@ fn exact_text_is_refused_only_for_what_a_terminal_would_act_on_or_hide() {
         );
     }
 }
+
+#[test]
+fn a_refusal_shows_the_hidden_character_even_deep_in_a_long_line() {
+    let line = format!("{}\u{1b}{}", "a".repeat(150), "b".repeat(150));
+    assert_eq!(
+        first_unprintable_line(&line),
+        Some((
+            1,
+            format!("...{}\\x1B{}...", "a".repeat(40), "b".repeat(39))
+        ))
+    );
+}

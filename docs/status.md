@@ -7,11 +7,12 @@ before trusting anything else.
 ## A terminal is not given SQL that would control it - 24 December 2026
 
 - **What was wrong**: `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that must stay exact, so a hostile name in it reached the terminal as it was.
-- **What changed**: before any of them prints, `refuse_unprintable_sql` in `src/cli/mod.rs` looks at the text with `first_unprintable_line` in `src/query/value.rs`. On a terminal, text with control or bidirectional characters is refused with exit code `2`, and the message shows the first such line escaped. A pipe and a file get the exact text, as before.
+- **What changed**: before any of them prints, `refuse_unprintable_sql` in `src/cli/mod.rs` looks at the text with `first_unprintable_line` in `src/query/value.rs`. On a terminal, text with control or bidirectional characters is refused with exit code `2`, and the message shows the first such line, escaped, around the character. A pipe and a file get the exact text, as before.
 - **What still prints**: line breaks, tabs, and a carriage return at the end of a line, because function bodies hold them. A carriage return anywhere else is refused, because what follows it covers what came before.
 - **`seed --insert`**: the check runs before the rows are inserted, so a refusal has changed nothing.
 - **Decided by the owner on 24 December 2026**: refuse on a terminal, and stay exact everywhere else.
-- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too.
+- **The Arabic letter mark** (`U+061C`) is a bidirectional control that the escaping missed everywhere. It is now escaped, and refused here.
+- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force`. Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
 - **Verification**: recorded in the pull request.
 
 ## Reports escape what the server sends - 24 December 2026

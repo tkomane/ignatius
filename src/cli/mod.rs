@@ -4887,7 +4887,7 @@ fn refuse_unprintable_sql(sql: &str, doing: &str) -> Result<(), Diagnostic> {
     )
     .likely_cause(format!(
         "a name or text in the database holds them, first on line {number}: {}",
-        crate::query::truncate_to_width(line.trim(), 100, false)
+        line.trim()
     ))
     .next_action("send it to a file with `>` or pipe it to a program. It is exact there"))
 }
