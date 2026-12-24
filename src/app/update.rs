@@ -887,6 +887,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
         Message::RowsExported(result) => {
             match *result {
                 Ok(message) => {
+                    model.buffer_notice = Some(message.clone());
                     model.notices.push(crate::query::result::Notice {
                         severity: "WROTE".to_owned(),
                         message,
@@ -3708,6 +3709,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 model.result_filtering = true;
             }
             Vec::new()
+        }
+        // The same key as in the object tree. A plan has no rows to filter.
+        Action::Insert('/') if model.focus == Focus::Results => {
+            apply_action(model, Action::StartFilter)
         }
         Action::StartFilter => {
             let previous = model.focus;

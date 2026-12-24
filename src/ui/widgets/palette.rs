@@ -961,7 +961,7 @@ fn build_palette_match_line(
     let group_str = if compact_open {
         " ".to_owned()
     } else {
-        truncate_to_width(&format!(" {group:<8}"), text_budget, unicode)
+        truncate_to_width(&format!(" {group:<7} "), text_budget, unicode)
     };
     let mut used = display_width(&group_str);
     let mut spans = vec![Span::styled(
