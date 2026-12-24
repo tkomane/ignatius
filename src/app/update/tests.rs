@@ -14161,6 +14161,7 @@ fn schema_diff_overlay_lifecycle_navigation_and_editor_loading() {
             constraints: Vec::new(),
             indexes: Vec::new(),
             partition_key: None,
+            partitions: Vec::new(),
         }],
         ..crate::migration::SchemaDiff::default()
     };

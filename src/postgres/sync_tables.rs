@@ -54,7 +54,12 @@ const TABLES: &str = r#"
 /// the element of an array, the subtype of a range, the range of a multirange and
 /// the fields of a composite type in their order. Binary COPY sends the values of
 /// those types and little else, so the same name over something else stores other
-/// values. It stops at an extension, whose name stands for what it brings.
+/// values. It stops at an extension, whose name stands for what it brings. The array
+/// of such a type is followed to its element all the same: PostgreSQL 14 does not
+/// count that array as a member of the extension, and 18 does.
+///
+/// Names are quoted as literals. Which identifiers need quotes depends on the
+/// keywords of the server, so `%I` writes one name in two ways on two versions.
 const COLUMNS: &str = r#"
     WITH RECURSIVE wanted_column AS (
         SELECT wanted.position, a.attrelid, a.attnum, a.attname, a.atttypid,
@@ -66,17 +71,21 @@ const COLUMNS: &str = r#"
     ),
     described AS (
         SELECT t.oid,
-               ext.extname IS NOT NULL AS from_extension,
+               element.oid IS NOT NULL AS is_array,
+               ext.extname IS NOT NULL AND element.oid IS NULL AS ends_here,
                t.typnamespace = 'pg_catalog'::pg_catalog.regnamespace
                    AND t.typname ~ '^_?reg' AS is_object_id,
                -- The name of an array says nothing that its element does not.
-               CASE WHEN t.typcategory = 'A' AND t.typelem <> 0 THEN 'array'
-                    ELSE pg_catalog.format('%s %I.%I',
+               -- int2vector and oidvector have elements too, but are no such array.
+               CASE WHEN element.oid IS NOT NULL THEN 'array'
+                    ELSE pg_catalog.format('%s %L.%L',
                         CASE WHEN ext.extname IS NULL THEN 'schema' ELSE 'extension' END,
                         COALESCE(ext.extname, ns.nspname), t.typname)
                END AS label
         FROM pg_catalog.pg_type t
         JOIN pg_catalog.pg_namespace ns ON ns.oid = t.typnamespace
+        LEFT JOIN pg_catalog.pg_type element
+          ON element.oid = t.typelem AND element.typarray = t.oid
         LEFT JOIN pg_catalog.pg_depend d
           ON d.classid = 'pg_catalog.pg_type'::pg_catalog.regclass
          AND d.objid = t.oid AND d.deptype = 'e'
@@ -90,6 +99,7 @@ const COLUMNS: &str = r#"
         SELECT up.position, up.attnum, up.place || inner_type.place, inner_type.part COLLATE "C",
                inner_type.type, inner_type.typmod
         FROM made_of up
+        JOIN described x ON x.oid = up.type AND NOT x.ends_here
         JOIN pg_catalog.pg_type t ON t.oid = up.type
         CROSS JOIN LATERAL (
             SELECT 0 AS place, 'domain over'::text AS part,
@@ -97,7 +107,7 @@ const COLUMNS: &str = r#"
             WHERE t.typtype = 'd'
             UNION ALL
             SELECT 0, 'array of', t.typelem, up.typmod
-            WHERE t.typcategory = 'A' AND t.typelem <> 0
+            WHERE x.is_array
             UNION ALL
             SELECT 0, 'range over', r.rngsubtype, -1
             FROM pg_catalog.pg_range r WHERE r.rngtypid = t.oid
@@ -105,13 +115,24 @@ const COLUMNS: &str = r#"
             SELECT 0, 'multirange over', r.rngtypid, -1
             FROM pg_catalog.pg_range r WHERE r.rngmultitypid = t.oid
             UNION ALL
-            SELECT f.attnum::int4, pg_catalog.format('field %I', f.attname),
+            SELECT f.attnum::int4, pg_catalog.format('field %L', f.attname),
                    f.atttypid, f.atttypmod
             FROM pg_catalog.pg_attribute f
             WHERE t.typtype = 'c' AND f.attrelid = t.typrelid
               AND f.attnum > 0 AND NOT f.attisdropped
         ) inner_type
-        WHERE NOT EXISTS (SELECT 1 FROM described x WHERE x.oid = up.type AND x.from_extension)
+    ),
+    parts AS (
+        SELECT m.position, m.attnum,
+               pg_catalog.array_agg(
+                   pg_catalog.format('%s %s %s %s',
+                       pg_catalog.cardinality(m.place), m.part, x.label, m.typmod)
+                   ORDER BY m.place
+               ) AS identity,
+               pg_catalog.bool_or(x.is_object_id) AS holds_object_ids
+        FROM made_of m
+        JOIN described x ON x.oid = m.type
+        GROUP BY m.position, m.attnum
     )
     SELECT
         a.position::int8 AS position,
@@ -122,17 +143,7 @@ const COLUMNS: &str = r#"
              THEN pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) END AS generated,
         parts.holds_object_ids AS holds_object_ids
     FROM wanted_column a
-    CROSS JOIN LATERAL (
-        SELECT pg_catalog.array_agg(
-                   pg_catalog.format('%s %s %s %s',
-                       pg_catalog.cardinality(m.place), m.part, x.label, m.typmod)
-                   ORDER BY m.place
-               ) AS identity,
-               pg_catalog.bool_or(x.is_object_id) AS holds_object_ids
-        FROM made_of m
-        JOIN described x ON x.oid = m.type
-        WHERE m.position = a.position AND m.attnum = a.attnum
-    ) parts
+    JOIN parts ON parts.position = a.position AND parts.attnum = a.attnum
     LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
     ORDER BY a.position, a.attnum"#;
 
