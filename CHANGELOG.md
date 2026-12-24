@@ -65,7 +65,7 @@ source can generate user-facing notes.
 - Fixed: A notice of several lines, such as those of `ANALYZE VERBOSE`, ran together on the maintenance screen. Each line now has a row of its own.
 - Fixed: The header could show a running clock, such as `0.0 s`, while nothing ran.
 - Fixed: The signature of a set-returning routine read `SETOF SETOF text`, in `ignatius run-routine` and `profile-routine` too.
-- Fixed: After maintenance (`Ctrl+K >`) or a routine call that returned server notices, the footer said `Notices: 5 abandoned` although the screen showed all five. They now count as delivered.
+- Fixed: After maintenance (`Ctrl+K >`) or a routine call that returned server notices, the footer said `Notices: 5 abandoned` although the screen showed all five. They now count as delivered. Each says its number, such as `Notice 2 of 153`, because a small terminal shows only the first ones.
 - Fixed: On the arguments tab of the routine runner, the rollback mode was cut in an 80-column terminal or beside a long routine name. On production that hid the word `PROD` in `asks first on [PROD]`. It now has a row of its own.
 - Fixed: A `NULL` and an empty text returned by a routine looked the same. The routine runner now puts each returned value in quotes and leaves `NULL` without them, and the `ignatius run-routine` table shows `[null]`, as `ignatius query` does.
 - Changed: **`ignatius run-routine --format json` now writes a returned `NULL` as `null` in `rows`, where it wrote `""`.** An empty text is still `""`, and every other value is still a string. A script that expects only strings there must accept `null`.

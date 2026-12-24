@@ -182,6 +182,33 @@ fn a_confirmation_escapes_the_path_it_names() {
     assert!(shown.contains("written to a"), "{shown}");
 }
 
+/// The footer no longer counts the notices that a run returned, and a small terminal
+/// shows only the first ones. So the screen itself has to say how many there are.
+#[test]
+fn a_run_with_more_notices_than_fit_says_how_many_there_are() {
+    for tier in TIERS {
+        let mut model = connected(tier);
+        update(&mut model, Message::Action(Action::MaintenanceOps));
+        type_text(&mut model, "2");
+        let ops = model.maintenance_ops.as_mut().expect("the screen");
+        ops.last_result = Some(ignatius::ops::MaintenanceResult {
+            executed_sql: "ANALYZE (VERBOSE);".into(),
+            success: true,
+            elapsed_ms: 1.0,
+            notices: (1..=153)
+                .map(|n| format!("analyzing table {n}\nsecond line"))
+                .collect(),
+            message: "Maintenance completed".into(),
+        });
+        let shown = frame(&mut model, 80, 24);
+        assert!(
+            shown.contains("Notice 1 of 153: analyzing table 1 "),
+            "{shown}"
+        );
+        assert!(!shown.contains("analyzing table 153"), "{shown}");
+    }
+}
+
 /// `/` filters what has the focus and is an ordinary character in the editor.
 #[test]
 fn slash_in_the_editor_is_still_a_character() {

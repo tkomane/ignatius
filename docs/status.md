@@ -60,6 +60,7 @@ before trusting anything else.
   - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into.
   - `SIGINT` or `SIGHUP` sent from outside ends the client without restoring the terminal. `SIGTERM` restores it. `Ctrl+C` typed in the client is a key, not a signal.
   - The tab names of the index advisor, WAL observability and connection pool are still cut at 80x24.
+  - The notices of a maintenance run or a routine call do not scroll. At 80x24 `ANALYZE VERBOSE` of a whole database shows two of them. Each says its number and the total.
 - **Verification**: recorded in the pull request.
 
 ## The routine tables escape what the server sends - 22 December 2026

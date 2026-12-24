@@ -4003,10 +4003,18 @@ pub(crate) fn render_routine_runner(
                         theme.style(Token::Muted),
                     ),
                 ]));
-                for notice in &res.notices {
+                let total = res.notices.len();
+                for (number, notice) in (1..).zip(&res.notices) {
+                    // Those past the last row are cut, so the number says that
+                    // there are more.
+                    let place = if total == 1 {
+                        String::new()
+                    } else {
+                        format!(" {number} of {total}")
+                    };
                     lines.push(Line::from(vec![
                         Span::styled(
-                            format!("  [{}] ", sanitize_for_display(&notice.severity)),
+                            format!("  [{}{place}] ", sanitize_for_display(&notice.severity)),
                             theme.style(Token::Warning),
                         ),
                         Span::styled(
@@ -4565,13 +4573,18 @@ pub(crate) fn render_maintenance_ops(
                         theme.style(Token::Success).add_modifier(Modifier::BOLD),
                     ),
                 ]));
-                for notice in &res.notices {
+                let total = res.notices.len();
+                for (number, notice) in (1..).zip(&res.notices) {
                     // VERBOSE reports several lines in one notice.
                     for (index, line) in notice.lines().enumerate() {
-                        let label = if index == 0 {
-                            "  Notice: "
+                        // Those past the last row are cut, so the number says
+                        // that there are more.
+                        let label = if index > 0 {
+                            "          ".to_owned()
+                        } else if total == 1 {
+                            "  Notice: ".to_owned()
                         } else {
-                            "          "
+                            format!("  Notice {number} of {total}: ")
                         };
                         lines.push(Line::from(vec![
                             Span::styled(label, theme.style(Token::Muted)),
