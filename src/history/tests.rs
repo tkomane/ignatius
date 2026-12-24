@@ -284,6 +284,10 @@ fn an_entry_reads_the_way_a_listing_needs_it() {
         Outcome::from_status(&crate::query::ExecutionStatus::ConnectionLost),
         Outcome::Unknown
     );
+    let rolled_back = Outcome::from_status(&crate::query::ExecutionStatus::RolledBack);
+    assert_eq!(rolled_back, Outcome::RolledBack);
+    assert_eq!(rolled_back.label(), "rolled back");
+    assert_eq!(Outcome::parse("rolled-back").unwrap(), rolled_back);
 
     // A value crafted to drive the terminal is escaped in a listing.
     let hostile = entry.sql.clone() + "\u{1b}[2J";

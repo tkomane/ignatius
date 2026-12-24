@@ -501,6 +501,11 @@ Deliberate differences:
 
 - **Command tags.** The driver exposes a row count rather than the full tag text,
   so a completed statement reads "3 rows affected" rather than "INSERT 0 3".
+  One tag is acted on. PostgreSQL answers `COMMIT`, `END` or `PREPARE TRANSACTION`
+  in a failed transaction with `ROLLBACK` and no error, where `psql` prints that
+  tag. Ignatius reports an error, `the transaction was rolled back, not committed`,
+  with exit `7`. The statements after it do not run, and the history keeps
+  `rolled back` as the outcome.
 - **Statement boundaries** used for sending assume
   `standard_conforming_strings = on`, the default since PostgreSQL 9.1.
   Backslash escapes are honoured only inside `E'...'`,

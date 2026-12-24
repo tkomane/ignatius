@@ -12,8 +12,10 @@ because Ignatius builds only the library target.
 The change in `src/simple_query.rs` exposes the table OID, attribute number,
 type OID and type modifier on `SimpleColumn`. Ignatius uses the metadata from
 the same query that delivered the text so it can validate the origin of a
-reviewed structured edit. The workspace patch applies to the TLS adapter's
-driver dependency as well.
+reviewed structured edit. `SimpleQueryStream::command_tag` returns the tag of the
+last command that completed. PostgreSQL answers a `COMMIT` in a failed transaction
+with the tag `ROLLBACK` and no error, so only the tag tells that nothing was kept.
+The workspace patch applies to the TLS adapter's driver dependency as well.
 
 `Client::process_id` in `src/client.rs` returns the process ID that came with the
 cancellation key. Ignatius compares it with `pg_backend_pid()` to find out whether

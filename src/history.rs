@@ -41,6 +41,8 @@ pub enum Outcome {
     Succeeded,
     /// It failed.
     Failed,
+    /// It asked to commit, and PostgreSQL rolled the transaction back.
+    RolledBack,
     /// It was cancelled.
     Cancelled,
     /// The connection dropped, so what happened on the server is unknown.
@@ -54,6 +56,7 @@ impl Outcome {
         match self {
             Self::Succeeded => "ok",
             Self::Failed => "failed",
+            Self::RolledBack => "rolled back",
             Self::Cancelled => "cancelled",
             Self::Unknown => "unknown",
         }
@@ -66,6 +69,7 @@ impl Outcome {
         match status {
             S::Succeeded => Self::Succeeded,
             S::Failed => Self::Failed,
+            S::RolledBack => Self::RolledBack,
             S::Cancelled => Self::Cancelled,
             S::ConnectionLost => Self::Unknown,
         }
@@ -76,6 +80,7 @@ impl Outcome {
         match raw.trim().to_ascii_lowercase().as_str() {
             "ok" | "succeeded" => Ok(Self::Succeeded),
             "failed" | "error" => Ok(Self::Failed),
+            "rolled-back" | "rolled back" => Ok(Self::RolledBack),
             "cancelled" | "canceled" => Ok(Self::Cancelled),
             "unknown" => Ok(Self::Unknown),
             _ => Err(Diagnostic::new(
@@ -83,7 +88,7 @@ impl Outcome {
                 format!("unknown history status {raw:?}"),
                 "filtering statement history by status",
             )
-            .next_action("use one of: ok, succeeded, failed, cancelled, unknown")),
+            .next_action("use one of: ok, succeeded, failed, rolled-back, cancelled, unknown")),
         }
     }
 }
@@ -487,6 +492,9 @@ pub struct HistoryStats {
     pub succeeded: usize,
     /// Number of entries ending in `failed`.
     pub failed: usize,
+    /// Number of entries ending in `rolled back`.
+    #[serde(default)]
+    pub rolled_back: usize,
     /// Number of entries ending in `cancelled`.
     pub cancelled: usize,
     /// Number of entries ending in `unknown`.
@@ -511,6 +519,7 @@ impl HistoryStats {
             total: 0,
             succeeded: 0,
             failed: 0,
+            rolled_back: 0,
             cancelled: 0,
             unknown: 0,
             by_database: std::collections::BTreeMap::new(),
@@ -528,6 +537,7 @@ impl HistoryStats {
             match entry.outcome {
                 Outcome::Succeeded => stats.succeeded += 1,
                 Outcome::Failed => stats.failed += 1,
+                Outcome::RolledBack => stats.rolled_back += 1,
                 Outcome::Cancelled => stats.cancelled += 1,
                 Outcome::Unknown => stats.unknown += 1,
             }

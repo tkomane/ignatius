@@ -523,7 +523,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::history::Outcome::Cancelled => {
                         "The generated UPDATE was cancelled; nothing was retried.".to_owned()
                     }
-                    crate::history::Outcome::Failed => {
+                    crate::history::Outcome::Failed | crate::history::Outcome::RolledBack => {
                         "The generated UPDATE failed; nothing was retried. Read the error for details.".to_owned()
                     }
                     crate::history::Outcome::Unknown => {
@@ -547,7 +547,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                     crate::history::Outcome::Cancelled => {
                         "Retained result refresh was cancelled; nothing was retried.".to_owned()
                     }
-                    crate::history::Outcome::Failed => {
+                    crate::history::Outcome::Failed | crate::history::Outcome::RolledBack => {
                         "Retained result refresh failed; nothing was retried. Read the error for details."
                             .to_owned()
                     }

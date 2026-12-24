@@ -297,7 +297,7 @@ pub(crate) fn render_results(
     let previous_non_success = model.phase.is_busy()
         && matches!(
             execution.status,
-            ExecutionStatus::Cancelled | ExecutionStatus::Failed
+            ExecutionStatus::Cancelled | ExecutionStatus::Failed | ExecutionStatus::RolledBack
         );
     if previous_non_success && model.visible_result().is_none() {
         render_results_placeholder(model, keymap, presentation, focused, area, buf);
@@ -559,7 +559,7 @@ fn result_settle_progress(model: &Model, presentation: &Presentation) -> Option<
     let previous_non_success = model.phase.is_busy()
         && matches!(
             execution.status,
-            ExecutionStatus::Cancelled | ExecutionStatus::Failed
+            ExecutionStatus::Cancelled | ExecutionStatus::Failed | ExecutionStatus::RolledBack
         );
     model
         .motion()

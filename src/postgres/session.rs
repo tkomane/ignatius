@@ -183,35 +183,22 @@ struct BufferedQuery {
     structure: Option<super::structured::EditSettings>,
 }
 
-impl QueryPrivacy {
-    fn diagnostic(self, error: &tokio_postgres::Error, statement_number: usize) -> Diagnostic {
-        let mut diagnostic = match self {
-            Self::Ordinary => from_query_error(error, statement_number),
-            Self::Parameterized => from_parameterized_query_error(error, statement_number),
-        };
-        if backend_reported_termination(error) {
-            if matches!(self, Self::Ordinary) {
-                let message = std::mem::take(&mut diagnostic.headline);
-                diagnostic = diagnostic.technical("Server message", message);
-            }
-            diagnostic.kind = DiagnosticKind::Connection;
-            diagnostic.headline = "connection lost - statement outcome unknown".to_owned();
-            diagnostic = diagnostic
-                .likely_cause("the backend ended the session before confirming the statement's outcome")
-                .next_action("reconnect and check the data before running it again. Nothing is retried automatically.");
-        }
-        diagnostic
-    }
+/// What PostgreSQL answered to one statement.
+struct Answer {
+    result_set: Option<ResultSet>,
+    rows_affected: Option<u64>,
+    notices: Vec<Notice>,
+    /// It asked to commit, and the transaction was rolled back instead.
+    rolled_back: bool,
 }
 
-fn backend_reported_termination(error: &tokio_postgres::Error) -> bool {
-    use tokio_postgres::error::Severity;
-    // A terminal ErrorResponse can reach the statement before the connection
-    // task observes EOF. An ordinary ERROR can carry the same SQLSTATE.
-    matches!(
-        error.as_db_error().and_then(|db| db.parsed_severity()),
-        Some(Severity::Fatal | Severity::Panic)
-    )
+impl QueryPrivacy {
+    fn diagnostic(self, error: &tokio_postgres::Error, statement_number: usize) -> Diagnostic {
+        match self {
+            Self::Ordinary => from_query_error(error, statement_number),
+            Self::Parameterized => from_parameterized_query_error(error, statement_number),
+        }
+    }
 }
 
 pub(super) const PRIVATE_NOTICE_MESSAGE: &str =
@@ -3325,7 +3312,7 @@ impl Session {
             .await
             .map_err(|error| {
                 let mut diagnostic = from_parameterized_query_error(&error, statement_number);
-                if self.is_closed() || backend_reported_termination(&error) {
+                if self.is_closed() || super::error::backend_reported_termination(&error) {
                     diagnostic.kind = DiagnosticKind::Connection;
                 }
                 diagnostic.attempted = format!(
@@ -3467,12 +3454,20 @@ impl Session {
                 )
                 .await
             {
-                Ok((result_set, rows_affected, notices)) => {
+                Ok(answer) => {
+                    if answer.rolled_back {
+                        let diagnostic = rolled_back_diagnostic(index + 1);
+                        let mut execution = self
+                            .failed_execution(job, started, results, diagnostic)
+                            .await;
+                        execution.status = ExecutionStatus::RolledBack;
+                        return execution;
+                    }
                     results.push(StatementResult {
-                        result_set,
-                        rows_affected,
+                        result_set: answer.result_set,
+                        rows_affected: answer.rows_affected,
                         elapsed: statement_started.elapsed(),
-                        notices,
+                        notices: answer.notices,
                     });
                 }
                 Err(diagnostic) => {
@@ -3504,7 +3499,7 @@ impl Session {
         query: BufferedQuery,
         operation: &Operation<'_>,
         budget: &mut RetentionBudget,
-    ) -> Result<(Option<ResultSet>, Option<u64>, Vec<Notice>), Diagnostic> {
+    ) -> Result<Answer, Diagnostic> {
         let stream = self
             .client
             .simple_query_raw(sql)
@@ -3544,6 +3539,11 @@ impl Session {
             }
         }
 
+        // PostgreSQL answers a COMMIT in a failed transaction with a rollback and
+        // no error. Only the command tag tells.
+        let rolled_back = stream.command_tag() == Some("ROLLBACK")
+            && !crate::query::classify::asks_to_roll_back(sql);
+
         // Capture only the completed query phase before prepare/describe.
         // This is an observation boundary, not a causal protocol fence.
         let notices = operation.take_statement();
@@ -3561,7 +3561,12 @@ impl Session {
         }
 
         operation.hold_unattributed();
-        Ok((result_set, rows_affected, notices))
+        Ok(Answer {
+            result_set,
+            rows_affected,
+            notices,
+            rolled_back,
+        })
     }
 
     /// Describes one already-received result without replaying its SQL.
@@ -3885,6 +3890,23 @@ fn validate_parameter_semantics(
     .in_statement(statement_number)
     .likely_cause("the server did not confirm the supported string-literal semantics")
     .next_action("restore standard_conforming_strings = on separately, then run the statement again; nothing was changed or retried"))
+}
+
+/// For a `COMMIT`, `END` or `PREPARE TRANSACTION` that was answered with a rollback.
+fn rolled_back_diagnostic(statement_number: usize) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Query,
+        "the transaction was rolled back, not committed",
+        format!("running statement {statement_number}"),
+    )
+    .in_statement(statement_number)
+    .likely_cause(
+        "the transaction had failed before this statement, so PostgreSQL answered with ROLLBACK",
+    )
+    .next_action(
+        "none of its changes were kept. Find the statement that failed, then run the whole \
+         transaction again",
+    )
 }
 
 fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Diagnostic {

@@ -2140,7 +2140,7 @@ fn history_command(
                 } else {
                     writeln!(
                         out,
-                        "{}  {:<9} {:<12} {}",
+                        "{}  {:<11} {:<12} {}",
                         entry.when(),
                         entry.outcome.label(),
                         entry.database,
@@ -2208,7 +2208,7 @@ fn history_command(
                 } else {
                     writeln!(
                         out,
-                        "{}  {:<9} {:<12} {:<10} {}",
+                        "{}  {:<11} {:<12} {:<10} {}",
                         entry.when(),
                         entry.outcome.label(),
                         entry.database,
@@ -2253,8 +2253,12 @@ fn history_command(
                 writeln!(out, "Total entries: {}", stats.total).ok();
                 writeln!(
                     out,
-                    "Outcomes: ok={}, failed={}, cancelled={}, unknown={}",
-                    stats.succeeded, stats.failed, stats.cancelled, stats.unknown
+                    "Outcomes: ok={}, failed={}, rolled back={}, cancelled={}, unknown={}",
+                    stats.succeeded,
+                    stats.failed,
+                    stats.rolled_back,
+                    stats.cancelled,
+                    stats.unknown
                 )
                 .ok();
                 if let (Some(med), Some(p95), Some(max)) = (
