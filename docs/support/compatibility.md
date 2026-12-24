@@ -1423,13 +1423,50 @@ import.
 
 `ignatius sync` and `ignatius seed` discover permanent and unlogged user
 tables and their dependencies. Schema filters operate within that scope.
+A partitioned table is one table: its partitions are not listed, and its rows
+go to whatever partitions the destination has. A classic inheritance parent
+stands for its own rows only.
+
+`--table` takes `name` or `schema.name`, exactly as PostgreSQL stores it, and
+stands for one table. A name that fits none or several, a partition, and a
+schema without tables are refused with exit `2`.
+
+Before `sync` writes anything, it compares both sides and refuses with exit `2`:
+
+- **Different columns**: a table that is missing on the destination, or whose
+  set of column names, types or generated expressions differs. The order may
+  differ, because each value goes to the column of the same name. PostgreSQL
+  computes generated columns itself. Identity values are copied as they are.
+- **Triggers on the destination** that the copy or the truncation would run,
+  because they can change the rows. `--allow-triggers` lets them run, and the
+  report then names them. Disabled triggers and foreign keys do not count.
+- **Row-level security** that applies to the role on either side, because rows
+  would be missing. Connect as the owner or as a role with `BYPASSRLS`.
+- **`regclass`, `regconfig` and similar columns**, whose binary form is an
+  object id of the source server.
+- **A foreign table as a partition** of a destination table.
+
+A dry run with `--target` makes the same checks in a read-only transaction.
+
+All tables are read in one `REPEATABLE READ` snapshot of the source, so they
+agree with each other. For that time the source holds `ACCESS SHARE` locks,
+which block `ALTER TABLE` and `TRUNCATE` there, and its vacuum cannot remove
+newer dead rows. The role needs `SELECT` on each whole table.
+
+Without `--truncate`, the rows are added to those already on the destination.
+Tables outside the selection keep their rows unless `--cascade` empties them.
+
+`sync` does not advance sequences. Its report names the sequences that belong
+to the copied tables. Set them with `setval()` before the destination gets new
+rows, or an insert can fail with a duplicate key. The same holds after
+`ignatius seed --insert`, which gives its own values to integer keys.
 
 `ignatius sync` runs all destination writes in one PostgreSQL transaction.
 It requires an idle destination in a different database and reports success
 after commit is acknowledged. `--truncate` truncates the selected tables
 together. An omitted foreign-key dependent causes a refusal unless
-`--cascade` explicitly includes it. Dry runs and empty plans start no
-destination transaction.
+`--cascade` explicitly includes it. Empty plans start no destination
+transaction.
 
 Appends and truncation require `--confirm-production` for a
 production-classified destination. An unconfirmed write stops before the
@@ -1446,7 +1483,7 @@ table can take as long as it needs to copy, and a truncation waits for its lock.
 their answers:
 
 - **Exit `8`**: both confirmed that they stopped, so no lock or queued request is
-  left and nothing was committed. In a dry run only the source has to confirm.
+  left and nothing was committed. Without `--target`, only the source has to.
 - **Exit `4`**: a request could not be delivered, a connection failed, or a second
   `Ctrl+C` ended the wait. The message says where a statement may still be
   running. Nothing is committed, because the commit was not sent.
@@ -1460,8 +1497,13 @@ the destination before another attempt.
 
 `ignatius sync` reports the source or destination phase for failures during
 binary COPY, the source dry-run count, destination truncation and commit.
-It keeps a validated SQLSTATE when available and omits server and driver
-text that could contain copied values.
+It names the table, keeps a validated SQLSTATE when available and omits server
+and driver text that could contain copied values.
+
+`sync`, `seed` and `run-routine` check that `--output` can be written before they
+connect, and refuse with exit `2` if not. If the report still cannot be written
+after a commit, for example on a full disk, the exit code is `9` and the message
+says that the work is committed.
 
 ## Synthetic seed writes
 
@@ -1477,6 +1519,21 @@ Check the target before retrying if the rollback or commit outcome is
 uncertain. The CLI success count comes from PostgreSQL after commit.
 The fixture report still describes the generated rows, and SQL export
 includes its own `BEGIN` and `COMMIT`.
+
+With `--insert`, integer keys and identity columns start after the highest value
+in the table. The rendered script always starts at 1. Generated columns are left
+to PostgreSQL. Values fit the length of `varchar(n)` and the precision of
+`numeric(p,s)`.
+
+`seed` has values for integer, `numeric`, `real`, `double precision`, `money`,
+`boolean`, `uuid`, date, timestamp, text and enum columns, and for domains over
+them. With `--insert`, any other type, such as `jsonb`, an array, `inet` or
+`interval`, is refused before anything is inserted, and the column is named.
+Without it, the command warns on standard error. These can still make
+PostgreSQL reject the insert, which then rolls back and names the table: a
+unique column that is not an integer key, a `CHECK` constraint, a partition key
+outside every partition, a composite foreign key, and a foreign key to a table
+that is not part of the run.
 
 ## Export
 

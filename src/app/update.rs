@@ -9169,16 +9169,6 @@ fn data_sync_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 sync.set_tab(1);
             }
         }
-        Action::Insert('d' | 'D') => {
-            if let Some(sync) = &mut model.data_sync {
-                sync.toggle_dry_run();
-            }
-        }
-        Action::Insert('t' | 'T') => {
-            if let Some(sync) = &mut model.data_sync {
-                sync.toggle_truncate();
-            }
-        }
         Action::Insert('r' | 'R') => {
             if let Some(sync) = &mut model.data_sync {
                 sync.loading = true;

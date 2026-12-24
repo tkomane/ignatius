@@ -99,6 +99,8 @@ Descriptions match each command's `--help`.
 
 `Ctrl+C` during `sync` does the same on the source and the destination, and rolls the destination back. Once the commit was sent it can no longer be cancelled: `sync` waits for the answer, and a second `Ctrl+C` exits `4` with the outcome unknown.
 
+`sync` copies only between tables with the same columns and types, and `--table` stands for exactly one table, as `name` or `schema.name`. It refuses before it writes if a trigger on the destination would run, unless you pass `--allow-triggers`, or if row-level security would hide rows. [Compatibility](../support/compatibility.md#binary-sync-transactions-and-diagnostics) has the details.
+
 `listen` writes what arrived however it ends: exit `0` after the whole `--timeout`, `8` after `Ctrl+C`, and `4` if the connection was lost, when notifications may be missing.
 
 ```bash

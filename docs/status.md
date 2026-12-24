@@ -457,6 +457,22 @@ before trusting anything else.
   - A request that arrives while `import` or `migrate apply` waits in `COMMIT` for a synchronous standby ends only that wait. The change is kept, perhaps not yet replicated, and reported as done. `sync` avoids that with `admit_commit`.
 - **Verification**: recorded in the pull request.
 
+## `sync` copies what it says - 24 December 2026
+
+- **What was wrong**: `ignatius sync` could report `COMPLETED` when the destination did not hold the source rows. Columns were matched by position, destination triggers changed rows, a role under row-level security sent only its own rows, each table had its own snapshot, and `--table` could mean several tables or none.
+- **What changed**:
+  - `src/sync/preflight.rs` holds the checks and the choice of tables. It is free of I/O. `src/postgres/sync_tables.rs` reads what they need from each server.
+  - The source is read in one `REPEATABLE READ READ ONLY` transaction. Its locks are taken before the snapshot, so no table can change between the check and the copy. The destination is checked once before it is touched and again under its locks.
+  - Both transactions set `row_security = off`, so PostgreSQL itself refuses to filter rows.
+  - A partitioned table is one table, copied through its parent. Partitions are never listed beside it. For plain tables, `TRUNCATE` and the dry-run count use `ONLY`.
+  - `seed` uses the same choice of tables, leaves generated columns out, starts integer keys after the existing rows and refuses types without values.
+- **Two defaults that are easy to change**: `refuse_triggers` and `refuse_filtered_rows` in `src/sync/preflight.rs`. Triggers have an option, `--allow-triggers`. Row-level security has none.
+- **Not done**:
+  - Sequences are named in the report and not advanced.
+  - `seed` still fails on unique columns that are not integer keys, on `CHECK` constraints and on foreign keys to tables outside the run.
+  - The workbench screen shows the plan only, and says so. It never ran a sync.
+- **Verification**: recorded in the pull request.
+
 ## `Ctrl+C` stops `sync` on both servers - 22 December 2026
 
 - **What was wrong**: `Ctrl+C` ended the client only. The current statement went on, and a `TRUNCATE` waiting for its lock stayed in the queue, so new readers of that table waited behind it.

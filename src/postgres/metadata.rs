@@ -3394,6 +3394,9 @@ pub async fn analyze_data_masking(
 }
 
 /// Discovers table dependencies (foreign keys) and constructs a topological graph.
+///
+/// A partitioned table is one table here. Its partitions are never listed beside
+/// it, and a foreign key of a partition counts for the whole table.
 pub async fn discover_table_dependencies(
     client: &Client,
     schema: Option<&str>,
@@ -3406,7 +3409,8 @@ pub async fn discover_table_dependencies(
             c.relname::text AS table_name
         FROM pg_class c
         JOIN pg_namespace ns ON ns.oid = c.relnamespace
-        WHERE c.relkind = 'r'
+        WHERE c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
           AND c.relpersistence IN ('p', 'u')
           AND ($1::text IS NULL OR ns.nspname = $1)
           AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
@@ -3432,9 +3436,9 @@ pub async fn discover_table_dependencies(
             ns_dst.nspname::text AS to_schema,
             c_dst.relname::text AS to_table
         FROM pg_constraint con
-        JOIN pg_class c_src ON c_src.oid = con.conrelid
+        JOIN pg_class c_src ON c_src.oid = COALESCE(pg_partition_root(con.conrelid), con.conrelid)
         JOIN pg_namespace ns_src ON ns_src.oid = c_src.relnamespace
-        JOIN pg_class c_dst ON c_dst.oid = con.confrelid
+        JOIN pg_class c_dst ON c_dst.oid = COALESCE(pg_partition_root(con.confrelid), con.confrelid)
         JOIN pg_namespace ns_dst ON ns_dst.oid = c_dst.relnamespace
         WHERE con.contype = 'f'
           AND c_src.relpersistence IN ('p', 'u')
@@ -3466,13 +3470,106 @@ pub async fn discover_table_dependencies(
     Ok(DependencyGraph::build(&tables, &edges))
 }
 
+/// Discovers the tables that `schema` and `names` stand for.
+///
+/// # Errors
+///
+/// Refuses a name that fits no table or several, and a schema without tables.
+pub async fn discover_selected_tables(
+    client: &Client,
+    schema: Option<&str>,
+    names: &[String],
+) -> Result<crate::sync::DependencyGraph, Diagnostic> {
+    use crate::sync::preflight::{SelectionError, select_tables};
+
+    // Every schema is read, so that a name can be refused as ambiguous.
+    let graph = discover_table_dependencies(client, None).await?;
+    let known: Vec<_> = graph.nodes.iter().map(|node| node.key.clone()).collect();
+    let refuse =
+        |headline: String| Diagnostic::new(DiagnosticKind::Usage, headline, "choosing the tables");
+    match select_tables(&known, schema, names) {
+        Ok(chosen) => Ok(graph.restricted_to(&chosen)),
+        Err(SelectionError::Unusable(reason)) => Err(refuse(format!("cannot use --table {reason}"))
+            .next_action(
+                "pass name or schema.name, and quote a part that contains a dot, for example '\"my.schema\".orders'",
+            )),
+        Err(SelectionError::Ambiguous(tables)) => {
+            let shown: Vec<_> = tables.iter().map(crate::sync::TableKey::display).collect();
+            Err(refuse(format!(
+                "--table {} fits more than one table",
+                tables[0].table
+            ))
+            .likely_cause(format!("it could mean {}", shown.join(" or ")))
+            .next_action("pass schema.name, or add --schema"))
+        }
+        Err(SelectionError::EmptySchema(schema)) => {
+            let exists = client
+                .query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&schema])
+                .await
+                .map_err(|e| from_query_error(&e, 0))?
+                .is_some();
+            Err(refuse(if exists {
+                format!("the schema {schema} has no tables of its own to use")
+            } else {
+                format!("there is no schema named {schema}")
+            })
+            .likely_cause(if exists {
+                "only ordinary and partitioned tables count; a partition belongs to its partitioned table"
+            } else {
+                "--schema takes the exact name, with the same upper and lower case"
+            }))
+        }
+        Err(SelectionError::NoMatch { schema, table }) => {
+            // The same name can still be something else, such as a partition.
+            let other = client
+                .query_opt(
+                    r#"
+        SELECT c.relkind::text AS relkind, c.relispartition,
+               root_ns.nspname::text AS root_schema, root.relname::text AS root_table
+        FROM pg_class c
+        JOIN pg_namespace ns ON ns.oid = c.relnamespace
+        LEFT JOIN pg_class root ON root.oid = pg_partition_root(c.oid)
+        LEFT JOIN pg_namespace root_ns ON root_ns.oid = root.relnamespace
+        WHERE c.relname = $1 AND ($2::text IS NULL OR ns.nspname = $2)
+        ORDER BY c.relispartition DESC, ns.nspname
+        LIMIT 1"#,
+                    &[&table, &schema],
+                )
+                .await
+                .map_err(|e| from_query_error(&e, 0))?;
+            let shown = match &schema {
+                Some(schema) => format!("{schema}.{table}"),
+                None => table,
+            };
+            let diagnostic = refuse(format!("no table is named {shown}"));
+            Err(match other {
+                Some(row) if row.get("relispartition") => {
+                    let root = crate::sync::TableKey::new(
+                        row.get::<_, String>("root_schema"),
+                        row.get::<_, String>("root_table"),
+                    )
+                    .display();
+                    diagnostic
+                        .likely_cause(format!("it is a partition, and its rows belong to {root}"))
+                        .next_action(format!("pass --table {root}"))
+                }
+                Some(_) => diagnostic
+                    .likely_cause("something has this name, but not an ordinary, partitioned or permanent table"),
+                None => diagnostic.likely_cause(
+                    "--table takes the exact name, with the same upper and lower case, or schema.name",
+                ),
+            })
+        }
+    }
+}
+
 /// Analyzes PostgreSQL tables, constraints, foreign keys, and column types to build
 /// an ordered synthetic fixture generation plan respecting referential integrity.
 pub async fn analyze_seed_plan(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
-    use crate::seed::{ColumnGenerator, TableGenerator};
+    use crate::seed::{ColumnGenerator, SeedStrategy, TableGenerator};
     use crate::sync::TableKey;
     use std::collections::HashMap;
 
@@ -3482,48 +3579,39 @@ pub async fn analyze_seed_plan(
     }
     let plan = graph.compute_sync_plan();
 
-    // Discover enum choices from pg_enum
-    let enum_sql = r#"
-        SELECT
-            t.typname::text AS enum_name,
-            array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS choices
-        FROM pg_type t
-        JOIN pg_enum e ON t.oid = e.enumtypid
-        GROUP BY t.typname;
-    "#;
-    let mut enum_map: HashMap<String, Vec<String>> = HashMap::new();
-    if let Ok(enum_rows) = client.query(enum_sql, &[]).await {
-        for row in enum_rows {
-            let name: String = row.get("enum_name");
-            let choices: Vec<String> = row.get("choices");
-            enum_map.insert(name, choices);
-        }
-    }
-
     // Discover columns, data types, nullability, primary keys, and foreign keys
     let cols_sql = r#"
         SELECT
             ns.nspname::text AS schema_name,
             c.relname::text AS table_name,
             a.attname::text AS column_name,
-            format_type(a.atttypid, a.atttypmod)::text AS data_type,
+            format_type(COALESCE(NULLIF(t.typbasetype, 0), t.oid),
+                        CASE WHEN t.typbasetype <> 0 THEN t.typtypmod ELSE a.atttypmod END)::text AS data_type,
             NOT a.attnotnull AS is_nullable,
+            a.attidentity <> '' AS is_identity,
             COALESCE(pk.is_pk, false) AS is_pk,
+            ARRAY(
+                SELECT e.enumlabel::text FROM pg_enum e
+                WHERE e.enumtypid = COALESCE(NULLIF(t.typbasetype, 0), t.oid)
+                ORDER BY e.enumsortorder
+            ) AS enum_choices,
             fk.parent_schema,
             fk.parent_table,
             fk.parent_column
         FROM pg_class c
         JOIN pg_namespace ns ON ns.oid = c.relnamespace
         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            AND a.attgenerated = '' -- PostgreSQL computes these and refuses a value
+        JOIN pg_type t ON t.oid = a.atttypid
         LEFT JOIN (
             SELECT conrelid, unnest(conkey) AS attnum, true AS is_pk
             FROM pg_constraint
             WHERE contype = 'p'
         ) pk ON pk.conrelid = c.oid AND pk.attnum = a.attnum
-        LEFT JOIN (
+        -- At most one, so that a column with two foreign keys is listed once. A
+        -- foreign key to a partitioned table has a copy for each partition.
+        LEFT JOIN LATERAL (
             SELECT
-                con.conrelid,
-                con.conkey[1] AS attnum,
                 ns_dst.nspname::text AS parent_schema,
                 c_dst.relname::text AS parent_table,
                 a_dst.attname::text AS parent_column
@@ -3532,9 +3620,14 @@ pub async fn analyze_seed_plan(
             JOIN pg_namespace ns_dst ON ns_dst.oid = c_dst.relnamespace
             JOIN pg_attribute a_dst ON a_dst.attrelid = con.confrelid AND a_dst.attnum = con.confkey[1]
             WHERE con.contype = 'f' AND array_length(con.conkey, 1) = 1
+              AND con.conparentid = 0
+              AND con.conrelid = c.oid AND con.conkey[1] = a.attnum
               AND c_dst.relpersistence IN ('p', 'u')
-        ) fk ON fk.conrelid = c.oid AND fk.attnum = a.attnum
-        WHERE c.relkind = 'r'
+            ORDER BY con.conname
+            LIMIT 1
+        ) fk ON true
+        WHERE c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
           AND c.relpersistence IN ('p', 'u')
           AND ($1::text IS NULL OR ns.nspname = $1)
           AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
@@ -3545,7 +3638,7 @@ pub async fn analyze_seed_plan(
         .await
         .map_err(|e| from_query_error(&e, 0))?;
 
-    let mut table_cols: HashMap<TableKey, Vec<ColumnGenerator>> = HashMap::new();
+    let mut table_cols: HashMap<TableKey, TableGenerator> = HashMap::new();
     for row in col_rows {
         let schema_name: String = row.get("schema_name");
         let table_name: String = row.get("table_name");
@@ -3563,36 +3656,41 @@ pub async fn analyze_seed_plan(
             _ => None,
         };
 
-        let enum_choices = enum_map.get(&data_type);
+        let enum_choices: Vec<String> = row.get("enum_choices");
 
-        let col = ColumnGenerator::infer(
+        let mut col = ColumnGenerator::infer(
             &col_name,
             &data_type,
             is_pk,
             is_nullable,
             parent_ref.as_ref().map(|(tk, c)| (tk, c.as_str())),
-            enum_choices.map(|v| v.as_slice()),
+            Some(&enum_choices),
         );
+        let is_identity: bool = row.get("is_identity");
+        if is_identity && parent_ref.is_none() {
+            col.strategy = SeedStrategy::IntegerSequence { start: 1, step: 1 };
+        }
 
         let key = TableKey::new(schema_name, table_name);
-        table_cols.entry(key).or_default().push(col);
+        let table = table_cols
+            .entry(key.clone())
+            .or_insert_with(|| TableGenerator {
+                key,
+                columns: Vec::new(),
+                has_identity: false,
+            });
+        table.has_identity |= is_identity;
+        table.columns.push(col);
     }
 
     // Assemble in topological insertion order (parents first)
     let mut result = Vec::with_capacity(plan.insert_order.len());
     for key in &plan.insert_order {
-        if let Some(cols) = table_cols.remove(key) {
-            result.push(TableGenerator {
-                key: key.clone(),
-                columns: cols,
-            });
-        }
+        result.extend(table_cols.remove(key));
     }
 
     // Append any remaining tables
-    for (key, cols) in table_cols {
-        result.push(TableGenerator { key, columns: cols });
-    }
+    result.extend(table_cols.into_values());
 
     Ok(result)
 }

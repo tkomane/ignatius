@@ -31,6 +31,7 @@ use crate::query::result::{
 };
 use crate::query::statements;
 use crate::query::value::Cell;
+use crate::sync::preflight::TableShape;
 use crate::sync::{SyncTableProgress, SyncTableStatus, TableKey};
 use futures_util::StreamExt;
 use secrecy::ExposeSecret;
@@ -550,7 +551,7 @@ enum TransferOperation {
 }
 
 impl TransferOperation {
-    fn error(self, err: &tokio_postgres::Error, phase: &'static str) -> Diagnostic {
+    fn error(self, err: &tokio_postgres::Error, phase: &str) -> Diagnostic {
         let (attempted, unknown_outcome, next_action) = match self {
             Self::Import => (
                 "importing data",
@@ -638,7 +639,7 @@ impl TransferOperation {
 fn transfer_commit_error(
     error: &tokio_postgres::Error,
     operation: TransferOperation,
-    phase: &'static str,
+    phase: &str,
 ) -> Diagnostic {
     let mut diagnostic = operation.error(error, phase);
     let unknown = diagnostic.kind == DiagnosticKind::Connection
@@ -686,6 +687,79 @@ fn sync_cancelled(source_stopped: bool, destination_rolled_back: Option<bool>) -
         "check {silent} with ignatius activity, and stop it with pg_cancel_backend(); \
          no commit was sent, so nothing was kept"
     ))
+}
+
+/// A failure while working on one table. Its name is not a copied value.
+fn sync_table_error(error: &tokio_postgres::Error, phase: &str, table: &TableKey) -> Diagnostic {
+    TransferOperation::Sync.error(error, &format!("{phase} of {}", table.display()))
+}
+
+/// What one sync did, or what its dry run counted.
+#[derive(Default)]
+struct SyncedTables {
+    progress: Vec<SyncTableProgress>,
+    triggers: Vec<String>,
+    sequences: Vec<String>,
+}
+
+/// Reads the destination tables and refuses what could not hold the source rows.
+async fn check_sync_destination(
+    transaction: &Transaction<'_>,
+    source: &[TableShape],
+    options: &crate::sync::SyncOptions<'_>,
+) -> Result<Vec<TableShape>, Diagnostic> {
+    let keys: Vec<TableKey> = source.iter().map(|table| table.key.clone()).collect();
+    let shapes = crate::postgres::sync_tables::read(transaction, &keys, options.truncate)
+        .await
+        .map_err(|e| TransferOperation::Sync.error(&e, "destination table check"))?;
+    crate::sync::preflight::check_destination(source, &shapes, options.allow_triggers)?;
+    Ok(shapes)
+}
+
+/// Truncates the destination tables together, or locks them against a change of
+/// their columns or triggers. `ONLY` leaves inheritance children alone, because
+/// they were not selected.
+async fn hold_sync_destination(
+    transaction: &Transaction<'_>,
+    shapes: &[TableShape],
+    truncate_order: &[TableKey],
+    options: &crate::sync::SyncOptions<'_>,
+) -> Result<(), Diagnostic> {
+    if !options.truncate {
+        for table in shapes {
+            let lock = format!(
+                "LOCK TABLE {} IN ROW EXCLUSIVE MODE",
+                table.key.qualified_sql()
+            );
+            transaction
+                .batch_execute(&lock)
+                .await
+                .map_err(|e| sync_table_error(&e, "destination lock", &table.key))?;
+        }
+        return Ok(());
+    }
+    let names = truncate_order
+        .iter()
+        .filter_map(|key| shapes.iter().find(|table| table.key == *key))
+        .map(TableShape::own_rows_sql)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let cascade = if options.cascade { " CASCADE" } else { "" };
+    transaction
+        .batch_execute(&format!("TRUNCATE TABLE {names}{cascade}"))
+        .await
+        .map_err(|error| {
+            let diagnostic = TransferOperation::Sync.error(&error, "destination truncate");
+            if error.code() == Some(&tokio_postgres::error::SqlState::FEATURE_NOT_SUPPORTED) {
+                diagnostic
+                    .likely_cause(
+                        "a table outside the selection references one that would be truncated",
+                    )
+                    .next_action("select that table too, or pass --cascade to empty it as well")
+            } else {
+                diagnostic
+            }
+        })
 }
 
 impl Session {
@@ -1593,6 +1667,17 @@ impl Session {
         crate::postgres::metadata::discover_table_dependencies(&self.client, schema).await
     }
 
+    /// Discovers exactly the tables that `schema` and `names` stand for, and
+    /// refuses a name that fits no table or more than one.
+    pub async fn discover_selected_tables(
+        &self,
+        schema: Option<&str>,
+        names: &[String],
+    ) -> Result<crate::sync::DependencyGraph, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        crate::postgres::metadata::discover_selected_tables(&self.client, schema, names).await
+    }
+
     /// Analyzes database catalog to build a synthetic seeding plan with inferred generators.
     pub async fn analyze_seed_plan(
         &self,
@@ -1600,6 +1685,39 @@ impl Session {
     ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
         crate::postgres::metadata::analyze_seed_plan(&self.client, schema).await
+    }
+
+    /// Makes a seed plan fit for a direct insert: refuses columns it has no
+    /// values for, and starts each generated key after the rows already there.
+    pub async fn prepare_seed_insert(
+        &self,
+        tables: &mut [crate::seed::TableGenerator],
+    ) -> Result<(), Diagnostic> {
+        crate::seed::refuse_unsupported_columns(tables)?;
+        let _guard = self.user_sql_gate.lock().await;
+        for table in tables {
+            let key = table.key.clone();
+            for column in &mut table.columns {
+                let crate::seed::SeedStrategy::IntegerSequence { start, .. } = &mut column.strategy
+                else {
+                    continue;
+                };
+                let sql = format!(
+                    "SELECT max({})::int8 FROM {}",
+                    crate::query::identifiers::quote_identifier(&column.name),
+                    key.qualified_sql()
+                );
+                let phase = format!("reading the last key of {}", key.display());
+                let last: Option<i64> = self
+                    .client
+                    .query_one(&sql, &[])
+                    .await
+                    .map_err(|e| TransferOperation::Seed.error(&e, &phase))?
+                    .get(0);
+                *start = (*start).max(last.unwrap_or(0).saturating_add(1));
+            }
+        }
+        Ok(())
     }
 
     /// Commits the generated inserts together and returns their server-reported row count.
@@ -1622,15 +1740,16 @@ impl Session {
             .await
             .map_err(|e| TransferOperation::Seed.error(&e, "synthetic seed begin"))?;
         let mut inserted = 0;
-        for statement in report
-            .tables
-            .iter()
-            .flat_map(|table| table.insert_statements())
-        {
+        for (key, statement) in report.tables.iter().flat_map(|table| {
+            table
+                .insert_statements()
+                .map(|statement| (&table.key, statement))
+        }) {
             match transaction.execute_typed(&statement, &[]).await {
                 Ok(rows) => inserted += rows,
                 Err(error) => {
-                    let diagnostic = TransferOperation::Seed.error(&error, "synthetic seed insert");
+                    let phase = format!("synthetic seed insert into {}", key.display());
+                    let diagnostic = TransferOperation::Seed.error(&error, &phase);
                     return Err(if transaction.rollback().await.is_ok() {
                         diagnostic.likely_cause("PostgreSQL confirmed the synthetic seed rollback")
                     } else {
@@ -1660,41 +1779,26 @@ impl Session {
         cascade: bool,
         dry_run: bool,
     ) -> Result<SyncTableProgress, Diagnostic> {
-        if dry_run {
-            return self.count_sync_table(table).await;
-        }
         let tables = std::slice::from_ref(table);
-        let truncate_order = if truncate { tables } else { &[] };
-        let mut progress = self
-            .write_sync_tables(
-                target_session,
+        let options = crate::sync::SyncOptions {
+            truncate,
+            cascade,
+            dry_run,
+            ..Default::default()
+        };
+        let mut copied = self
+            .copy_from_snapshot(
+                Some(target_session),
                 tables,
-                truncate_order,
-                cascade,
-                table.schema == "pg_temp",
+                tables,
+                &options,
                 &StatementCancellation::new(),
             )
             .await?;
-        Ok(progress.pop().expect("single-table sync returns one table"))
-    }
-
-    async fn count_sync_table(&self, table: &TableKey) -> Result<SyncTableProgress, Diagnostic> {
-        let start = Instant::now();
-        let count_sql = format!("SELECT count(*) FROM {}", table.qualified_sql());
-        let row = self
-            .client
-            .query_one(&count_sql, &[])
-            .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "source dry-run count"))?;
-        let count: i64 = row.get(0);
-        Ok(SyncTableProgress {
-            key: table.clone(),
-            status: SyncTableStatus::Completed,
-            rows_copied: count as u64,
-            bytes_transferred: 0,
-            duration_ms: start.elapsed().as_millis() as u64,
-            message: Some("Dry-run verified".to_string()),
-        })
+        Ok(copied
+            .progress
+            .pop()
+            .expect("single-table sync returns one table"))
     }
 
     /// Runs reads that need only the source. Once cancelled, this returns after
@@ -1717,17 +1821,81 @@ impl Session {
         }
     }
 
-    /// The COPY resources leave scope before the caller can roll back the transaction.
-    async fn stream_sync_table(
+    /// Runs the whole copy, or the count of a dry run, in one read-only snapshot
+    /// of the source, so that the tables agree with each other.
+    async fn copy_from_snapshot(
         &self,
-        transaction: &Transaction<'_>,
-        table: &TableKey,
+        destination: Option<&mut Session>,
+        insert_order: &[TableKey],
+        truncate_order: &[TableKey],
+        options: &crate::sync::SyncOptions<'_>,
         cancellation: &StatementCancellation,
-    ) -> Result<SyncTableProgress, Diagnostic> {
-        use futures_util::SinkExt;
+    ) -> Result<SyncedTables, Diagnostic> {
+        self.require_autocommit("the sync", "synchronizing data", "source read")
+            .await?;
+        let copied = async {
+            let source = self
+                .read_sync_source(cancellation, self.open_sync_source(insert_order))
+                .await?;
+            let Some(destination) = destination else {
+                return self
+                    .read_sync_source(cancellation, async {
+                        let mut progress = Vec::with_capacity(source.len());
+                        for table in &source {
+                            progress.push(self.count_sync_table(table).await?);
+                        }
+                        Ok(SyncedTables {
+                            progress,
+                            ..Default::default()
+                        })
+                    })
+                    .await;
+            };
+            self.write_sync_tables(destination, &source, truncate_order, options, cancellation)
+                .await
+        }
+        .await;
+        // Read only, so there is nothing to keep. If the connection is gone, the
+        // server has ended the transaction already.
+        let _ = self.client.batch_execute("ROLLBACK").await;
+        copied
+    }
 
-        let start = Instant::now();
-        let source_executing = cancellation
+    /// Opens the source transaction and describes its tables.
+    ///
+    /// The locks come before the first query, which takes the snapshot, so no
+    /// table can be altered or truncated between the two. As in `pg_dump`,
+    /// `row_security = off` makes PostgreSQL refuse to filter rows, and the
+    /// transaction may wait idle while the destination works.
+    async fn open_sync_source(&self, tables: &[TableKey]) -> Result<Vec<TableShape>, Diagnostic> {
+        self.client
+            .batch_execute(
+                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; \
+                 SET LOCAL row_security = off; \
+                 SET LOCAL idle_in_transaction_session_timeout = 0",
+            )
+            .await
+            .map_err(|e| TransferOperation::Sync.error(&e, "source begin"))?;
+        for table in tables {
+            let lock = format!("LOCK TABLE {} IN ACCESS SHARE MODE", table.qualified_sql());
+            self.client
+                .batch_execute(&lock)
+                .await
+                .map_err(|e| sync_table_error(&e, "source lock", table))?;
+        }
+        let shapes = crate::postgres::sync_tables::read(&self.client, tables, false)
+            .await
+            .map_err(|e| TransferOperation::Sync.error(&e, "source table check"))?;
+        crate::sync::preflight::check_source(&shapes)?;
+        Ok(shapes)
+    }
+
+    /// Lets a cancellation reach the source while the guard lives.
+    fn admit_sync_source<'a>(
+        &self,
+        cancellation: &'a StatementCancellation,
+    ) -> Result<ExecutingCancelGuard<'a>, Diagnostic> {
+        cancellation
             .admit(self.cancel_handle().on("the source"))
             .ok_or_else(|| {
                 Diagnostic::new(
@@ -1735,41 +1903,74 @@ impl Session {
                     "the copy was cancelled before it was sent",
                     "synchronizing data",
                 )
-            })?;
-        let copy_out_sql = format!("COPY {} TO STDOUT (FORMAT BINARY)", table.qualified_sql());
-        let copy_in_sql = format!("COPY {} FROM STDIN (FORMAT BINARY)", table.qualified_sql());
+            })
+    }
+
+    async fn count_sync_table(&self, table: &TableShape) -> Result<SyncTableProgress, Diagnostic> {
+        let start = Instant::now();
+        let count_sql = format!("SELECT count(*) FROM {}", table.own_rows_sql());
+        let row = self
+            .client
+            .query_one(&count_sql, &[])
+            .await
+            .map_err(|e| sync_table_error(&e, "source dry-run count", &table.key))?;
+        let count: i64 = row.get(0);
+        Ok(SyncTableProgress {
+            key: table.key.clone(),
+            status: SyncTableStatus::DryRun,
+            rows_copied: count as u64,
+            bytes_transferred: 0,
+            duration_ms: start.elapsed().as_millis() as u64,
+            message: Some("Dry run: rows counted, nothing written".to_string()),
+        })
+    }
+
+    /// The COPY resources leave scope before the caller can roll back the transaction.
+    async fn stream_sync_table(
+        &self,
+        transaction: &Transaction<'_>,
+        table: &TableShape,
+        cancellation: &StatementCancellation,
+    ) -> Result<SyncTableProgress, Diagnostic> {
+        use futures_util::SinkExt;
+
+        let start = Instant::now();
+        let source_executing = self.admit_sync_source(cancellation)?;
+        let key = &table.key;
+        let (copy_out_sql, copy_in_sql) = table.copy_statements();
 
         let stream = self
             .client
             .copy_out(&copy_out_sql)
             .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "source COPY startup"))?;
+            .map_err(|e| sync_table_error(&e, "source COPY startup", key))?;
         let sink = transaction
             .copy_in(&copy_in_sql)
             .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY startup"))?;
+            .map_err(|e| sync_table_error(&e, "destination COPY startup", key))?;
 
         let mut stream = std::pin::pin!(stream);
         let mut sink = std::pin::pin!(sink);
 
         let mut bytes_transferred: u64 = 0;
         while let Some(chunk_res) = stream.next().await {
-            let chunk =
-                chunk_res.map_err(|e| TransferOperation::Sync.error(&e, "source COPY read"))?;
+            let chunk = chunk_res.map_err(|e| sync_table_error(&e, "source COPY read", key))?;
             bytes_transferred += chunk.len() as u64;
-            sink.as_mut()
-                .send(chunk)
-                .await
-                .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY write"))?;
+            if let Err(error) = sink.as_mut().send(chunk).await {
+                // Otherwise the source would send the rest of the table before
+                // it reads the ROLLBACK.
+                let _ = self.cancel_handle().cancel().await;
+                return Err(sync_table_error(&error, "destination COPY write", key));
+            }
         }
         drop(source_executing);
         let rows_copied = sink
             .finish()
             .await
-            .map_err(|e| TransferOperation::Sync.error(&e, "destination COPY completion"))?;
+            .map_err(|e| sync_table_error(&e, "destination COPY completion", key))?;
 
         Ok(SyncTableProgress {
-            key: table.clone(),
+            key: key.clone(),
             status: SyncTableStatus::Completed,
             rows_copied,
             bytes_transferred,
@@ -1779,6 +1980,7 @@ impl Session {
     }
 
     /// The exclusive borrow owns every request on the destination through COMMIT.
+    /// A dry run makes the same checks in a read-only transaction and ends it.
     ///
     /// A cancellation drops the statements that are still running, which also
     /// ends an unfinished COPY FROM. `ROLLBACK` then waits behind them, so its
@@ -1787,12 +1989,11 @@ impl Session {
     async fn write_sync_tables(
         &self,
         destination: &mut Session,
-        insert_order: &[TableKey],
+        source: &[TableShape],
         truncate_order: &[TableKey],
-        cascade: bool,
-        session_local_table: bool,
+        options: &crate::sync::SyncOptions<'_>,
         cancellation: &StatementCancellation,
-    ) -> Result<Vec<SyncTableProgress>, Diagnostic> {
+    ) -> Result<SyncedTables, Diagnostic> {
         destination
             .require_autocommit(
                 "the destination sync",
@@ -1803,11 +2004,14 @@ impl Session {
         let destination_handle = destination.cancel_handle().on("the destination");
         let transaction = destination
             .client
-            .transaction()
+            .build_transaction()
+            .read_only(options.dry_run)
+            .start()
             .await
             .map_err(|e| TransferOperation::Sync.error(&e, "destination begin"))?;
         let copy = async {
-            if !session_local_table && self.same_sync_database(&transaction).await? {
+            let session_local = source.iter().all(|table| table.key.schema == "pg_temp");
+            if !session_local && self.same_sync_database(&transaction).await? {
                 return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
                     "source and destination are the same PostgreSQL database",
@@ -1815,35 +2019,45 @@ impl Session {
                 )
                 .next_action("select a different destination database"));
             }
-            if !truncate_order.is_empty() {
-                let names = truncate_order
+            transaction
+                .batch_execute("SET LOCAL row_security = off")
+                .await
+                .map_err(|e| TransferOperation::Sync.error(&e, "destination setup"))?;
+            let shapes = check_sync_destination(&transaction, source, options).await?;
+            let mut copied = SyncedTables {
+                sequences: shapes
                     .iter()
-                    .map(TableKey::qualified_sql)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let cascade_clause = if cascade { " CASCADE" } else { "" };
-                let sql = format!("TRUNCATE TABLE {names}{cascade_clause}");
-                transaction
-                    .batch_execute(&sql)
-                    .await
-                    .map_err(|e| TransferOperation::Sync.error(&e, "destination truncate"))?;
+                    .flat_map(|table| table.sequences.iter().cloned())
+                    .collect(),
+                ..Default::default()
+            };
+            if options.dry_run {
+                let _executing = self.admit_sync_source(cancellation)?;
+                for table in source {
+                    copied.progress.push(self.count_sync_table(table).await?);
+                }
+                return Ok(copied);
             }
-            let mut progress = Vec::with_capacity(insert_order.len());
-            for table in insert_order {
-                progress.push(
+            hold_sync_destination(&transaction, &shapes, truncate_order, options).await?;
+            // Nothing can change the tables now, so this check is the one that counts.
+            // The first one refused before anything was locked or truncated.
+            let shapes = check_sync_destination(&transaction, source, options).await?;
+            copied.triggers = crate::sync::preflight::triggers_of(&shapes);
+            for table in source {
+                copied.progress.push(
                     self.stream_sync_table(&transaction, table, cancellation)
                         .await?,
                 );
             }
-            Ok(progress)
+            Ok(copied)
         };
         let copied = {
             // Withdrawn before ROLLBACK or COMMIT, so that neither is cancelled.
             let _executing = cancellation.admit(destination_handle);
             cancellation.until_requested(copy).await
         };
-        let progress = match copied {
-            Some(Ok(progress)) if cancellation.admit_commit() => progress,
+        let copied = match copied {
+            Some(Ok(copied)) if cancellation.admit_commit() => copied,
             Some(Err(mut diagnostic)) if !cancellation.is_cancelled() => {
                 if transaction.rollback().await.is_err() {
                     diagnostic = diagnostic
@@ -1867,7 +2081,7 @@ impl Session {
         transaction.commit().await.map_err(|error| {
             transfer_commit_error(&error, TransferOperation::Sync, "destination commit")
         })?;
-        Ok(progress)
+        Ok(copied)
     }
 
     /// A fresh database-scoped marker identifies the actual destination through aliases.
@@ -1929,39 +2143,10 @@ impl Session {
         let graph = self
             .read_sync_source(
                 cancellation,
-                self.discover_table_dependencies(options.schema),
+                self.discover_selected_tables(options.schema, options.tables),
             )
             .await?;
-
-        let filtered_graph = if options.tables.is_empty() {
-            graph
-        } else {
-            let requested_tables: std::collections::HashSet<&str> =
-                options.tables.iter().map(String::as_str).collect();
-            let matched_tables: Vec<crate::sync::TableKey> = graph
-                .nodes
-                .iter()
-                .filter(|n| requested_tables.contains(n.key.table.as_str()))
-                .map(|n| n.key.clone())
-                .collect();
-            let mut matched_edges = Vec::new();
-            for n in &graph.nodes {
-                if requested_tables.contains(n.key.table.as_str()) {
-                    for p in &n.parents {
-                        if requested_tables.contains(p.table.as_str()) {
-                            matched_edges.push(crate::sync::ForeignKeyEdge {
-                                from: n.key.clone(),
-                                to: p.clone(),
-                                constraint_name: String::new(),
-                            });
-                        }
-                    }
-                }
-            }
-            crate::sync::DependencyGraph::build(&matched_tables, &matched_edges)
-        };
-
-        let plan = filtered_graph.compute_sync_plan();
+        let plan = graph.compute_sync_plan();
 
         let target_endpoint = target_session
             .as_deref()
@@ -1969,49 +2154,38 @@ impl Session {
             .info
             .target
             .clone();
-        let table_progress = if options.dry_run {
-            self.read_sync_source(cancellation, async {
-                let mut progress = Vec::with_capacity(plan.insert_order.len());
-                for table in &plan.insert_order {
-                    progress.push(self.count_sync_table(table).await?);
-                }
-                Ok(progress)
-            })
-            .await?
-        } else if plan.insert_order.is_empty() {
-            Vec::new()
+        let copied = if plan.insert_order.is_empty() {
+            SyncedTables::default()
         } else {
-            let destination = target_session.ok_or_else(|| {
-                Diagnostic::new(
+            if target_session.is_none() && !options.dry_run {
+                return Err(Diagnostic::new(
                     DiagnosticKind::Usage,
                     "a target database connection is required for data synchronization",
                     "synchronizing data",
-                )
-            })?;
-            let truncate_order = if options.truncate {
-                plan.truncate_order.as_slice()
-            } else {
-                &[]
-            };
-            self.write_sync_tables(
-                destination,
+                ));
+            }
+            self.copy_from_snapshot(
+                target_session,
                 &plan.insert_order,
-                truncate_order,
-                options.cascade,
-                false,
+                &plan.truncate_order,
+                options,
                 cancellation,
             )
             .await?
         };
 
+        let progress = &copied.progress;
         Ok(crate::sync::SyncReport {
             source_endpoint: self.info.target.clone(),
             target_endpoint,
-            total_rows: table_progress.iter().map(|p| p.rows_copied).sum(),
-            total_bytes: table_progress.iter().map(|p| p.bytes_transferred).sum(),
+            total_rows: progress.iter().map(|p| p.rows_copied).sum(),
+            total_bytes: progress.iter().map(|p| p.bytes_transferred).sum(),
             total_duration_ms: start.elapsed().as_millis() as u64,
             has_cycles: plan.has_cycles,
-            table_progress,
+            dry_run: options.dry_run,
+            triggers: copied.triggers,
+            sequences: copied.sequences,
+            table_progress: copied.progress,
         })
     }
 

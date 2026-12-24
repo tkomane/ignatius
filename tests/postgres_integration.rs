@@ -4842,6 +4842,7 @@ fn seed_report(
         tables: vec![ignatius::seed::GeneratedTableData {
             key: ignatius::sync::TableKey::new(schema, table),
             columns: vec!["id".to_owned()],
+            sets_identity: false,
             rows,
         }],
         total_rows,
@@ -4953,7 +4954,10 @@ fn synthetic_seed_rolls_back_prior_100_row_chunk_and_session_is_reusable() {
 
     let error = seed_with_timeout(&mut fx, &report).expect_err("row 101 violates CHECK");
     assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Query);
-    assert_eq!(error.headline, "synthetic seed insert failed");
+    assert_eq!(
+        error.headline,
+        "synthetic seed insert into pg_temp.seed_chunk_rollback failed"
+    );
     assert!(
         error
             .technical
@@ -5176,7 +5180,10 @@ fn sync_pipeline_atomically_replaces_related_tables() {
     )
     .expect_err("destination CHECK must reject the later child COPY");
     assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Query);
-    assert_eq!(error.headline, "destination COPY completion failed");
+    assert_eq!(
+        error.headline,
+        "destination COPY completion of sync_atomicity.child failed"
+    );
     assert_eq!(error.statement_number, None);
     assert!(
         error
@@ -5201,6 +5208,526 @@ fn sync_pipeline_atomically_replaces_related_tables() {
     drop(destination);
     drop(source);
     scratch.cleanup();
+}
+
+/// Two databases of one server, with a session on each.
+struct SyncPair {
+    source: Fixture,
+    destination: Fixture,
+    destination_uri: String,
+    source_uri: String,
+    scratch: SyncScratchDatabases,
+}
+
+impl SyncPair {
+    fn create(admin_uri: &str, both: &str, source: &str, destination: &str) -> Self {
+        let scratch = SyncScratchDatabases::create(admin_uri);
+        let source_uri = scratch.source_uri(admin_uri);
+        let destination_uri = scratch.destination_uri(admin_uri);
+        let pair = Self {
+            source: fixture(&source_uri),
+            destination: fixture(&destination_uri),
+            source_uri,
+            destination_uri,
+            scratch,
+        };
+        run_setup(&pair.source, &format!("{both}; {source}"));
+        run_setup(&pair.destination, &format!("{both}; {destination}"));
+        pair
+    }
+
+    fn sync(
+        &mut self,
+        options: &ignatius::sync::SyncOptions<'_>,
+    ) -> Result<ignatius::sync::SyncReport, ignatius::diagnostics::Diagnostic> {
+        within_sync_timeout(
+            &self.source,
+            self.source.session.execute_sync_pipeline(
+                Some(&mut self.destination.session),
+                options,
+                &StatementCancellation::new(),
+            ),
+        )
+    }
+
+    /// The rendered refusal. Whatever was refused leaves both sessions idle.
+    fn refused(&mut self, options: &ignatius::sync::SyncOptions<'_>) -> String {
+        let error = self.sync(options).expect_err("the sync is refused");
+        assert_eq!(error.kind, ignatius::diagnostics::DiagnosticKind::Usage);
+        for side in [&self.source, &self.destination] {
+            let idle = side.block_on(side.session.execute("SELECT 1", 1, JobId(9680)));
+            assert_eq!(
+                idle.transaction,
+                ignatius::query::result::TransactionState::Autocommit
+            );
+        }
+        error.render_plain(false)
+    }
+
+    fn finish(self) {
+        let Self {
+            source,
+            destination,
+            mut scratch,
+            ..
+        } = self;
+        drop(source);
+        drop(destination);
+        scratch.cleanup();
+    }
+}
+
+fn run_setup(fx: &Fixture, sql: &str) {
+    let result = fx.block_on(fx.session.execute(sql, 10, JobId(9681)));
+    assert_eq!(result.status, ExecutionStatus::Succeeded, "{result:?}");
+}
+
+/// Every row of `sql` as one text, with `|` between cells and `;` between rows.
+fn rows_as_text(fx: &Fixture, sql: &str) -> String {
+    let result = fx.block_on(fx.session.execute(sql, 100, JobId(9682)));
+    assert_eq!(result.status, ExecutionStatus::Succeeded, "{result:?}");
+    result.statements[0]
+        .result_set
+        .as_ref()
+        .expect("rows")
+        .rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| match cell {
+                    Cell::Text(text) => text.clone(),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("|")
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+#[test]
+fn a_sync_puts_each_value_in_the_column_of_the_same_name() {
+    let admin_uri = target_or_skip!();
+    let mut pair = SyncPair::create(
+        &admin_uri,
+        "CREATE SCHEMA app; CREATE TABLE app.ids (id integer GENERATED ALWAYS AS IDENTITY \
+             PRIMARY KEY, a integer, twice integer GENERATED ALWAYS AS (a * 2) STORED); \
+         CREATE TABLE app.empty ()",
+        "CREATE TABLE app.people (id integer, first_name text, last_name text); \
+         INSERT INTO app.people VALUES (1, 'Ada', 'Lovelace'); \
+         INSERT INTO app.ids (a) VALUES (1), (2), (3); DELETE FROM app.ids WHERE a = 2; \
+         INSERT INTO app.empty DEFAULT VALUES",
+        "CREATE TABLE app.people (last_name text, id integer, first_name text); \
+         INSERT INTO app.people VALUES ('kept', 7, 'kept')",
+    );
+    let options = ignatius::sync::SyncOptions {
+        truncate: true,
+        ..Default::default()
+    };
+    let report = pair.sync(&options).expect("same columns in another order");
+    assert_eq!(report.total_rows, 4);
+    assert_eq!(report.sequences, ["app.ids_id_seq"]);
+    assert_eq!(
+        rows_as_text(
+            &pair.destination,
+            "SELECT id, first_name, last_name FROM app.people"
+        ),
+        "1|Ada|Lovelace"
+    );
+    assert_eq!(
+        rows_as_text(
+            &pair.destination,
+            "SELECT id, a, twice FROM app.ids ORDER BY id"
+        ),
+        "1|1|2;3|3|6"
+    );
+
+    for (change, reason) in [
+        (
+            "ALTER TABLE app.people ALTER first_name TYPE varchar(20)",
+            "app.people.first_name is text on the source and character varying(20) on the destination",
+        ),
+        (
+            "ALTER TABLE app.people ALTER first_name TYPE text, ADD extra integer",
+            "app.people.extra exists only on the destination",
+        ),
+        (
+            "ALTER TABLE app.people DROP extra, DROP last_name",
+            "app.people.last_name exists only on the source",
+        ),
+        (
+            "DROP TABLE app.people",
+            "app.people does not exist on the destination",
+        ),
+    ] {
+        run_setup(&pair.destination, change);
+        let text = pair.refused(&options);
+        assert!(text.contains(reason), "{reason}: {text}");
+        let dry_run = ignatius::sync::SyncOptions {
+            dry_run: true,
+            ..Default::default()
+        };
+        assert!(pair.refused(&dry_run).contains(reason));
+        assert_eq!(
+            rows_as_text(&pair.destination, "SELECT count(*) FROM app.ids"),
+            "2"
+        );
+    }
+    pair.finish();
+}
+
+#[test]
+fn a_sync_copies_a_partitioned_table_once_and_leaves_inheritance_children_alone() {
+    let admin_uri = target_or_skip!();
+    let mut pair = SyncPair::create(
+        &admin_uri,
+        "CREATE SCHEMA app; CREATE TABLE app.customers (id integer PRIMARY KEY); \
+         CREATE TABLE app.orders (id integer, customer integer REFERENCES app.customers, \
+             day date, PRIMARY KEY (id, day)) PARTITION BY RANGE (day); \
+         CREATE TABLE app.lines (id integer PRIMARY KEY, order_id integer, day date, \
+             FOREIGN KEY (order_id, day) REFERENCES app.orders); \
+         CREATE TABLE app.base (id integer); CREATE TABLE app.kid () INHERITS (app.base)",
+        "CREATE TABLE app.orders_1 PARTITION OF app.orders \
+             FOR VALUES FROM ('2026-01-01') TO ('2026-02-01'); \
+         CREATE TABLE app.orders_2 PARTITION OF app.orders \
+             FOR VALUES FROM ('2026-02-01') TO ('2026-03-01'); \
+         CREATE TABLE app.zones (id integer PRIMARY KEY); \
+         INSERT INTO app.zones SELECT generate_series(1, 20); \
+         ALTER TABLE app.orders_2 ADD FOREIGN KEY (id) REFERENCES app.zones; \
+         INSERT INTO app.customers VALUES (1); \
+         INSERT INTO app.orders SELECT g, 1, DATE '2026-01-20' + g FROM generate_series(1, 20) g; \
+         INSERT INTO app.lines SELECT g, g, DATE '2026-01-20' + g FROM generate_series(1, 20) g; \
+         INSERT INTO app.base VALUES (1); INSERT INTO app.kid VALUES (2)",
+        "CREATE TABLE app.orders_all PARTITION OF app.orders DEFAULT; \
+         INSERT INTO app.kid VALUES (77)",
+    );
+    // One of the foreign keys belongs to a single partition.
+    let graph = within_sync_timeout(
+        &pair.source,
+        pair.source.session.discover_table_dependencies(Some("app")),
+    )
+    .expect("graph");
+    let parents = |table: &str| {
+        let key = ignatius::sync::TableKey::new("app", table);
+        let node = graph.nodes.iter().find(|node| node.key == key);
+        node.expect("listed once").parents.clone()
+    };
+    assert_eq!(
+        parents("orders"),
+        ["customers", "zones"].map(|table| ignatius::sync::TableKey::new("app", table))
+    );
+    assert_eq!(
+        parents("lines"),
+        [ignatius::sync::TableKey::new("app", "orders")]
+    );
+
+    let tables = ["customers", "app.orders", "lines"].map(str::to_owned);
+    for (dry_run, truncate) in [(true, false), (false, false), (false, true)] {
+        let options = ignatius::sync::SyncOptions {
+            tables: &tables,
+            dry_run,
+            truncate,
+            ..Default::default()
+        };
+        let report = pair.sync(&options).expect("partitioned tables sync");
+        let listed: Vec<_> = report
+            .table_progress
+            .iter()
+            .map(|table| (table.key.table.as_str(), table.rows_copied))
+            .collect();
+        assert_eq!(listed, [("customers", 1), ("orders", 20), ("lines", 20)]);
+        assert_eq!(
+            rows_as_text(
+                &pair.destination,
+                "SELECT (SELECT count(*) FROM app.orders), (SELECT count(*) FROM app.lines)"
+            ),
+            if dry_run { "0|0" } else { "20|20" }
+        );
+    }
+
+    let base = ["base".to_owned()];
+    for dry_run in [true, false] {
+        let options = ignatius::sync::SyncOptions {
+            tables: &base,
+            truncate: true,
+            dry_run,
+            ..Default::default()
+        };
+        assert_eq!(pair.sync(&options).expect("base alone").total_rows, 1);
+    }
+    assert_eq!(
+        rows_as_text(
+            &pair.destination,
+            "SELECT tableoid::regclass, id FROM app.base ORDER BY id"
+        ),
+        "app.base|1;app.kid|77",
+        "a child that was not selected keeps its rows"
+    );
+    pair.finish();
+}
+
+#[test]
+fn a_sync_refuses_a_name_that_does_not_stand_for_one_table() {
+    let admin_uri = target_or_skip!();
+    let tables = "CREATE SCHEMA a; CREATE SCHEMA b; CREATE SCHEMA parts; \
+         CREATE TABLE a.users (id integer); CREATE TABLE b.users (id integer); \
+         CREATE TABLE b.whole (id integer) PARTITION BY LIST (id); \
+         CREATE TABLE parts.piece PARTITION OF b.whole DEFAULT; \
+         CREATE VIEW b.seen AS SELECT 1 AS id";
+    let mut pair = SyncPair::create(
+        &admin_uri,
+        tables,
+        "INSERT INTO a.users VALUES (1); INSERT INTO b.users VALUES (2)",
+        "INSERT INTO a.users VALUES (10); INSERT INTO b.users VALUES (20)",
+    );
+    for (schema, table, reason) in [
+        (None, "users", "it could mean a.users or b.users"),
+        (None, "nosuch", "no table is named nosuch"),
+        (None, "a.whole", "no table is named a.whole"),
+        (None, "piece", "its rows belong to b.whole"),
+        (None, "b.seen", "something has this name"),
+        (Some("a"), "b.users", "it is not in the schema a"),
+        (Some("nosuch"), "users", "there is no schema named nosuch"),
+        (Some("parts"), "users", "the schema parts has no tables"),
+    ] {
+        let names = [table.to_owned()];
+        let options = ignatius::sync::SyncOptions {
+            schema,
+            tables: &names,
+            truncate: true,
+            ..Default::default()
+        };
+        let text = pair.refused(&options);
+        assert!(text.contains(reason), "{reason}: {text}");
+    }
+    let named = ["b.users".to_owned()];
+    let options = ignatius::sync::SyncOptions {
+        tables: &named,
+        truncate: true,
+        ..Default::default()
+    };
+    assert_eq!(pair.sync(&options).expect("one table").total_rows, 1);
+    assert_eq!(
+        rows_as_text(
+            &pair.destination,
+            "SELECT (SELECT id FROM a.users), (SELECT id FROM b.users)"
+        ),
+        "10|2"
+    );
+    pair.finish();
+}
+
+#[test]
+fn a_sync_runs_destination_triggers_only_when_allowed() {
+    let admin_uri = target_or_skip!();
+    let mut pair = SyncPair::create(
+        &admin_uri,
+        "CREATE SCHEMA app; CREATE TABLE app.t (id integer PRIMARY KEY, v text)",
+        "INSERT INTO app.t VALUES (1, 'a')",
+        "INSERT INTO app.t VALUES (9, 'kept'); \
+         CREATE FUNCTION app.change() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN NEW.v := upper(NEW.v); RETURN NEW; END $$; \
+         CREATE FUNCTION app.nothing() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN RETURN NULL; END $$; \
+         CREATE TRIGGER shout BEFORE INSERT ON app.t FOR EACH ROW EXECUTE FUNCTION app.change(); \
+         CREATE TRIGGER on_update BEFORE UPDATE ON app.t FOR EACH ROW EXECUTE FUNCTION app.change(); \
+         CREATE TRIGGER emptied AFTER TRUNCATE ON app.t EXECUTE FUNCTION app.nothing()",
+    );
+    let options = ignatius::sync::SyncOptions {
+        truncate: true,
+        ..Default::default()
+    };
+    let text = pair.refused(&options);
+    assert!(
+        text.contains("emptied on app.t; shout on app.t") && !text.contains("on_update"),
+        "{text}"
+    );
+    let append = pair.refused(&ignatius::sync::SyncOptions::default());
+    assert!(!append.contains("emptied"), "{append}");
+    let values = "SELECT id, v FROM app.t ORDER BY id";
+    assert_eq!(rows_as_text(&pair.destination, values), "9|kept");
+
+    let allowed = ignatius::sync::SyncOptions {
+        allow_triggers: true,
+        ..options
+    };
+    let report = pair.sync(&allowed).expect("triggers are allowed to run");
+    assert_eq!(report.triggers, ["emptied on app.t", "shout on app.t"]);
+    assert_eq!(rows_as_text(&pair.destination, values), "1|A");
+
+    run_setup(
+        &pair.destination,
+        "ALTER TABLE app.t DISABLE TRIGGER shout; DROP TRIGGER emptied ON app.t",
+    );
+    let report = pair.sync(&options).expect("no trigger would run");
+    assert!(report.triggers.is_empty());
+    assert_eq!(rows_as_text(&pair.destination, values), "1|a");
+    pair.finish();
+}
+
+#[test]
+fn a_sync_never_copies_the_rows_that_row_level_security_leaves() {
+    let admin_uri = target_or_skip!();
+    let role = unique_sync_database_name("reader");
+    let table = "CREATE SCHEMA app; CREATE TABLE app.t (id integer PRIMARY KEY, owner text)";
+    let mut pair = SyncPair::create(
+        &admin_uri,
+        table,
+        &format!(
+            "INSERT INTO app.t VALUES (1, '{role}'), (2, 'other'); \
+             ALTER TABLE app.t ENABLE ROW LEVEL SECURITY; \
+             CREATE POLICY own ON app.t USING (owner = current_user); \
+             CREATE ROLE {role}; GRANT USAGE ON SCHEMA app TO {role}; \
+             GRANT SELECT ON app.t TO {role}; SET ROLE {role}"
+        ),
+        "INSERT INTO app.t VALUES (7, 'kept'), (8, 'kept')",
+    );
+    assert_eq!(
+        rows_as_text(&pair.source, "SELECT count(*) FROM app.t"),
+        "1",
+        "the role sees one of the two rows"
+    );
+    for dry_run in [true, false] {
+        let options = ignatius::sync::SyncOptions {
+            truncate: true,
+            dry_run,
+            ..Default::default()
+        };
+        let text = pair.refused(&options);
+        assert!(
+            text.contains("row-level security on the source") && text.contains("app.t"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        rows_as_text(&pair.destination, "SELECT count(*) FROM app.t"),
+        "2"
+    );
+
+    run_setup(&pair.source, "RESET ROLE");
+    let options = ignatius::sync::SyncOptions {
+        truncate: true,
+        ..Default::default()
+    };
+    assert_eq!(pair.sync(&options).expect("the owner").total_rows, 2);
+    run_setup(
+        &pair.source,
+        &format!("DROP OWNED BY {role}; DROP ROLE {role}"),
+    );
+    pair.finish();
+}
+
+#[test]
+fn every_table_of_a_sync_comes_from_the_same_moment() {
+    let admin_uri = target_or_skip!();
+    let mut pair = SyncPair::create(
+        &admin_uri,
+        "CREATE SCHEMA app; CREATE TABLE app.parent (id integer PRIMARY KEY); \
+         CREATE TABLE app.child (id integer PRIMARY KEY, parent integer REFERENCES app.parent)",
+        "INSERT INTO app.parent VALUES (1); INSERT INTO app.child VALUES (1, 1)",
+        "SELECT 1",
+    );
+    let (blocker_uri, writer_uri) = (pair.destination_uri.clone(), pair.source_uri.clone());
+    let (held, wait_until_held) = std::sync::mpsc::channel();
+    // Holds the destination until the sync waits for it, and commits new rows on
+    // the source before letting go.
+    let other = std::thread::spawn(move || {
+        let blocker = fixture(&blocker_uri);
+        run_setup(
+            &blocker,
+            "BEGIN; LOCK TABLE app.parent IN ACCESS EXCLUSIVE MODE",
+        );
+        held.send(()).expect("announce the lock");
+        let waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
+        for _ in 0..200 {
+            if rows_as_text(&blocker, waiting) != "0" {
+                run_setup(
+                    &fixture(&writer_uri),
+                    "INSERT INTO app.parent VALUES (2); INSERT INTO app.child VALUES (2, 2)",
+                );
+                run_setup(&blocker, "COMMIT");
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        false
+    });
+    wait_until_held.recv().expect("the destination is held");
+    let report = pair.sync(&ignatius::sync::SyncOptions::default());
+    assert!(
+        other.join().expect("second session"),
+        "the sync never waited"
+    );
+    assert_eq!(report.expect("a consistent copy").total_rows, 2);
+    assert_eq!(
+        rows_as_text(
+            &pair.destination,
+            "SELECT (SELECT max(id) FROM app.parent), (SELECT max(id) FROM app.child)"
+        ),
+        "1|1"
+    );
+    pair.finish();
+}
+
+#[test]
+fn a_prepared_seed_fits_the_tables_it_is_inserted_into() {
+    let uri = target_or_skip!();
+    let mut fx = fixture(&uri);
+    let schema = unique_sync_database_name("seed_fit");
+    run_setup(
+        &fx,
+        &format!(
+            "CREATE SCHEMA {schema}; CREATE TYPE {schema}.mood AS ENUM ('sad', 'ok'); \
+             CREATE DOMAIN {schema}.short AS varchar(4); \
+             CREATE TABLE {schema}.staff (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
+                 name varchar(5) NOT NULL, mood {schema}.mood NOT NULL, code {schema}.short, \
+                 rate numeric(4,2), load real, twice numeric GENERATED ALWAYS AS (rate * 2) STORED, \
+                 boss bigint REFERENCES {schema}.staff); \
+             CREATE TABLE {schema}.visits (id integer PRIMARY KEY, staff bigint REFERENCES {schema}.staff, \
+                 day date NOT NULL) PARTITION BY RANGE (id); \
+             CREATE TABLE {schema}.visits_all PARTITION OF {schema}.visits DEFAULT; \
+             CREATE TABLE {schema}.stay (id integer PRIMARY KEY, visit integer REFERENCES {schema}.visits); \
+             INSERT INTO {schema}.staff OVERRIDING SYSTEM VALUE VALUES (41, 'x', 'ok')"
+        ),
+    );
+    // Twice, so that the second run meets the rows of the first.
+    for run in 1..=2 {
+        let mut plan =
+            within_sync_timeout(&fx, fx.session.analyze_seed_plan(Some(&schema))).expect("plan");
+        assert_eq!(plan.len(), 3, "a partition is not seeded beside its table");
+        within_sync_timeout(&fx, fx.session.prepare_seed_insert(&mut plan)).expect("prepared");
+        let report = ignatius::seed::generate_fixtures(&plan, 150, 42);
+        assert_eq!(
+            seed_with_timeout(&mut fx, &report).expect("seed commits"),
+            450
+        );
+        assert_eq!(
+            rows_as_text(
+                &fx,
+                &format!(
+                    "SELECT (SELECT min(id) FROM {schema}.staff), (SELECT max(id) FROM {schema}.staff), \
+                            (SELECT max(id) FROM {schema}.stay)"
+                )
+            ),
+            format!("41|{}|{}", 41 + 150 * run, 150 * run)
+        );
+    }
+
+    run_setup(
+        &fx,
+        &format!("CREATE TABLE {schema}.odd (id integer PRIMARY KEY, seen interval, doc jsonb)"),
+    );
+    let mut plan =
+        within_sync_timeout(&fx, fx.session.analyze_seed_plan(Some(&schema))).expect("plan");
+    let refused = within_sync_timeout(&fx, fx.session.prepare_seed_insert(&mut plan))
+        .expect_err("no values for these types")
+        .render_plain(false);
+    assert!(
+        refused.contains(".odd.seen (interval)") && refused.contains(".odd.doc (jsonb)"),
+        "{refused}"
+    );
+    run_setup(&fx, &format!("DROP SCHEMA {schema} CASCADE"));
 }
 
 #[test]
