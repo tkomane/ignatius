@@ -143,6 +143,7 @@ jobs:
   # runs every auto-discovered test target so a new contract cannot be silently
   # omitted from a hand-maintained list. Database cases report skips in this
   # job; the live PostgreSQL jobs below are their evidence.
+  # macOS runs in macos.yml, because GitHub often has no Mac to give.
   test:
     name: Test on ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
@@ -153,8 +154,6 @@ jobs:
         include:
           - name: Linux
             runner: ubuntu-24.04
-          - name: macOS
-            runner: macos-latest
           - name: Windows
             runner: windows-latest
     steps:

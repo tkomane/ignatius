@@ -58,6 +58,21 @@ list:
 - `self-repository` in `ci.yml` and `release.yml`, because the required
   actionlint 1.7.12 gate does not yet parse GitHub's `$/` syntax.
 
+The macOS tests run in `macos.yml`, and the required `Test on macOS` check comes
+from `macos-gate.yml`. GitHub cancels a macOS job that found no machine within
+15 minutes, which happened to 99 of 333 macOS jobs from 14 to 24 December 2026
+and was nearly always the only red check. The gate waits on a Linux machine and
+asks again, so the check has three meanings:
+
+- **Passed**: the tests passed on a Mac.
+- **Failed**: they failed on a Mac, or a newer push replaced them.
+- **Failed, "Nothing was tested"**: GitHub provided no Mac for five and a half
+  hours, or refused to try again. Re-run the macOS workflow by hand.
+
+A pull request from a fork gets a token that cannot re-run jobs, so there the
+gate can only report. The weekly CI run no longer includes macOS; start
+`macos.yml` by hand to repeat it on an unchanged commit.
+
 The `main` ruleset (`main protection`, ID `22835887`) requires 17 CI contexts,
 including `PostgreSQL 14`, `PostgreSQL 18`, `PostgreSQL 18 Unix socket`, `GitHub
 Actions semantics`, `Dependency advisories and licences`, and `Repository secret

@@ -1,0 +1,38 @@
+name: macOS gate
+
+# Turns the macOS run into one answer: passed on a Mac, or failed on one. It asks
+# for another Mac when GitHub had none, which needs a token that can re-run jobs.
+# That token is why this is not a job in ci.yml, where every scope is read-only.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: macos-gate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    # The main ruleset requires this name.
+    name: Test on macOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the tests, and ask again when GitHub had no Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: ./scripts/await-macos-tests.sh

@@ -4,6 +4,14 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## A missing Mac is no longer a failed check - 24 December 2026
+
+- **What was wrong**: GitHub cancels a macOS job that found no machine within 15 minutes, and that showed as a failed check. From 14 to 24 December it happened to 99 of 333 macOS jobs. In 98 of those runs nothing else was red. A single re-run was not a fix: 22 of 54 were dropped again.
+- **What changed**: the macOS tests moved to `macos.yml`. `macos-gate.yml` provides the required `Test on macOS` check. It waits, asks for another Mac when GitHub had none, and fails when the tests failed on a Mac. `scripts/await-macos-tests.sh` holds the rule, and `tests/workflow_contract.rs` runs it against made-up answers.
+- **Why a workflow of its own**: a run cannot re-run itself, and asking needs `actions: write`. Every other CI job keeps a read-only token.
+- **Why not something simpler**: Intel Macs are reported to be dropped too, and a self-hosted runner on a public repository would run strangers' code.
+- **Limits**: when GitHub has no Macs, the check stays pending, for up to five and a half hours, and so does a merge. The weekly run no longer includes macOS.
+
 ## Error messages escape what the server sends - 24 December 2026
 
 - **What was wrong**: `Diagnostic::render_plain` wrote the server's message, detail, hint and call stack to the terminal as they came, for every command. An exception or a table name could control the terminal or forge a line such as `Next:`. The `connect --check` report and the messages of `ignatius maintain` had the same fault. `SECURITY.md` says no value can.
