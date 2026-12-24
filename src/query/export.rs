@@ -253,6 +253,27 @@ impl Export {
         })
     }
 
+    /// Gives up before the first row, removing the partial file this run made.
+    ///
+    /// There is nothing in it to keep, and left behind it would refuse the next
+    /// run to the same destination.
+    pub(crate) fn discard_empty(self) -> Result<(), Diagnostic> {
+        debug_assert_eq!(self.rows, 0, "a file that holds rows is never removed");
+        let Self {
+            partial, writer, ..
+        } = self;
+        // Closed first, because Windows does not remove an open file.
+        drop(writer);
+        fs::remove_file(&partial).map_err(|err| {
+            Diagnostic::new(
+                DiagnosticKind::ExportInterrupted,
+                format!("could not remove the empty file {}", partial.display()),
+                "abandoning an export before its first row",
+            )
+            .likely_cause(err.to_string())
+        })
+    }
+
     /// Gives up, leaving the partial file where the user can find it.
     pub fn abandon(self) -> Abandoned {
         self.abandon_with(|writer| writer.flush())

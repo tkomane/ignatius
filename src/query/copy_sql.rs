@@ -364,11 +364,23 @@ pub fn build_in_list(
     Ok((sql, literals.len(), truncated))
 }
 
+/// Why a JSON copy refuses a result with two columns of one name.
+const REPEATED_JSON_COLUMN: &str = "two columns have the same name and JSON would keep only the last one; rename one with AS in the query";
+
+fn ensure_json_columns(columns: &[String]) -> Result<(), &'static str> {
+    if crate::query::result::repeated_columns(columns).is_empty() {
+        Ok(())
+    } else {
+        Err(REPEATED_JSON_COLUMN)
+    }
+}
+
 /// Builds a compact deterministic JSON object for one retained row.
 ///
 /// Distinguishes SQL `NULL` (`null`) from an empty string (`""`) and refuses
-/// payloads exceeding 1 MiB.
+/// repeated column names and payloads exceeding 1 MiB.
 pub fn build_row_json(columns: &[String], row: &[Cell]) -> Result<String, &'static str> {
+    ensure_json_columns(columns)?;
     let mut map = serde_json::Map::new();
     for (index, column) in columns.iter().enumerate() {
         let value = match row.get(index) {
@@ -665,6 +677,7 @@ pub fn build_table_json(
         "JSON row limit must be at least 1",
         "no retained rows are available for JSON export",
     )?;
+    ensure_json_columns(columns)?;
 
     let truncated = rows.len() > max_rows;
     let mut items = Vec::with_capacity(rows.len().min(max_rows));
@@ -1563,6 +1576,7 @@ pub fn build_table_columnar_json(
         "columnar JSON row limit must be at least 1",
         "no retained rows are available for columnar JSON export",
     )?;
+    ensure_json_columns(columns)?;
     for column in columns {
         if column.is_empty() {
             return Err("column name must not be empty");

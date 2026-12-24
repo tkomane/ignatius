@@ -34,9 +34,9 @@ before trusting anything else.
 - **Swept and left alone**: every other query in `src/`. Those columns are `NOT NULL` in the catalogue, wrapped in `COALESCE` or an aggregate that cannot be empty, or already read as an `Option`.
 - **Known gaps, not fixed here**:
   - An object dropped during a report can still end it with an error that says `could not open relation with OID` or `cache lookup failed`, when PostgreSQL raises one instead of answering `NULL`. Running the report again works.
-  - `index-advisor` hides a failure of its bloat or foreign key query, `wal-stats` one of the standby or archiver query, and `pool-stats` one of the waiting query. The section is then empty.
-  - `profile-queries --limit` takes that many statements in no order and sorts them afterwards, so the slowest can be missing.
-  - `index-advisor` can call an index redundant that is not: it compares the columns, and not whether the index is unique, partial or only includes a column.
+  - `index-advisor` hides a failure of its bloat or foreign key query, `wal-stats` one of the standby or archiver query, and `pool-stats` one of the waiting query. The section is then empty (addressed by "Commands no longer claim an answer that is wrong or cut" below).
+  - `profile-queries --limit` takes that many statements in no order and sorts them afterwards, so the slowest can be missing (addressed by "Commands no longer claim an answer that is wrong or cut" below).
+  - `index-advisor` can call an index redundant that is not: it compares the columns, and not whether the index is unique, partial or only includes a column (addressed by "Commands no longer claim an answer that is wrong or cut" below).
 - **Verification**: `tests/report_unknowns_contract.rs`, 15 tests on PostgreSQL 14.25 and 18.7. Each fails without the fix on both. PostgreSQL 15, 16 and 17, and the real HypoPG, were not tried.
 
 ## Error messages escape what the server sends - 24 December 2026
@@ -492,6 +492,22 @@ before trusting anything else.
 - **What was wrong**: code-scanning alert 119 (`rust/weak-sensitive-data-hashing`, high) said a password reached the SHA-256 in `src/platform/reviewed.rs`. It was a false positive. CodeQL took the call to `password_action` in `src/app/update.rs` for a password because of its name, and followed the returned effects into `Effect::SaveQuery`. That function returns only `Reconnect`, `Quit` or nothing, and the hash identifies the text of saved query files.
 - **What changed**: the function is now `reconnect_prompt_action`. Behaviour is the same, no query is excluded and no alert is dismissed. The typed password keeps its name inside the function, so CodeQL still sees it.
 - **Verification**: recorded in the pull request.
+
+## Commands no longer claim an answer that is wrong or cut - 24 December 2026
+
+- **JSON with two columns of one name**: refused, in `query` (stdout and `--output`), the JSON copies and exports of the Results pane, and `result-diff` when it reads a file. Refusing was chosen over a made-up name such as `id_2`: a script could take that for a real column, and SQL INSERT output already refused the same result. The JSON of `analytics` lists columns in an array and lost nothing.
+- **Parquet**: `analytics` writes no file when the result was cut at `max-buffered-rows`.
+- **Paging**: a cursor holds the sort value next to the primary key (`SortAnchor` in `src/crud/mod.rs`). `browse --after` knows only the key and reads the value of that row first. A page that failed to load leaves the screen with the sort and cursors of the page it shows.
+- **`index-advisor`**: the rules are in `redundant_indexes` in `src/advisor/mod.rs`, away from the query. Of two indexes that cover each other only one is listed, and an index named as the cover of another is not called unused. The health score no longer wraps around above 85 findings.
+- **Reports with a failed part**: `src/telemetry/missing.rs` holds the reason, for `index-advisor`, `wal-stats` and `pool-stats`.
+- **Signals**: the drafted statement selects from `pg_stat_activity` by PID and start times. When PostgreSQL hides the start time from the role there is no statement, only the reason. `Impact::EndsSession` in `src/query/classify.rs` makes production ask for `pg_terminate_backend`. `pg_cancel_backend` does not ask.
+- **Hypothetical index test**: `CHANGELOG.md`, the key guide and the help no longer promise it. Nothing reaches it.
+- **Known gaps, not fixed here**:
+  - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
+  - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.
+  - `Ctrl+K` wraps such as `to_jsonb(sub.*)` run on the server, where a `jsonb` object also keeps one value for each name.
+  - The last seconds of `docs/assets/motion/lock-chains.gif` show the statement as it was before.
+- **Verification**: `tests/complete_answers_contract.rs`, 13 tests on PostgreSQL 14.25 and 18.7. The standby lag was checked against a real standby, and `profile-queries` with the real extension, both on 18.7. PostgreSQL 15, 16 and 17 and a PgBouncer console were not tried.
 
 ## `ignatius listen` works - 22 December 2026
 

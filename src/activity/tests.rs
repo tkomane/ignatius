@@ -13,6 +13,8 @@ fn sample_backend(
 ) -> BackendProcess {
     BackendProcess {
         pid,
+        backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+        query_start: Some("2026-12-24T09:00:00.000002Z".into()),
         database: "ignatius_demo".to_owned(),
         username: user.to_owned(),
         application_name: "ignatius".to_owned(),
@@ -147,11 +149,41 @@ fn reviewed_signal_sql_renders_cancel_and_terminate_statements() {
     );
     let cancel_sql = ServerActivitySnapshot::reviewed_backend_signal_sql(&backend, false);
     assert!(cancel_sql.contains("CANCEL running query for PID 4242"));
-    assert!(cancel_sql.contains("SELECT pg_catalog.pg_cancel_backend(4242);"));
+    assert!(cancel_sql.ends_with(
+        "SELECT a.pid, pg_catalog.pg_cancel_backend(a.pid) AS signalled\n  \
+         FROM pg_catalog.pg_stat_activity AS a\n \
+         WHERE a.pid = 4242\n   \
+         AND a.backend_start = '2026-12-24T08:00:00.000001Z'::timestamptz\n   \
+         AND a.query_start = '2026-12-24T09:00:00.000002Z'::timestamptz;\n"
+    ));
 
     let terminate_sql = ServerActivitySnapshot::reviewed_backend_signal_sql(&backend, true);
     assert!(terminate_sql.contains("TERMINATE session for PID 4242"));
-    assert!(terminate_sql.contains("SELECT pg_catalog.pg_terminate_backend(4242);"));
+    assert!(terminate_sql.ends_with(
+        "SELECT a.pid, pg_catalog.pg_terminate_backend(a.pid) AS signalled\n  \
+         FROM pg_catalog.pg_stat_activity AS a\n \
+         WHERE a.pid = 4242\n   \
+         AND a.backend_start = '2026-12-24T08:00:00.000001Z'::timestamptz;\n"
+    ));
+}
+
+#[test]
+fn a_signal_that_cannot_name_its_session_is_not_drafted() {
+    let mut backend = sample_backend(7, "other", "idle", 0, vec![], "");
+    backend.query_start = None;
+    for (terminate, started, has_statement) in [
+        (false, true, false),
+        (true, true, true),
+        (true, false, false),
+    ] {
+        if !started {
+            backend.backend_start = None;
+        }
+        let sql = ServerActivitySnapshot::reviewed_backend_signal_sql(&backend, terminate);
+        let statements = crate::query::statements::split(&sql);
+        assert_eq!(statements.len(), usize::from(has_statement), "{sql}");
+        assert_eq!(sql.contains("Nothing to run"), !has_statement, "{sql}");
+    }
 }
 
 #[test]
@@ -159,6 +191,8 @@ fn the_report_and_the_reviewed_signal_escape_every_server_text() {
     use crate::query::value::tests::assert_report_is_safe;
     let backend = |name: &dyn Fn(&str) -> String, pid: i32, blocked_by: Vec<i32>| BackendProcess {
         pid,
+        backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+        query_start: Some("2026-12-24T09:00:00.000002Z".into()),
         database: name("db"),
         username: name("user"),
         application_name: name("app"),

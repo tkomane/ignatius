@@ -282,3 +282,15 @@ fn parse_result_file_rejects_symlinks_and_missing_files() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_file_with_two_columns_of_one_name_is_refused() {
+    let file = tempfile::NamedTempFile::new().expect("a file");
+    std::fs::write(
+        file.path(),
+        r#"[{"columns":["id","id"],"rows":[{"id":"2"}],"rows_seen":1,"truncated":false}]"#,
+    )
+    .expect("write");
+    let refusal = parse_result_file(file.path()).expect_err("a value is missing");
+    assert!(refusal.headline.contains("'id'"), "{refusal:?}");
+}

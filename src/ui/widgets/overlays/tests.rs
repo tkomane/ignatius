@@ -2779,6 +2779,8 @@ fn server_activity_does_not_count_a_hidden_session_as_idle() {
     let snapshot = ServerActivitySnapshot {
         backends: vec![BackendProcess {
             pid: 101,
+            backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+            query_start: Some("2026-12-24T09:00:00.000002Z".into()),
             database: "ignatius_demo".into(),
             username: "app".into(),
             application_name: String::new(),
@@ -2826,6 +2828,8 @@ fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar(
         backends: vec![
             BackendProcess {
                 pid: 101,
+                backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+                query_start: Some("2026-12-24T09:00:00.000002Z".into()),
                 database: "ignatius_demo".into(),
                 username: "app".into(),
                 application_name: "api".into(),
@@ -2842,6 +2846,8 @@ fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar(
             },
             BackendProcess {
                 pid: 102,
+                backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+                query_start: Some("2026-12-24T09:00:00.000002Z".into()),
                 database: "ignatius_demo".into(),
                 username: "worker".into(),
                 application_name: "jobs".into(),
@@ -2858,6 +2864,8 @@ fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar(
             },
             BackendProcess {
                 pid: 103,
+                backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+                query_start: Some("2026-12-24T09:00:00.000002Z".into()),
                 database: "ignatius_demo".into(),
                 username: "analyst".into(),
                 application_name: "ignatius".into(),

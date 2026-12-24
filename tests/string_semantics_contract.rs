@@ -117,6 +117,7 @@ async fn a_stored_key_cannot_run_sql_from_the_data_browser_with_the_setting_off(
     request.cursor = Some(KeysetCursor {
         pk_columns: columns,
         pk_values: vec![Some(hostile.to_owned())],
+        sort: None,
     });
 
     for setting in ["off", "on"] {
@@ -385,6 +386,7 @@ async fn a_filter_cannot_turn_a_stored_key_into_sql() {
     request.cursor = Some(KeysetCursor {
         pk_columns: columns,
         pk_values: vec![Some("); DELETE FROM scs_f; --".to_owned())],
+        sort: None,
     });
 
     set_strings(&session, "off").await;

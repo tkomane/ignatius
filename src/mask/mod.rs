@@ -58,14 +58,10 @@ impl PiiType {
         let name = column_name.trim().to_ascii_lowercase();
         let parts: Vec<&str> = name.split(['_', '-']).collect();
 
-        if parts.contains(&"email") || name.ends_with("email") {
+        if name.contains("email") || name.contains("e_mail") || name.contains("e-mail") {
             return Some(Self::Email);
         }
-        if parts.contains(&"phone")
-            || parts.contains(&"mobile")
-            || parts.contains(&"telephone")
-            || parts.contains(&"cell")
-        {
+        if name.contains("phone") || parts.contains(&"mobile") || parts.contains(&"cell") {
             return Some(Self::Phone);
         }
         if parts.contains(&"ssn")
@@ -154,7 +150,8 @@ impl PiiType {
 /// Deterministic transformation rule for anonymizing a database column.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MaskRule {
-    /// Preserves domain or prefix while masking username: `us***@example.com`.
+    /// Keeps the domain and, for a name of four characters or more, the first two:
+    /// `us***@example.com`. Text that is no address becomes `***`.
     Email,
     /// Formats as safe dummy telephone number: `+1-555-XXXX`.
     Phone,
@@ -204,9 +201,17 @@ impl MaskRule {
     pub fn to_sql_expression(&self, column_name: &str) -> String {
         let col = quote_identifier(column_name);
         match self {
+            // The first two characters are shown only when at least two more are
+            // hidden. The domain is what follows the last @, because a quoted
+            // local part may hold one, and only when nothing else follows it. Any
+            // other text is hidden whole, so no value passes through as it is.
             Self::Email => {
+                let domain = r#"@[^[:space:]@<>"(),;]+$"#;
                 format!(
-                    "CASE WHEN {col} IS NULL THEN NULL ELSE REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@.*)$', {}) END",
+                    "CASE WHEN {col} IS NULL THEN NULL \
+                     WHEN {col}::text ~ '^.{{4,}}{domain}' THEN REGEXP_REPLACE({col}::text, '^(.{{2}}).*(@[^@]*)$', {}) \
+                     WHEN {col}::text ~ '{domain}' THEN '***' || SUBSTRING({col}::text FROM '@[^@]*$') \
+                     ELSE '***' END",
                     quote_literal(r"\1***\2")
                 )
             }
@@ -308,6 +313,12 @@ pub struct MaskReport {
     pub candidates: Vec<PiiCandidate>,
     /// Configured table policies.
     pub policies: Vec<TableMaskPolicy>,
+    /// How many tables were read. Their columns are judged by name alone.
+    #[serde(default)]
+    pub tables_checked: usize,
+    /// How many columns were read.
+    #[serde(default)]
+    pub columns_checked: usize,
 }
 
 impl MaskReport {
@@ -315,6 +326,19 @@ impl MaskReport {
     #[must_use]
     pub fn total_candidates(&self) -> usize {
         self.candidates.len()
+    }
+
+    /// What finding no candidate does and does not say.
+    #[must_use]
+    pub fn nothing_found(&self) -> String {
+        if self.columns_checked == 0 {
+            "There are no tables to check.".to_owned()
+        } else {
+            format!(
+                "No column name looks sensitive ({} columns in {} tables). Values were not read.",
+                self.columns_checked, self.tables_checked
+            )
+        }
     }
 
     /// Renders an aligned tabular overview of discovered PII candidates.
@@ -331,7 +355,7 @@ impl MaskReport {
         let _ = writeln!(out);
 
         if self.candidates.is_empty() {
-            let _ = writeln!(out, "No sensitive PII columns detected.");
+            let _ = writeln!(out, "{}", self.nothing_found());
             return out.into_string();
         }
 

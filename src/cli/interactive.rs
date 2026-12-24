@@ -3166,6 +3166,20 @@ fn export_visible_rows(
         .filter_map(|index| set.rows.get(*index).cloned())
         .collect();
     let visible_row_count = visible.rows.len();
+    if matches!(
+        format,
+        crate::app::model::ExportFormat::Json | crate::app::model::ExportFormat::Ndjson
+    ) {
+        // Before the file exists, so that a refusal leaves nothing behind.
+        crate::cli::output::validate_json_columns(&visible.columns).map_err(|refusal| {
+            Diagnostic::new(
+                DiagnosticKind::Usage,
+                refusal.to_string(),
+                "writing the rows on screen",
+            )
+            .next_action(crate::cli::output::REPEATED_COLUMN_ADVICE)
+        })?;
+    }
 
     let destination = expand_home(path);
     // The advice is written for the reader who will see it: someone in the
@@ -5015,6 +5029,15 @@ fn finish_stream_export(
             abandoned: export.abandon(),
             reason,
         }),
+        // The format cannot hold this result. Nothing was written, so no partial
+        // file is left to block the corrected run.
+        Err(crate::postgres::StreamStop::Sink(err))
+            if err.kind() == std::io::ErrorKind::InvalidInput && export.rows() == 0 =>
+        {
+            export
+                .discard_empty()
+                .and(Err(crate::cli::output::refusal(&err)))
+        }
         Err(crate::postgres::StreamStop::Sink(err)) => Ok(ExportOutcome::Interrupted {
             abandoned: export.abandon(),
             reason: Box::new(

@@ -282,6 +282,79 @@ pub struct MaintenanceResult {
     pub message: String,
 }
 
+/// What PostgreSQL did with a maintenance command that it did not refuse.
+///
+/// `VACUUM` and `ANALYZE` on a table that the role may not maintain, or on a
+/// view, end without an error: the only sign is a warning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaintenanceOutcome {
+    /// No warning came.
+    Done,
+    /// A warning came that does not say a table was skipped.
+    Warned,
+    /// The command covered many tables and left some out.
+    SomeSkipped,
+    /// The table that was named was skipped, or a partition of it.
+    TargetSkipped,
+}
+
+impl MaintenanceOutcome {
+    /// Reads the outcome from the warnings of the command.
+    ///
+    /// The word is looked for in English. In another language of `lc_messages`
+    /// a skip counts as a warning, which still never reads as done.
+    #[must_use]
+    pub fn read(options: &MaintenanceOptions, notices: &[crate::query::Notice]) -> Self {
+        let mut warnings = notices
+            .iter()
+            // The severity can be translated. Class 01 of SQLSTATE cannot.
+            .filter(|notice| {
+                notice.severity == "WARNING"
+                    || notice
+                        .code
+                        .as_deref()
+                        .is_some_and(|code| code.starts_with("01"))
+            })
+            .peekable();
+        if warnings.peek().is_none() {
+            return Self::Done;
+        }
+        if !warnings.any(|notice| notice.message.contains("skipping")) {
+            return Self::Warned;
+        }
+        let names_one = options.target.is_some()
+            && !matches!(
+                options.kind,
+                MaintenanceKind::Reindex {
+                    scope: ReindexScope::Schema | ReindexScope::Database,
+                    ..
+                }
+            );
+        if names_one {
+            Self::TargetSkipped
+        } else {
+            Self::SomeSkipped
+        }
+    }
+
+    /// The sentence that reports it. The warnings themselves are shown beside it.
+    #[must_use]
+    pub fn message(self, elapsed_ms: f64) -> String {
+        match self {
+            Self::Done => format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
+            Self::Warned => {
+                format!("Maintenance ended in {elapsed_ms:.2} ms with a warning from PostgreSQL")
+            }
+            Self::SomeSkipped => format!(
+                "Maintenance ended in {elapsed_ms:.2} ms, but PostgreSQL skipped some tables; its warnings name them"
+            ),
+            Self::TargetSkipped => {
+                "PostgreSQL skipped this table or a part of it; its warning says why".to_owned()
+            }
+        }
+    }
+}
+
 /// Estimates the table lock severity required by the maintenance operation.
 #[must_use]
 pub fn estimate_maintenance_lock_level(kind: &MaintenanceKind) -> &'static str {

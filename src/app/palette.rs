@@ -511,6 +511,7 @@ impl Palette {
             };
             let impact_badge = match item.impact {
                 crate::query::classify::Impact::Read => "READ",
+                crate::query::classify::Impact::EndsSession => "ENDS SESSION",
                 crate::query::classify::Impact::Write => "WRITE",
                 crate::query::classify::Impact::Structural => "DDL",
                 crate::query::classify::Impact::Destructive => "DESTRUCTIVE",

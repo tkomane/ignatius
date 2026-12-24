@@ -1674,3 +1674,23 @@ fn table_exports_refuse_oversized_output_with_one_message() {
         Err(TABLE_EXPORT_TOO_LARGE)
     );
 }
+
+#[test]
+fn every_json_copy_refuses_two_columns_of_one_name() {
+    let columns = vec!["id".to_owned(), "id".to_owned()];
+    let row = vec![Cell::Text("1".to_owned()), Cell::Text("2".to_owned())];
+    let rows: Vec<&[Cell]> = vec![&row];
+    let refusals = [
+        build_row_json(&columns, &row).expect_err("row JSON"),
+        build_row_jsonb_literal(&columns, &row).expect_err("row JSONB"),
+        build_table_json(&columns, &rows, 10).expect_err("table JSON"),
+        build_table_ndjson(&columns, &rows, 10).expect_err("table NDJSON"),
+        build_table_columnar_json(&columns, &rows, 10).expect_err("columnar JSON"),
+    ];
+    for refusal in refusals {
+        assert!(
+            refusal.contains("same name") && refusal.contains(" AS "),
+            "{refusal}"
+        );
+    }
+}

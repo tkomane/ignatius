@@ -300,3 +300,42 @@ fn notifications_and_progress_escape_every_server_text() {
         }])
     });
 }
+
+#[test]
+fn a_warning_never_reads_as_completed() {
+    let notice = |severity: &str, code: &str, message: &str| crate::query::Notice {
+        severity: severity.to_owned(),
+        message: message.to_owned(),
+        code: Some(code.to_owned()),
+    };
+    let options = |target: Option<&str>| MaintenanceOptions {
+        kind: MaintenanceKind::Analyze { verbose: true },
+        target: target.map(str::to_owned),
+        confirm_production: false,
+    };
+    let skip = notice(
+        "WARNING",
+        "01000",
+        "permission denied to analyze \"t\", skipping it",
+    );
+    let info = notice("INFO", "00000", "analyzing \"public.t\"");
+    // The severity is translated with lc_messages, the code is not.
+    let translated = notice("WARNUNG", "01000", "keine Berechtigung");
+    for (target, notices, expected) in [
+        (Some("t"), vec![info.clone()], MaintenanceOutcome::Done),
+        (
+            Some("t"),
+            vec![info, skip.clone()],
+            MaintenanceOutcome::TargetSkipped,
+        ),
+        (None, vec![skip], MaintenanceOutcome::SomeSkipped),
+        (Some("t"), vec![translated], MaintenanceOutcome::Warned),
+    ] {
+        let outcome = MaintenanceOutcome::read(&options(target), &notices);
+        assert_eq!(outcome, expected);
+        assert_eq!(
+            outcome.message(1.0).contains("completed"),
+            expected == MaintenanceOutcome::Done
+        );
+    }
+}

@@ -34,6 +34,9 @@ pub const MAX_BATCH_MUTATIONS: usize = 200;
 
 const TABLE_COL_MAX_WIDTH: usize = 32;
 
+/// Why there is no next page although more rows exist.
+pub const NO_KEY_TO_PAGE_BY: &str = "paging needs a primary key";
+
 /// Sort direction for keyset-paginated table browsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -108,13 +111,27 @@ impl fmt::Display for PageDirection {
     }
 }
 
-/// Primary-key position anchor used for keyset pagination.
+/// The sort column's value in the row that a cursor points at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SortAnchor {
+    /// The sort column.
+    pub column: String,
+    /// Its value in PostgreSQL text format (`None` for NULL).
+    pub value: Option<String>,
+}
+
+/// Row position anchor used for keyset pagination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeysetCursor {
     /// Primary-key column names in key order.
     pub pk_columns: Vec<String>,
     /// Primary-key values serialized in PostgreSQL text format (`None` for NULL).
     pub pk_values: Vec<Option<String>>,
+    /// The sort value of the same row, when the page is sorted by a column
+    /// outside the primary key. The key alone says nothing about where the row
+    /// stands in that order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<SortAnchor>,
 }
 
 /// Input parameters for a bounded, keyset-paginated table browse query.
@@ -128,6 +145,9 @@ pub struct BrowseRequest {
     pub columns: Vec<String>,
     /// Primary-key column names in key order (empty falls back to `ctid` ordering).
     pub pk_columns: Vec<String>,
+    /// Whether the relation has the system column `ctid`. A view has none, and
+    /// its rows then come in the order that PostgreSQL returns them.
+    pub has_ctid: bool,
     /// Optional primary sort column placed ahead of the primary-key tie-breaker.
     pub sort_column: Option<String>,
     /// Requested display sort order.
@@ -151,6 +171,7 @@ impl BrowseRequest {
             table: table.into(),
             columns: Vec::new(),
             pk_columns: Vec::new(),
+            has_ctid: true,
             sort_column: None,
             sort_order: SortOrder::Asc,
             page_size: DEFAULT_PAGE_SIZE,
@@ -164,6 +185,17 @@ impl BrowseRequest {
     #[must_use]
     pub fn effective_page_size(&self) -> usize {
         self.page_size.clamp(1, MAX_PAGE_SIZE)
+    }
+
+    /// The sort column, unless it is part of the primary key.
+    ///
+    /// Only then does a cursor need more than the key: the order depends on a
+    /// value that the key does not give.
+    #[must_use]
+    pub fn sort_outside_key(&self) -> Option<&str> {
+        self.sort_column
+            .as_deref()
+            .filter(|sort| !self.pk_columns.iter().any(|pk| pk == sort))
     }
 
     /// Returns `true` when fetched rows must be reversed after trimming to `page_size`.
@@ -251,9 +283,12 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
             .next_action("provide one cursor value for each primary key column"));
         }
 
-        let mut quoted_cols = Vec::with_capacity(cursor.pk_columns.len());
-        let mut quoted_vals = Vec::with_capacity(cursor.pk_values.len());
-        for (col, opt_val) in cursor.pk_columns.iter().zip(&cursor.pk_values) {
+        // A sort column inside the key leads the ORDER BY, so it leads here too.
+        let mut key: Vec<_> = cursor.pk_columns.iter().zip(&cursor.pk_values).collect();
+        key.sort_by_key(|(col, _)| req.sort_column.as_ref() != Some(*col));
+        let mut quoted_cols = Vec::with_capacity(key.len());
+        let mut quoted_vals = Vec::with_capacity(key.len());
+        for (col, opt_val) in key {
             validate_identifier(col, "cursor primary key column")?;
             let Some(val) = opt_val else {
                 return Err(Diagnostic::new(
@@ -276,7 +311,26 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
                 quoted_vals.join(", ")
             )
         };
-        where_clauses.push(keyset_expr);
+        where_clauses.push(match req.sort_outside_key() {
+            None => keyset_expr,
+            Some(sort_col) => {
+                let anchor = cursor.sort.as_ref().filter(|a| a.column == sort_col);
+                let Some(anchor) = anchor else {
+                    return Err(Diagnostic::new(
+                        DiagnosticKind::Usage,
+                        "keyset cursor has no value for the sort column",
+                        "building keyset browse query",
+                    )
+                    .next_action("refresh the table page to obtain a matching cursor"));
+                };
+                sorted_keyset_predicate(
+                    sort_col,
+                    anchor.value.as_deref(),
+                    effective_order,
+                    &keyset_expr,
+                )?
+            }
+        });
     }
 
     let select_list = if req.columns.is_empty() {
@@ -298,9 +352,14 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
             order_terms.push(format!("{} {order_kw}", quote_identifier(pk)));
         }
     }
-    if req.pk_columns.is_empty() {
+    if req.pk_columns.is_empty() && req.has_ctid {
         order_terms.push(format!("ctid {order_kw}"));
     }
+    let order_sql = if order_terms.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", order_terms.join(", "))
+    };
 
     let where_sql = if where_clauses.is_empty() {
         String::new()
@@ -314,10 +373,8 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
         quote_identifier(&req.schema),
         quote_identifier(&req.table)
     );
-    let mut sql = format!(
-        "SELECT {select_list} FROM {qualified_table}{where_sql} ORDER BY {} LIMIT {limit};",
-        order_terms.join(", ")
-    );
+    let mut sql =
+        format!("SELECT {select_list} FROM {qualified_table}{where_sql}{order_sql} LIMIT {limit};");
     if reverse_rows {
         sql.push_str(" -- prev-page: order flipped, reverse rows after trim");
     }
@@ -335,6 +392,51 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
         ));
     }
     Ok(sql)
+}
+
+/// Which rows follow the cursor's row when the sort column leads the order.
+///
+/// PostgreSQL puts NULL last in ascending order and first in descending order.
+/// `key_follows` is the comparison on the primary key, which decides between
+/// rows with the same sort value.
+fn sorted_keyset_predicate(
+    sort_column: &str,
+    value: Option<&str>,
+    order: SortOrder,
+    key_follows: &str,
+) -> Result<String, Diagnostic> {
+    let sort = quote_identifier(sort_column);
+    Ok(match (value, order) {
+        (None, SortOrder::Asc) => format!("({sort} IS NULL AND {key_follows})"),
+        (None, SortOrder::Desc) => format!("({sort} IS NOT NULL OR {key_follows})"),
+        (Some(value), SortOrder::Asc) => {
+            let value = quote_literal(value)?;
+            format!("({sort} > {value} OR {sort} IS NULL OR ({sort} = {value} AND {key_follows}))")
+        }
+        (Some(value), SortOrder::Desc) => {
+            let value = quote_literal(value)?;
+            format!("({sort} < {value} OR ({sort} = {value} AND {key_follows}))")
+        }
+    })
+}
+
+/// The cursor for one row of a page, with its sort value when the request sorts
+/// by a column outside the primary key.
+#[must_use]
+pub fn cursor_for_row(
+    req: &BrowseRequest,
+    columns: &[String],
+    row: &[Option<String>],
+) -> Option<KeysetCursor> {
+    let mut cursor = extract_cursor_from_row(columns, &req.pk_columns, row)?;
+    if let Some(sort) = req.sort_outside_key() {
+        let index = columns.iter().position(|column| column == sort)?;
+        cursor.sort = Some(SortAnchor {
+            column: sort.to_owned(),
+            value: row.get(index)?.clone(),
+        });
+    }
+    Some(cursor)
 }
 
 /// Extracts a [`KeysetCursor`] from a text-encoded row when all `pk_columns` are present and non-NULL.
@@ -356,6 +458,7 @@ pub fn extract_cursor_from_row(
     Some(KeysetCursor {
         pk_columns: pk_columns.to_vec(),
         pk_values,
+        sort: None,
     })
 }
 
@@ -378,6 +481,7 @@ pub fn extract_cursor_from_cells(
     Some(KeysetCursor {
         pk_columns: pk_columns.to_vec(),
         pk_values,
+        sort: None,
     })
 }
 
@@ -657,7 +761,7 @@ impl BrowsePage {
     pub fn render_table(&self) -> String {
         let mut out = String::new();
         let pk_label = if self.pk_columns.is_empty() {
-            "none (ctid)".to_owned()
+            "none".to_owned()
         } else {
             self.pk_columns.join(",")
         };
@@ -735,6 +839,8 @@ impl BrowsePage {
         }
         if let Some(next) = &self.next_cursor {
             let _ = writeln!(out, "next_cursor: {}", format_cursor_summary(next));
+        } else if self.has_more {
+            let _ = writeln!(out, "next_cursor: none, because {NO_KEY_TO_PAGE_BY}");
         }
 
         out

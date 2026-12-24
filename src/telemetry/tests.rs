@@ -138,7 +138,7 @@ fn telemetry_report_renders_table_json_and_plain() {
     let mut report = TelemetryReport::default();
     report.wal.current_lsn = "0/15A20B0".to_string();
     report.wal.wal_bytes = Some(1024 * 1024 * 15);
-    report.wal.archived_count = 142;
+    report.wal.archived_count = Some(142);
     report.checkpointer.timed_checkpoints = 100;
     report.checkpointer.requested_checkpoints = 5;
 
@@ -243,4 +243,29 @@ fn what_the_server_did_not_give_reads_unknown_and_not_zero() {
     assert!(standby.contains(" unknown "), "{standby}");
     assert!(!standby.contains("0 B"), "{standby}");
     assert_eq!(report.standbys[0].client_label(), "unknown");
+}
+
+#[test]
+fn a_part_that_could_not_be_read_is_not_shown_as_none() {
+    let report = TelemetryReport {
+        not_available: vec![
+            MissingPart::new("standbys", "permission denied"),
+            MissingPart::new("archiver", "timeout"),
+        ],
+        ..Default::default()
+    };
+    let text = report.render_table(TelemetrySection::All);
+    assert!(
+        text.contains("Archived WALs: unknown | Archive Failures: unknown | Standbys: unknown"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Archiver Status:  Not available: timeout"),
+        "{text}"
+    );
+    assert!(text.contains("Not available: permission denied"), "{text}");
+    let json: serde_json::Value = serde_json::from_str(&report.render_json()).expect("JSON");
+    assert!(json["standbys"].is_null(), "{json}");
+    assert!(json["wal"]["archived_count"].is_null(), "{json}");
+    assert!(json["wal"]["current_lsn"].is_string(), "{json}");
 }

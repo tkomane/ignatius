@@ -13641,6 +13641,8 @@ fn sample_activity_snapshot() -> crate::activity::ServerActivitySnapshot {
         backends: vec![
             BackendProcess {
                 pid: 14201,
+                backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+                query_start: Some("2026-12-24T09:00:00.000002Z".into()),
                 database: "orders".into(),
                 username: "analyst".into(),
                 application_name: "psql".into(),
@@ -13657,6 +13659,8 @@ fn sample_activity_snapshot() -> crate::activity::ServerActivitySnapshot {
             },
             BackendProcess {
                 pid: 14200,
+                backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+                query_start: Some("2026-12-24T09:00:00.000002Z".into()),
                 database: "orders".into(),
                 username: "batch_job".into(),
                 application_name: "etl_runner".into(),
@@ -13774,7 +13778,8 @@ fn server_activity_drafts_cancel_and_terminate_sql_into_editor_with_undo() {
     assert!(model.server_activity.is_none(), "overlay closed");
     assert_eq!(model.focus, Focus::Editor, "editor has focus");
     assert!(
-        model.editor.text().contains("pg_cancel_backend(14201)"),
+        model.editor.text().contains("pg_cancel_backend(a.pid)")
+            && model.editor.text().contains("a.pid = 14201"),
         "drafts safe pg_cancel_backend: {}",
         model.editor.text()
     );
@@ -13811,7 +13816,8 @@ fn server_activity_drafts_cancel_and_terminate_sql_into_editor_with_undo() {
     assert!(model.server_activity.is_none(), "overlay closed");
     assert_eq!(model.focus, Focus::Editor, "editor has focus");
     assert!(
-        model.editor.text().contains("pg_terminate_backend(14200)"),
+        model.editor.text().contains("pg_terminate_backend(a.pid)")
+            && model.editor.text().contains("a.pid = 14200"),
         "drafts safe pg_terminate_backend: {}",
         model.editor.text()
     );
@@ -16510,6 +16516,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         notice: None,
                     }],
                     hypopg_installed: true,
+                    ..Default::default()
                 }),
                 loading: false,
                 status_message,
@@ -16548,6 +16555,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         user: long("app"),
                         ..Default::default()
                     }],
+                    server_stats: Some(pool::ServerConnectionStats::default()),
                     waiting_clients: vec![pool::ClientWaitMetric {
                         database: long("sales"),
                         user: long("app"),
@@ -16579,6 +16587,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         all_columns: vec!["id".into(), "email".into()],
                         column_rules: vec![("email".into(), mask::MaskRule::Email)],
                     }],
+                    ..Default::default()
                 }),
                 loading: false,
                 status_message,
@@ -19617,6 +19626,7 @@ fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
         next_cursor: Some(crate::crud::KeysetCursor {
             pk_columns: vec!["id".into()],
             pk_values: vec![Some("101".into())],
+            sort: None,
         }),
         prev_cursor: None,
     };
@@ -19630,6 +19640,7 @@ fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
         next_cursor: Some(crate::crud::KeysetCursor {
             pk_columns: vec!["id".into()],
             pk_values: vec![Some("101".into())],
+            sort: None,
         }),
         prev_cursor: None,
     };
@@ -19652,6 +19663,132 @@ fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
     assert!(model.data_browser.is_none());
     assert!(model.editor.text().contains("UPDATE \"public\".\"orders\""));
     assert!(model.editor.text().contains("WHERE \"id\" = '101'"));
+}
+
+#[test]
+fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
+    let page = |next: Option<&str>| {
+        let next = next.map(|key| crate::crud::KeysetCursor {
+            pk_columns: vec!["id".into()],
+            pk_values: vec![Some(key.into())],
+            sort: None,
+        });
+        let columns = vec!["id".to_owned(), "doc".to_owned()];
+        crate::postgres::crud::BrowsePageResult {
+            page: crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns: columns.clone(),
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![Some("1".into()), None]],
+                page_size: 50,
+                has_more: true,
+                has_prev: false,
+                next_cursor: next.clone(),
+                prev_cursor: None,
+            },
+            result_set: crate::query::result::ResultSet::new(columns, 50),
+            sql: String::new(),
+            has_more: true,
+            next_cursor: next,
+            prev_cursor: None,
+        }
+    };
+    let press = |model: &mut Model, key: char| {
+        update(model, Message::Action(Action::Insert(key)))
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::LoadBrowsePage { request, browse } => Some((request, browse)),
+                _ => None,
+            })
+    };
+    let answer = |model: &mut Model, request, result| {
+        let result = Box::new(result);
+        update(model, Message::BrowsePageLoaded { request, result });
+    };
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::DataBrowser));
+    let request = model.data_browser_request;
+    assert!(press(&mut model, 'n').is_none(), "no page is loaded yet");
+    answer(&mut model, request, Ok(page(Some("1"))));
+
+    // A sort that is still loading has no cursor yet, and one that failed leaves
+    // the page on screen with the order it was read in.
+    let (request, sorted) = press(&mut model, 's').expect("a sorted page");
+    assert_eq!(sorted.sort_column.as_deref(), Some("id"));
+    assert!(
+        press(&mut model, 'n').is_none(),
+        "the old cursor is not used"
+    );
+    let refusal = crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Query,
+        "could not identify an ordering operator",
+        "browsing",
+    );
+    answer(&mut model, request, Err(refusal));
+    let (_, next) = press(&mut model, 'n').expect("the next page");
+    assert_eq!(next.sort_column, None);
+    assert!(next.cursor.is_some());
+
+    // Without a key there is nothing to continue from, and the screen says so.
+    let request = model.data_browser_request;
+    answer(&mut model, request, Ok(page(None)));
+    assert!(press(&mut model, 'n').is_none());
+    let status = model
+        .data_browser
+        .and_then(|browser| browser.status_message);
+    assert!(status.is_some_and(|status| status.contains("primary key")));
+}
+
+#[test]
+fn a_report_screen_says_which_part_could_not_be_read() {
+    let missing =
+        |part: &str| crate::telemetry::missing::MissingPart::new(part, "permission denied");
+    let shows = |model: &mut Model, tab: char, texts: &[&str]| {
+        press_quietly(model, [Action::Insert(tab)]);
+        let frame = split_frame(model);
+        for text in texts {
+            assert!(frame.contains(text), "{text}\n{frame}");
+        }
+    };
+    let mut model = operation_review_model(Environment::Local);
+    show_ascii_without_colour(&mut model, (200, 40));
+    open_filled_report(&mut model, "connection pool");
+    let report = model
+        .connection_pool
+        .as_mut()
+        .and_then(|pool| pool.report.as_mut());
+    let report = report.expect("a report");
+    report.server_stats = None;
+    report.waiting_clients.clear();
+    report.not_available = vec![missing("server_stats"), missing("waiting_clients")];
+    let denied = "Not available: permission denied";
+    shows(
+        &mut model,
+        '2',
+        &[denied, "HEADROOM: unknown", "WAIT QUEUE: unknown"],
+    );
+    shows(&mut model, '3', &[denied]);
+    model.connection_pool = None;
+
+    open_filled_report(&mut model, "index advisor");
+    let report = model
+        .index_advisor
+        .as_mut()
+        .and_then(|advisor| advisor.report.as_mut());
+    let report = report.expect("a report");
+    report.bloated_indexes.clear();
+    report.unindexed_foreign_keys.clear();
+    report.not_available = vec![
+        missing("bloated_indexes"),
+        missing("unindexed_foreign_keys"),
+    ];
+    shows(
+        &mut model,
+        '2',
+        &[denied, "HEALTH: unknown", "BLOATED: unknown"],
+    );
+    shows(&mut model, '3', &[denied]);
 }
 
 #[test]

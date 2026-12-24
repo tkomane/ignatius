@@ -1915,6 +1915,7 @@ fn query_command(
             || Export::create(destination, request.force),
             writer,
         ));
+        write_server_notices(err, &outcome.notice_report.unattributed).map_err(io_diagnostic)?;
         write_notice_counts(err, outcome.notice_report.counts).map_err(io_diagnostic)?;
         let outcome = outcome.value?;
         return match outcome {
@@ -1965,6 +1966,7 @@ fn query_command(
             return write_query_failure(
                 err,
                 failure.value,
+                &[],
                 &failure.notice_report,
                 request.options.format,
             );
@@ -1990,43 +1992,121 @@ fn write_query_execution(
     if let Err(error) = output::write_execution(out, execution, options) {
         let diagnostic = match error.kind() {
             std::io::ErrorKind::BrokenPipe => return Ok(ExitCode::Success),
-            std::io::ErrorKind::InvalidInput => {
-                Diagnostic::new(DiagnosticKind::Usage, error.to_string(), "writing results")
-                    .next_action(
-                        "run a single statement, or choose a format that carries result sets",
-                    )
-            }
+            std::io::ErrorKind::InvalidInput => output::refusal(&error),
             _ => io_diagnostic(error),
         };
-        return write_query_failure(err, diagnostic, &execution.notice_report, options.format);
+        return write_query_failure(
+            err,
+            diagnostic,
+            &execution.statements,
+            &execution.notice_report,
+            options.format,
+        );
     }
     write_buffered_truncation(err, execution, options.format).map_err(io_diagnostic)?;
     if let Some(error) = &execution.error {
-        return write_query_failure(err, error.clone(), &execution.notice_report, options.format);
+        return write_query_failure(
+            err,
+            error.clone(),
+            &execution.statements,
+            &execution.notice_report,
+            options.format,
+        );
     }
-    if options.format == Format::Json && execution.notice_report.counts.needs_report() {
-        writeln!(err,"{}",serde_json::json!({"kind":"notice_retention","source":"client","notice_report":execution.notice_report.to_json()})).map_err(io_diagnostic)?;
+    let notices = observed_notices(&execution.statements, &execution.notice_report);
+    if options.format == Format::Json {
+        // One object at most, whatever there is to say.
+        let mut status = serde_json::json!({});
+        if !notices.is_empty() {
+            status = serde_json::json!({"kind": "server_notices", "source": "server"});
+            status["notices"] = notices_json(&notices);
+        }
+        if execution.notice_report.counts.needs_report() {
+            status["kind"] = "notice_retention".into();
+            status["source"] = "client".into();
+            status["notice_report"] = execution.notice_report.to_json();
+        }
+        if status.get("kind").is_some() {
+            writeln!(err, "{status}").map_err(io_diagnostic)?;
+        }
     } else {
+        write_server_notices(err, notices).map_err(io_diagnostic)?;
         write_notice_counts(err, execution.notice_report.counts).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
 
+/// Every message PostgreSQL sent, in the order it was observed.
+///
+/// Describing a query can raise the message that running it raises again, such
+/// as the one on a name that is too long. That is said once.
+fn observed_notices<'a>(
+    statements: &'a [crate::query::result::StatementResult],
+    report: &'a crate::query::result::NoticeReport,
+) -> Vec<&'a crate::query::Notice> {
+    let mut notices: Vec<_> = statements
+        .iter()
+        .flat_map(|statement| &statement.notices)
+        .collect();
+    let connection: Vec<_> = report
+        .unattributed
+        .iter()
+        .filter(|notice| !notices.contains(notice))
+        .collect();
+    notices.extend(connection);
+    notices
+}
+
+fn notices_json(notices: &[&crate::query::Notice]) -> serde_json::Value {
+    notices
+        .iter()
+        .map(|notice| {
+            serde_json::json!({
+                "severity": notice.severity,
+                "message": notice.message,
+                "code": notice.code,
+            })
+        })
+        .collect()
+}
+
+/// Writes messages such as `NOTICE` and `WARNING` to stderr, as `psql` does.
+fn write_server_notices<'a>(
+    err: &mut impl Write,
+    notices: impl IntoIterator<Item = &'a crate::query::Notice>,
+) -> std::io::Result<()> {
+    for notice in notices {
+        writeln!(
+            err,
+            "{}: {}",
+            crate::query::sanitize_for_display(&notice.severity),
+            crate::query::value::sanitize_lines_for_display(&notice.message, "  | ")
+        )?;
+    }
+    Ok(())
+}
+
 fn write_query_failure(
     err: &mut impl Write,
     diagnostic: Diagnostic,
+    statements: &[crate::query::result::StatementResult],
     report: &crate::query::result::NoticeReport,
     format: Format,
 ) -> Result<ExitCode, Diagnostic> {
+    let notices = observed_notices(statements, report);
     if format == Format::Json {
         // Completed-prefix result bytes remain on stdout; stderr has one diagnostic.
         let mut value = diagnostic.to_json();
         if report.counts.needs_report() {
             value["notice_report"] = report.to_json();
         }
+        if !notices.is_empty() {
+            value["notices"] = notices_json(&notices);
+        }
         writeln!(err, "{value}").map_err(io_diagnostic)?;
         Ok(diagnostic.exit_code())
     } else {
+        write_server_notices(err, notices).map_err(io_diagnostic)?;
         write_notice_counts(err, report.counts).map_err(io_diagnostic)?;
         Err(diagnostic)
     }
@@ -4882,6 +4962,27 @@ fn write_maintenance_notices(err: &mut impl Write, notices: &[String]) -> Result
     Ok(())
 }
 
+/// Writes the warnings and then how it ended. A table that PostgreSQL skipped is
+/// a failure, because the command did not do what was asked.
+fn write_maintenance_outcome(
+    out: &mut impl Write,
+    err: &mut impl Write,
+    result: &crate::ops::MaintenanceResult,
+) -> Result<(), Diagnostic> {
+    write_maintenance_notices(err, &result.notices)?;
+    if !result.success {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Query,
+            result.message.clone(),
+            "executing maintenance command",
+        )
+        .next_action(
+            "name a table, not a view, and connect as its owner or as a role that may maintain it",
+        ));
+    }
+    writeln!(out, "{}", result.message).map_err(io_diagnostic)
+}
+
 fn run_maintain(
     args: &MaintainArgs,
     paths: &Paths,
@@ -4990,8 +5091,7 @@ fn run_maintain(
             };
 
             let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
-            write_maintenance_notices(err, &res.notices)?;
-            writeln!(out, "{}", res.message).map_err(io_diagnostic)?;
+            write_maintenance_outcome(out, err, &res)?;
             if presentation.verbose {
                 writeln!(
                     err,
@@ -5010,8 +5110,7 @@ fn run_maintain(
             };
 
             let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
-            write_maintenance_notices(err, &res.notices)?;
-            writeln!(out, "{}", res.message).map_err(io_diagnostic)?;
+            write_maintenance_outcome(out, err, &res)?;
         }
         MaintainAction::Reindex {
             target: reindex_target,
@@ -5052,8 +5151,7 @@ fn run_maintain(
             };
 
             let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
-            write_maintenance_notices(err, &res.notices)?;
-            writeln!(out, "{}", res.message).map_err(io_diagnostic)?;
+            write_maintenance_outcome(out, err, &res)?;
         }
     }
 
@@ -5216,10 +5314,16 @@ fn run_profile_queries(
             .next_action("choose one of: mean, total, calls, hit-ratio, io, rows")
         })?;
 
-    let mut snapshot = rt.block_on(session.query_performance(sort_order, args.limit))?;
-
-    if args.min_calls > 0 {
-        snapshot.queries.retain(|q| q.calls >= args.min_calls);
+    let snapshot =
+        rt.block_on(session.query_performance_from(sort_order, args.limit, args.min_calls))?;
+    if args.limit > crate::perf::MAX_PERFORMANCE_QUERIES {
+        writeln!(
+            err,
+            "Note: this report holds at most {} statements, so --limit {} was not used.",
+            crate::perf::MAX_PERFORMANCE_QUERIES,
+            args.limit
+        )
+        .map_err(io_diagnostic)?;
     }
 
     let rendered = match args.format {
@@ -5264,7 +5368,7 @@ pub enum CliAdvisorSection {
     Bloat,
     /// Missing foreign key indexes.
     Unindexed,
-    /// Hypothetical index test results.
+    /// Hypothetical index test results. Always empty: no command runs a test yet.
     Hypo,
 }
 
@@ -8092,6 +8196,7 @@ fn run_browse(
                     req.cursor = Some(crate::crud::KeysetCursor {
                         pk_columns: probe_res.page.pk_columns,
                         pk_values: args.after.iter().cloned().map(Some).collect(),
+                        sort: None,
                     });
                 }
 
@@ -8588,19 +8693,28 @@ fn extract_analytics_result_set(
         ));
     }
 
-    execution
+    let mut result_sets = execution
         .statements
         .into_iter()
-        .find_map(|stmt| stmt.result_set)
-        .ok_or_else(|| {
-            Diagnostic::new(
-                DiagnosticKind::Usage,
-                "query did not produce a result set",
-                "profiling query results",
-            )
-            .likely_cause("the statement returned a command tag without result rows")
-            .next_action("provide a SELECT query or a statement with a RETURNING clause")
-        })
+        .filter_map(|stmt| stmt.result_set);
+    let first = result_sets.next();
+    if first.is_some() && result_sets.next().is_some() {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "the SQL returned more than one result set, and analytics reads one",
+            "profiling query results",
+        )
+        .next_action("run analytics once for each query"));
+    }
+    first.ok_or_else(|| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            "query did not produce a result set",
+            "profiling query results",
+        )
+        .likely_cause("the statement returned a command tag without result rows")
+        .next_action("provide a SELECT query or a statement with a RETURNING clause")
+    })
 }
 
 fn write_binary_output(
@@ -8629,6 +8743,27 @@ fn write_binary_output(
         return Err(io_diagnostic(error));
     }
     Ok(ExitCode::Success)
+}
+
+/// Parquet has no place to say that rows are missing, as the reports do, so a
+/// file is only written when it would hold every row.
+fn refuse_cut_parquet(set: &crate::query::result::ResultSet) -> Result<(), Diagnostic> {
+    if !set.is_truncated() {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::ExportInterrupted,
+        format!(
+            "no Parquet file was written, because it would hold only part of the result ({})",
+            set.window_label()
+        ),
+        "encoding Apache Parquet output",
+    )
+    .likely_cause("analytics keeps the result in memory, up to query.max-buffered-rows")
+    .next_action(
+        "raise max-buffered-rows under [query] in the configuration file, select fewer rows or \
+         columns, or use query --output with --format csv, which has no row limit",
+    ))
 }
 
 fn run_analytics(
@@ -8661,6 +8796,7 @@ fn run_analytics(
 
     match args.format {
         CliAnalyticsFormat::Parquet => {
+            refuse_cut_parquet(&result_set)?;
             let bytes = crate::analytics::export_parquet_bytes(&result_set).map_err(|error| {
                 Diagnostic::new(
                     DiagnosticKind::Query,

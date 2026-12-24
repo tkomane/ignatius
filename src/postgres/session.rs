@@ -1534,7 +1534,18 @@ impl Session {
         sort_order: crate::perf::PerformanceSortOrder,
         limit: usize,
     ) -> Result<crate::perf::QueryPerformanceSnapshot, Diagnostic> {
-        crate::postgres::metadata::query_performance(&self.client, sort_order, limit).await
+        self.query_performance_from(sort_order, limit, 0).await
+    }
+
+    /// The same, for statements that ran at least `min_calls` times.
+    pub async fn query_performance_from(
+        &self,
+        sort_order: crate::perf::PerformanceSortOrder,
+        limit: usize,
+        min_calls: u64,
+    ) -> Result<crate::perf::QueryPerformanceSnapshot, Diagnostic> {
+        crate::postgres::metadata::query_performance(&self.client, sort_order, limit, min_calls)
+            .await
     }
 
     /// Resets execution statistics in pg_stat_statements.
@@ -2562,15 +2573,16 @@ impl Session {
         let query_res = self.client.simple_query(&sql).await;
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
         let captured = operation.take_statement();
+        let outcome = crate::ops::MaintenanceOutcome::read(&options, &captured);
         let notices: Vec<String> = captured.into_iter().map(|n| n.message).collect();
 
         match query_res {
             Ok(_) => Ok(crate::ops::MaintenanceResult {
                 executed_sql: sql,
-                success: true,
+                success: outcome != crate::ops::MaintenanceOutcome::TargetSkipped,
                 elapsed_ms,
                 notices,
-                message: format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
+                message: outcome.message(elapsed_ms),
             }),
             Err(e) => {
                 let mut diagnostic = from_query_error(&e, 1);

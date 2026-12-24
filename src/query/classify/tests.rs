@@ -389,3 +389,31 @@ fn a_read_only_session_binds_only_a_single_data_statement() {
         assert!(!read_only_session_binds(sql), "{sql}");
     }
 }
+
+#[test]
+fn a_statement_that_ends_another_session_is_not_a_read() {
+    for sql in [
+        "SELECT pg_terminate_backend(71)",
+        "SELECT a.pid, pg_catalog.pg_terminate_backend(a.pid) FROM pg_stat_activity a",
+        "SELECT \"pg_terminate_backend\" (71)",
+        "WITH a AS (SELECT 71 AS pid) SELECT PG_TERMINATE_BACKEND(pid) FROM a",
+        "VALUES (pg_terminate_backend(71))",
+        "EXPLAIN ANALYZE SELECT pg_terminate_backend(71)",
+    ] {
+        assert_eq!(impact(sql), Impact::EndsSession, "{sql}");
+        assert!(impact(sql).needs_confirmation());
+        assert!(!read_only_session_binds(sql), "{sql}");
+    }
+    for sql in [
+        "EXPLAIN SELECT pg_terminate_backend(71)",
+        "SELECT pg_cancel_backend(71)",
+        "SELECT query FROM pg_stat_activity WHERE query LIKE '%pg_terminate_backend%'",
+        "SELECT 1 -- pg_terminate_backend(71)",
+    ] {
+        assert_eq!(impact(sql), Impact::Read, "{sql}");
+    }
+    assert_eq!(
+        impact("DELETE FROM t WHERE pg_terminate_backend(a)"),
+        Impact::Destructive
+    );
+}

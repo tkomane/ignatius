@@ -7,7 +7,10 @@
 //! rendered deterministically into an aligned tabular overview, structured JSON, or plain text.
 
 use crate::query::value::ReportText;
+use missing::MissingPart;
 use serde::{Deserialize, Serialize};
+
+pub mod missing;
 
 #[cfg(test)]
 mod tests;
@@ -93,10 +96,12 @@ pub struct WalStats {
     pub wal_write_time_ms: Option<f64>,
     /// Time spent syncing WAL buffers to disk in milliseconds, with the same limit.
     pub wal_sync_time_ms: Option<f64>,
-    /// Total WAL segments successfully archived.
-    pub archived_count: u64,
-    /// Total WAL archive failures recorded by `pg_stat_archiver`.
-    pub failed_count: u64,
+    /// Total WAL segments successfully archived. `None` when `pg_stat_archiver`
+    /// could not be read.
+    pub archived_count: Option<u64>,
+    /// Total WAL archive failures recorded by `pg_stat_archiver`, with the same
+    /// limit.
+    pub failed_count: Option<u64>,
     /// Name of the most recently archived WAL segment file.
     pub last_archived_wal: Option<String>,
     /// Name of the most recently failed WAL segment file.
@@ -179,7 +184,8 @@ pub struct ReplicationStandby {
     pub flush_lag_bytes: Option<u64>,
     /// Unapplied replay lag in bytes.
     pub replay_lag_bytes: Option<u64>,
-    /// Replay latency in milliseconds if measurable.
+    /// How long the standby took to replay recent WAL, in milliseconds. `None`
+    /// when it has replayed everything and nothing new was written.
     pub replay_lag_ms: Option<f64>,
 }
 
@@ -209,6 +215,9 @@ pub struct TelemetryReport {
     pub xid_freeze: Vec<XidFreezeMetric>,
     /// Connected streaming replication standbys.
     pub standbys: Vec<ReplicationStandby>,
+    /// Parts that could not be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_available: Vec<MissingPart>,
 }
 
 impl TelemetryReport {
@@ -256,6 +265,14 @@ impl TelemetryReport {
             .fold(0.0, f64::max)
     }
 
+    /// Connected standbys, or `None` when `pg_stat_replication` could not be read.
+    #[must_use]
+    pub fn standby_count(&self) -> Option<u64> {
+        missing::reason(&self.not_available, "standbys")
+            .is_none()
+            .then_some(self.standbys.len() as u64)
+    }
+
     /// Renders an aligned tabular overview for the chosen section.
     #[must_use]
     pub fn render_table(&self, section: TelemetrySection) -> String {
@@ -274,9 +291,9 @@ impl TelemetryReport {
         let _ = writeln!(
             out,
             "Archived WALs: {} | Archive Failures: {} | Standbys: {}",
-            self.wal.archived_count,
-            self.wal.failed_count,
-            self.standbys.len()
+            known(self.wal.archived_count),
+            known(self.wal.failed_count),
+            known(self.standby_count())
         );
         let _ = writeln!(out);
 
@@ -327,13 +344,20 @@ impl TelemetryReport {
                 known_ms(self.wal.wal_write_time_ms),
                 known_ms(self.wal.wal_sync_time_ms)
             );
-            let _ = writeln!(
-                out,
-                "Archiver Status:  {} archived, {} failed (Last: {})",
-                self.wal.archived_count,
-                self.wal.failed_count,
-                self.wal.last_archived_wal.as_deref().unwrap_or("none")
-            );
+            if let Some(reason) = missing::reason(&self.not_available, "wal_counters") {
+                let _ = writeln!(out, "WAL counters:     {}", missing::line(reason));
+            }
+            if let Some(reason) = missing::reason(&self.not_available, "archiver") {
+                let _ = writeln!(out, "Archiver Status:  {}", missing::line(reason));
+            } else {
+                let _ = writeln!(
+                    out,
+                    "Archiver Status:  {} archived, {} failed (Last: {})",
+                    known(self.wal.archived_count),
+                    known(self.wal.failed_count),
+                    self.wal.last_archived_wal.as_deref().unwrap_or("none")
+                );
+            }
             let _ = writeln!(out);
         }
 
@@ -384,14 +408,22 @@ impl TelemetryReport {
                         .map_or_else(|| "-".to_owned(), |age| age.to_string())
                 );
             }
+            if let Some(reason) = missing::reason(&self.not_available, "oldest_table") {
+                let _ = writeln!(out, "Oldest table: {}", missing::line(reason));
+            }
             let _ = writeln!(out);
         }
 
-        if matches!(
+        let shows_standbys = matches!(
             section,
             TelemetrySection::All | TelemetrySection::Replication
-        ) && !self.standbys.is_empty()
-        {
+        );
+        if shows_standbys && let Some(reason) = missing::reason(&self.not_available, "standbys") {
+            let _ = writeln!(out, "-- Streaming Replication Standbys --");
+            let _ = writeln!(out, "{}", missing::line(reason));
+            let _ = writeln!(out);
+        }
+        if shows_standbys && !self.standbys.is_empty() {
             let _ = writeln!(out, "-- Streaming Replication Standbys --");
             let _ = writeln!(
                 out,
@@ -424,7 +456,7 @@ impl TelemetryReport {
     /// Renders the snapshot report as structured JSON.
     #[must_use]
     pub fn render_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+        missing::json(self, &self.not_available)
     }
 
     /// Renders plain text output suitable for scripts and terminal inspection.

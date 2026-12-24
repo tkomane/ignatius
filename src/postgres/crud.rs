@@ -7,11 +7,12 @@
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::crud::{
-    BrowsePage, BrowseRequest, KeysetCursor, PageDirection, build_keyset_browse_sql,
-    extract_cursor_from_row,
+    BrowsePage, BrowseRequest, KeysetCursor, PageDirection, SortAnchor, build_keyset_browse_sql,
+    cursor_for_row,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::error::from_query_error;
+use crate::query::identifiers::quote_identifier;
 use crate::query::result::ResultSet;
 use crate::query::value::{Cell, MAX_RETAINED_VALUE_BYTES};
 
@@ -42,6 +43,43 @@ WHERE n.nspname = $1
   AND i.indisprimary
   AND NOT a.attisdropped
 ORDER BY k.pos
+"#;
+
+/// A view, or a table stored by some extensions, has no system column `ctid`.
+const HAS_CTID_SQL: &str = r#"
+SELECT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_attribute a
+    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = $1
+      AND c.relname = $2
+      AND a.attname = 'ctid'
+      AND a.attnum < 0
+) AS has_ctid
+"#;
+
+/// Which of these columns the session prints in a way that does not lead back to
+/// the stored value: floats with `extra_float_digits` below 1 (`float4`,
+/// `float8`), and `timestamptz` with a time zone abbreviation.
+const INEXACT_TEXT_SQL: &str = r#"
+SELECT a.attname::text AS column_name
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+CROSS JOIN LATERAL (
+    SELECT CASE WHEN t.typbasetype <> 0 THEN t.typbasetype ELSE t.oid END AS oid
+) AS base
+WHERE n.nspname = $1
+  AND c.relname = $2
+  AND a.attname = ANY($3::text[])
+  AND a.attnum > 0
+  AND ((base.oid IN (700, 701)
+        AND pg_catalog.current_setting('extra_float_digits')::integer < 1)
+    OR (base.oid = 1184
+        AND pg_catalog.current_setting('DateStyle') NOT LIKE 'ISO%'))
+ORDER BY a.attnum
 "#;
 
 /// Combined result of a keyset-paginated browse query.
@@ -123,6 +161,95 @@ pub async fn inspect_table_columns_and_pk(
     Ok((columns, pk_columns))
 }
 
+async fn relation_has_ctid(client: &Client, schema: &str, table: &str) -> Result<bool, Diagnostic> {
+    client
+        .query_one(HAS_CTID_SQL, &[&schema, &table])
+        .await
+        .map(|row| row.get("has_ctid"))
+        .map_err(|err| from_query_error(&err, 1))
+}
+
+/// Refuses to continue from a value that was rounded on its way to the client,
+/// because the next page would then skip or repeat rows.
+async fn refuse_inexact_cursor(client: &Client, req: &BrowseRequest) -> Result<(), Diagnostic> {
+    let mut names: Vec<&str> = req.pk_columns.iter().map(String::as_str).collect();
+    names.extend(req.sort_outside_key());
+    let inexact = client
+        .query(INEXACT_TEXT_SQL, &[&req.schema, &req.table, &names])
+        .await
+        .map_err(|err| from_query_error(&err, 1))?;
+    let Some(row) = inexact.first() else {
+        return Ok(());
+    };
+    let column: String = row.get("column_name");
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!("cannot continue from a value of \"{column}\", because this session rounds it"),
+        "paging through a table",
+    )
+    .likely_cause("extra_float_digits is below 1, or DateStyle is not ISO")
+    .next_action("reset extra_float_digits and DateStyle for this session or role"))
+}
+
+/// Reads the sort value of the row that the cursor names, when the caller knows
+/// only its primary key, as `browse --after` does.
+async fn read_missing_sort_value(
+    client: &Client,
+    req: &mut BrowseRequest,
+) -> Result<(), Diagnostic> {
+    let Some(sort) = req.sort_outside_key().map(str::to_owned) else {
+        return Ok(());
+    };
+    let Some(cursor) = &mut req.cursor else {
+        return Ok(());
+    };
+    if cursor.sort.is_some() || cursor.pk_values.len() != req.pk_columns.len() {
+        // A wrong number of values is refused with its own words below.
+        return Ok(());
+    }
+    let key = req
+        .pk_columns
+        .iter()
+        .zip(&cursor.pk_values)
+        .map(|(column, value)| {
+            let value = value.as_deref().map_or_else(
+                || "NULL".to_owned(),
+                crate::query::identifiers::quote_literal,
+            );
+            format!("{} = {value}", quote_identifier(column))
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let sql = format!(
+        "SELECT {} FROM {}.{} WHERE {key} LIMIT 1;",
+        quote_identifier(&sort),
+        quote_identifier(&req.schema),
+        quote_identifier(&req.table),
+    );
+    let messages = client
+        .simple_query(&sql)
+        .await
+        .map_err(|err| from_query_error(&err, 1))?;
+    let found = messages.iter().find_map(|message| match message {
+        SimpleQueryMessage::Row(row) => Some(row.get(0).map(str::to_owned)),
+        _ => None,
+    });
+    let Some(value) = found else {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "the row to continue from is not in the table",
+            "paging through a sorted table",
+        )
+        .likely_cause("it was deleted, or the key value is not the one a page printed")
+        .next_action("start again from the first page, or continue from a row that exists"));
+    };
+    cursor.sort = Some(SortAnchor {
+        column: sort,
+        value,
+    });
+    Ok(())
+}
+
 /// Executes a bounded read-only keyset browse query and returns the trimmed page,
 /// [`ResultSet`], and derived navigation cursors.
 pub async fn browse_table_page(
@@ -136,6 +263,14 @@ pub async fn browse_table_page(
         if effective_req.pk_columns.is_empty() {
             effective_req.pk_columns = pks;
         }
+    }
+
+    if effective_req.pk_columns.is_empty() {
+        effective_req.has_ctid = relation_has_ctid(client, &req.schema, &req.table).await?;
+    }
+    if effective_req.cursor.is_some() {
+        refuse_inexact_cursor(client, &effective_req).await?;
+        read_missing_sort_value(client, &mut effective_req).await?;
     }
 
     let sql = build_keyset_browse_sql(&effective_req)?;
@@ -206,7 +341,7 @@ pub async fn browse_table_page(
     let next_cursor = if has_more {
         raw_text_rows
             .last()
-            .and_then(|row| extract_cursor_from_row(&columns, &effective_req.pk_columns, row))
+            .and_then(|row| cursor_for_row(&effective_req, &columns, row))
     } else {
         None
     };
@@ -214,7 +349,7 @@ pub async fn browse_table_page(
     let prev_cursor = if has_prev {
         raw_text_rows
             .first()
-            .and_then(|row| extract_cursor_from_row(&columns, &effective_req.pk_columns, row))
+            .and_then(|row| cursor_for_row(&effective_req, &columns, row))
     } else {
         None
     };

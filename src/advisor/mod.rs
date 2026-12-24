@@ -8,18 +8,233 @@
 
 use crate::query::identifiers::quote_identifier;
 use crate::query::value::ReportText;
+use crate::telemetry::missing::{self, MissingPart};
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod tests;
 
+/// One key column of an index, with everything that decides which searches and
+/// sort orders it serves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexKey {
+    /// Column or expression, as PostgreSQL writes it.
+    pub definition: String,
+    /// Operator class, by OID.
+    pub operator_class: u32,
+    /// Collation, by OID. Zero when the type has none.
+    pub collation: u32,
+    /// `DESC` and `NULLS FIRST`, as the bits of `pg_index.indoption`.
+    pub sort_options: i16,
+    /// Parameters of the operator class.
+    pub class_options: String,
+}
+
+/// What the advisor needs to know before it calls an index unnecessary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexFacts {
+    /// Schema name.
+    pub schema: String,
+    /// Table name.
+    pub table: String,
+    /// Index name.
+    pub index_name: String,
+    /// Access method, such as `btree`.
+    pub access_method: String,
+    /// Key columns in order.
+    pub keys: Vec<IndexKey>,
+    /// `INCLUDE` columns.
+    pub included: Vec<String>,
+    /// The `WHERE` condition of a partial index.
+    pub predicate: Option<String>,
+    /// Storage parameters.
+    pub storage_options: Vec<String>,
+    /// Whether the database depends on it for more than speed: it is unique or
+    /// primary, backs a constraint, is the replica identity, or belongs to the
+    /// index of a partitioned table.
+    pub enforces: bool,
+    /// Whether queries can use it. False while it is being built and after a
+    /// concurrent build that failed.
+    pub usable: bool,
+    /// Size on disk in bytes.
+    pub size_bytes: u64,
+    /// Scans recorded in `pg_stat_user_indexes`.
+    pub scans: u64,
+}
+
+impl IndexFacts {
+    fn columns(&self) -> Vec<String> {
+        self.keys
+            .iter()
+            .map(|key| key.definition.clone())
+            .chain(self.included.iter().cloned())
+            .collect()
+    }
+
+    /// Whether `other` answers every query that this index does, and why.
+    fn covered_by(&self, other: &Self) -> Option<RedundantReason> {
+        // A partial index holds other rows, and the access method decides which
+        // operators work, so neither may differ.
+        if !other.usable
+            || self.access_method != other.access_method
+            || self.predicate != other.predicate
+        {
+            return None;
+        }
+        let btree = self.access_method == "btree";
+        if self.keys == other.keys && self.included == other.included {
+            // Outside B-tree, storage parameters such as pages_per_range decide
+            // what the index is good for.
+            return (btree || self.storage_options == other.storage_options)
+                .then_some(RedundantReason::ExactDuplicate);
+        }
+        let leads = btree && other.keys.starts_with(&self.keys);
+        let carries_included = self.included.iter().all(|column| {
+            other.included.contains(column)
+                || other.keys.iter().any(|key| &key.definition == column)
+        });
+        (leads && carries_included).then_some(RedundantReason::PrefixCovered)
+    }
+}
+
+/// Finds the indexes that could be dropped without losing a rule or a plan.
+///
+/// An index that enforces something is never in the result, whatever else covers
+/// it. Of two equal indexes only one is.
+#[must_use]
+pub fn redundant_indexes(indexes: &[IndexFacts], min_size_bytes: u64) -> Vec<RedundantIndex> {
+    let mut found = Vec::new();
+    for current in indexes
+        .iter()
+        .filter(|index| index.usable && !index.enforces)
+    {
+        let same_table = indexes.iter().filter(|other| {
+            other.schema == current.schema
+                && other.table == current.table
+                && other.index_name != current.index_name
+        });
+        let cover = same_table
+            .filter_map(|other| Some((other, current.covered_by(other)?)))
+            .find(|(other, _)| {
+                // Two indexes that cover each other: keep the one that enforces
+                // something, then the larger, then the first by name.
+                other.covered_by(current).is_none()
+                    || other.enforces
+                    || (other.size_bytes, &current.index_name)
+                        > (current.size_bytes, &other.index_name)
+            });
+        let (covering_index, reason) = match cover {
+            Some((other, reason)) => (Some(other.index_name.clone()), reason),
+            None if current.scans == 0 && current.size_bytes >= min_size_bytes => {
+                (None, RedundantReason::Unused)
+            }
+            None => continue,
+        };
+        found.push(RedundantIndex {
+            schema: current.schema.clone(),
+            table: current.table.clone(),
+            index_name: current.index_name.clone(),
+            covering_index,
+            reason,
+            columns: current.columns(),
+            size_bytes: current.size_bytes,
+            scans: current.scans,
+        });
+    }
+    // An index named as the cover of another is needed once that one is gone.
+    let covers: Vec<_> = found
+        .iter()
+        .filter_map(|index| {
+            let cover = index.covering_index.clone()?;
+            Some((index.schema.clone(), index.table.clone(), cover))
+        })
+        .collect();
+    found.retain(|index| {
+        index.reason != RedundantReason::Unused
+            || !covers.iter().any(|(schema, table, cover)| {
+                (schema, table, cover) == (&index.schema, &index.table, &index.index_name)
+            })
+    });
+    found
+}
+
+/// A column stored in a B-tree index, as `ANALYZE` measured it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StoredColumn {
+    /// Average width in bytes of the values that are not NULL.
+    pub average_width: i32,
+    /// Fraction of NULL values.
+    pub null_fraction: f64,
+    /// `pg_type.typlen`: negative when the length varies.
+    pub type_length: i16,
+    /// Alignment in bytes.
+    pub alignment: usize,
+}
+
+/// How many pages a freshly built B-tree with these rows needs, or `None` when
+/// there is too little to go on.
+///
+/// Rounds up where it has to guess, so that an index is not called bloated for
+/// being wide. Duplicate values are stored once, which makes real indexes
+/// smaller than this, never larger.
+#[must_use]
+pub fn expected_btree_pages(
+    rows: f64,
+    columns: &[StoredColumn],
+    fillfactor: u32,
+    block_size: usize,
+) -> Option<u64> {
+    const ITEM_POINTER: usize = 4;
+    const TUPLE_HEADER: usize = 8;
+    const PAGE_OVERHEAD: usize = 24 + 16;
+    const MAX_ALIGN: usize = 8;
+
+    if rows < 0.0 || columns.is_empty() {
+        return None;
+    }
+    let mut data = 0usize;
+    let mut varies = false;
+    for column in columns {
+        let width = usize::try_from(column.average_width).ok()?;
+        // A short value of varying length needs no alignment.
+        let packed = column.type_length < 0 && width < 127;
+        varies |= column.type_length < 0;
+        if !packed {
+            data = data.next_multiple_of(column.alignment.max(1));
+        }
+        data += width;
+    }
+    // Lengths that vary round up by half the alignment on average.
+    let padded = if varies { data + MAX_ALIGN / 2 } else { data };
+    let data = data.next_multiple_of(MAX_ALIGN).max(padded);
+    let null_bitmap = if columns.iter().any(|column| column.null_fraction > 0.0) {
+        MAX_ALIGN
+    } else {
+        0
+    };
+    let tuple = ITEM_POINTER + TUPLE_HEADER + null_bitmap + data;
+    let usable = block_size.checked_sub(PAGE_OVERHEAD)? * fillfactor.clamp(10, 100) as usize / 100;
+    let per_page = (usable / tuple).max(1) as f64;
+    let mut pages = 1.0;
+    let mut level = (rows / per_page).ceil().max(1.0);
+    while level > 1.0 {
+        pages += level;
+        level = (level / per_page.max(2.0)).ceil();
+    }
+    Some((pages + 1.0) as u64)
+}
+
+/// What the scan counter does and does not show.
+pub const UNUSED_NOTE: &str =
+    "UNUSED: no scan on this server since its statistics began. A standby counts its own scans.";
+
 /// Reason an index was flagged as redundant or sub-optimal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RedundantReason {
-    /// Two or more indexes with identical column list and indexing method.
+    /// Another index has the same keys, condition and access method.
     ExactDuplicate,
-    /// Single-column or shorter leading prefix covered by a wider composite index.
+    /// A wider B-tree index begins with the same keys and has the same condition.
     PrefixCovered,
     /// Index has recorded zero scans on a table larger than the minimum threshold.
     Unused,
@@ -174,9 +389,67 @@ pub struct AdvisorReport {
     pub hypo_tests: Vec<HypoIndexTestResult>,
     /// Whether HypoPG extension is installed in the target database.
     pub hypopg_installed: bool,
+    /// B-tree indexes whose bloat could not be estimated, because their table was
+    /// never analyzed or its statistics are hidden from this role.
+    #[serde(default)]
+    pub bloat_not_estimated: u64,
+    /// Parts that could not be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_available: Vec<MissingPart>,
 }
 
 impl AdvisorReport {
+    /// Why the bloat figures are missing, or `None` when they were read.
+    #[must_use]
+    pub fn bloat_missing(&self) -> Option<&str> {
+        missing::reason(&self.not_available, "bloated_indexes")
+    }
+
+    /// Why the foreign key check is missing, or `None` when it was read.
+    #[must_use]
+    pub fn foreign_keys_missing(&self) -> Option<&str> {
+        missing::reason(&self.not_available, "unindexed_foreign_keys")
+    }
+
+    /// How many bloated indexes were found, or `unknown`.
+    #[must_use]
+    pub fn bloat_count_label(&self) -> String {
+        self.bloat_missing().map_or_else(
+            || self.bloated_indexes.len().to_string(),
+            |_| "unknown".to_owned(),
+        )
+    }
+
+    /// How many foreign keys have no index, or `unknown`.
+    #[must_use]
+    pub fn foreign_key_count_label(&self) -> String {
+        self.foreign_keys_missing().map_or_else(
+            || self.unindexed_foreign_keys.len().to_string(),
+            |_| "unknown".to_owned(),
+        )
+    }
+
+    /// The health score, or `unknown` when a part of it could not be read.
+    #[must_use]
+    pub fn health_label(&self) -> String {
+        if self.not_available.is_empty() {
+            format!("{}%", self.health_score())
+        } else {
+            "unknown".to_owned()
+        }
+    }
+
+    /// What to say about indexes without a bloat estimate, if there are any.
+    #[must_use]
+    pub fn bloat_not_estimated_note(&self) -> Option<String> {
+        (self.bloat_not_estimated > 0).then(|| {
+            format!(
+                "{} B-tree index(es) could not be estimated: run ANALYZE on their tables, or use a role that may read them.",
+                self.bloat_not_estimated
+            )
+        })
+    }
+
     /// Calculates overall index health score from 0% (poor) to 100% (flawless).
     #[must_use]
     pub fn health_score(&self) -> u8 {
@@ -188,7 +461,9 @@ impl AdvisorReport {
                 .filter(|b| b.bloat_pct >= 30.0)
                 .count()
                 * 4;
-        100u8.saturating_sub(issues as u8).max(10)
+        100u8
+            .saturating_sub(u8::try_from(issues).unwrap_or(u8::MAX))
+            .max(10)
     }
 
     /// Total reclaimable disk space in bytes (redundant index sizes + wasted bloat).
@@ -212,12 +487,12 @@ impl AdvisorReport {
         let _ = writeln!(out, "=== Ignatius Index Advisor & Bloat Forensics ===");
         let _ = writeln!(
             out,
-            "Health Score: {}% | Reclaimable: {} | Redundant: {} | Bloated: {} | Unindexed FKs: {}",
-            self.health_score(),
+            "Health Score: {} | Reclaimable: {} | Redundant: {} | Bloated: {} | Unindexed FKs: {}",
+            self.health_label(),
             self.format_reclaimable(),
             self.redundant_indexes.len(),
-            self.bloated_indexes.len(),
-            self.unindexed_foreign_keys.len()
+            self.bloat_count_label(),
+            self.foreign_key_count_label()
         );
         let _ = writeln!(
             out,
@@ -225,7 +500,7 @@ impl AdvisorReport {
             if self.hypopg_installed {
                 "ENABLED"
             } else {
-                "NOT INSTALLED (run 'CREATE EXTENSION hypopg;')"
+                "NOT INSTALLED (no other section needs it)"
             }
         );
         let _ = writeln!(out);
@@ -255,13 +530,23 @@ impl AdvisorReport {
                         truncate_str(covered, 24)
                     );
                 }
+                if self
+                    .redundant_indexes
+                    .iter()
+                    .any(|index| index.reason == RedundantReason::Unused)
+                {
+                    out.push_str(UNUSED_NOTE);
+                    out.push_str("\n");
+                }
             }
             let _ = writeln!(out);
         }
 
         if matches!(section, AdvisorSection::All | AdvisorSection::Bloat) {
             let _ = writeln!(out, "-- B-Tree Index Bloat Forensics --");
-            if self.bloated_indexes.is_empty() {
+            if let Some(reason) = self.bloat_missing() {
+                let _ = writeln!(out, "{}", missing::line(reason));
+            } else if self.bloated_indexes.is_empty() {
                 let _ = writeln!(out, "No bloated indexes exceeding threshold detected.");
             } else {
                 let _ = writeln!(
@@ -284,12 +569,17 @@ impl AdvisorReport {
                     );
                 }
             }
+            if let Some(note) = self.bloat_not_estimated_note() {
+                let _ = writeln!(out, "{note}");
+            }
             let _ = writeln!(out);
         }
 
         if matches!(section, AdvisorSection::All | AdvisorSection::Unindexed) {
             let _ = writeln!(out, "-- Unindexed Foreign Keys --");
-            if self.unindexed_foreign_keys.is_empty() {
+            if let Some(reason) = self.foreign_keys_missing() {
+                let _ = writeln!(out, "{}", missing::line(reason));
+            } else if self.unindexed_foreign_keys.is_empty() {
                 let _ = writeln!(out, "All foreign keys have supporting child indexes.");
             } else {
                 let _ = writeln!(
@@ -312,6 +602,11 @@ impl AdvisorReport {
             let _ = writeln!(out);
         }
 
+        if section == AdvisorSection::Hypo && self.hypo_tests.is_empty() {
+            out.push_str(
+                "No hypothetical index was tested: this version has no command that tests one.\n",
+            );
+        }
         if matches!(section, AdvisorSection::All | AdvisorSection::Hypo)
             && !self.hypo_tests.is_empty()
         {
@@ -336,7 +631,7 @@ impl AdvisorReport {
     /// Renders the snapshot as formatted JSON.
     #[must_use]
     pub fn render_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+        missing::json(self, &self.not_available)
     }
 
     /// Renders plain text output suitable for screen readers and simple pipes.

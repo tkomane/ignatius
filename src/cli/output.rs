@@ -165,7 +165,60 @@ pub fn write_execution(
     }
 }
 
+/// What to do when two result columns have one name.
+pub(crate) const REPEATED_COLUMN_ADVICE: &str =
+    "give each column its own name, for example SELECT a.id AS a_id, b.id AS b_id";
+
+/// The diagnostic for a result that the chosen format cannot hold.
+///
+/// The SQL was sent before its column names were known, so a script must not read
+/// the refusal as "nothing happened".
+pub(crate) fn refusal(error: &io::Error) -> crate::diagnostics::Diagnostic {
+    let headline = error.to_string();
+    let next = if headline.starts_with(REPEATED_JSON_COLUMN) || headline == REPEATED_INSERT_COLUMN {
+        REPEATED_COLUMN_ADVICE
+    } else {
+        "run a single statement, or choose a format that carries result sets"
+    };
+    crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Usage,
+        headline,
+        "writing results",
+    )
+    .likely_cause(
+        "the SQL was already sent when the result named its columns, so a statement that writes \
+         may have taken effect",
+    )
+    .next_action(next)
+}
+
+const REPEATED_JSON_COLUMN: &str = "JSON output keeps one value for each name";
+const REPEATED_INSERT_COLUMN: &str = "INSERT output refuses duplicate result column labels";
+
+/// Refuses column names that a JSON object cannot carry.
+///
+/// Renaming the second one would be a guess that a script could take for a real
+/// column, so the caller names it instead, as SQL INSERT output already asks.
+pub(crate) fn validate_json_columns(columns: &[String]) -> io::Result<()> {
+    let repeated = crate::query::result::repeated_columns(columns);
+    if repeated.is_empty() {
+        return Ok(());
+    }
+    let names = repeated
+        .iter()
+        .map(|name| quote_identifier(name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(invalid_input(&format!(
+        "{REPEATED_JSON_COLUMN}, and more than one result column is named {names}"
+    )))
+}
+
 fn write_json(out: &mut impl Write, sets: &[&ResultSet]) -> io::Result<()> {
+    // Every result set is checked before the first byte, as for SQL INSERT.
+    for set in sets.iter().filter(|set| set.is_available()) {
+        validate_json_columns(&set.columns)?;
+    }
     let payload: Vec<serde_json::Value> = sets
         .iter()
         .map(|set| {
@@ -213,6 +266,7 @@ fn write_ndjson(out: &mut impl Write, set: &ResultSet) -> io::Result<()> {
     if !set.is_available() {
         return Ok(());
     }
+    validate_json_columns(&set.columns)?;
     for row in &set.rows {
         let object: serde_json::Map<String, serde_json::Value> = set
             .columns
@@ -367,9 +421,7 @@ fn validate_insert_set(set: &ResultSet) -> io::Result<()> {
     }
     let mut names = std::collections::HashSet::with_capacity(set.columns.len());
     if set.columns.iter().any(|name| !names.insert(name.as_str())) {
-        return Err(invalid_input(
-            "INSERT output refuses duplicate result column labels",
-        ));
+        return Err(invalid_input(REPEATED_INSERT_COLUMN));
     }
     for row in &set.rows {
         validate_insert_row(&set.columns, row)?;
@@ -580,6 +632,9 @@ impl StreamWriter {
         if self.format == Format::Insert {
             validate_insert_set(&ResultSet::new(self.columns.clone(), 0))?;
             return Ok(());
+        }
+        if self.format == Format::Ndjson {
+            validate_json_columns(&self.columns)?;
         }
         if !self.options.header || self.format == Format::Ndjson {
             return Ok(());
