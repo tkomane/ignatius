@@ -111,6 +111,8 @@ Query error: relation "orders" does not exist
 ```
 
 The headline is the server's own message. `While` is what the client was doing.
+Control characters in the server's text are escaped, as `ignatius query` does in a
+table, and a line after its first starts with `|`. JSON keeps the text exact.
 `Position` preserves PostgreSQL's one-based character coordinate and `Location`
 is the mapped editor coordinate when the submitted statement and buffer still
 match. The source excerpt is sanitized and line-oriented; a missing, internal,

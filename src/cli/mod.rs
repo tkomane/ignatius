@@ -4866,6 +4866,22 @@ async fn maintain_until_answered(
     cancel_on_ctrl_c(err, &cancellation, "the server", work).await
 }
 
+/// Writes what PostgreSQL reported during maintenance, escaped.
+///
+/// A verbose report names tables and runs over several lines, so those lines are
+/// kept and marked rather than joined.
+fn write_maintenance_notices(err: &mut impl Write, notices: &[String]) -> Result<(), Diagnostic> {
+    for notice in notices {
+        writeln!(
+            err,
+            "{}",
+            crate::query::value::sanitize_lines_for_display(notice, "  | ")
+        )
+        .map_err(io_diagnostic)?;
+    }
+    Ok(())
+}
+
 fn run_maintain(
     args: &MaintainArgs,
     paths: &Paths,
@@ -4974,12 +4990,15 @@ fn run_maintain(
             };
 
             let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
-            for notice in &res.notices {
-                writeln!(err, "{notice}").map_err(io_diagnostic)?;
-            }
+            write_maintenance_notices(err, &res.notices)?;
             writeln!(out, "{}", res.message).map_err(io_diagnostic)?;
             if presentation.verbose {
-                writeln!(err, "Executed: {}", res.executed_sql).map_err(io_diagnostic)?;
+                writeln!(
+                    err,
+                    "Executed: {}",
+                    crate::query::sanitize_for_display(&res.executed_sql)
+                )
+                .map_err(io_diagnostic)?;
             }
         }
         MaintainAction::Analyze { table, verbose } => {
@@ -4991,9 +5010,7 @@ fn run_maintain(
             };
 
             let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
-            for notice in &res.notices {
-                writeln!(err, "{notice}").map_err(io_diagnostic)?;
-            }
+            write_maintenance_notices(err, &res.notices)?;
             writeln!(out, "{}", res.message).map_err(io_diagnostic)?;
         }
         MaintainAction::Reindex {
@@ -5035,9 +5052,7 @@ fn run_maintain(
             };
 
             let res = rt.block_on(maintain_until_answered(&session, &opts, err))?;
-            for notice in &res.notices {
-                writeln!(err, "{notice}").map_err(io_diagnostic)?;
-            }
+            write_maintenance_notices(err, &res.notices)?;
             writeln!(out, "{}", res.message).map_err(io_diagnostic)?;
         }
     }

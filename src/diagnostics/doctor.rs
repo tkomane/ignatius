@@ -11,6 +11,7 @@
 use crate::config::paths::Paths;
 use crate::config::store::{ConfigSource, Loaded};
 use crate::diagnostics::Diagnostic;
+use crate::query::value::sanitize_for_display;
 use std::path::Path;
 
 /// Outcome of a single check.
@@ -187,10 +188,15 @@ impl Report {
                 "{:<7} {:<width$}  {}\n",
                 check.status.label(),
                 check.name,
-                check.detail
+                sanitize_for_display(&check.detail)
             ));
             if let Some(action) = &check.next_action {
-                out.push_str(&format!("{:<7} {:<width$}  -> {}\n", "", "", action));
+                out.push_str(&format!(
+                    "{:<7} {:<width$}  -> {}\n",
+                    "",
+                    "",
+                    sanitize_for_display(action)
+                ));
             }
         }
         let (ok, warn, fail, skipped) = self.counts();

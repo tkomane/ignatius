@@ -149,6 +149,28 @@ pub fn sanitize_for_display(value: &str) -> String {
     out
 }
 
+/// Escapes text that may run over several lines, such as a server's error detail.
+///
+/// The text's own line breaks stay line breaks, so a call stack or a verbose
+/// report can still be read. Every line after the first starts with `gutter`,
+/// which the caller chooses so that no line of the text can pass for a line of
+/// the report around it. Everything else is escaped as in
+/// [`sanitize_for_display`].
+#[must_use]
+pub fn sanitize_lines_for_display(value: &str, gutter: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for (index, line) in value.trim_end_matches(['\r', '\n']).split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+            out.push_str(gutter);
+        }
+        out.push_str(&sanitize_for_display(
+            line.strip_suffix('\r').unwrap_or(line),
+        ));
+    }
+    out
+}
+
 /// Display width in terminal cells, counting wide characters as two.
 #[must_use]
 pub fn display_width(text: &str) -> usize {

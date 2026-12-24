@@ -12,6 +12,18 @@ before trusting anything else.
 - **Why not something simpler**: Intel Macs are reported to be dropped too, and a self-hosted runner on a public repository would run strangers' code.
 - **Limits**: when GitHub has no Macs, the check stays pending, for up to five and a half hours, and so does a merge. The weekly run no longer includes macOS.
 
+## Error messages escape what the server sends - 24 December 2026
+
+- **What was wrong**: `Diagnostic::render_plain` wrote the server's message, detail, hint and call stack to the terminal as they came, for every command. An exception or a table name could control the terminal or forge a line such as `Next:`. The `connect --check` report and the messages of `ignatius maintain` had the same fault. `SECURITY.md` says no value can.
+- **What changed**:
+  - `render_plain` escapes every part of a diagnostic when it prints it, and so does its `Display`. The fields stay exact, so `--json` is unchanged.
+  - `sanitize_lines_for_display` in `src/query/value.rs` escapes text that may run over several lines. It keeps the line breaks and starts each later line with a gutter, because a call stack or a `VACUUM VERBOSE` report on one line could not be read.
+  - `Report::render_plain` in `src/diagnostics/doctor.rs` and `write_maintenance_notices` in `src/cli/mod.rs` escape too. `maintain --verbose` also escapes the SQL it says it ran.
+- **Known gaps, not fixed here**:
+  - The other reports in the entry below still print names or text from the server unescaped. `pool-stats` belongs on that list too, found by reading. `listen` no longer does: its table escapes the payload.
+  - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters.
+- **Verification**: recorded in the pull request.
+
 ## The routine tables escape what the server sends - 22 December 2026
 
 - **What was wrong**: `ignatius run-routine` and `profile-routine` wrote server text into their tables as it came, so a returned value, a notice, a name or a line of the routine's source could control the terminal or forge output. `SECURITY.md` says no value can.
@@ -19,8 +31,8 @@ before trusting anything else.
 - **Output change**: a line break inside a value or a notice shows as `\n` and a tab as `\t`, so each record is one line. The profile's invocation SQL keeps its own lines, now all indented. The JSON is unchanged and exact.
 - **`--output` with the table format**: the file holds the same escaped text as the terminal. `ignatius query` gives no file to match, because it refuses `--format table --output`: it streams, and a table needs every row first. These commands hold the whole result already, and a table file is read in a terminal too. `--format json` is the exact form.
 - **Known gaps found on the way, not fixed here**:
-  - Error messages: `Diagnostic::render_plain` prints the server's words as they came, for every command, so a routine that raises an exception still reaches the terminal unescaped.
-  - Other reports print names or text from the server unescaped. Seen live on PostgreSQL 18.7: `activity`, `wal-stats`, `audit`, `index-advisor`, `sync`, `replication`, `cluster`, `diff` (tree), `diagram`, `seed` (table) and the messages of `maintain ... --verbose`. By reading alone: `listen`, `maintain progress`, `mask-rules`, `growth`, `partition` and `profile-queries`.
+  - Error messages: `Diagnostic::render_plain` prints the server's words as they came, for every command, so a routine that raises an exception still reaches the terminal unescaped (addressed by the entry above).
+  - Other reports print names or text from the server unescaped. Seen live on PostgreSQL 18.7: `activity`, `wal-stats`, `audit`, `index-advisor`, `sync`, `replication`, `cluster`, `diff` (tree), `diagram`, `seed` (table) and the messages of `maintain ... --verbose` (addressed by the entry above). By reading alone: `listen`, `maintain progress`, `mask-rules`, `growth`, `partition` and `profile-queries`.
   - `ddl`, `diff` and `seed` write SQL that must stay exact, so a hostile name in it needs a decision, not only an escape.
   - `ignatius listen` panics on every call: the sleep in `run_listen` is created outside the runtime.
   - `ignatius growth` fails when a table has no TOAST table, because `toast_bytes` is NULL then.

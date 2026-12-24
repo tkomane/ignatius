@@ -189,3 +189,14 @@ fn sanitised_output_is_stable_under_repetition() {
     let once = sanitize_for_display(value);
     assert_eq!(sanitize_for_display(&once), once);
 }
+
+#[test]
+fn text_of_several_lines_keeps_them_behind_the_gutter() {
+    assert_eq!(
+        sanitize_lines_for_display("one\ttab\r\ntwo\u{1b}[2J\n\nfour\n", "  | "),
+        "one\\ttab\n  | two\\x1B[2J\n  | \n  | four"
+    );
+    // A carriage return alone could overwrite the line it is on.
+    assert_eq!(sanitize_lines_for_display("a\rb", "> "), "a\\rb");
+    assert_eq!(sanitize_lines_for_display("", "> "), "");
+}
