@@ -263,8 +263,12 @@ fn a_script_that_follows_browse_sees_every_row_once_whatever_the_type() {
 #[test]
 fn browse_never_continues_from_a_float_that_was_rounded_however_it_is_wrapped() {
     let setup = "CREATE DOMAIN inner_ratio AS float8; CREATE DOMAIN ratio AS inner_ratio; \
-         CREATE TABLE wrapped (id int PRIMARY KEY, n int, nested ratio, list float8[], span numrange); \
-         INSERT INTO wrapped SELECT g, g, g / 3.0, ARRAY[g / 3.0], numrange(g, g + 1) \
+         CREATE TYPE share AS (part ratio, label text); \
+         CREATE TYPE ratio_range AS RANGE (subtype = float8); \
+         CREATE TABLE wrapped (id int PRIMARY KEY, n int, nested ratio, list float8[], \
+             shares share[], ranges ratio_range[], span numrange); \
+         INSERT INTO wrapped SELECT g, g, g / 3.0, ARRAY[g / 3.0], ARRAY[(g / 3.0, 'x')::share], \
+             ARRAY[ratio_range(g / 3.0, 9)], numrange(g, g + 1) \
          FROM generate_series(1, 9) g";
     let Some(schema) = Schema::new("wrapped", setup) else {
         return;
@@ -279,7 +283,14 @@ fn browse_never_continues_from_a_float_that_was_rounded_however_it_is_wrapped() 
         ),
     );
     let table = format!("{}.wrapped", schema.name);
-    for (column, code) in [("nested", 2), ("list", 2), ("n", 0), ("span", 0)] {
+    for (column, code) in [
+        ("nested", 2),
+        ("list", 2),
+        ("shares", 2),
+        ("ranges", 2),
+        ("n", 0),
+        ("span", 0),
+    ] {
         let page = run(&[
             "browse",
             &role.login(),

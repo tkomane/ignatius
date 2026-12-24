@@ -1049,7 +1049,7 @@ impl Script {
                     quote_identifier(&new.name),
                     new.data_type
                 );
-            } else if rounds(&new.data_type) {
+            } else if rounds(&old.data_type, &new.data_type) {
                 self.comment(&format!(
                     "The values of {table}.{} change from {} to {}, and PostgreSQL rounds what does not fit",
                     new.name, old.data_type, new.data_type
@@ -1120,29 +1120,48 @@ impl Script {
     }
 }
 
+/// A type as `format_type` writes it: the name, the numbers in parentheses and
+/// whether it is an array. The numbers can stand inside the name, as in
+/// `timestamp(3) without time zone[]`.
+fn type_parts(data_type: &str) -> (String, Option<&str>, bool) {
+    let plain = data_type.split(" COLLATE ").next().unwrap_or_default();
+    let element = plain.trim_end_matches("[]");
+    let is_array = element.len() < plain.len();
+    match element.split_once('(') {
+        Some((name, rest)) => {
+            let (numbers, suffix) = rest.split_once(')').unwrap_or((rest, ""));
+            (format!("{name}{suffix}"), Some(numbers), is_array)
+        }
+        None => (element.to_owned(), None, is_array),
+    }
+}
+
 /// Whether PostgreSQL changes the type without `USING`: between two lengths of
 /// one type, and to a character type. A value that is too long then stops the
 /// script, where a cast would cut it off and say nothing.
 fn converts_without_cast(old: &str, new: &str) -> bool {
-    // `character varying(3)[]` is `character varying` and an array.
-    let parts = |data_type: &str| {
-        let plain = data_type.split(" COLLATE ").next().unwrap_or_default();
-        let element = plain.trim_end_matches("[]");
-        let name = element.split('(').next().unwrap_or_default().to_owned();
-        (name, element.len() < plain.len())
-    };
-    let ((old, old_array), (new, new_array)) = (parts(old), parts(new));
+    let ((old, _, old_array), (new, _, new_array)) = (type_parts(old), type_parts(new));
     old_array == new_array
         && (old == new || matches!(new.as_str(), "text" | "character varying" | "character"))
 }
 
-/// Whether PostgreSQL rounds a value to the precision of this type, where a text
-/// that is too long is an error. `numeric(5,0)` stores 1.5 as 2 without a word.
-fn rounds(data_type: &str) -> bool {
-    data_type.contains('(')
-        && ["numeric", "time", "interval"]
-            .iter()
-            .any(|name| data_type.starts_with(name))
+/// Whether a change that needs no cast can round a value, where a text that is
+/// too long is an error. `numeric(5,0)` stores 1.5 as 2 without a word.
+fn rounds(old: &str, new: &str) -> bool {
+    // The digits kept after the decimal point of a number or of the seconds.
+    let digits = |data_type: &str| {
+        let (name, numbers, _) = type_parts(data_type);
+        let (unlimited, numbers) = match name.as_str() {
+            "numeric" => (
+                i32::MAX,
+                numbers.map(|n| n.split_once(',').map_or("0", |n| n.1)),
+            ),
+            name if name.starts_with("time") || name.starts_with("interval") => (6, numbers),
+            _ => return None,
+        };
+        numbers.map_or(Some(unlimited), |n| n.trim().parse().ok())
+    };
+    matches!((digits(old), digits(new)), (Some(old), Some(new)) if new < old)
 }
 
 /// Generates a reviewable, transactional SQL migration script that changes the
