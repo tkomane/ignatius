@@ -31,6 +31,13 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
+**This candidate is out of date.** It is the last rehearsal that passed on every
+target. `main` has since changed the TLS provider, which adds C code to each
+binary, and much else. A rehearsal of `71c3731c` on 22 December 2026 passed on
+Linux and Windows, but GitHub gave three of its four macOS jobs no machine and it
+kept no aggregate. Rehearse current `main` before choosing a release commit.
+[Incomplete rehearsal](https://github.com/tkomane/ignatius/actions/runs/51015425198)
+
 Version `0.1.0` was rehearsed on 20 November 2026 from source
 `5e5712a25e75f08b02df7525b283d7a81ac355c9` as `ci/44721590021-1`.
 The run-scoped Actions aggregate is `release-candidate-aggregate-44721590021-1`,
@@ -93,11 +100,21 @@ retention, and exact publication authorization remain open.
 
 ### Owner release decision checklist (ADR-0008)
 
-1. **Candidate source and tag.** Match the product version to its
-   `CHANGELOG.md` heading (`notes_reference.entry`). Obtain owner approval
-   for the exact tag and clean commit on `main` before tagging. Pushing the
-   approved tag triggers the non-publishing candidate build and its source
-   preflight.
+1. **Candidate source and tag.** Give the version one `CHANGELOG.md` heading
+   that is exactly `## [<product_version>]`, with the date on a line below it.
+   The release record looks that heading up. Rehearse the exact commit on
+   `main` first, both `release.yml` and `release-sign.yml`: a ruleset forbids
+   moving or deleting a `v*` tag, and a tagged release is signed by the
+   workflow file at the tag, so a fault found after tagging costs the version
+   number. Obtain owner approval for the exact tag and clean commit before
+   tagging. Pushing the approved tag triggers the non-publishing candidate
+   build, which stops at once when the tag does not match `Cargo.toml`, `main`
+   or the changelog. Use a plain tag (`git tag v<product_version> <commit>`):
+   signing compares the tag with the commit.
+
+   A rehearsal on `main` cannot prove the tag's own signing identity. Releasing
+   a prerelease version such as `0.1.0-rc.1` through every step first proves it
+   without risking `0.1.0`.
 2. **Signing and provenance identities (configured 2026-12-22).** Under the
    owner-delegated ADR-0008 trust configuration:
    - Signing workflow: `.github/workflows/release-sign.yml`
@@ -118,21 +135,38 @@ retention, and exact publication authorization remain open.
    `trust-verification-summary.json`, `runtime/*.json`) are promoted into
    git under `release-evidence/runs/<product_version>/<run_id>-<attempt>/`.
    Binary archives remain permanently hosted on the immutable GitHub Release
-   for `v<product_version>` alongside `THIRD_PARTY_NOTICES.md`.
+   for `v<product_version>`. An archive holds only the binary, so attach
+   `LICENSE`, `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt` beside
+   them: the licences of the included code ask for their notices to travel
+   with it. The workflow artifacts are the only copy until then, and expire
+   after 7 days (candidate) and 30 days (trust bundle).
 4. **Sign, attest and verify.** Dispatch `.github/workflows/release-sign.yml`
-   against the completed `release.yml` run ID, attempt, and exact frozen
-   `source_revision`. It re-verifies `manifest verify` and `sbom candidate bind`,
-   signs with `cosign sign-blob`, attests with `actions/attest-build-provenance`,
-   runs `xtask release trust verify`, and independently verifies with
-   `cosign verify-blob` and `gh attestation verify` before uploading the trust
-   bundle artifact. [Verifier commands](#independent-cryptographic-verification)
+   on the ref whose identity the signature must carry. For a release that is
+   the tag, and the candidate must be the tag's own `release.yml` run:
+
+   ~~~sh
+   gh workflow run release-sign.yml --ref v<product_version> \
+     -f candidate_run=RUN_ID -f candidate_attempt=ATTEMPT \
+     -f source_revision=FULL_SOURCE_REVISION
+   ~~~
+
+   `ATTEMPT` is the last number in the name of the retained aggregate
+   artifact. For a rehearsal use `--ref main` and a run dispatched on `main`;
+   its signature names `main` and is never promoted. The workflow re-verifies
+   `manifest verify`, `sbom candidate bind` and the reproducibility receipt,
+   signs with `cosign sign-blob`, attests with
+   `actions/attest-build-provenance`, runs `xtask release trust verify`, and
+   independently verifies with `cosign verify-blob` and
+   `gh attestation verify` before uploading the trust bundle artifact.
+   [Verifier commands](#independent-cryptographic-verification)
 5. **Remaining platform and governance closures.** Complete human hand use in
    installed Warp (`macOS`), Windows 11 Terminal (`001 T051`), Linux desktop
    (`001 T052`), and human VoiceOver/NVDA auditory review (`007 T032`/`T033`),
    plus registrar/trademark legal clearance and live `SECURITY.md` submission
    receipt testing.
 6. **Readiness and publication.** Validate the aggregate with
-   `cargo --locked xtask release validate <record-path>` and run
+   `cargo --locked xtask release validate <record-path>`, then
+   [promote the signed candidate](#promote-a-signed-candidate) and run
    `cargo --locked xtask release check <record-path>` for readiness. Present
    the evidence and open blockers to the owner. Publication requires
    separate owner approval for the exact product version, source
@@ -364,11 +398,16 @@ unsupported or identity-mismatched inputs fail closed. Earlier rehearsals and
 their retained file sets are recorded below. The readiness assertion and byte
 reproducibility evidence remain part of the rehearsal.
 
-The run-attempt identity intentionally prevents mixing target bytes from partial
-reruns. If one archive job needs retrying, use **Re-run all jobs** or start a
-fresh full dispatch. A partial rerun leaves the aggregate without three bundles
-from one attempt and fails with an actionable recovery instruction instead of
-assembling mixed-attempt evidence.
+The source job names the candidate once, from its run ID and attempt, and every
+later job uses that name. GitHub cancels a macOS job that waited 15 minutes
+without a machine, about three in ten during December 2026. Such a job produced
+nothing, so **Re-run failed jobs** (`gh run rerun RUN_ID --failed`) completes the
+same candidate, as often as needed. Use it for a job that failed on its own
+runner too: that job retained nothing either.
+
+A target that already retained its bundle refuses to build again under the same
+name, so one candidate never has two sets of bytes for a target. For a new
+candidate use **Re-run all jobs** or a fresh dispatch.
 
 The GNU/Linux archive and both repeat builds run on GitHub's `ubuntu-24.04`
 image. The archived binary also runs there for the install and rollback checks
@@ -390,8 +429,9 @@ silently replaced or redirected through a directory symlink.
 
 ### Windows live archive diagnostic
 
-Use the run ID and attempt of a successful non-publishing rehearsal dispatched
-on `main`, and the full source revision in its retained manifest.
+Use the run ID of a successful non-publishing rehearsal dispatched on `main`,
+the attempt in the name of its aggregate artifact, and the full source revision
+in its retained manifest.
 
 ~~~sh
 gh workflow run windows-archive-runtime-diagnostic.yml --ref main \
@@ -1056,20 +1096,14 @@ official standalone verifiers.
 
 #### Sigstore keyless signature verification (cosign)
 
+Use cosign 3 or later, which reads this bundle format by default.
+
 Set `APPROVED_SIGNER_IDENTITY` to the exact certificate identity from the
 owner-approved trust decision for this release. It must include the workflow
 reference. Pass the GitHub Actions OIDC issuer with that identity.
 [Cosign verification options](https://docs.sigstore.dev/cosign/verifying/verify/)
 
 ```bash
-# Verification using individual signature and certificate sidecars:
-cosign verify-blob "$ARCHIVE" \
-  --certificate "$ARCHIVE.pem" \
-  --signature "$ARCHIVE.sig" \
-  --certificate-identity "${APPROVED_SIGNER_IDENTITY:?Set the approved workflow identity}" \
-  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
-
-# Verification using the Sigstore bundle sidecar:
 cosign verify-blob "$ARCHIVE" \
   --bundle "$ARCHIVE.sigstore.json" \
   --certificate-identity "${APPROVED_SIGNER_IDENTITY:?Set the approved workflow identity}" \
@@ -1104,6 +1138,41 @@ slsa-verifier verify-artifact "$ARCHIVE" \
   --source-tag "${APPROVED_VERSION_TAG:?Set the approved release tag}" \
   --print-provenance
 ```
+
+### Promote a signed candidate
+
+`release check` reads one record and one evidence index. The workflows retain
+the parts, and no workflow writes `verified` into a record: that word is the
+operator's, after the two commands above passed on the downloaded archives.
+Start from the aggregate of the tag's run, whose record is a `candidate` with a
+`clean` source. The aggregate of an untagged rehearsal is `blocked` and cannot
+be promoted.
+
+~~~sh
+version=0.1.0; candidate=RUN_ID-ATTEMPT          # as in the artifact names
+aggregate=PATH_TO_AGGREGATE; trust=PATH_TO_TRUST_BUNDLE
+approval=approval:OWNER_REFERENCE                # recorded owner authorization
+evidence="release-evidence/runs/$version/$candidate"
+
+mkdir -p "$evidence/runtime"
+cp "$aggregate"/evidence/* "$trust"/*.sigstore.json "$trust"/*.intoto.jsonl \
+  "$trust/trust-verification-summary.json" "$evidence/"
+cp "$aggregate"/runtime/*.json "$evidence/runtime/"
+jq --arg approval "$approval" '.records[0] |= (
+    .artefacts[] |= (.signature_status = "verified" | .provenance_status = "verified")
+    | .evidence_reference.status = "complete"
+    | .status = "ready"
+    | .state_history += [{from: "candidate", to: "ready"}]
+    | .authorization_reference = $approval)' \
+  "$aggregate/record/release-record.json" > "$evidence/release-record.json"
+jq '.records[0] | {schema_version, product_version, source_revision,
+    inventory_status: "verified", artefacts}' \
+  "$evidence/release-record.json" > "$evidence/index.json"
+cargo --locked xtask release check "$evidence/release-record.json"
+~~~
+
+The final record also replaces the local rehearsal record of the same version in
+`release-notes/catalog.json`, which allows one record for each version.
 
 ### Dependency vulnerability triage and emergency patch releases
 
@@ -1145,7 +1214,7 @@ When an advisory is reported:
 #### Emergency patch release procedure
 
 1. Record the CVE or RUSTSEC ID and patch summary in `CHANGELOG.md` under a new
-   patch version section (for example `## [0.1.1] - YYYY-MM-DD`).
+   patch version section (for example `## [0.1.1]`, with nothing after it).
 2. Increment the patch version in `Cargo.toml` (for example `version = "0.1.1"`).
 3. Validate locally:
    ```bash
@@ -1194,15 +1263,18 @@ ensure compromised identities cannot publish or validate releases:
 
 ## Steps
 
-1. Update `CHANGELOG.md` under a new version heading. The changelog is the single
-   source of release notes, and `New`, `Improved`, `Fixed`, `Security` and
-   `Known limitations` are generated from it.
-2. Update the version in `Cargo.toml` and commit the lockfile change.
+1. Update `CHANGELOG.md` under a heading that is exactly `## [<version>]`. The
+   changelog is the source of the release notes, which are written by hand from
+   it: no command generates them.
+2. Update the version in `Cargo.toml` and commit the lockfile change. Run
+   `python3 scripts/third-party-licenses.py` when `Cargo.lock` changed since the
+   last run.
 3. Confirm every gate in `docs/operations/verification.md` passes on all three
    platforms.
 4. Confirm `docs/support/compatibility.md` matches reality, especially the tested
    server versions and the unsupported parameter list.
-5. Tag the commit. One tag, one version, one changelog entry.
+5. Rehearse both release workflows on that commit of `main`, then tag it. One
+   tag, one version, one changelog entry.
 6. Build artefacts in CI for each target from that tagged commit.
 7. Re-verify all three target bundles, aggregate their records and exact bytes,
    and inspect the retained twelve-file scope, including one inventory per target.
@@ -1247,11 +1319,14 @@ ensure compromised identities cannot publish or validate releases:
 - ADR-0008's CycloneDX, Sigstore keyless and GitHub OIDC/SLSA trust pipeline
   is configured in `.github/workflows/release-sign.yml` (non-publishing) with
   root `THIRD_PARTY_NOTICES.md` covering `aws-lc-rs` 1.20.0 / `aws-lc-sys`
-  0.48.0, the bundled font and vendored `tokio-postgres`. Attach
-  `THIRD_PARTY_NOTICES.md` alongside release sidecars on GitHub Releases to
-  preserve the single-binary archive contract. Live public tagging and
-  publication still require explicit owner authorization after human acceptance
-  gates pass.
+  0.48.0, the bundled font and vendored `tokio-postgres`. It has not run yet.
+  `THIRD_PARTY_LICENSES.txt` holds the licence texts of the Rust crates in the
+  binaries. Attach both, and `LICENSE`, to the GitHub Release, because the
+  archives hold only the binary. Live public tagging and publication still
+  require explicit owner authorization after human acceptance gates pass.
+- GitHub's immutable releases are switched off for this repository, so the
+  assets of a published release could be replaced. ADR-0008 expects an immutable
+  release. The owner can switch it on in the repository settings.
 
 ## Support and deprecation
 

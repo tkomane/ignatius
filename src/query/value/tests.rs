@@ -237,3 +237,64 @@ fn text_of_several_lines_keeps_them_behind_the_gutter() {
     assert_eq!(sanitize_lines_for_display("a\rb", "> "), "a\\rb");
     assert_eq!(sanitize_lines_for_display("", "> "), "");
 }
+
+#[test]
+fn exact_text_is_refused_only_for_what_a_terminal_would_act_on_or_hide() {
+    for printable in [
+        "",
+        "CREATE FUNCTION f()\r\n\tRETURNS int -- h\u{e9}llo \u{1f418}\r\n;\n",
+        "no line break at the end\r",
+    ] {
+        assert_eq!(first_unprintable_line(printable), None, "{printable:?}");
+    }
+    for (hidden, line, shown) in [
+        ("a;\nb\u{1b}[2J;\n", 2, "b\\x1B[2J;"),
+        (
+            "DROP TABLE t; --\rSELECT 1;",
+            1,
+            "DROP TABLE t; --\\rSELECT 1;",
+        ),
+        ("a\r\r\n", 1, "a\\r"),
+        ("\n\n\t\u{9b}1m", 3, " \\u{009B}1m"),
+        ("x\u{202e}y", 1, "x\\u{202E}y"),
+        ("x\u{7f}", 1, "x\\x7F"),
+    ] {
+        assert_eq!(
+            first_unprintable_line(hidden),
+            Some((line, shown.to_owned())),
+            "{hidden:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refusal_shows_the_hidden_character_even_deep_in_a_long_line() {
+    let line = format!("{}\u{1b}{}", "a".repeat(150), "b".repeat(150));
+    assert_eq!(
+        first_unprintable_line(&line),
+        Some((
+            1,
+            format!("...{}\\x1B{}...", "a".repeat(40), "b".repeat(39))
+        ))
+    );
+}
+
+#[test]
+fn no_control_or_bidirectional_character_gets_past_the_check_for_exact_text() {
+    let controls = ('\0'..='\u{1f}').chain('\u{7f}'..='\u{9f}');
+    // Every character Unicode gives the property Bidi_Control.
+    let bidirectional = ['\u{61c}', '\u{200e}', '\u{200f}']
+        .into_iter()
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}');
+    let missed: Vec<String> = controls
+        .filter(|ch| !matches!(ch, '\t' | '\n'))
+        .chain(bidirectional)
+        .filter(|ch| {
+            first_unprintable_line(&format!("fine\na{ch}b\n"))
+                .is_none_or(|(line, shown)| line != 2 || shown.contains(*ch))
+        })
+        .map(|ch| format!("U+{:04X}", ch as u32))
+        .collect();
+    assert!(missed.is_empty(), "shown on a terminal: {missed:?}");
+}

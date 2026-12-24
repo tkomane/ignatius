@@ -24,6 +24,28 @@ fn dropped_operation_preserves_pending_and_reports_lost_prefix_once() {
 }
 
 #[test]
+fn delivered_notices_are_not_abandoned_and_an_omission_is_still_owed() {
+    let notices = Notices::default();
+    let privacy = AtomicBool::new(false);
+    let operation = notices.begin(NoticeScope::Query);
+    for index in 0..5 {
+        notices.retain(&privacy, "INFO", &index.to_string(), "00000");
+    }
+    assert_eq!(operation.deliver_statement().len(), 5);
+    assert_eq!(notices.checkpoint().totals, NoticeCounts::default());
+    assert!(notices.take_idle().is_none());
+
+    let operation = notices.begin(NoticeScope::Query);
+    for index in 0..=MAX_NOTICE_COUNT {
+        notices.retain(&privacy, "INFO", &index.to_string(), "00000");
+    }
+    assert_eq!(operation.deliver_statement().len(), MAX_NOTICE_COUNT);
+    let next = notices.begin(NoticeScope::Query).finish();
+    assert_eq!(next.counts.omitted, NoticeCount::Exact(1));
+    assert!(next.counts.abandoned.is_zero());
+}
+
+#[test]
 fn statement_drains_and_idle_adoption_never_restore_active_allowance() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);

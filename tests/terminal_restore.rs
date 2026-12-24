@@ -1072,6 +1072,43 @@ fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Re
     drive.expect("drive the live workbench");
 }
 
+/// The fixture behind a proxy that pools by transaction.
+fn pooled_with_one_session(uri: &str) -> String {
+    let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
+    let (server, name) = server_and_name.split_once('/').expect("a database");
+    let name = name.split('?').next().expect("a database");
+    let address = pooler::start(server, 1, 1, pooler::Lends::Transaction);
+    format!("{scheme_and_user}@{address}/{name}?sslmode=disable")
+}
+
+/// Says why, sends nothing, and does not take the connection for a lost one.
+#[test]
+fn live_postgres_pty_refuses_a_setting_that_a_proxy_would_share() {
+    let Some(uri) = resolve_live_uri("IGNATIUS_TEST_PG_URI") else {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    };
+    run_live_workbench(&pooled_with_one_session(&uri), |child, display| {
+        wait_for_pty_screen(child, display, &["extensions", "Ready"])?;
+        send_pty_input(child, b"\x10")?; // Ctrl+P
+        wait_for_pty_screen(child, display, &["Command palette"])?;
+        send_pty_input(child, b"session read-only")?;
+        wait_for_pty_screen(child, display, &["Toggle PostgreSQL session read-only"])?;
+        send_pty_input(child, b"\r")?;
+        let screen = wait_for_pty_screen(child, display, &["read-only was not changed"])?;
+        if screen.contains("onnection lost") {
+            return Err(io::Error::other(screen));
+        }
+        run_transaction_editor_sql(
+            child,
+            display,
+            0,
+            "SHOW default_transaction_read_only;",
+            &["default_transaction_read_only", "off", "Autocommit"],
+        )
+    });
+}
+
 /// The object tree's connection asks for read-only and two time limits without
 /// being told to. Behind a proxy that pools by transaction, the next client got
 /// them, and its writes failed.
@@ -1081,12 +1118,7 @@ fn live_postgres_pty_object_tree_leaves_a_shared_server_session_alone() {
         eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
         return;
     };
-    let (scheme_and_user, server_and_name) = uri.split_once('@').expect("userinfo");
-    let (server, name) = server_and_name.split_once('/').expect("a database");
-    let name = name.split('?').next().expect("a database");
-    let address = pooler::start(server, 1, 1, pooler::Lends::Transaction);
-    let pooled = format!("{scheme_and_user}@{address}/{name}?sslmode=disable");
-
+    let pooled = pooled_with_one_session(&uri);
     let found = || {
         let output = Command::new(env!("CARGO_BIN_EXE_ignatius"))
             .args(["query", &pooled, "--format", "csv", "-c"])

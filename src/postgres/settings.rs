@@ -4,7 +4,8 @@
 //! by transaction, such as PgBouncer with `pool_mode = transaction`, does not end
 //! it with the client: the next client gets the same server session, setting
 //! included, and a read-only one refuses its writes. So there the settings go into
-//! the transaction of the statement they are meant for, or nowhere.
+//! the transaction of the statement they are meant for, or nowhere. What the client
+//! changes later on is refused there ([`Leaves`]).
 
 use crate::connection::{ConnectionTarget, SessionTimeoutKind};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
@@ -176,6 +177,117 @@ impl SessionSettings {
                     .iter()
                     .map(|schemas| crate::connection::format_set_search_path_sql(schemas)),
             )
+    }
+}
+
+/// Something that stays on the server session after the request that made it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leaves {
+    /// A changed or reset setting, by the name PostgreSQL gives it.
+    Setting(&'static str),
+    ReadOnly,
+    Isolation,
+    Role,
+    /// `LISTEN` and `UNLISTEN`.
+    Subscription,
+    /// The advisory lock that keeps two migration runners apart.
+    MigrationLock,
+    HypotheticalIndex,
+}
+
+/// A setting that a proxy may keep for each client, with two values it can have.
+pub(super) type Probe = (&'static str, [&'static str; 2]);
+
+pub(super) const READ_ONLY_PROBE: Probe = ("default_transaction_read_only", ["on", "off"]);
+
+impl Leaves {
+    /// How to find out whether the proxy keeps it for each client. A proxy can only
+    /// do that for a setting whose changes PostgreSQL reports, which these are.
+    pub(super) fn probe(self) -> Option<Probe> {
+        match self {
+            Self::ReadOnly => Some(READ_ONLY_PROBE),
+            Self::Setting(name) => [
+                ("TimeZone", ["UTC", "GMT"]),
+                ("DateStyle", ["ISO, MDY", "ISO, DMY"]),
+                ("IntervalStyle", ["postgres", "iso_8601"]),
+                ("application_name", ["ignatius", "ignatius-check"]),
+                // From PostgreSQL 18.
+                ("search_path", ["public", "pg_catalog"]),
+            ]
+            .into_iter()
+            .find(|(kept, _)| kept.eq_ignore_ascii_case(name)),
+            _ => None,
+        }
+    }
+
+    /// Says why it was not done. `known` is false if it could not be found out
+    /// whether other clients share the server session.
+    pub(super) fn refused_when_shared(self, target: &ConnectionTarget, known: bool) -> Diagnostic {
+        let undone = match self {
+            Self::Setting(name) => format!("{name} was not changed"),
+            Self::ReadOnly => "read-only was not changed".to_owned(),
+            Self::Isolation => "the isolation level was not changed".to_owned(),
+            Self::Role => "ROLE was not changed".to_owned(),
+            Self::Subscription => "the subscription to the channel was not changed".to_owned(),
+            Self::MigrationLock => "no migration was applied".to_owned(),
+            Self::HypotheticalIndex => "no hypothetical index was made".to_owned(),
+        };
+        let headline = if known {
+            format!("{undone}, because other clients share this connection's server session")
+        } else {
+            format!(
+                "{undone}, because a proxy answers this connection and may share its server session"
+            )
+        };
+        let left = match self {
+            Self::MigrationLock => {
+                "The lock that keeps two runs of `migrate apply` apart could stay there and block \
+                 the next run."
+            }
+            Self::Subscription => {
+                "Notifications would then reach that client, or nobody, instead of this one."
+            }
+            Self::HypotheticalIndex => {
+                "The index could show in that client's plans and be missing in this one's."
+            }
+            _ => "The change would reach that client, and could be missing here.",
+        };
+        let mut cause = format!(
+            "a proxy that pools by transaction, such as PgBouncer, gives the server session to \
+             another client after each transaction. {left}"
+        );
+        let mut action = String::new();
+        if !known {
+            cause = format!(
+                "a second connection, needed to find out, got no answer in time. The pool may be \
+                 full. If not, {cause}"
+            );
+            action.push_str("try again when the pool is less busy. Otherwise ");
+        }
+        action.push_str("connect to PostgreSQL directly or through a pool in session mode.");
+        match self {
+            Self::Setting(name) => action.push_str(&format!(
+                " To set it for one transaction only, use SET LOCAL {name} after BEGIN."
+            )),
+            Self::Role => action
+                .push_str(" To set it for one transaction only, use SET LOCAL ROLE after BEGIN."),
+            Self::ReadOnly => action.push_str(
+                " To set it for one transaction only, use BEGIN READ ONLY or BEGIN READ WRITE. \
+                 PgBouncer 1.26 or later keeps read-only for each client.",
+            ),
+            Self::Isolation => action.push_str(
+                " To set it for one transaction only, use begin-transaction-isolation, or BEGIN \
+                 ISOLATION LEVEL.",
+            ),
+            Self::Subscription | Self::MigrationLock | Self::HypotheticalIndex => {}
+        }
+        Diagnostic::new(
+            DiagnosticKind::Connection,
+            headline,
+            format!("using the connection to {}", target.safe_display()),
+        )
+        .likely_cause(cause)
+        .next_action(action)
     }
 }
 

@@ -207,8 +207,9 @@ Before an incomplete rehearsal can become a complete evidence bundle, one
 coordinated change must either promote or explicitly map the scoped upload
 contents into the declared canonical path before retention and validation, or
 change the versioned record and scope contract to make the transport path
-canonical. No current workflow step performs that promotion or mapping. Until
-the choice is approved and implemented, an upload-scope pass proves only the
+canonical. The aggregate record names its place under the canonical path, and an
+operator [promotes a signed candidate](../docs/operations/release.md#promote-a-signed-candidate)
+there by hand. No workflow step does it. Until then, an upload-scope pass proves only the
 transport file set; it does not prove that `evidence_reference.path` is
 materialised or that the candidate is ready.
 
@@ -254,7 +255,7 @@ SLSA v1 provenance:
 - Canonical lightweight evidence retention:
   `release-evidence/runs/<product_version>/<run_id>-<attempt>/` in git; binary
   archives permanently hosted on the immutable GitHub Release alongside
-  `THIRD_PARTY_NOTICES.md`.
+  `LICENSE`, `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_LICENSES.txt`.
 
 Public git tagging and GitHub Release publication remain separately gated on
 explicit owner authorization after human acceptance gates close.

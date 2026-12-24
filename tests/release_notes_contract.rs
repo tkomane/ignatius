@@ -96,6 +96,37 @@ mod unix {
     }
 
     #[test]
+    fn validator_rejects_a_second_heading_for_the_same_version() {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let catalogue = repository.join("release-notes/fixtures/valid-candidate.json");
+        let temp = tempdir().expect("temporary directory");
+        let changelog = fs::canonicalize(temp.path())
+            .expect("physical temporary directory")
+            .join("CHANGELOG.md");
+        let write = |second: &str| {
+            let text = format!("# Fixture\n\n## {second}\n\n## [0.1.0-preview.1]\n");
+            fs::write(&changelog, text).expect("changelog");
+        };
+
+        write("[0.1.0-preview.1] - 2027-01-05");
+        let rejected = run_validator(&catalogue, &changelog);
+        let stderr = String::from_utf8_lossy(&rejected.stderr);
+        assert!(!rejected.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(
+                "0.1.0-preview.1 has another changelog heading: ## [0.1.0-preview.1] - 2027-01-05"
+            ),
+            "{stderr}"
+        );
+
+        // Neighbouring versions are other releases, not a second heading.
+        write("[0.1.0-preview.10]");
+        assert!(run_validator(&catalogue, &changelog).status.success());
+        write("[0.1.0]");
+        assert!(run_validator(&catalogue, &changelog).status.success());
+    }
+
+    #[test]
     fn validator_rejects_a_stable_version_embedded_in_a_preview_entry() {
         let mut catalogue: Value = serde_json::from_str(include_str!(
             "../release-notes/fixtures/valid-candidate.json"

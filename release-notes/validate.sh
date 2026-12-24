@@ -10,8 +10,8 @@ Usage: release-notes/validate.sh [--catalog PATH] [--changelog PATH]
 
 Validate one release catalogue with the repository semantic validator, then
 verify that every notes_reference.entry appears as exactly one `## <entry>`
-heading in the changelog and that catalogue entries do not reuse one exact
-heading.
+heading in the changelog, that no other heading names the same version, and that
+catalogue entries do not reuse one exact heading.
 The default paths are release-notes/catalog.json and CHANGELOG.md in the
 repository containing this script. No files are written.
 
@@ -218,6 +218,21 @@ for index, record in enumerate(records):
         errors.append(
             f"{location}.notes_reference.entry heading occurs {occurrences} times in "
             f"{changelog_path}, expected exactly once"
+        )
+    # A second heading such as `## [0.1.0] - 2027-01-05` would split one
+    # version's notes in two while the exact heading still matched.
+    others = [
+        line
+        for line in changelog.splitlines()
+        if line.startswith("## ")
+        and line != heading
+        and isinstance(version, str)
+        and contains_exact_version_token(line, version)
+    ]
+    if others:
+        errors.append(
+            f"{location}.product_version {version} has another changelog heading: "
+            + ", ".join(others)
         )
 
 if errors:

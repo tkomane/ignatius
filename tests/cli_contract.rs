@@ -1433,6 +1433,115 @@ mod with_server {
         }
     }
 
+    /// Runs the client with a terminal for its output, and returns what the
+    /// terminal got with the exit code.
+    #[cfg(target_os = "linux")]
+    fn on_a_terminal(args: &[&str]) -> (String, i32) {
+        let quoted: Vec<String> = std::iter::once(env!("CARGO_BIN_EXE_ignatius"))
+            .chain(args.iter().copied())
+            .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
+            .collect();
+        let output = Command::new("script")
+            .args(["-e", "-q", "-c", &quoted.join(" "), "/dev/null"])
+            .env("SHELL", "/bin/sh")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("`script` allocates a terminal");
+        (stdout(&output), code(&output))
+    }
+
+    /// Generated SQL has to be exact, so it cannot be escaped. A terminal gets
+    /// none of it when a name in it would control the terminal.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_terminal_is_not_given_sql_that_would_control_it() {
+        let uri = uri_or_skip!();
+        let schema = format!("exact_sql_{}", std::process::id());
+        let empty = format!("{schema}_empty");
+        let email = "email\u{1b}[31m";
+        let _fixture = SqlFixture::seed(
+            &uri,
+            &format!(
+                "CREATE SCHEMA {schema}; CREATE SCHEMA {empty}; \
+                 CREATE TABLE {schema}.plain (id int); \
+                 CREATE TABLE {schema}.people (id int, email text, \"{email}\" text); \
+                 CREATE TABLE {schema}.days (d date) PARTITION BY RANGE (d); \
+                 CREATE TABLE {schema}.\"old\u{1b}[2J\" PARTITION OF {schema}.days \
+                   FOR VALUES FROM ('2020-01-01') TO ('2020-01-02');"
+            ),
+            format!("DROP SCHEMA {schema}, {empty} CASCADE"),
+        );
+        let days = format!("{schema}.days");
+        let plain = format!("{schema}.plain");
+        let commands: [Vec<&str>; 6] = [
+            vec!["ddl", &uri, "--schema", &schema],
+            vec![
+                "diff",
+                &uri,
+                "--source-schema",
+                &empty,
+                "--target-schema",
+                &schema,
+            ],
+            vec!["mask-rules", &uri, "--schema", &schema, "--format", "sql"],
+            vec![
+                "seed", &uri, "--schema", &schema, "--table", "people", "--insert",
+            ],
+            vec![
+                "seed", &uri, "--schema", &schema, "--table", "people", "--format", "csv",
+            ],
+            vec![
+                "partition",
+                "plan",
+                &uri,
+                "--table",
+                &days,
+                "--period",
+                "daily",
+                "--start",
+                "2026-12-24",
+                "--expire-before",
+                "2021-01-01",
+            ],
+        ];
+        for args in &commands {
+            let (shown, exit) = on_a_terminal(args);
+            assert_eq!(exit, 2, "{args:?}: {shown:?}");
+            assert!(!shown.contains('\u{1b}'), "{args:?}: {shown:?}");
+            assert!(shown.contains("hidden control characters"), "{shown}");
+            assert!(shown.contains("\\x1B["), "{shown}");
+        }
+
+        // The refused seed inserted nothing.
+        let rows = binary()
+            .args(["query", &uri, "--format", "csv", "--no-header", "-c"])
+            .arg(format!("SELECT count(*) FROM {schema}.people"))
+            .output()
+            .expect("run");
+        assert_eq!(stdout(&rows).trim(), "0");
+
+        // A pipe gets the exact SQL, and so does a file.
+        for args in commands.iter().filter(|args| !args.contains(&"--insert")) {
+            let piped = binary().args(args).output().expect("run");
+            assert_eq!(code(&piped), 0, "{args:?}: {}", stderr(&piped));
+            assert!(stdout(&piped).contains('\u{1b}'), "{args:?}");
+        }
+        let file = std::env::temp_dir().join(format!("{schema}.sql"));
+        let path = file.to_str().expect("a UTF-8 path");
+        let mut to_file = commands[0].clone();
+        to_file.extend(["--output", path, "--force"]);
+        let (shown, exit) = on_a_terminal(&to_file);
+        assert_eq!(exit, 0, "{shown}");
+        let written = std::fs::read_to_string(&file).expect("the file");
+        assert!(written.contains(email), "{written:?}");
+        let _ = std::fs::remove_file(&file);
+
+        // Ordinary SQL still prints.
+        let (shown, exit) = on_a_terminal(&["ddl", &uri, "--object", &plain]);
+        assert_eq!(exit, 0, "{shown}");
+        assert!(shown.contains("CREATE TABLE"), "{shown}");
+    }
+
     /// Error text and maintenance reports are the server's words, so whoever can
     /// name a table or raise an exception chooses part of them.
     #[test]
@@ -1844,8 +1953,9 @@ mod with_server {
     #[test]
     fn read_only_is_accepted_where_the_pooler_keeps_it_for_each_client() {
         let uri = uri_or_skip!();
+        let lends = pooler::Lends::TransactionKeeping(&["default_transaction_read_only"]);
         for sessions in [1, 2] {
-            let pooled = pooled(&uri, sessions, pooler::Lends::TransactionReadOnlyApart);
+            let pooled = pooled(&uri, sessions, lends);
             let run = |arguments: &[&str]| {
                 binary()
                     .args(["query", &pooled, "--format", "csv", "-c"])
@@ -1914,6 +2024,43 @@ mod with_server {
             assert_eq!(code(&found), 0, "{}", stderr(&found));
             assert!(stdout(&found).contains("\nnothing,"), "{}", stdout(&found));
         }
+    }
+
+    /// `migrate apply` takes a lock and `listen` a subscription, and both belong to
+    /// the server session. On a shared one the lock can be released on another
+    /// session than it was taken on, and the notifications reach somebody else.
+    #[test]
+    fn a_command_whose_session_has_to_last_is_refused_on_a_shared_one() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        std::fs::write(state.path().join("0001_nothing.sql"), "SELECT 1;\n").expect("a migration");
+        let directory = state.path().to_str().expect("a printable path");
+        let pooled = pooled(&uri, 2, pooler::Lends::Transaction);
+        for (arguments, undone) in [
+            (
+                &["migrate", "apply", &pooled, "--dir", directory][..],
+                "no migration was applied",
+            ),
+            (
+                &["listen", &pooled, "pooled_channel", "--timeout", "1"][..],
+                "the subscription to the channel was not changed",
+            ),
+        ] {
+            let refused = binary().args(arguments).output().expect("run");
+            let said = stderr(&refused);
+            assert_eq!(code(&refused), 4, "{undone}: {said}");
+            let because = "because other clients share this connection's server session";
+            assert!(said.contains(&format!("{undone}, {because}")), "{said}");
+            assert_eq!(stdout(&refused), "", "{undone}");
+        }
+        let locks = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND \
+                     (classid::bigint << 32 | objid::bigint) = $KEY";
+        let locks = locks.replace("$KEY", &ignatius::migrate::ADVISORY_LOCK_KEY.to_string());
+        let held = binary()
+            .args(["query", &uri, "--format", "csv", "-c", &locks])
+            .output()
+            .expect("read the locks");
+        assert_eq!(stdout(&held), "count\n0\n", "{}", stderr(&held));
     }
 
     #[test]

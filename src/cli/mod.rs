@@ -2614,6 +2614,7 @@ fn ddl_command(
         .map_err(io_diagnostic)?;
         Ok(ExitCode::Success)
     } else {
+        refuse_unprintable_sql(&rendered, "generating object DDL")?;
         out.write_all(rendered.as_bytes()).map_err(io_diagnostic)?;
         Ok(ExitCode::Success)
     }
@@ -2859,6 +2860,7 @@ fn run_diff(
         .map_err(io_diagnostic)?;
         Ok(ExitCode::Success)
     } else {
+        refuse_unprintable_sql(&rendered, "comparing schemas with ignatius diff")?;
         out.write_all(rendered.as_bytes()).map_err(io_diagnostic)?;
         Ok(ExitCode::Success)
     }
@@ -4866,6 +4868,30 @@ async fn maintain_until_answered(
     cancel_on_ctrl_c(err, &cancellation, "the server", work).await
 }
 
+/// Refuses to show generated SQL that would control the terminal.
+///
+/// The names and texts in it come from the server. Escaping them would change
+/// what the SQL does, so it is exact in a file or a pipe and not shown at all on
+/// a terminal.
+fn refuse_unprintable_sql(sql: &str, doing: &str) -> Result<(), Diagnostic> {
+    if !std::io::stdout().is_terminal() {
+        return Ok(());
+    }
+    let Some((number, line)) = crate::query::value::first_unprintable_line(sql) else {
+        return Ok(());
+    };
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        "refusing to show this on a terminal: it holds hidden control characters",
+        doing,
+    )
+    .likely_cause(format!(
+        "a name or text in the database holds them, first on line {number}: {}",
+        line.trim()
+    ))
+    .next_action("send it to a file with `>` or pipe it to a program. It is exact there"))
+}
+
 /// Writes what PostgreSQL reported during maintenance, escaped.
 ///
 /// A verbose report names tables and runs over several lines, so those lines are
@@ -5706,6 +5732,7 @@ fn run_mask_rules(
         writeln!(err, "Data masking report written to {}", dest.display())
             .map_err(io_diagnostic)?;
     } else {
+        refuse_unprintable_sql(&rendered, "generating masking rules")?;
         write!(out, "{rendered}").map_err(io_diagnostic)?;
     }
 
@@ -6033,6 +6060,18 @@ fn run_seed(
 
     let report = crate::seed::generate_fixtures(&filtered_tables, args.rows, args.seed);
 
+    let rendered = match args.format {
+        CliSeedFormat::Sql => report.render_sql(),
+        CliSeedFormat::Jsonl => report.render_jsonl(),
+        CliSeedFormat::Csv => report.render_csv(),
+        CliSeedFormat::Table => report.render_table(),
+    };
+
+    if args.output.is_none() {
+        // Before any row is inserted, so that a refusal has changed nothing.
+        refuse_unprintable_sql(&rendered, "generating synthetic fixtures")?;
+    }
+
     if args.insert {
         let inserted = rt.block_on(session.execute_synthetic_seed(&report))?;
         writeln!(
@@ -6041,13 +6080,6 @@ fn run_seed(
         )
         .map_err(io_diagnostic)?;
     }
-
-    let rendered = match args.format {
-        CliSeedFormat::Sql => report.render_sql(),
-        CliSeedFormat::Jsonl => report.render_jsonl(),
-        CliSeedFormat::Csv => report.render_csv(),
-        CliSeedFormat::Table => report.render_table(),
-    };
 
     if let Some(ref dest) = args.output {
         std::fs::write(dest, &rendered).map_err(io_diagnostic)?;
@@ -6719,6 +6751,7 @@ fn run_partition_plan(
     .map_err(partition_plan_diagnostic)?;
 
     let rendered = plan.render_sql();
+    refuse_unprintable_sql(&rendered, "planning partition changes")?;
     out.write_all(rendered.as_bytes()).map_err(io_diagnostic)?;
     writeln!(
         err,

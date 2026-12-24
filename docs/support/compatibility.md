@@ -1065,6 +1065,18 @@ as it found it:
 - **`[query] statement-timeout-ms`** and the limits that Ignatius sets by itself are
   no reason to stop. They are not set, and the client, `query` and
   `connect --check` say so when the first is not in force.
+- **A setting changed in the running client**, such as `toggle-read-only`,
+  `set-statement-timeout`, `set-session-role`, `set-work-mem` or a planner setting,
+  is refused before anything is sent, and so is a reset. The message names
+  `SET LOCAL` or `BEGIN` for one transaction. The client asks the proxy at each
+  change, and makes it if the proxy shows that it keeps that setting for each client.
+- **`listen`, `migrate apply` and the test of a hypothetical index** need the server
+  session itself: for the subscription, for the lock that keeps two runs of
+  `migrate apply` apart, and for the index. They are refused, the two commands with
+  exit `4`. So is a subscription in the client.
+- **SQL that you type or run from a file** is sent as it is. `SET`, `RESET`, `LISTEN`,
+  `PREPARE`, `CREATE TEMP TABLE` and `set_config` can leave something for other
+  clients there. Use `SET LOCAL` and `ON COMMIT DROP` in a transaction.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:
@@ -1072,18 +1084,20 @@ What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 | Setting | PgBouncer 1.25.2 | PgBouncer 1.26.2 |
 | --- | --- | --- |
 | read-only | reaches other clients | kept, so `--read-only` works everywhere |
-| `search_path` | reaches other clients | kept, but Ignatius does not rely on it |
+| `search_path` | reaches other clients | kept, and the client can change it. `--search-path` is still refused |
 | `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout` | reach other clients | reach other clients |
 
 **Use PgBouncer 1.26 or later.** Older versions of Ignatius left read-only behind on
 1.25. According to [its changelog](https://www.pgbouncer.org/changelog.html), read on
 22 December 2026, version 1.26.0 keeps read-only from PostgreSQL 14 and the search
-path from PostgreSQL 18. It keeps no time limit, so a `SET` that you type, or a
-setting that you change in the client, can still reach other clients.
+path from PostgreSQL 18. It keeps no time limit, so a `SET` of one that you type can
+still reach other clients. The changelog also names `TimeZone`, `DateStyle`,
+`application_name` and, from 1.20.0, `IntervalStyle` as kept. Changing these, or the
+search path, in the client was not tried with PgBouncer itself.
 
 Ignatius recognises a proxy by the process ID in the connection handshake, which
 is not that of the server session. To find out what lasts, it opens a second
-connection for a moment, and only when there is a setting that has to last. If the
+connection for a moment, and only when there is something that has to last. If the
 pool has no session free for it, Ignatius cannot tell after 5 seconds and treats the
 session as shared. A pooler that runs as several processes, or behind a load
 balancer, can be taken for one in session mode if it does not rename prepared

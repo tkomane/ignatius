@@ -19,7 +19,7 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
-use crate::postgres::settings::SessionSettings;
+use crate::postgres::settings::{Leaves, Probe, READ_ONLY_PROBE, SessionSettings};
 use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
@@ -110,6 +110,9 @@ pub struct Session {
     connection_lost: Arc<AtomicBool>,
     /// What was not sent, because a proxy lends the server session to others.
     held_back: SessionSettings,
+    /// Where to open a second connection to the proxy that answers this one. `None`
+    /// if the server session is this client's own until it disconnects.
+    lent_by: Option<Box<ConnectionTarget>>,
 }
 
 /// The revision of user SQL on one backend and whether it still holds the gate.
@@ -723,6 +726,43 @@ impl Session {
         self.client.is_closed() || self.connection_lost.load(Ordering::SeqCst)
     }
 
+    /// Takes the gate for a change that stays on the server session.
+    ///
+    /// Everything that sets or resets something for the rest of the session goes
+    /// through here, so that nothing reaches another client of a proxy. It is
+    /// refused before anything is sent. Callers must be in autocommit.
+    async fn lock_to_leave(&self, change: Leaves) -> Result<UserSqlGuard<'_>, Diagnostic> {
+        let guard = self.user_sql_gate.lock().await;
+        self.check_lasts(change).await?;
+        Ok(guard)
+    }
+
+    /// Refuses `change` if a proxy lends the server session to other clients and
+    /// does not keep such a change for each of them.
+    async fn check_lasts(&self, change: Leaves) -> Result<(), Diagnostic> {
+        let Some(target) = &self.lent_by else {
+            return Ok(());
+        };
+        let probe = change.probe();
+        match what_lasts(&self.client, target, &self.tls, probe).await {
+            Some(Lasts::Everything | Lasts::TheSetting) => Ok(()),
+            // The request that follows says so better.
+            _ if self.is_closed() => Ok(()),
+            found => Err(change.refused_when_shared(target, found.is_some())),
+        }
+    }
+
+    /// As [`Self::lock_to_leave`], for a control of the client.
+    ///
+    /// The connection works, and the client takes [`DiagnosticKind::Connection`]
+    /// for one that does not.
+    async fn lock_to_set(&self, change: Leaves) -> Result<UserSqlGuard<'_>, Diagnostic> {
+        self.lock_to_leave(change).await.map_err(|mut refusal| {
+            refusal.kind = DiagnosticKind::Usage;
+            refusal
+        })
+    }
+
     /// Updates the session's PostgreSQL `search_path` safely via
     /// [`crate::connection::format_set_search_path_sql`]. `SHOW` reads the
     /// authoritative setting while preserving transaction setup.
@@ -737,7 +777,7 @@ impl Session {
                 "updating session search_path",
             ));
         }
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Setting("search_path")).await?;
         let sql = crate::connection::format_set_search_path_sql(schemas);
         self.client
             .batch_execute(&sql)
@@ -831,7 +871,7 @@ impl Session {
         &self,
         level: crate::query::tx::IsolationLevel,
     ) -> Result<String, Diagnostic> {
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Isolation).await?;
         let sql = crate::query::tx::format_set_session_isolation_sql(level);
         self.client
             .batch_execute(&sql)
@@ -868,7 +908,9 @@ impl Session {
                 format!("updating session {}", kind.setting_name()),
             ));
         }
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self
+            .lock_to_set(Leaves::Setting(kind.setting_name()))
+            .await?;
         let sql = kind.format_set_sql(duration);
         self.client
             .batch_execute(&sql)
@@ -892,7 +934,7 @@ impl Session {
     /// under `user_sql_gate` and returns the effective read-only state observed
     /// from `default_transaction_read_only` and `pg_is_in_recovery()`.
     pub async fn set_session_read_only(&self, read_only: bool) -> Result<bool, Diagnostic> {
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::ReadOnly).await?;
         let sql = crate::connection::format_set_read_only_sql(read_only);
         self.client
             .batch_execute(sql)
@@ -927,7 +969,7 @@ impl Session {
         setting: &'static str,
         validated: Option<String>,
     ) -> Result<String, Diagnostic> {
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Setting(setting)).await?;
         match validated {
             Some(value) => {
                 self.client
@@ -1000,7 +1042,7 @@ impl Session {
             })?,
             None => None,
         };
-        let _guard = self.user_sql_gate.lock().await;
+        let _guard = self.lock_to_set(Leaves::Role).await?;
         let sql = match validated {
             Some(name) => format!("SET ROLE {}", crate::query::quote_identifier(&name)),
             None => "RESET ROLE".to_owned(),
@@ -1556,6 +1598,7 @@ impl Session {
         query_text: &str,
         create_index_sql: &str,
     ) -> Result<crate::advisor::HypoIndexTestResult, Diagnostic> {
+        self.check_lasts(Leaves::HypotheticalIndex).await?;
         crate::postgres::metadata::test_hypothetical_index(
             &self.client,
             query_text,
@@ -2214,7 +2257,7 @@ impl Session {
         };
 
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured_notices = operation.take_statement();
+        let captured_notices = operation.deliver_statement();
 
         let notices = captured_notices
             .into_iter()
@@ -2561,18 +2604,22 @@ impl Session {
         let start = std::time::Instant::now();
         let query_res = self.client.simple_query(&sql).await;
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured = operation.take_statement();
-        let notices: Vec<String> = captured.into_iter().map(|n| n.message).collect();
 
         match query_res {
             Ok(_) => Ok(crate::ops::MaintenanceResult {
                 executed_sql: sql,
                 success: true,
                 elapsed_ms,
-                notices,
+                notices: operation
+                    .deliver_statement()
+                    .into_iter()
+                    .map(|n| n.message)
+                    .collect(),
                 message: format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
             }),
             Err(e) => {
+                // The error shows none of them, so they count as abandoned.
+                drop(operation.take_statement());
                 let mut diagnostic = from_query_error(&e, 1);
                 if diagnostic.kind == DiagnosticKind::Connection {
                     diagnostic.headline =
@@ -2593,6 +2640,7 @@ impl Session {
 
     /// Subscribes to an asynchronous pub/sub channel using LISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn listen_channel(&self, channel: &str) -> Result<(), Diagnostic> {
+        self.check_lasts(Leaves::Subscription).await?;
         let sql = crate::ops::build_listen_sql(channel);
         self.client
             .batch_execute(&sql)
@@ -2602,6 +2650,7 @@ impl Session {
 
     /// Unsubscribes from an asynchronous pub/sub channel using UNLISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn unlisten_channel(&self, channel: &str) -> Result<(), Diagnostic> {
+        self.check_lasts(Leaves::Subscription).await?;
         let sql = crate::ops::build_unlisten_sql(channel);
         self.client
             .batch_execute(&sql)
@@ -3677,7 +3726,7 @@ impl Session {
             .likely_cause("the target is classified as production")
             .next_action("review `ignatius migrate plan` first, then pass --allow-production"));
         }
-        let _gate = self.user_sql_gate.lock().await;
+        let _gate = self.lock_to_leave(Leaves::MigrationLock).await?;
         self.client
             .execute(
                 "SELECT pg_advisory_lock($1)",
@@ -4057,23 +4106,29 @@ async fn connect_candidate(
     let mut settings = asked.clone();
     settings.limit_statements(statement_timeout);
     let mut held_back = SessionSettings::default();
+    let mut own = None;
     if !settings.is_empty() {
-        let own = server_process_id(&client)
+        let direct = server_process_id(&client)
             .await
             .map_err(|err| from_connect_error(&err, target))?
             == client.process_id();
-        if !own {
+        own = Some(direct);
+        if !direct {
             if when_shared == WhenShared::Read {
                 asked.read_only = false;
             }
             let lasts = match when_shared {
                 WhenShared::HoldBack => Some(Lasts::Nothing),
                 WhenShared::Read if asked.is_empty() => Some(Lasts::Nothing),
-                WhenShared::Read | WhenShared::Refuse => what_lasts(&client, target, &tls).await,
+                WhenShared::Read | WhenShared::Refuse => {
+                    let probe = target.read_only.then_some(READ_ONLY_PROBE);
+                    what_lasts(&client, target, &tls, probe).await
+                }
             };
+            own = Some(lasts == Some(Lasts::Everything));
             let kept = match lasts {
                 Some(Lasts::Everything) => settings.clone(),
-                Some(Lasts::ReadOnly) if asked == SessionSettings::READ_ONLY => asked,
+                Some(Lasts::TheSetting) if asked == SessionSettings::READ_ONLY => asked,
                 // The caller's own limit is not worth refusing to connect for.
                 found if when_shared != WhenShared::HoldBack && !asked.is_empty() => {
                     return Err(asked.refused_when_shared(target, found.is_some()));
@@ -4097,14 +4152,18 @@ async fn connect_candidate(
         drop(client);
         return Err(diagnostic);
     }
+    // With no setting to send, only the facts just read tell.
+    let own = own.unwrap_or_else(|| info.backend_pid == client.process_id().to_string());
+    let connected_endpoint = Endpoint {
+        host: target.host.clone(),
+        port: target.port,
+    };
     Ok(Session {
+        lent_by: (!own).then(|| Box::new(target.for_endpoint(&connected_endpoint))),
         client,
         user_sql_gate: UserSqlGate::default(),
         info,
-        connected_endpoint: Endpoint {
-            host: target.host.clone(),
-            port: target.port,
-        },
+        connected_endpoint,
         tls,
         notices,
         notifications,
@@ -4115,16 +4174,23 @@ async fn connect_candidate(
 }
 
 /// Opens one connection, and says how its TLS handshake exchanged keys.
-/// `options` go to the server as the connection starts.
+/// `setting` goes to the server as the connection starts.
 async fn open(
     target: &ConnectionTarget,
     tls: &crate::postgres::tls::TlsOptions,
     notice_privacy: &Arc<AtomicBool>,
-    options: Option<&str>,
+    setting: Option<(&str, &str)>,
 ) -> Result<(Established, KeyExchange), Diagnostic> {
     let mut config = build_config(target);
-    if let Some(options) = options {
-        config.options(options);
+    match setting {
+        // Every connection has one, and it wins over the options.
+        Some(("application_name", value)) => {
+            config.application_name(value);
+        }
+        Some((name, value)) => {
+            config.options(format!("-c {name}={}", value.replace(' ', "")));
+        }
+        None => {}
     }
     let notice_privacy = Arc::clone(notice_privacy);
     // Read once the connection is open, from the handshake that opened it. With
@@ -4147,9 +4213,9 @@ async fn open(
 enum Lasts {
     /// The client has one server session until it disconnects.
     Everything,
-    /// Sessions are shared, but the proxy keeps read-only for each client, as
-    /// PgBouncer does from version 1.26.
-    ReadOnly,
+    /// Sessions are shared, but the proxy keeps the setting asked about for each
+    /// client. PgBouncer does so for read-only from version 1.26.
+    TheSetting,
     Nothing,
 }
 
@@ -4163,10 +4229,10 @@ enum Lasts {
 /// one or are moved about. Each asks twice in a row at first, because a proxy that
 /// goes round two sessions would otherwise give each connection its own.
 ///
-/// Where read-only was asked for, the second connection asks for it as it opens.
-/// A proxy that does not keep it for each client refuses or ignores that, so
-/// nothing is left on a server session. One that does shows it to the second
-/// connection alone.
+/// To find out about one setting, the second connection asks for another value of it
+/// than `client` has, as it opens. A proxy that does not keep it for each client
+/// refuses or ignores that, so nothing is left on a server session. One that does
+/// shows it to the second connection alone.
 ///
 /// `None` if it could not be found out, for example because the pool has no
 /// session left for the second connection.
@@ -4174,39 +4240,43 @@ async fn what_lasts(
     client: &Client,
     target: &ConnectionTarget,
     tls: &crate::postgres::tls::TlsOptions,
+    probe: Option<Probe>,
 ) -> Option<Lasts> {
-    const ASK: &str = "SELECT pg_catalog.pg_backend_pid(), \
-         pg_catalog.current_setting('default_transaction_read_only')";
+    let (name, values) = probe.unwrap_or(READ_ONLY_PROBE);
+    let ask = format!("SELECT pg_catalog.pg_backend_pid(), pg_catalog.current_setting('{name}')");
     let compare = async {
         let shared = renames_statements(client).await;
-        if shared && !target.read_only {
+        if shared && probe.is_none() {
             return Some(Lasts::Nothing);
         }
         let privacy = Arc::default();
-        let read_only = if target.read_only {
-            let option = Some("-c default_transaction_read_only=on");
-            open(target, tls, &privacy, option).await.ok()
-        } else {
-            None
-        };
-        let mut apart = read_only.is_some();
-        let ((second, ..), _) = match read_only {
+        let mut expected = [String::new(), String::new()];
+        let mut opened = None;
+        if probe.is_some() {
+            let here = single_row(client, &ask).await.ok()??;
+            let here = here.get(1).unwrap_or_default();
+            let other = values.into_iter().find(|value| *value != here)?;
+            expected = [here.to_owned(), other.to_owned()];
+            opened = open(target, tls, &privacy, Some((name, other))).await.ok();
+        }
+        let mut apart = opened.is_some();
+        let ((second, ..), _) = match opened {
             Some(opened) => opened,
             None => open(target, tls, &privacy, None).await.ok()?,
         };
         let mut answered_by = [None, None];
         let mut moved = shared;
         for turn in [0, 0, 1, 1, 0, 1] {
-            let row = single_row([client, &second][turn], ASK).await.ok()??;
+            let row = single_row([client, &second][turn], &ask).await.ok()??;
             let process = row.get(0).map(str::to_owned);
             moved |= answered_by[turn].is_some() && answered_by[turn] != process;
             answered_by[turn] = process;
-            apart &= row.get(1) == Some(["off", "on"][turn]);
+            apart &= row.get(1) == Some(expected[turn].as_str());
         }
         Some(if !moved && answered_by[0] != answered_by[1] {
             Lasts::Everything
         } else if apart {
-            Lasts::ReadOnly
+            Lasts::TheSetting
         } else {
             Lasts::Nothing
         })

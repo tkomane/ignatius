@@ -120,7 +120,8 @@ identities, lifecycle rules, and retention locations are approved:
     `trust-verification-summary.json`, `runtime/*.json`).
   - Binary release archives (`ignatius-<version>-<target>.{tar.gz,zip}`) remain
     permanently hosted on the immutable GitHub Release for `v<product_version>`
-    alongside `THIRD_PARTY_NOTICES.md` and the trust sidecars.
+    alongside `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`
+    and the trust sidecars.
 - **Key lifecycle, rotation, expiry, revocation, and outages:**
   - Ephemeral Fulcio OIDC certificates expire shortly after issuance; no
     long-term private signing key exists to rotate or leak.

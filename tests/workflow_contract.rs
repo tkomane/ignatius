@@ -859,7 +859,7 @@ fn release_sign_workflow_is_non_publishing_and_pinned() {
         "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4",
         "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2",
         "\"path\": (run.get(\"path\"), \".github/workflows/release.yml\")",
-        "\"head_branch\": (run.get(\"head_branch\"), \"main\")",
+        "\"head_branch\": (run.get(\"head_branch\"), ref_name)",
         "cargo --locked xtask release manifest verify",
         "cargo --locked xtask release sbom candidate bind",
         "cargo --locked xtask release trust verify",
@@ -887,6 +887,270 @@ fn release_sign_workflow_is_non_publishing_and_pinned() {
             "release-sign.yml must remain workflow_dispatch-only and non-publishing: {forbidden}"
         );
     }
+}
+
+/// The body of one named step's `run:` block, as the runner would execute it.
+#[cfg(unix)]
+fn step_script(workflow: &str, step: &str) -> String {
+    let lines: Vec<&str> = workflow.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.trim() == format!("- name: {step}"))
+        .unwrap_or_else(|| panic!("no step named {step}"));
+    let body = step_lines(&lines, start);
+    let run = body
+        .iter()
+        .position(|line| line.trim() == "run: |")
+        .unwrap_or_else(|| panic!("{step} has no run block"));
+    let margin = indentation(body[run + 1]);
+    body[run + 1..]
+        .iter()
+        .take_while(|line| line.trim().is_empty() || indentation(line) >= margin)
+        .map(|line| line.get(margin..).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
+    let workflow = include_str!("../.github/workflows/release.yml");
+    let script = step_script(
+        workflow,
+        "Require a version tag to name this version on main",
+    );
+    let dir = tempfile::tempdir().expect("isolated repository");
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(["-c", "user.name=fixture", "-c", "commit.gpgsign=false"])
+            .args(["-c", "user.email=fixture@example.invalid"])
+            .args(args)
+            .current_dir(dir.path())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    };
+    let commit = |changelog: &str| {
+        fs::write(dir.path().join("CHANGELOG.md"), changelog).expect("changelog");
+        git(&["add", "."]);
+        git(&["commit", "--quiet", "--message=fixture"]);
+    };
+    let check_as = |kind: &str, requested: &str, tag: &str| {
+        let output = std::process::Command::new("bash")
+            .args(["-c", &script])
+            .current_dir(dir.path())
+            .env("GITHUB_REF_TYPE", kind)
+            .env("REQUESTED_REF", requested)
+            .env("GITHUB_REF_NAME", tag)
+            .output()
+            .expect("run the tag check");
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), text)
+    };
+    let check = |tag: &str| check_as("tag", "", tag);
+
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    )
+    .expect("manifest");
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    commit("# Changelog\n\n## Unreleased\n\n## [0.1.0]\n");
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(check("v0.1.0"), (true, String::new()));
+
+    // A rehearsal of a branch, or of another ref, has no tag to hold to.
+    assert_eq!(check_as("branch", "", "main"), (true, String::new()));
+    assert_eq!(check_as("tag", "topic", "v0.1.1"), (true, String::new()));
+
+    for tag in ["v0.1.1", "v0.1.0-rc.1", "0.1.0"] {
+        let (passed, text) = check(tag);
+        assert!(!passed && text.contains("does not name"), "{tag}: {text}");
+    }
+
+    commit("# Changelog\n\n## [0.1.0] - 2027-01-05\n");
+    let (passed, text) = check("v0.1.0");
+    assert!(!passed && text.contains("is not on main"), "{text}");
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let (passed, text) = check("v0.1.0");
+    assert!(!passed && text.contains("exactly one"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let workflow = include_str!("../.github/workflows/release-sign.yml");
+    let script = step_script(workflow, "Validate candidate run metadata");
+    let revision = "a".repeat(40);
+    let dir = tempfile::tempdir().expect("isolated signing check");
+    let gh = dir.path().join("gh");
+    fs::write(&gh, "#!/bin/sh\ncat \"$FIXTURE_RUN\"\n").expect("fake gh");
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("executable gh");
+    let path = std::env::var("PATH").expect("PATH");
+
+    // (dispatched ref, its commit, run event, run branch, conclusion, latest attempt)
+    let check = |git_ref: &str, sha: &str, event: &str, branch: &str, end: &str, latest: u32| {
+        let run = dir.path().join("run.json");
+        let output = dir.path().join("output");
+        fs::write(
+            &run,
+            format!(
+                r#"{{"id":7,"repository":{{"full_name":"synthetic/repository"}},
+                "path":".github/workflows/release.yml","head_branch":"{branch}","event":"{event}",
+                "status":"completed","conclusion":"{end}","run_attempt":{latest},
+                "head_sha":"{revision}"}}"#
+            ),
+        )
+        .expect("run fixture");
+        fs::write(&output, "").expect("step output");
+        let result = std::process::Command::new("bash")
+            .args(["-c", &script])
+            .env("PATH", format!("{}:{path}", dir.path().display()))
+            .env("FIXTURE_RUN", &run)
+            .env("GITHUB_OUTPUT", &output)
+            .env("GITHUB_REPOSITORY", "synthetic/repository")
+            .env("GITHUB_REF", git_ref)
+            .env("GITHUB_REF_NAME", git_ref.rsplit('/').next().expect("ref"))
+            .env("GITHUB_SHA", sha)
+            .env("CANDIDATE_RUN", "7")
+            .env("CANDIDATE_ATTEMPT", "2")
+            .env("SOURCE_REVISION", &revision)
+            .output()
+            .expect("run the signing check");
+        let text = String::from_utf8_lossy(&result.stderr).into_owned();
+        let named = fs::read_to_string(&output).expect("step output");
+        assert_eq!(
+            result.status.success(),
+            named
+                == "aggregate=release-candidate-aggregate-7-2\nreproducibility=release-reproducibility-7-2\n",
+            "{named}{text}"
+        );
+        (result.status.success(), text)
+    };
+    let (main, tag) = ("refs/heads/main", "refs/tags/v0.1.0");
+    let other = "b".repeat(40);
+
+    // Main may have moved on since a rehearsal. A tag may not.
+    for (git_ref, sha, event, branch, latest) in [
+        (main, &other, "workflow_dispatch", "main", 2),
+        (tag, &revision, "push", "v0.1.0", 2),
+        (tag, &revision, "workflow_dispatch", "v0.1.0", 2),
+        // The jobs that never got a machine ran again and finished candidate 7-2.
+        (tag, &revision, "push", "v0.1.0", 4),
+    ] {
+        let (passed, text) = check(git_ref, sha, event, branch, "success", latest);
+        assert!(passed, "{git_ref} {event} {branch} {latest}: {text}");
+    }
+    for (git_ref, sha, event, branch, end, latest, expected) in [
+        (
+            tag,
+            &revision,
+            "workflow_dispatch",
+            "main",
+            "success",
+            2,
+            "head_branch",
+        ),
+        (
+            main,
+            &revision,
+            "push",
+            "v0.1.0",
+            "success",
+            2,
+            "head_branch",
+        ),
+        (
+            tag,
+            &revision,
+            "push",
+            "v0.1.1",
+            "success",
+            2,
+            "head_branch",
+        ),
+        (
+            tag,
+            &other,
+            "push",
+            "v0.1.0",
+            "success",
+            2,
+            "not the candidate source",
+        ),
+        (main, &revision, "push", "main", "success", 2, "event"),
+        (
+            tag,
+            &revision,
+            "push",
+            "v0.1.0",
+            "cancelled",
+            2,
+            "conclusion",
+        ),
+        (
+            tag,
+            &revision,
+            "push",
+            "v0.1.0",
+            "success",
+            1,
+            "no attempt 2",
+        ),
+        (
+            "refs/heads/topic",
+            &revision,
+            "push",
+            "topic",
+            "success",
+            2,
+            "dispatch this workflow",
+        ),
+    ] {
+        let (passed, text) = check(git_ref, sha, event, branch, end, latest);
+        assert!(!passed && text.contains(expected), "{expected}: {text}");
+    }
+}
+
+/// The two workflows meet only through the retained artifact, so a path that one
+/// writes and the other does not read is a failure nobody sees before release day.
+#[test]
+fn signing_reads_only_what_the_candidate_workflow_retains() {
+    let sign = include_str!("../.github/workflows/release-sign.yml");
+    let release = include_str!("../.github/workflows/release.yml");
+    let aggregate = job_block(release, "aggregate");
+    let read: BTreeSet<&str> = sign
+        .split("$candidate/")
+        .skip(1)
+        .map(|rest| {
+            rest.split(['/', '"', '\n'])
+                .next()
+                .expect("a retained directory")
+        })
+        .collect();
+    assert_eq!(read, BTreeSet::from(["artefacts", "evidence", "record"]));
+    for directory in read {
+        assert!(
+            aggregate.contains(&format!("\"$upload/{directory}\"")),
+            "release-sign.yml reads {directory}/, which the aggregate does not retain"
+        );
+    }
+    assert!(aggregate.contains("\"$upload/evidence/$target.cdx.json\""));
+    assert!(sign.contains("\"--sbom=$candidate/evidence/${target}.cdx.json\""));
+
+    // The build identity, the artifact names and the signer's inputs are one value.
+    for name in ["release-candidate-aggregate", "release-reproducibility"] {
+        assert!(release.contains(&format!(
+            "name: {name}-${{{{ needs.source.outputs.candidate }}}}"
+        )));
+        assert!(sign.contains(&format!(
+            "={name}-${{CANDIDATE_RUN}}-${{CANDIDATE_ATTEMPT}}"
+        )));
+    }
+    assert!(sign.contains("expected_build=\"ci/${CANDIDATE_RUN}-${CANDIDATE_ATTEMPT}\""));
 }
 
 #[test]
@@ -969,6 +1233,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "IGNATIUS_TEST_PG_TLS_URI: postgres://",
         "--test postgres_integration",
         "--test cli_contract",
+        "--test terminal_sql_contract",
         "--test password_prompt",
         "--test cloud_identity_integration",
         "--test parameter_semantics_contract",
@@ -1042,6 +1307,9 @@ fn windows_archive_diagnostic_verifies_retained_bytes_before_execution() {
     assert_eq!(events, ["workflow_dispatch:"]);
 
     let job = job_block(workflow, "runtime");
+    // A candidate keeps the name of its first attempt when dropped jobs run again.
+    assert!(job.contains("/actions/runs/$env:CANDIDATE_RUN\"\n"));
+    assert!(job.contains("[int]$run.run_attempt -lt [int]$env:CANDIDATE_ATTEMPT"));
     let archive_verification = job
         .find("cargo --locked xtask release manifest verify")
         .expect("retained manifest and archive verification");

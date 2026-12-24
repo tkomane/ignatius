@@ -4967,6 +4967,8 @@ fn a_written_file_is_reported_where_the_user_is_looking() {
         "{:?}",
         model.notices
     );
+    let frame = split_frame(&model);
+    assert!(frame.contains("3 row(s) written to rows.csv"), "{frame}");
 
     update(
         &mut model,
@@ -16782,6 +16784,401 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             }
         }
     }
+}
+
+/// A result with two columns, for the screens that read one.
+fn small_result() -> crate::query::result::ResultSet {
+    let mut set = crate::query::result::ResultSet::new(vec!["id".into(), "note".into()], 10);
+    set.push(vec![Cell::Text("1".into()), Cell::Text("first".into())]);
+    set
+}
+
+/// The performance screen with one statement tracked.
+fn performance_state() -> crate::app::model::QueryPerformanceState {
+    crate::app::model::QueryPerformanceState {
+        snapshot: Some(crate::perf::QueryPerformanceSnapshot::new(
+            vec![crate::perf::StatStatementEntry {
+                query_id: Some(1),
+                query: "SELECT note FROM orders".into(),
+                calls: 3,
+                total_exec_time_ms: 30.0,
+                min_exec_time_ms: 9.0,
+                max_exec_time_ms: 11.0,
+                mean_exec_time_ms: 10.0,
+                stddev_exec_time_ms: 0.5,
+                rows: 3,
+                shared_blks_hit: 7,
+                shared_blks_read: 1,
+                shared_blks_dirtied: 0,
+                shared_blks_written: 0,
+            }],
+            true,
+            None,
+            crate::perf::PerformanceSortOrder::TotalTime,
+        )),
+        loading: false,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
+    use crate::app::model::{
+        ClusterConfigState, DataBrowserState, LintFindingsState, LogicalReplicationState,
+        MaintenanceOpsState, MaintenanceOpsStep, PlanDiffState, QueryBenchState,
+        QueryPerformanceState, ResultAnalyticsState, ResultDiffState, SchemaDiagramState,
+        SchemaSnapshotState, ServerActivityState, SnippetLibraryState, SqlRunbookState,
+    };
+
+    const PERFORMANCE_KEYS: &[&str] = &[
+        "[m] Mean Time",
+        "[t] Total Time",
+        "[c] Calls",
+        "[r] Rows",
+        "[h] Hit Ratio",
+        "[e] Editor",
+        "[!] Reset Stats",
+        "[Esc] Close",
+    ];
+
+    type Screen = (fn(&mut Model), &'static [&'static str]);
+    let screens: [Screen; 20] = [
+        (
+            |model| model.schema_diagram = Some(SchemaDiagramState::default()),
+            &[
+                "[\u{2191}/\u{2193}] Table",
+                "[1] 1-hop",
+                "[2] 2-hop",
+                "[a] All",
+                "[m] Format",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.server_activity = Some(ServerActivityState::default()),
+            &[
+                "[\u{2191}/\u{2193}] Backend",
+                "[l] Toggle Locks Tree",
+                "[r] Refresh",
+                "[c/Enter] Draft Cancel SQL",
+                "[x] Draft Terminate SQL",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| {
+                model.maintenance_ops = Some(MaintenanceOpsState {
+                    notifications: vec![crate::ops::PubSubNotification {
+                        timestamp: "10:00:00".into(),
+                        channel: "events".into(),
+                        sender_pid: 7,
+                        payload: "ready".into(),
+                    }],
+                    ..Default::default()
+                });
+            },
+            &[
+                "[Tab/1-3] Tabs",
+                "[k/j] Select",
+                "[r/Enter] Run/Poll",
+                "[l] Listen",
+                "[n] Notify",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| {
+                model.maintenance_ops = Some(MaintenanceOpsState {
+                    step: MaintenanceOpsStep::Maintain,
+                    status_message: Some("Read from the server".into()),
+                    ..Default::default()
+                });
+            },
+            &[
+                "Read from the server",
+                "[r/Enter] Run",
+                "[t] Table",
+                "[d] Database",
+                "[v] Kind",
+                "[e] Editor",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| {
+                model.maintenance_ops = Some(MaintenanceOpsState {
+                    step: MaintenanceOpsStep::Progress,
+                    ..Default::default()
+                });
+            },
+            &["[Tab/1-3] Tabs", "[r/Enter] Run/Poll", "[Esc] Close"],
+        ),
+        (
+            |model| model.query_performance = Some(performance_state()),
+            PERFORMANCE_KEYS,
+        ),
+        (
+            // The keys load the statistics again once the extension is there.
+            |model| {
+                model.query_performance = Some(QueryPerformanceState {
+                    snapshot: Some(crate::perf::QueryPerformanceSnapshot::new(
+                        Vec::new(),
+                        false,
+                        Some("not installed".into()),
+                        crate::perf::PerformanceSortOrder::TotalTime,
+                    )),
+                    loading: false,
+                    ..Default::default()
+                });
+            },
+            PERFORMANCE_KEYS,
+        ),
+        (
+            |model| {
+                model.query_performance = Some(QueryPerformanceState {
+                    confirm_reset: true,
+                    ..performance_state()
+                });
+            },
+            &["[Enter]", "to cancel.", "[Esc] Close"],
+        ),
+        (
+            |model| model.snippet_library = Some(SnippetLibraryState::default()),
+            &[
+                "[Enter] Insert at Cursor",
+                "[n] Open in Tab",
+                "[Tab] Cycle Category",
+                "[a] Add Buffer",
+                "[d] Review Removal",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.logical_replication = Some(LogicalReplicationState::default()),
+            &[
+                "[1-3] Tabs",
+                "[j/k] Select",
+                "[Enter/g] Load Reviewed SQL",
+                "[r] Refresh",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.cluster_config = Some(ClusterConfigState::default()),
+            &[
+                "[1-5] Tabs",
+                "[m] Modified/Risk",
+                "[j/k] Select",
+                "[Enter/g] Load Reviewed SQL",
+                "[r] Refresh",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.data_browser = Some(DataBrowserState::new("public", "orders")),
+            &[
+                "[j/k] Row",
+                "[h/l] Col",
+                "[n/p] Next/Prev Keyset Page",
+                "[s] Sort",
+                "[Enter/g] Load CRUD SQL",
+                "[d] Load DELETE SQL",
+                "[r] Refresh",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.plan_diff = Some(PlanDiffState::default()),
+            &[
+                "[1-3] Tabs",
+                "[a] Capture Baseline A",
+                "[b] Capture Candidate B",
+                "[m] Toggle Analyze+Buffers+WAL",
+                "[j/k] Select",
+                "[r] Refresh",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| {
+                model.result_analytics = Some(ResultAnalyticsState::from_result(&small_result()));
+            },
+            &[
+                "[1-2] Tabs",
+                "[j/k] Column",
+                "[e] Export CSV/HTML/Parquet",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| {
+                let set = small_result();
+                let pinned = crate::result_diff::PinnedResult::capture(
+                    &set,
+                    Some("SELECT id, note FROM orders"),
+                    Some("id".into()),
+                    None,
+                )
+                .unwrap();
+                model.result_diff = Some(ResultDiffState::new(&pinned, &set));
+            },
+            &[
+                "[f] Filter",
+                "[k] Key col",
+                "[Up/Down] Scroll",
+                "[Left/Right] Cols",
+                "[Esc] Close",
+            ],
+        ),
+        (
+            |model| model.query_bench = Some(QueryBenchState::default()),
+            &[
+                "Tabs",
+                "Select",
+                "m Toggle rollback",
+                "r Re-run",
+                "Esc Close",
+            ],
+        ),
+        (
+            |model| {
+                model.query_bench = Some(QueryBenchState {
+                    loading: true,
+                    ..Default::default()
+                });
+            },
+            &["Tabs", "Select", "Ctrl+C Cancel"],
+        ),
+        (
+            |model| model.schema_snapshot = Some(SchemaSnapshotState::default()),
+            &[
+                "Tabs",
+                "b Pin baseline",
+                "c Copy SHA-256",
+                "Up/Down Select",
+                "r Refresh",
+                "Esc Close",
+            ],
+        ),
+        (
+            |model| model.sql_runbook = Some(SqlRunbookState::from_buffer("SELECT 1;")),
+            &[
+                "Tabs",
+                "w Allow writes",
+                "Up/Down Select cell",
+                "Enter Jump to cell",
+                "Esc Close",
+            ],
+        ),
+        (
+            |model| {
+                model.lint_findings = Some(LintFindingsState {
+                    findings: Vec::new(),
+                    selected: 0,
+                });
+            },
+            &["Enter Jump", "r Re-lint", "Up/Down Move", "Esc Close"],
+        ),
+    ];
+    for (open, hints) in screens {
+        for tier in GLYPH_TIERS {
+            // 40 columns is the narrowest terminal the workbench draws in.
+            for size in [(100, 30), (80, 24), (40, 24)] {
+                let mut model = operation_review_model(Environment::Local);
+                show_without_colour(&mut model, tier, size);
+                open(&mut model);
+                assert_hints(&model, hints);
+                assert_ascii_frame(&model);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_maintenance_tabs_are_named_whole_at_each_size() {
+    for tier in GLYPH_TIERS {
+        for size in [(100, 30), (80, 24), (40, 24)] {
+            let mut model = maintenance_review_model(
+                Environment::Local,
+                crate::ops::MaintenanceKind::Analyze { verbose: true },
+            );
+            show_without_colour(&mut model, tier, size);
+            let names = if size.0 == 100 {
+                [
+                    "Pub/Sub Monitor",
+                    "Maintenance Runner",
+                    "Live Progress Telemetry",
+                ]
+            } else {
+                ["Pub/Sub", "Maintain", "Progress"]
+            };
+            let [first, second, third] = names;
+            assert_hints(
+                &model,
+                &[
+                    &format!(" 1  {first}"),
+                    &format!("[2] {second}"),
+                    &format!(" 3  {third}"),
+                ],
+            );
+        }
+    }
+}
+
+#[test]
+fn a_multi_line_maintenance_notice_keeps_its_lines() {
+    let mut model = maintenance_review_model(
+        Environment::Local,
+        crate::ops::MaintenanceKind::Analyze { verbose: true },
+    );
+    show_ascii_without_colour(&mut model, (120, 40));
+    model.maintenance_ops.as_mut().unwrap().last_result = Some(crate::ops::MaintenanceResult {
+        executed_sql: "ANALYZE (VERBOSE);".into(),
+        success: true,
+        elapsed_ms: 1.0,
+        notices: vec!["finished analyzing\navg read rate: 1 MB/s\nbuffer usage: 7 hits".into()],
+        message: "Maintenance completed".into(),
+    });
+    assert_hints(
+        &model,
+        &[
+            "  Notice: finished analyzing  ",
+            "          avg read rate: 1 MB/s  ",
+            "          buffer usage: 7 hits  ",
+        ],
+    );
+}
+
+#[test]
+fn the_profile_report_scrolls_to_the_end_of_a_long_routine() {
+    let mut model = routine_list_model(1);
+    show_ascii_without_colour(&mut model, (80, 24));
+    let runner = model.routine_runner.as_mut().unwrap();
+    runner.routines[0].source = (1..=60).map(|n| format!("line {n};\n")).collect();
+    update(&mut model, Message::Action(Action::Insert('p')));
+    finish_profile(&mut model, 0);
+    assert!(!split_frame(&model).contains("line 60;"));
+    for _ in 0..80 {
+        press_quietly(&mut model, [Action::Move(Direction::Down)]);
+    }
+    assert_hints(&model, &["line 60;", "[Esc] Close"]);
+}
+
+#[test]
+fn slash_filters_the_rows_when_the_results_have_focus() {
+    let mut model = with_rows(&["alpha", "beta"]);
+    model.focus = Focus::Results;
+    update(&mut model, Message::Action(Action::Insert('/')));
+    assert!(model.result_filtering);
+    assert!(!model.tree.filtering);
+    for ch in "bet".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    let frame = split_frame(&model);
+    assert!(
+        frame.contains("beta") && !frame.contains("alpha"),
+        "{frame}"
+    );
 }
 
 #[test]
