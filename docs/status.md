@@ -26,6 +26,22 @@ before trusting anything else.
   - `ignatius growth` still fails when a table has no TOAST table.
 - **Verification**: recorded in the pull request.
 
+## A setting changed in the client stays off a shared server session - 24 December 2026
+
+- **What was wrong**: the entry of 22 December covered the settings sent while connecting. Every control in the running client still sent `SET`, `RESET` or `set_config` to a server session that a proxy lends to other clients. With `set-session-role` they got another role.
+- **Reproduced** with PostgreSQL 18.7 and `tests/support/pooler.rs` with one server session: all 21 setting changes and resets tried were accepted and sent to the shared session, where another client found them. `LISTEN` stayed as well.
+- **What changed**: `Session::check_lasts` in `src/postgres/session.rs` asks `what_lasts`, the check of 22 December, before such a change is sent. All setters go through it by `lock_to_set`. The planner settings share one setter, so a new one is covered. The rest of what stays on a session is listed in `Leaves` in `src/postgres/settings.rs`.
+  - The owner's decision of 22 December, refuse and not warn, applies here too.
+  - `what_lasts` can now ask about any setting that PostgreSQL reports to its client, not only read-only. The second connection asks for a value that differs from the present one, so a session that is already read-only can be asked about as well.
+  - `listen`, the client's subscriptions, `migrate apply` and the hypothetical index test are refused too. The lock of `migrate apply` can be released on another session than it was taken on, and then stays. That was not reproduced: the stand-in does not prepare statements again on another session, as PgBouncer does.
+- **The connection stays usable**: the refusal in the client is not a connection error, because the client takes one for a lost connection. For the two commands it is one, with exit `4`.
+- **Cost on a direct connection**: none. The statement log of `query` and `listen` is the same before and after. A connection with no setting to send learns whether it is direct from the facts that it reads anyway. Behind a proxy, the session keeps the target with its password in memory, to open the second connection when it is needed.
+- **Known gaps**:
+  - SQL that you type is sent as it is, so a typed `SET` still reaches other clients, and nothing says so.
+  - PgBouncer was not available for this work. What it keeps for each client besides read-only is taken from its changelog and imitated by the stand-in.
+  - The other gaps of the entry of 22 December.
+- **Verification**: `tests/pooler_session_contract.rs`, two tests in `tests/cli_contract.rs` and `tests/terminal_restore.rs`, and unit tests beside `settings.rs`. All but the direct and session-mode test and the unit tests were seen to fail on the old source. The new integration tests pass with PostgreSQL 18.7 and 14.25. Full suite and hosted CI: recorded in the pull request.
+
 ## A missing Mac is no longer a failed check - 24 December 2026
 
 - **What was wrong**: GitHub cancels a macOS job that found no machine within 15 minutes, and that showed as a failed check. From 14 to 24 December it happened to 99 of 333 macOS jobs. In 98 of those runs nothing else was red. A single re-run was not a fix: 22 of 54 were dropped again.
@@ -385,7 +401,7 @@ before trusting anything else.
 - **After it**: 108 runs of 18 kinds, on both versions, with and without rotation and in session mode, left nothing. Scripts with `--read-only` whose write got through on rotating sessions: 24 of 48 on 1.25.2 before and none since, because they are refused; none of 48 on 1.26.2, before and since. On busy pools the check was right in 180 of 180 runs on each version.
 - **Cost on a direct connection**: one request more when a single setting is asked for, none for two, and fewer from three on.
 - **Known gaps**:
-  - A setting changed in the client while it runs (`toggle-read-only`, `set-statement-timeout` and the like), or typed as `SET`, still reaches other clients.
+  - A setting changed in the client while it runs (`toggle-read-only`, `set-statement-timeout` and the like) still reaches other clients (fixed in "A setting changed in the client stays off a shared server session" above). So does one typed as `SET`, which is still open.
   - Behind PgBouncer 1.26 with PostgreSQL 18 the proxy could keep a search path, but Ignatius still refuses it.
   - On a session-mode pool with no session free, a setting that has to last is refused after 5 seconds.
   - Several PgBouncer processes with `max_prepared_statements = 0`, or a version that does not rename prepared statements, can still be taken for session mode.
