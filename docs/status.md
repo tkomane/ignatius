@@ -643,8 +643,9 @@ before trusting anything else.
 - **Known gaps, not fixed here**:
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.
   - `Ctrl+K` wraps such as `to_jsonb(sub.*)` run on the server, where a `jsonb` object also keeps one value for each name.
+  - A `CREATE RULE` with several actions in parentheses is still split at their semicolons, so it fails with a syntax error and no rule is made.
   - The last seconds of `docs/assets/motion/lock-chains.gif` show the statement as it was before.
-- **Verification**: `tests/complete_answers_contract.rs`, 13 tests on PostgreSQL 14.25 and 18.7. The standby lag was checked against a real standby, and `profile-queries` with the real extension, both on 18.7. PostgreSQL 15, 16 and 17 and a PgBouncer console were not tried.
+- **Verification**: `tests/complete_answers_contract.rs`, 13 tests on PostgreSQL 14.25 and 18.7. The standby lag was checked against a real standby, and `profile-queries` with the real extension, both on 18.7. `tests/release_leftovers_contract.rs`, 6 tests on both versions, and unit tests for the lexer, the export and the two screens cover the six points from the column types on. PostgreSQL 15, 16 and 17 and a PgBouncer console were not tried.
 
 ## `ignatius listen` works - 22 December 2026
 

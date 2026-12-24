@@ -93,6 +93,49 @@ impl Drop for Schema {
     }
 }
 
+/// Without the lookup the names of the built-in types are still known.
+#[test]
+fn a_result_in_a_transaction_names_its_built_in_types() {
+    use ignatius::connection::{ConnectionArgs, EnvSnapshot, resolve};
+
+    let Some(schema) = Schema::new("types") else {
+        return;
+    };
+    let name = &schema.name;
+    run(
+        &schema.uri,
+        &format!("CREATE TYPE {name}.mood AS ENUM ('ok')"),
+    );
+    let target = resolve(
+        Some(&schema.uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_process(),
+        &ignatius::config::Config::default().connection,
+    )
+    .expect("target resolves");
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let limit = std::time::Duration::from_secs(30);
+        let session = ignatius::postgres::session::connect(&target, limit)
+            .await
+            .expect("connect");
+        let types = async |before: &str| {
+            let sql = format!("{before} SELECT 1 AS a, '{{}}'::jsonb AS b, 'ok'::{name}.mood AS c");
+            let job = ignatius::query::result::JobId(1);
+            let mut execution = session.execute(&sql, 10, job).await;
+            let statement = execution.statements.pop().expect("a result");
+            statement.result_set.expect("rows").column_types
+        };
+        let known = |types: &[Option<&str>]| -> Vec<Option<String>> {
+            types.iter().map(|name| name.map(str::to_owned)).collect()
+        };
+        let outside = types("").await;
+        assert_eq!(outside, known(&[Some("int4"), Some("jsonb"), Some("mood")]));
+        let inside = types("BEGIN;").await;
+        assert_eq!(inside, known(&[Some("int4"), Some("jsonb"), None]));
+    });
+}
+
 /// The client looks up the types of a result with a request of its own. The
 /// statement here changes the `search_path`, so that request cannot find the
 /// table. Sent inside the transaction, it would end it.
