@@ -3,7 +3,8 @@
 //! Three rules, each of which exists because the alternative loses data:
 //!
 //! - **Never overwrite by accident.** An existing file stops the export unless
-//!   the user explicitly said to replace it.
+//!   the user explicitly said to replace it. Even then only a regular file is
+//!   replaced, never a device, a pipe or a link.
 //! - **Write to a partial file and rename at the end.** A file that is present
 //!   at the destination is a complete file. An interrupted export leaves its
 //!   work behind under a `.partial` name rather than a truncated result that
@@ -216,6 +217,17 @@ impl Export {
         }
         drop(self.writer);
 
+        // Looked at again, because the name was free or a file when it began.
+        if self.force
+            && let Err(refusal) = check_replaceable(&self.destination)
+        {
+            return Err(interrupted()
+                .likely_cause(refusal.headline)
+                .next_action(format!(
+                    "inspect the partial file at {} before continuing",
+                    self.partial.display()
+                )));
+        }
         let publication = if self.force {
             fs::rename(&self.partial, &self.destination)
         } else {
@@ -307,6 +319,8 @@ fn check_names(
     if entry_exists(partial)? {
         return Err(occupied_partial(partial));
     }
+    // First, so that nobody is told to pass --force for something it refuses.
+    check_replaceable(destination)?;
     if !force && entry_exists(destination)? {
         return Err(Diagnostic::new(
             DiagnosticKind::Usage,
@@ -317,6 +331,25 @@ fn check_names(
         .next_action(advice));
     }
     Ok(())
+}
+
+/// Refuses a destination that holds something other than a regular file. The
+/// finished export is moved over that name, which would remove a device such as
+/// `/dev/null`, a pipe or a link rather than write to it.
+fn check_replaceable(destination: &Path) -> Result<(), Diagnostic> {
+    let what = match destination.symlink_metadata() {
+        Ok(found) if found.is_symlink() => "a link",
+        Ok(found) if found.is_dir() => "a directory",
+        Ok(found) if !found.is_file() => "a device, pipe or socket",
+        _ => return Ok(()),
+    };
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!("{} is {what}, not a file", destination.display()),
+        "opening the export destination",
+    )
+    .likely_cause("an export replaces a regular file and nothing else")
+    .next_action("choose a path that is free or holds a file"))
 }
 
 fn entry_exists(path: &Path) -> Result<bool, Diagnostic> {

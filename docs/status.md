@@ -26,7 +26,7 @@ before trusting anything else.
 - **`seed --insert`**: the check runs before the rows are inserted, so a refusal has changed nothing.
 - **Decided by the owner on 24 December 2026**: refuse on a terminal, and stay exact everywhere else.
 - **The Arabic letter mark** (`U+061C`) is a bidirectional control that the escaping missed everywhere. It is now escaped, and refused here.
-- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force`. Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
+- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force` (such a path is refused since "Commands no longer claim an answer that is wrong or cut" below). Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
 - **Verification**: recorded in the pull request.
 
 ## Reports escape what the server sends - 24 December 2026
@@ -637,6 +637,7 @@ before trusting anything else.
 - **Column types in a transaction**: `describe_columns` in `src/postgres/session.rs` sends its `prepare` only when the server is idle after the statement. The driver copy now tells that from the answer. In a transaction the numbers of the types come with the rows, and only built-in ones have a name here.
 - **`BEGIN ATOMIC` bodies**: the lexer in `src/query/statements.rs` follows `CREATE [OR REPLACE] FUNCTION | PROCEDURE` up to its body. The `END` that closes it is the one that stands where a statement would begin, so neither `CASE` nor a column called `end` is counted. `migrate` used to count for itself and now relies on this.
 - **Import wizard**: the preview hands over the delimiter it used (`ImportPreview::delimiter`). The target is the table selected in the object tree, with its schema.
+- **`--output --force`**: `check_replaceable` in `src/query/export.rs` lets an export replace a regular file and nothing else. It looks when the export begins and again before the move.
 - **Known gaps, not fixed here**:
   - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.

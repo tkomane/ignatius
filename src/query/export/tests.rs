@@ -320,6 +320,46 @@ fn forced_abandon_flush_failure_keeps_prior_final_and_preserves_partial() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn only_a_regular_file_is_replaced() {
+    use std::os::unix::fs::{FileTypeExt, symlink};
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("file.csv");
+    std::fs::write(&file, "kept").expect("write file");
+    let link = dir.path().join("link.csv");
+    symlink(&file, &link).expect("link");
+    let folder = dir.path().join("folder.csv");
+    std::fs::create_dir(&folder).expect("directory");
+    let socket = dir.path().join("socket.csv");
+    let _held = std::os::unix::net::UnixListener::bind(&socket).expect("socket");
+    for (path, what) in [
+        (&link, "a link"),
+        (&folder, "a directory"),
+        (&socket, "a device, pipe or socket"),
+    ] {
+        for force in [false, true] {
+            let error = Export::create(path, force).expect_err("must refuse");
+            assert!(error.headline.contains(what), "{}", error.headline);
+            assert!(!super::partial_path(path).exists());
+        }
+    }
+
+    // The name was free when the export began.
+    let late = dir.path().join("late.csv");
+    let export = Export::create(&late, true).expect("create");
+    let _late = std::os::unix::net::UnixListener::bind(&late).expect("socket");
+    let error = export.finish().expect_err("must refuse");
+    assert_eq!(error.exit_code(), crate::ExitCode::ExportInterrupted);
+    for path in [&socket, &late] {
+        let found = path.symlink_metadata().expect("still there").file_type();
+        assert!(found.is_socket(), "{}", path.display());
+    }
+    assert!(link.symlink_metadata().expect("still there").is_symlink());
+    assert_eq!(std::fs::read(&file).expect("read"), b"kept");
+}
+
 #[cfg(windows)]
 #[test]
 fn a_long_windows_path_publishes_exact_bytes_without_a_partial() {

@@ -1836,7 +1836,9 @@ destination. Inspect a leftover partial before moving it. The writer flushes,
 syncs and closes its partial before publishing it. Default publication uses an
 atomic move that preserves a destination created during the export. A filesystem
 that refuses that move leaves the partial available for recovery. `--force`
-authorizes atomic replacement of the final path after successful writing.
+authorizes atomic replacement of a regular file after successful writing. A link,
+a directory, a device such as `/dev/null` or a pipe is refused, with and without
+`--force`, for every `--output` that writes this way.
 
 An interrupted export exits 9 and leaves the partial file. Progress counts only
 complete row encodings accepted by the writer. When the partial-file flush

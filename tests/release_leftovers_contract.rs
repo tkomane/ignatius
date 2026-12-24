@@ -141,3 +141,28 @@ fn a_function_with_an_sql_body_can_be_created_and_copied() {
     run(uri, &format!(" {script}"));
     assert_eq!(run(uri, &format!("SELECT {name}.f(21)")), "42");
 }
+
+/// A finished export is moved over its name. Over a pipe or a device that would
+/// remove it.
+#[cfg(unix)]
+#[test]
+fn a_forced_export_does_not_replace_a_link() {
+    let Some(uri) = uri_or_skip() else { return };
+    let directory = tempfile::tempdir().expect("private directory");
+    let file = directory.path().join("file.csv");
+    std::fs::write(&file, "kept").expect("write");
+    let link = directory.path().join("link.csv");
+    std::os::unix::fs::symlink(&file, &link).expect("link");
+    let path = link.to_str().expect("UTF-8");
+    for arguments in [
+        vec!["query", &uri, "-c", "SELECT 1", "--format", "csv"],
+        vec!["export", &uri, "SELECT 1"],
+        vec!["ddl", &uri],
+    ] {
+        let output = ignatius(&[&arguments[..], &["--output", path, "--force"]].concat());
+        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert!(stderr(&output).contains("is a link"), "{}", stderr(&output));
+    }
+    assert!(link.symlink_metadata().expect("still there").is_symlink());
+    assert_eq!(std::fs::read(&file).expect("read"), b"kept");
+}
