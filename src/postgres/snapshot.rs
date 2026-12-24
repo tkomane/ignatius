@@ -6,6 +6,9 @@
 //! and `enums`) using extended-protocol bound parameters and explicit `LIMIT`
 //! caps. Never reads table rows, sequence `last_value` runtime counters, or
 //! credentials, and calls [`SchemaSnapshot::finalize`] before returning.
+//!
+//! A definition is NULL only when the object was dropped after the statement
+//! listed it, so those rows are left out rather than recorded as empty.
 
 use std::collections::BTreeMap;
 
@@ -96,10 +99,11 @@ FROM pg_catalog.pg_constraint con
 JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL (
-    SELECT COALESCE(pg_catalog.pg_get_constraintdef(con.oid)::text, '') AS definition OFFSET 0
+    SELECT pg_catalog.pg_get_constraintdef(con.oid)::text AS definition OFFSET 0
 ) expr
 WHERE c.relkind IN ('r', 'p')
   AND con.contype IN ('p', 'f', 'u', 'c', 'x')
+  AND expr.definition IS NOT NULL
   AND (
       ($1::text IS NOT NULL AND n.nspname = $1::text)
       OR (
@@ -127,10 +131,11 @@ JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
 JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL (
-    SELECT COALESCE(pg_catalog.pg_get_indexdef(i.indexrelid)::text, '') AS definition OFFSET 0
+    SELECT pg_catalog.pg_get_indexdef(i.indexrelid)::text AS definition OFFSET 0
 ) expr
 WHERE c.relkind IN ('r', 'p')
   AND i.indislive
+  AND expr.definition IS NOT NULL
   AND (
       ($1::text IS NOT NULL AND n.nspname = $1::text)
       OR (
@@ -204,9 +209,10 @@ SELECT
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL (
-    SELECT COALESCE(pg_catalog.pg_get_viewdef(c.oid, true)::text, '') AS definition OFFSET 0
+    SELECT pg_catalog.pg_get_viewdef(c.oid, true)::text AS definition OFFSET 0
 ) expr
 WHERE c.relkind IN ('v', 'm')
+  AND expr.definition IS NOT NULL
   AND (
       ($1::text IS NOT NULL AND n.nspname = $1::text)
       OR (

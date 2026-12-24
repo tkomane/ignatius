@@ -2774,6 +2774,42 @@ fn schema_diagram_renders_summary_pills_surface_alt_table_headers_and_key_indica
 }
 
 #[test]
+fn server_activity_does_not_count_a_hidden_session_as_idle() {
+    use crate::activity::{BackendProcess, ServerActivitySnapshot};
+
+    let snapshot = ServerActivitySnapshot {
+        backends: vec![BackendProcess {
+            pid: 101,
+            database: "ignatius_demo".into(),
+            username: "app".into(),
+            application_name: String::new(),
+            client_addr: "unknown".into(),
+            state: "unknown".into(),
+            wait_event_type: None,
+            wait_event: None,
+            query_age_ms: None,
+            xact_age_ms: None,
+            query: "<insufficient privilege>".into(),
+            blocked_by: Vec::new(),
+            lock_summary: None,
+            is_self: false,
+        }],
+        ..Default::default()
+    };
+    let state = crate::app::model::ServerActivityState::new(snapshot, true);
+    let area = Rect::new(0, 0, 120, 32);
+    let mut buf = Buffer::empty(area);
+    super::render_server_activity(&state, &presentation(ColorDepth::TrueColor), area, &mut buf);
+
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("Hidden: 1"), "{text}");
+    assert!(text.contains("Idle: 0"), "{text}");
+    let mix_y = row_of(&buf, "State mix:");
+    let mix: String = (0..area.width).map(|x| buf[(x, mix_y)].symbol()).collect();
+    assert!(!mix.contains('\u{2591}'), "no idle segment: {mix}");
+}
+
+#[test]
 fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar() {
     use crate::activity::{BackendProcess, DatabaseHealthMetrics, ServerActivitySnapshot};
     use crate::app::model::ServerActivityState;
@@ -2798,7 +2834,7 @@ fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar(
                 state: "active".into(),
                 wait_event_type: None,
                 wait_event: None,
-                query_age_ms: 400,
+                query_age_ms: Some(400),
                 xact_age_ms: Some(400),
                 query: "SELECT 1".into(),
                 blocked_by: Vec::new(),
@@ -2814,7 +2850,7 @@ fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar(
                 state: "active".into(),
                 wait_event_type: Some("Lock".into()),
                 wait_event: Some("relation".into()),
-                query_age_ms: 2500,
+                query_age_ms: Some(2500),
                 xact_age_ms: Some(2500),
                 query: "UPDATE orders SET status = 'paid'".into(),
                 blocked_by: vec![101],
@@ -2830,7 +2866,7 @@ fn server_activity_renders_kpi_summary_pills_and_proportional_session_state_bar(
                 state: "idle".into(),
                 wait_event_type: Some("Client".into()),
                 wait_event: Some("ClientRead".into()),
-                query_age_ms: 100,
+                query_age_ms: Some(100),
                 xact_age_ms: None,
                 query: "SELECT 2".into(),
                 blocked_by: Vec::new(),

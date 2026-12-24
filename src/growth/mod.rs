@@ -170,8 +170,9 @@ pub struct RelationGrowth {
     pub heap_bytes: u64,
     /// Index bytes.
     pub index_bytes: u64,
-    /// TOAST table and TOAST index bytes, read from the TOAST relation.
-    pub toast_bytes: u64,
+    /// TOAST table and TOAST index bytes, 0 without a TOAST table. `None` when
+    /// the TOAST table was replaced during the read, as `VACUUM FULL` does.
+    pub toast_bytes: Option<u64>,
     /// Planner row estimate, or `None` when the relation has never been analyzed.
     pub estimated_rows: Option<i64>,
     /// Live tuple estimate from `pg_stat_user_tables`.
@@ -575,7 +576,9 @@ impl GrowthSnapshot {
                     format_bytes(relation.total_bytes),
                     format_bytes(relation.heap_bytes),
                     format_bytes(relation.index_bytes),
-                    format_bytes(relation.toast_bytes),
+                    relation
+                        .toast_bytes
+                        .map_or_else(|| "?".to_owned(), format_bytes),
                     relation
                         .estimated_rows
                         .map(|rows| rows.to_string())
@@ -692,7 +695,7 @@ struct JsonRelation<'a> {
     total_bytes: u64,
     heap_bytes: u64,
     index_bytes: u64,
-    toast_bytes: u64,
+    toast_bytes: Option<u64>,
     estimated_rows: Option<i64>,
     live_tuples: i64,
     dead_tuples: i64,

@@ -13650,7 +13650,7 @@ fn sample_activity_snapshot() -> crate::activity::ServerActivitySnapshot {
                 state: "active".into(),
                 wait_event_type: Some("Lock".into()),
                 wait_event: Some("relation".into()),
-                query_age_ms: 5400,
+                query_age_ms: Some(5400),
                 xact_age_ms: Some(12000),
                 query: "SELECT * FROM orders FOR UPDATE;".into(),
                 blocked_by: vec![14200],
@@ -13666,7 +13666,7 @@ fn sample_activity_snapshot() -> crate::activity::ServerActivitySnapshot {
                 state: "idle in transaction".into(),
                 wait_event_type: Some("Client".into()),
                 wait_event: Some("ClientRead".into()),
-                query_age_ms: 15400,
+                query_age_ms: Some(15400),
                 xact_age_ms: Some(30000),
                 query: "UPDATE orders SET status = 'processing';".into(),
                 blocked_by: Vec::new(),
@@ -16798,7 +16798,7 @@ fn performance_state() -> crate::app::model::QueryPerformanceState {
     crate::app::model::QueryPerformanceState {
         snapshot: Some(crate::perf::QueryPerformanceSnapshot::new(
             vec![crate::perf::StatStatementEntry {
-                query_id: 1,
+                query_id: Some(1),
                 query: "SELECT note FROM orders".into(),
                 calls: 3,
                 total_exec_time_ms: 30.0,
@@ -18130,7 +18130,7 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
         datname: "ignatius_demo".to_string(),
         relname: Some("orders".to_string()),
         command: "VACUUM".to_string(),
-        phase: "scanning heap".to_string(),
+        phase: Some("scanning heap".to_string()),
         heap_blks_total: Some(1000),
         heap_blks_scanned: Some(450),
         heap_blks_vacuumed: Some(200),

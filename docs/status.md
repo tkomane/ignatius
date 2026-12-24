@@ -37,7 +37,7 @@ before trusting anything else.
 - **Output change**: a line break inside a name shows as `\n`, so each record is one line. A quote in a Mermaid table name shows as `'`. The JSON is unchanged and exact.
 - **Known gaps, not fixed here**:
   - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there (addressed by "A terminal is not given SQL that would control it" above). The CSV of `seed` is exact too.
-  - `ignatius growth` still fails when a table has no TOAST table.
+  - `ignatius growth` still fails when a table has no TOAST table (addressed by "A report no longer fails or shows zero when PostgreSQL has no answer" below).
 - **Verification**: recorded in the pull request.
 
 ## A setting changed in the client stays off a shared server session - 24 December 2026
@@ -63,6 +63,22 @@ before trusting anything else.
 - **Why a workflow of its own**: a run cannot re-run itself, and asking needs `actions: write`. Every other CI job keeps a read-only token.
 - **Why not something simpler**: Intel Macs are reported to be dropped too, and a self-hosted runner on a public repository would run strangers' code.
 - **Limits**: when GitHub has no Macs, the check stays pending, for up to five and a half hours, and so does a merge. The weekly run no longer includes macOS.
+
+## A report no longer fails or shows zero when PostgreSQL has no answer - 24 December 2026
+
+- **What was wrong**: PostgreSQL answers `NULL` where a report expected a number or a text, and the driver's `row.get` panics on that. `ignatius growth` failed on every database with a table that has no TOAST table.
+- **Dropped objects**: a statement lists objects as they were when it began, but `pg_get_indexdef`, `pg_relation_size`, `has_schema_privilege` and their like look at the present and answer `NULL` for an object dropped in between. When the report waits for the lock of the `DROP`, that happens every time. Such an object is now left out in `growth`, `index-advisor`, `partition`, `docs`, `diff`, `ddl`, `snapshot`, the object tree and the definition view.
+- **Other roles**: without `pg_read_all_stats` the statistics views hide what other roles do. `profile-queries` and `maintain progress` crashed, and `activity` and `pool-stats` left those sessions out without saying so. They are now listed or counted, as unknown.
+- **PostgreSQL 18**: `pg_stat_wal` lost its two time columns, the query failed, and `wal-stats` showed zeros. It now reads the times from `pg_stat_io` there.
+- **Wrong statements found on the way and fixed**: the oldest table of the connected database stood next to every database, and a table name in `maintain progress` could come from another database with the same OID.
+- **Hypothetical indexes**: `test_hypothetical_index` always crashed with HypoPG installed, because the driver does not read `json` as a string, and it took any index in the plan for the proposed one. Both are fixed, but no key or command reaches it: nothing creates `Effect::TestHypoIndex`.
+- **Swept and left alone**: every other query in `src/`. Those columns are `NOT NULL` in the catalogue, wrapped in `COALESCE` or an aggregate that cannot be empty, or already read as an `Option`.
+- **Known gaps, not fixed here**:
+  - An object dropped during a report can still end it with an error that says `could not open relation with OID` or `cache lookup failed`, when PostgreSQL raises one instead of answering `NULL`. Running the report again works.
+  - `index-advisor` hides a failure of its bloat or foreign key query, `wal-stats` one of the standby or archiver query, and `pool-stats` one of the waiting query. The section is then empty.
+  - `profile-queries --limit` takes that many statements in no order and sorts them afterwards, so the slowest can be missing.
+  - `index-advisor` can call an index redundant that is not: it compares the columns, and not whether the index is unique, partial or only includes a column.
+- **Verification**: `tests/report_unknowns_contract.rs`, 15 tests on PostgreSQL 14.25 and 18.7. Each fails without the fix on both. PostgreSQL 15, 16 and 17, and the real HypoPG, were not tried.
 
 ## Error messages escape what the server sends - 24 December 2026
 

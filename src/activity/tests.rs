@@ -28,7 +28,7 @@ fn sample_backend(
         } else {
             Some("transactionid".to_owned())
         },
-        query_age_ms: age_ms,
+        query_age_ms: Some(age_ms),
         xact_age_ms: Some(age_ms),
         query: query.to_owned(),
         blocked_by,
@@ -166,7 +166,7 @@ fn the_report_and_the_reviewed_signal_escape_every_server_text() {
         state: name("state"),
         wait_event_type: Some(name("type")),
         wait_event: Some(name("event")),
-        query_age_ms: 1,
+        query_age_ms: Some(1),
         xact_age_ms: None,
         query: name("SELECT 1"),
         blocked_by,
@@ -190,4 +190,25 @@ fn the_report_and_the_reviewed_signal_escape_every_server_text() {
     assert_report_is_safe(|name| {
         ServerActivitySnapshot::reviewed_backend_signal_sql(&backend(name, 1, vec![]), true)
     });
+}
+
+#[test]
+fn a_hidden_session_has_an_unknown_age_and_the_report_says_why() {
+    let mut hidden = sample_backend(7, "other", "unknown", 0, vec![], "<insufficient privilege>");
+    hidden.query_age_ms = None;
+    let own = sample_backend(8, "me", "active", 0, vec![7], "SELECT 1");
+    let snapshot = ServerActivitySnapshot {
+        backends: vec![hidden, own],
+        ..Default::default()
+    };
+    let text = snapshot.render_text(ActivityViewMode::Backends, false);
+    assert!(text.contains("unknown  "), "{text}");
+    assert!(
+        text.contains("1 session(s) of other roles hide their state"),
+        "{text}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&snapshot.render_json()).expect("valid JSON");
+    assert!(json["backends"][0]["query_age_ms"].is_null(), "{json}");
+    assert_eq!(json["backends"][1]["query_age_ms"], 0, "{json}");
 }

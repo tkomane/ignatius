@@ -4,6 +4,7 @@ use super::*;
 fn test_server_connection_stats_calculations() {
     let stats = ServerConnectionStats {
         total_connections: 85,
+        hidden: 0,
         active: 40,
         idle: 35,
         idle_in_transaction: 10,
@@ -173,4 +174,26 @@ fn the_report_escapes_every_server_text() {
         }
         .render_plain(PoolSection::All)
     });
+}
+
+#[test]
+fn hidden_connections_use_headroom_and_are_explained() {
+    let mut report = PoolReport {
+        server_stats: ServerConnectionStats {
+            total_connections: 90,
+            hidden: 89,
+            active: 1,
+            max_connections: 100,
+            superuser_reserved_connections: 3,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let text = report.render_table(PoolSection::All);
+    assert!(text.contains("Connections: 90/100"), "{text}");
+    assert!(text.contains("Hidden: 89 of these connections"), "{text}");
+
+    report.server_stats.hidden = 0;
+    let text = report.render_table(PoolSection::All);
+    assert!(!text.contains("Hidden"), "{text}");
 }
