@@ -273,3 +273,30 @@ fn production_confirmation_follows_the_lock_the_screen_shows() {
         );
     }
 }
+
+#[test]
+fn notifications_and_progress_escape_every_server_text() {
+    use crate::query::value::tests::assert_report_is_safe;
+    assert_report_is_safe(|name| {
+        render_notifications_table(&[PubSubNotification {
+            timestamp: "2026-12-24".to_owned(),
+            channel: name("channel"),
+            sender_pid: 1,
+            payload: name("payload"),
+        }])
+    });
+    assert_report_is_safe(|name| {
+        render_maintenance_progress_table(&[MaintenanceProgressEntry {
+            pid: 1,
+            datname: name("db"),
+            relname: Some(name("table")),
+            command: name("VACUUM"),
+            phase: name("scanning"),
+            heap_blks_total: None,
+            heap_blks_scanned: None,
+            heap_blks_vacuumed: None,
+            index_vacuum_count: None,
+            percent: None,
+        }])
+    });
+}

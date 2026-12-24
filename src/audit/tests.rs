@@ -115,3 +115,72 @@ fn reviewed_remediation_scripts_generate_valid_ddl_without_side_effects() {
         grant_sql.contains("GRANT SELECT ON TABLE \"public\".\"orders\" TO \"analyst_readonly\";")
     );
 }
+
+#[test]
+fn the_report_and_the_comments_of_reviewed_scripts_escape_every_server_text() {
+    use crate::query::value::tests::assert_report_is_safe;
+    let table = |name: &dyn Fn(&str) -> String| TableRlsAudit {
+        schema: name("s"),
+        table: name("t"),
+        owner: name("owner"),
+        rls_enabled: true,
+        rls_forced: false,
+        policies: vec![RlsPolicyEntry {
+            schema: name("s"),
+            table: name("t"),
+            policy_name: name("policy"),
+            permissive: true,
+            command: name("ALL"),
+            roles: vec![name("role")],
+            using_expr: Some(name("true")),
+            with_check_expr: Some(name("true")),
+        }],
+    };
+    let role = |name: &dyn Fn(&str) -> String| RoleAuditEntry {
+        name: name("role"),
+        is_superuser: false,
+        can_login: true,
+        can_create_db: false,
+        can_create_role: false,
+        inherit: true,
+        bypass_rls: false,
+        connection_limit: -1,
+        member_of: vec![name("group")],
+    };
+    let grant = |name: &dyn Fn(&str) -> String| TableGrantEntry {
+        schema: name("s"),
+        table: name("t"),
+        grantee: name("grantee"),
+        privileges: vec!["SELECT".to_owned()],
+        is_grantable: false,
+    };
+    assert_report_is_safe(|name| {
+        SecurityAuditSnapshot {
+            roles: vec![role(name)],
+            tables: vec![table(name)],
+            grants: vec![grant(name)],
+            truncated: false,
+        }
+        .render_text(None, true)
+    });
+
+    // The statements keep the exact names. The comments must not end early,
+    // because the rest of a name would then run as SQL.
+    let evil = |_: &str| "x\nDROP TABLE users; --".to_owned();
+    for (sql, comments) in [
+        (
+            SecurityAuditSnapshot::reviewed_rls_remediation_sql(&table(&evil)),
+            5,
+        ),
+        (SecurityAuditSnapshot::reviewed_role_sql(&role(&evil)), 2),
+        (SecurityAuditSnapshot::reviewed_grant_sql(&grant(&evil)), 3),
+    ] {
+        assert!(sql.contains("\\nDROP TABLE users"), "{sql}");
+        assert_eq!(
+            sql.lines().filter(|line| line.starts_with("--")).count(),
+            comments,
+            "{sql}"
+        );
+        assert!(sql.contains("\"x\nDROP TABLE users; --\""), "{sql}");
+    }
+}

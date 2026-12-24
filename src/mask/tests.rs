@@ -170,3 +170,22 @@ fn test_truncate_str() {
     assert_eq!(truncate_str("hello", 10), "hello");
     assert_eq!(truncate_str("superlongstringexceeding", 12), "superlong...");
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        MaskReport {
+            candidates: vec![PiiCandidate {
+                schema: name("s"),
+                table: name("t"),
+                column: name("col"),
+                data_type: name("text"),
+                pii_type: PiiType::Email,
+                rule: MaskRule::Nullify,
+                confidence: 1,
+            }],
+            policies: vec![],
+        }
+        .render_plain()
+    });
+}

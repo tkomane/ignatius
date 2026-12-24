@@ -6,8 +6,8 @@
 //! is populated from catalog extractors in [`crate::postgres::metadata`], bounded and
 //! rendered deterministically into an aligned tabular overview, structured JSON, or plain text.
 
+use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 
 #[cfg(test)]
 mod tests;
@@ -235,7 +235,7 @@ impl TelemetryReport {
     /// Renders an aligned tabular overview for the chosen section.
     #[must_use]
     pub fn render_table(&self, section: TelemetrySection) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(out, "=== Ignatius Transaction & WAL Observability ===");
         let _ = writeln!(
             out,
@@ -389,7 +389,7 @@ impl TelemetryReport {
             let _ = writeln!(out);
         }
 
-        out
+        out.into_string()
     }
 
     /// Renders the snapshot report as structured JSON.

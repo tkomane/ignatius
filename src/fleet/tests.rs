@@ -100,3 +100,20 @@ fn reports_equal_prefixes_as_unavailable_and_keeps_healthy_targets() {
     assert_eq!(comparison["settings"]["status"], "match");
     assert_eq!(json["comparisons"][2]["schema"]["status"], "match");
 }
+
+#[test]
+fn both_reports_escape_every_server_text() {
+    let report = |name: &dyn Fn(&str) -> String| {
+        let baseline = observation("dev");
+        let mut staging = observation("staging");
+        let observed = staging.result.as_mut().expect("an observation");
+        *observed.extensions.as_mut().expect("extensions") =
+            BTreeMap::from([(name("hstore"), name("1.5"))]);
+        let settings = observed.settings.as_mut().expect("settings");
+        settings.get_mut("work_mem").expect("work_mem").value = name("8192");
+        FleetReport::build(&baseline, &[staging])
+    };
+    use crate::query::value::tests::assert_report_is_safe;
+    assert_report_is_safe(|name| report(name).render_plain());
+    assert_report_is_safe(|name| report(name).render_table());
+}

@@ -310,3 +310,32 @@ fn the_retention_bounds_are_enforced() {
     .bounded();
     assert_eq!(options.top, MAX_RELATIONS);
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        let mut table = relation("t", 1);
+        table.schema = name("s");
+        table.table = name("t");
+        table.last_vacuum = Some(name("2026-12-24"));
+        let mut counter = sequence("q", Some(1), 10, 1);
+        counter.schema = name("s");
+        counter.name = name("q");
+        counter.data_type = name("bigint");
+        GrowthSnapshot {
+            relations: vec![table],
+            sequences: vec![counter],
+            findings: vec![GrowthFinding {
+                code: "code".to_owned(),
+                severity: "warning".to_owned(),
+                object: name("s.t"),
+                message: name("message"),
+            }],
+            stats_reset: Some(name("2026-12-24")),
+            stats_age_hours: Some(1.0),
+            truncated_relations: false,
+            truncated_sequences: false,
+        }
+        .render_table(&GrowthOptions::default())
+    });
+}

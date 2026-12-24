@@ -182,3 +182,23 @@ fn an_empty_directory_is_a_clean_empty_plan() {
         "VERSION  STATE    NAME\nNo pending migrations.\n"
     );
 }
+
+#[test]
+fn the_status_escapes_names_from_the_ledger() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        render_status_table(&MigrationPlan {
+            entries: vec![MigrationEntry {
+                version: 1,
+                file: None,
+                record: Some(MigrationRecord {
+                    version: name("1"),
+                    name: name("first"),
+                    checksum: name("sum"),
+                    applied_at: name("2026-12-24"),
+                    execution_ms: 1,
+                }),
+                state: MigrationState::Missing,
+            }],
+        })
+    });
+}

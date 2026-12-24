@@ -9,8 +9,8 @@
 #[cfg(test)]
 mod tests;
 
+use crate::query::value::ReportText;
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::path::Path;
 
 use serde::Serialize;
@@ -409,7 +409,7 @@ impl DrillReport {
     /// Renders a human-readable report.
     #[must_use]
     pub fn render_table(&self) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         out.push_str("Restore drill\n=============\n\n");
         let _ = writeln!(out, "Source database:  {}", self.source_database);
         let _ = writeln!(
@@ -452,9 +452,10 @@ impl DrillReport {
             }
         );
         if let Some(failure) = &self.failure {
-            let _ = writeln!(out, "\nFailure: {failure}");
+            out.push_str("\n");
+            let _ = writeln!(out, "Failure: {failure}");
         }
-        out
+        out.into_string()
     }
 
     /// Renders the report as stable JSON.

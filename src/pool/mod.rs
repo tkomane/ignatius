@@ -7,8 +7,8 @@
 //! bounded and rendered deterministically into an aligned tabular overview, structured JSON,
 //! or plain text.
 
+use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 
 #[cfg(test)]
 mod tests;
@@ -151,7 +151,7 @@ impl PoolReport {
     /// Renders an aligned tabular overview for the chosen section.
     #[must_use]
     pub fn render_table(&self, section: PoolSection) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(
             out,
             "=== Ignatius Connection Pool & Saturation Telemetry ==="
@@ -244,7 +244,7 @@ impl PoolReport {
             let _ = writeln!(out);
         }
 
-        out
+        out.into_string()
     }
 
     /// Renders the report as structured JSON.

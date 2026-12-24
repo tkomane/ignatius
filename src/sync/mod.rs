@@ -1,9 +1,9 @@
 //! Pure domain models and topological dependency ordering for cross-database data sync pipelines.
 
 use crate::query::identifiers::quote_identifier;
+use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
 
 /// A unique identifier for a database relation (schema + table).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -268,7 +268,7 @@ impl SyncReport {
     /// Renders an aligned tabular report of synchronization telemetry.
     #[must_use]
     pub fn render_table(&self) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(out, "=== Ignatius Cross-Database Sync Pipeline ===");
         let _ = writeln!(out, "Source: {}", self.source_endpoint);
         let _ = writeln!(out, "Target: {}", self.target_endpoint);
@@ -316,7 +316,7 @@ impl SyncReport {
         }
         let _ = writeln!(out);
 
-        out
+        out.into_string()
     }
 
     /// Renders structured JSON format.

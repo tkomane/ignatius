@@ -175,3 +175,40 @@ fn snapshot_roundtrips_through_json() {
         serde_json::from_str(&json).expect("deserialize JSON");
     assert_eq!(original, deserialized);
 }
+
+#[test]
+fn both_reports_escape_every_server_text() {
+    use crate::query::value::tests::assert_report_is_safe;
+    let queries = |name: &dyn Fn(&str) -> String| QueryPerformanceSnapshot {
+        extension_available: true,
+        missing_reason: None,
+        queries: vec![StatStatementEntry {
+            query_id: 1,
+            query: name("SELECT 1"),
+            calls: 1,
+            total_exec_time_ms: 1.0,
+            min_exec_time_ms: 1.0,
+            max_exec_time_ms: 1.0,
+            mean_exec_time_ms: 1.0,
+            stddev_exec_time_ms: 0.0,
+            rows: 1,
+            shared_blks_hit: 1,
+            shared_blks_read: 0,
+            shared_blks_dirtied: 0,
+            shared_blks_written: 0,
+        }],
+        total_calls: 1,
+        total_time_ms: 1.0,
+        global_hit_ratio: 100.0,
+        sort_order: PerformanceSortOrder::default(),
+    };
+    let missing = |name: &dyn Fn(&str) -> String| QueryPerformanceSnapshot {
+        extension_available: false,
+        missing_reason: Some(name("reason")),
+        ..queries(name)
+    };
+    assert_report_is_safe(|name| queries(name).render_table());
+    assert_report_is_safe(|name| queries(name).render_plain());
+    assert_report_is_safe(|name| missing(name).render_table());
+    assert_report_is_safe(|name| missing(name).render_plain());
+}

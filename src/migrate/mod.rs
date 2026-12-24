@@ -4,6 +4,7 @@
 //! with ledger rows supplied by the session layer; it never applies SQL.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::query::value::ReportText;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -467,15 +468,16 @@ const fn word_byte(byte: u8) -> bool {
 /// Renders the plan as a table.
 #[must_use]
 pub fn render_status_table(plan: &MigrationPlan) -> String {
-    let mut output = String::new();
+    let mut output = ReportText::default();
     output.push_str("VERSION  STATE    NAME\n");
     for entry in &plan.entries {
-        output.push_str(&format!(
-            "{:<8} {:<8} {}\n",
+        let _ = writeln!(
+            output,
+            "{:<8} {:<8} {}",
             entry.raw_version(),
             entry.state.label(),
             entry.name()
-        ));
+        );
     }
     let pending = plan.pending(None).len();
     if pending == 0 && plan.is_clean() {
@@ -483,7 +485,7 @@ pub fn render_status_table(plan: &MigrationPlan) -> String {
     } else if !plan.is_clean() {
         output.push_str("Drift or missing files must be repaired before apply.\n");
     }
-    output
+    output.into_string()
 }
 
 /// Renders the plan as JSON.

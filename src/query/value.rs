@@ -171,6 +171,46 @@ pub fn sanitize_lines_for_display(value: &str, gutter: &str) -> String {
     out
 }
 
+/// The text of a report, built one line at a time and safe to print.
+///
+/// `writeln!` escapes the whole line it is given, so a name or value from the
+/// server cannot control the terminal or add a line of its own, and a column
+/// added to a report later is covered too. A line break inside a format string
+/// is escaped like any other: write one line per call.
+#[derive(Debug, Default)]
+pub struct ReportText(String);
+
+impl ReportText {
+    /// Adds text from the program itself, line breaks included. It takes only
+    /// literals, so nothing from the server can come this way.
+    pub fn push_str(&mut self, literal: &'static str) {
+        self.0.push_str(literal);
+    }
+
+    /// Adds what `write!` or `writeln!` was given. Only the line break that
+    /// `writeln!` puts at the end is kept.
+    ///
+    /// # Errors
+    ///
+    /// Never. The result is what the macros expect.
+    pub fn write_fmt(&mut self, line: std::fmt::Arguments<'_>) -> std::fmt::Result {
+        let line = line.to_string();
+        let text = line.strip_suffix('\n');
+        self.0
+            .push_str(&sanitize_for_display(text.unwrap_or(&line)));
+        if text.is_some() {
+            self.0.push('\n');
+        }
+        Ok(())
+    }
+
+    /// The finished report.
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
 /// Display width in terminal cells, counting wide characters as two.
 #[must_use]
 pub fn display_width(text: &str) -> usize {
@@ -272,4 +312,4 @@ pub fn pad_to_width(text: &str, width: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

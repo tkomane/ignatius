@@ -8,6 +8,7 @@
 //! and synthesizes reviewable, transactional PostgreSQL migration scripts
 //! (`BEGIN; ... COMMIT;`), visual tree representations (`+`, `~`, `-`), and JSON reports.
 
+use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt::Write as _;
 
 use crate::postgres::metadata::quote_identifier;
@@ -435,8 +436,8 @@ pub fn generate_migration_sql(diff: &SchemaDiff, options: &MigrationOptions) -> 
         let _ = writeln!(
             sql,
             "-- Ignatius Migration: {} -> {}\n-- Total changes: {}",
-            diff.source_schema,
-            schema,
+            sanitize_for_display(&diff.source_schema),
+            sanitize_for_display(schema),
             diff.total_changes()
         );
     }
@@ -496,7 +497,12 @@ pub fn generate_migration_sql(diff: &SchemaDiff, options: &MigrationOptions) -> 
     // Step 5: Add brand new tables
     for tbl in &diff.added_tables {
         if options.include_comments {
-            let _ = writeln!(sql, "-- Create table {}.{}", schema, tbl.name);
+            // A line break in a name would end the comment and run the rest.
+            let _ = writeln!(
+                sql,
+                "-- Create table {}",
+                sanitize_for_display(&format!("{schema}.{}", tbl.name))
+            );
         }
         let _ = writeln!(
             sql,
@@ -661,7 +667,7 @@ pub fn render_diff_tree(diff: &SchemaDiff, use_unicode: bool) -> String {
         ("|-- ", "\\-- ", "|   ")
     };
 
-    let mut out = String::new();
+    let mut out = ReportText::default();
     let _ = writeln!(
         out,
         "Schema Diff: {} -> {} ({} change(s))",
@@ -672,7 +678,7 @@ pub fn render_diff_tree(diff: &SchemaDiff, use_unicode: bool) -> String {
 
     if diff.is_empty() {
         out.push_str("  (No schema differences detected)\n");
-        return out;
+        return out.into_string();
     }
 
     // Added tables
@@ -769,7 +775,7 @@ pub fn render_diff_tree(diff: &SchemaDiff, use_unicode: bool) -> String {
         let _ = writeln!(out, "  {branch}- Table {} (dropped)", tbl_name);
     }
 
-    out
+    out.into_string()
 }
 
 /// Renders a machine-readable JSON diff report (`schema_version: 1`).

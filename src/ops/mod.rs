@@ -7,6 +7,7 @@
 mod tests;
 
 use crate::query::identifiers::{parse_object_name, quote_identifier};
+use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
 
 /// An asynchronous pub/sub event received from PostgreSQL via `LISTEN`/`NOTIFY`.
@@ -464,22 +465,19 @@ pub fn render_notifications_table(events: &[PubSubNotification]) -> String {
     if events.is_empty() {
         return "No pub/sub notifications received.\n".to_string();
     }
-    let mut out = String::new();
+    let mut out = ReportText::default();
     out.push_str("TIME                     │ CHANNEL        │ PID    │ PAYLOAD\n");
     out.push_str(
         "─────────────────────────┼────────────────┼────────┼──────────────────────────────────\n",
     );
     for ev in events {
-        out.push_str(&format!(
-            "{:<24} │ {:<14} │ {:<6} │ {}\n",
-            ev.timestamp,
-            ev.channel,
-            ev.sender_pid,
-            // Whoever may connect may send one, so it is not trusted.
-            crate::query::sanitize_for_display(&ev.payload)
-        ));
+        let _ = writeln!(
+            out,
+            "{:<24} │ {:<14} │ {:<6} │ {}",
+            ev.timestamp, ev.channel, ev.sender_pid, ev.payload
+        );
     }
-    out
+    out.into_string()
 }
 
 /// Formats received pub/sub notifications as line-delimited JSON (JSONL).
@@ -502,7 +500,7 @@ pub fn render_maintenance_progress_table(entries: &[MaintenanceProgressEntry]) -
         return "No active vacuum, reindex, or maintenance operations currently running."
             .to_string();
     }
-    let mut out = String::new();
+    let mut out = ReportText::default();
     out.push_str("PID    │ COMMAND │ RELATION             │ PHASE                │ PROGRESS  │ BLOCKS SCANNED\n");
     out.push_str("───────┼─────────┼──────────────────────┼──────────────────────┼───────────┼────────────────\n");
     for e in entries {
@@ -516,12 +514,13 @@ pub fn render_maintenance_progress_table(entries: &[MaintenanceProgressEntry]) -
             (Some(s), _) => format!("{s}"),
             _ => "-".to_string(),
         };
-        out.push_str(&format!(
-            "{:<6} │ {:<7} │ {:<20} │ {:<20} │ {:<9} │ {}\n",
+        let _ = writeln!(
+            out,
+            "{:<6} │ {:<7} │ {:<20} │ {:<20} │ {:<9} │ {}",
             e.pid, e.command, rel, e.phase, pct_str, blks
-        ));
+        );
     }
-    out
+    out.into_string()
 }
 
 /// Formats active maintenance progress telemetry as structured JSON.

@@ -9,6 +9,7 @@
 //! live backend activity view, a hierarchical lock blocker tree view, or a
 //! structured JSON document.
 
+use crate::query::value::{ReportText, sanitize_for_display};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -337,16 +338,16 @@ impl ServerActivitySnapshot {
         } else {
             "CANCEL running query"
         };
-        let snippet = backend.query_snippet();
+        let snippet = sanitize_for_display(&backend.query_snippet());
         format!(
             "-- Reviewed Server Activity action: {action_word} for PID {pid}\n\
              -- Role: {user} | Database: {db} | State: {state} | Age: {age}\n\
              -- Query: {snippet}\n\
              SELECT pg_catalog.{fn_name}({pid});\n",
             pid = backend.pid,
-            user = backend.username,
-            db = backend.database,
-            state = backend.state,
+            user = sanitize_for_display(&backend.username),
+            db = sanitize_for_display(&backend.database),
+            state = sanitize_for_display(&backend.state),
             age = backend.age_label(),
         )
     }
@@ -354,7 +355,7 @@ impl ServerActivitySnapshot {
     /// Renders the snapshot as human-readable text for the TUI overlay or CLI `--format table`.
     #[must_use]
     pub fn render_text(&self, mode: ActivityViewMode, unicode: bool) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(
             out,
             "Database: {} | Connections: {} | Cache Hit: {} | Commits: {} | Rollbacks: {} | Deadlocks: {}",
@@ -462,7 +463,7 @@ impl ServerActivitySnapshot {
                 MAX_ACTIVITY_BACKENDS, total
             );
         }
-        out
+        out.into_string()
     }
 
     /// Renders the snapshot as a deterministic JSON document for `ignatius activity --format json`.

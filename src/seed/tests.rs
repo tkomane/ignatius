@@ -277,3 +277,27 @@ fn a_constant_holding_a_backslash_is_a_portable_literal_and_exports_unchanged() 
     assert_eq!(bare_value("'plain'"), "plain");
     assert_eq!(bare_value("7"), "7");
 }
+
+#[test]
+fn the_table_and_the_script_comments_escape_every_server_text() {
+    let report = |name: &dyn Fn(&str) -> String| FixtureReport {
+        tables: vec![GeneratedTableData {
+            key: TableKey {
+                schema: name("s"),
+                table: name("t"),
+            },
+            columns: vec![name("col")],
+            rows: vec![vec![name("1")]],
+        }],
+        ..Default::default()
+    };
+    crate::query::value::tests::assert_report_is_safe(|name| report(name).render_table());
+
+    let sql = report(&|_| "x\nDROP TABLE users; --".to_owned()).render_sql();
+    assert!(
+        sql.contains(
+            "\n-- Fixtures for table: x\\nDROP TABLE users; --.x\\nDROP TABLE users; -- (1 rows)\n"
+        ),
+        "{sql}"
+    );
+}

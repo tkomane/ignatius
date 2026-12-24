@@ -224,3 +224,26 @@ fn sync_report_renderers() {
             .contains("A transfer uses the destination's configured constraints.")
     );
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        SyncReport {
+            source_endpoint: name("source"),
+            target_endpoint: name("target"),
+            table_progress: vec![SyncTableProgress {
+                key: TableKey {
+                    schema: name("s"),
+                    table: name("t"),
+                },
+                status: SyncTableStatus::Completed,
+                rows_copied: 1,
+                bytes_transferred: 1,
+                duration_ms: 1,
+                message: None,
+            }],
+            ..Default::default()
+        }
+        .render_plain()
+    });
+}

@@ -7,6 +7,7 @@
 //! into deterministic, executable PostgreSQL scripts.
 
 use crate::query::identifiers::quote_literal;
+use crate::query::value::sanitize_for_display;
 use std::fmt::Write as _;
 
 use crate::postgres::metadata::{ObjectKind, quote_identifier};
@@ -150,7 +151,7 @@ impl DdlBundle {
         if self.objects.is_empty() {
             return format!(
                 "-- No matching objects found in schema {}.\n",
-                quote_identifier(&self.schema)
+                sanitize_for_display(&quote_identifier(&self.schema))
             );
         }
 
@@ -162,7 +163,7 @@ impl DdlBundle {
         let _ = writeln!(
             out,
             "-- Ignatius DDL Script for schema {} ({} object{})",
-            quote_identifier(&self.schema),
+            sanitize_for_display(&quote_identifier(&self.schema)),
             self.objects.len(),
             if self.objects.len() == 1 { "" } else { "s" }
         );
@@ -240,7 +241,10 @@ pub fn canonical_drop_statement(
                 quote_identifier(name)
             )
         }
-        ObjectKind::Column => format!("-- Column {qualified} cannot be dropped standalone;"),
+        ObjectKind::Column => format!(
+            "-- Column {} cannot be dropped standalone;",
+            sanitize_for_display(&qualified)
+        ),
     }
 }
 

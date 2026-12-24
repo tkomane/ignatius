@@ -9,6 +9,7 @@
 //! and rendered deterministically into Unicode box-drawing, ASCII, Mermaid
 //! `erDiagram`, Graphviz `DOT`, or standalone vector `SVG`.
 
+use crate::query::value::{ReportText, sanitize_for_display};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
@@ -385,7 +386,7 @@ impl SchemaGraph {
         if self.tables.is_empty() {
             return "No tables matched the diagram filter.\n".to_owned();
         }
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(
             out,
             "Schema ER Diagram ({} table{}, {} relationship{})",
@@ -401,7 +402,7 @@ impl SchemaGraph {
                 MAX_DIAGRAM_TABLES, total
             );
         }
-        out.push('\n');
+        out.push_str("\n");
 
         let (tl, tr, bl, br, h, v, ml, mr) = if unicode {
             ('┌', '┐', '└', '┘', '─', '│', '├', '┤')
@@ -411,7 +412,7 @@ impl SchemaGraph {
 
         for (idx, table) in self.tables.iter().enumerate() {
             if idx > 0 {
-                out.push('\n');
+                out.push_str("\n");
             }
             let title = table.qualified_name();
             let mut width = title.chars().count() + 2;
@@ -462,7 +463,7 @@ impl SchemaGraph {
             let _ = writeln!(out, "{bl}{rule}{br}");
         }
 
-        out.push('\n');
+        out.push_str("\n");
         let arrow = if unicode { "──>" } else { "-->" };
         if self.edges.is_empty() {
             let _ = writeln!(out, "Relationships: none declared in pg_constraint.");
@@ -492,7 +493,7 @@ impl SchemaGraph {
                 );
             }
         }
-        out
+        out.into_string()
     }
 
     fn render_mermaid(&self) -> String {
@@ -506,17 +507,19 @@ impl SchemaGraph {
             };
             let _ = writeln!(
                 out,
-                "    \"{}.{}\" {} \"{}.{}\" : \"{}\"",
-                edge.target_schema,
-                edge.target_table,
+                "    \"{}\" {} \"{}\" : \"{}\"",
+                sanitize_mermaid_label(&edge.target_qualified()),
                 connector,
-                edge.source_schema,
-                edge.source_table,
+                sanitize_mermaid_label(&edge.source_qualified()),
                 sanitize_mermaid_label(&edge.constraint_name)
             );
         }
         for table in &self.tables {
-            let _ = writeln!(out, "    \"{}.{}\" {{", table.schema, table.name);
+            let _ = writeln!(
+                out,
+                "    \"{}\" {{",
+                sanitize_mermaid_label(&table.qualified_name())
+            );
             for col in &table.columns {
                 let mermaid_type = sanitize_mermaid_type(&col.data_type);
                 let mermaid_name = sanitize_mermaid_ident(&col.name);
@@ -756,15 +759,18 @@ fn sanitize_mermaid_ident(raw: &str) -> String {
 }
 
 fn sanitize_mermaid_label(raw: &str) -> String {
-    raw.replace('"', "'").replace(['\n', '\r'], " ")
+    sanitize_for_display(&raw.replace('"', "'").replace(['\n', '\r'], " "))
 }
 
 fn escape_dot_string(raw: &str) -> String {
-    raw.replace('\\', "\\\\").replace('"', "\\\"")
+    sanitize_for_display(raw)
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
 }
 
 fn escape_html(raw: &str) -> String {
-    raw.replace('&', "&amp;")
+    sanitize_for_display(raw)
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")

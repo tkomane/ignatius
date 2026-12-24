@@ -4,6 +4,17 @@
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
+## Reports escape what the server sends - 24 December 2026
+
+- **What was wrong**: reports wrote names and text from the server as they came, so a table name, a role or a running query could control the terminal or add a line that looks like output. `SECURITY.md` says no value can.
+- **What changed**: `ReportText` in `src/query/value.rs` builds a report line by line. `writeln!` into it escapes the whole line, and its `push_str` takes only literals, so a column added later is covered without anyone having to remember it. These reports use it: `activity`, `audit`, `cluster`, `diagram` (cards), `diff` (tree), `fleet`, `growth`, `index-advisor`, `listen`, `maintain progress`, `mask-rules`, `migrate status`, `partition status`, `pool-stats`, `profile-queries`, `replication`, `restore-drill`, `seed` (table), `sync` and `wal-stats`. The Mermaid, DOT and SVG diagrams escape in their own helpers.
+- **Found on the way and fixed**: a line break in a name ended a comment in a generated script, and the rest of the name became a statement. Applying a `diff` script could run it. Names in comments are now escaped in `diff`, `seed`, `partition plan`, `ddl`, the batch plan of the table browser, and the reviewed scripts of the activity, audit and publication screens.
+- **Output change**: a line break inside a name shows as `\n`, so each record is one line. A quote in a Mermaid table name shows as `'`. The JSON is unchanged and exact.
+- **Known gaps, not fixed here**:
+  - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters. The CSV of `seed` is exact too.
+  - `ignatius growth` still fails when a table has no TOAST table.
+- **Verification**: recorded in the pull request.
+
 ## A missing Mac is no longer a failed check - 24 December 2026
 
 - **What was wrong**: GitHub cancels a macOS job that found no machine within 15 minutes, and that showed as a failed check. From 14 to 24 December it happened to 99 of 333 macOS jobs. In 98 of those runs nothing else was red. A single re-run was not a fix: 22 of 54 were dropped again.
@@ -20,7 +31,7 @@ before trusting anything else.
   - `sanitize_lines_for_display` in `src/query/value.rs` escapes text that may run over several lines. It keeps the line breaks and starts each later line with a gutter, because a call stack or a `VACUUM VERBOSE` report on one line could not be read.
   - `Report::render_plain` in `src/diagnostics/doctor.rs` and `write_maintenance_notices` in `src/cli/mod.rs` escape too. `maintain --verbose` also escapes the SQL it says it ran.
 - **Known gaps, not fixed here**:
-  - The other reports in the entry below still print names or text from the server unescaped. `pool-stats` belongs on that list too, found by reading. `listen` no longer does: its table escapes the payload.
+  - The other reports in the entry below still print names or text from the server unescaped (addressed by "Reports escape what the server sends" above). `pool-stats` belongs on that list too, found by reading. `listen` no longer does: its table escapes the payload.
   - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters.
 - **Verification**: recorded in the pull request.
 

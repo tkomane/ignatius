@@ -243,3 +243,45 @@ fn schema_filter_and_table_cap_enforce_200_node_ceiling() {
     assert_eq!(bounded.tables.len(), MAX_DIAGRAM_TABLES);
     assert_eq!(bounded.truncated_from, Some(225));
 }
+
+#[test]
+fn every_format_escapes_server_text() {
+    let table = |name: &dyn Fn(&str) -> String, title: &str| DiagramTable {
+        schema: name("s"),
+        name: name(title),
+        columns: vec![DiagramColumn {
+            name: name("col"),
+            data_type: name("text"),
+            is_primary_key: true,
+            is_foreign_key: false,
+            is_unique: false,
+            nullable: false,
+        }],
+    };
+    for format in [
+        DiagramFormat::Unicode,
+        DiagramFormat::Ascii,
+        DiagramFormat::Mermaid,
+        DiagramFormat::Dot,
+        DiagramFormat::Svg,
+    ] {
+        crate::query::value::tests::assert_report_is_safe(|name| {
+            SchemaGraph {
+                tables: vec![table(name, "child"), table(name, "parent")],
+                edges: vec![ForeignKeyEdge {
+                    constraint_name: name("fk"),
+                    source_schema: name("s"),
+                    source_table: name("child"),
+                    source_columns: vec![name("col")],
+                    target_schema: name("s"),
+                    target_table: name("parent"),
+                    target_columns: vec![name("col")],
+                    cardinality: Cardinality::OneToMany,
+                    nullable: false,
+                }],
+                truncated_from: None,
+            }
+            .render(format)
+        });
+    }
+}

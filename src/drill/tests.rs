@@ -256,3 +256,24 @@ fn byte_formatting_uses_binary_units() {
     assert_eq!(format_bytes(1024), "1.0 KiB");
     assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        DrillReport {
+            source_database: name("db"),
+            scratch_database: name("scratch"),
+            archive: name("a.dump"),
+            archive_format: "custom".to_owned(),
+            toc_entries: 1,
+            outcome: DrillOutcome::Failed,
+            duration_ms: 1,
+            source_relations: Some(1),
+            restored_relations: None,
+            restored_bytes: None,
+            scratch_kept: false,
+            failure: Some(name("pg_restore: error")),
+        }
+        .render_table()
+    });
+}

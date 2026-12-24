@@ -475,7 +475,8 @@ impl BatchCrudPlan {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "-- Reviewed batch CRUD plan for {qualified_table} ({} mutations, {mode_label})",
+            "-- Reviewed batch CRUD plan for {} ({} mutations, {mode_label})",
+            sanitize_for_display(&qualified_table),
             self.mutations.len()
         );
         out.push_str("BEGIN;\n");
