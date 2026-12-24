@@ -17,7 +17,7 @@ on:
         required: true
         type: string
       candidate_attempt:
-        description: Successful run attempt that retained the aggregate
+        description: Attempt in the retained artifact name (the one that froze the source)
         required: true
         default: "1"
         type: string
@@ -70,8 +70,8 @@ jobs:
               ($env:PROBE -cne 'terminal-renderer-arm64' -or $env:WINDOW_CURSOR_CALIBRATION -cne 'true')) {
             throw 'The live PowerShell workbench requires terminal-renderer-arm64 and window cursor calibration.'
           }
-          $runJson = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN/attempts/$env:CANDIDATE_ATTEMPT"
-          if ($LASTEXITCODE -ne 0) { throw "Could not resolve the candidate run attempt" }
+          $runJson = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN"
+          if ($LASTEXITCODE -ne 0) { throw "Could not resolve the candidate run" }
           $run = $runJson | ConvertFrom-Json
           if ($run.repository.full_name -cne $env:GITHUB_REPOSITORY -or
               $run.path -cne '.github/workflows/release.yml' -or
@@ -80,8 +80,8 @@ jobs:
               $run.status -cne 'completed' -or
               $run.conclusion -cne 'success' -or
               $run.id.ToString() -cne $env:CANDIDATE_RUN -or
-              $run.run_attempt.ToString() -cne $env:CANDIDATE_ATTEMPT) {
-            throw "Expected a successful non-publishing release attempt in this repository"
+              [int]$run.run_attempt -lt [int]$env:CANDIDATE_ATTEMPT) {
+            throw "Expected a successful non-publishing release run in this repository"
           }
           "aggregate=release-candidate-aggregate-$env:CANDIDATE_RUN-$env:CANDIDATE_ATTEMPT" >> $env:GITHUB_OUTPUT
 

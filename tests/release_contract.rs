@@ -2333,11 +2333,12 @@ fn aggregation_requires_each_supported_target_exactly_once() {
 fn release_workflow_binds_run_attempt_to_candidate_identity() {
     let workflow = include_str!("../.github/workflows/release.yml");
     for expected in [
-        "IGNATIUS_BUILD_IDENTITY: ci/${{ github.run_id }}-${{ github.run_attempt }}",
-        "run_key=\"${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"",
-        "build_identity=\"ci/${run_key}\"",
-        "evidence_path=\"release-evidence/runs/${run_key}/${TARGET}/release-record.json\"",
-        "release-candidate-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}",
+        "candidate=\"${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"",
+        "candidate: ${{ steps.source.outputs.candidate }}",
+        "IGNATIUS_BUILD_IDENTITY: ci/${{ needs.source.outputs.candidate }}",
+        "build_identity=\"ci/${CANDIDATE}\"",
+        "evidence_path=\"release-evidence/runs/${CANDIDATE}/${TARGET}/release-record.json\"",
+        "release-candidate-${{ matrix.target }}-${{ needs.source.outputs.candidate }}",
     ] {
         assert!(
             workflow.contains(expected),
@@ -2345,9 +2346,78 @@ fn release_workflow_binds_run_attempt_to_candidate_identity() {
         );
     }
     assert!(
-        !workflow.contains("IGNATIUS_BUILD_IDENTITY: ci/${{ github.run_id }}-${{ github.run_attempt }}/${{ matrix.target }}"),
+        !workflow.contains("needs.source.outputs.candidate }}/${{ matrix.target }}"),
         "workflow retained a target-specific build identity that cannot aggregate",
     );
+}
+
+/// GitHub cancels a job that never got a machine. Running only those jobs again
+/// finishes the same candidate, so nothing in a later job may name its own attempt,
+/// and no target may put two sets of bytes behind one identity.
+#[test]
+fn a_dropped_job_can_run_again_without_a_second_bundle_for_any_target() {
+    let workflow = include_str!("../.github/workflows/release.yml");
+    assert!(!workflow.contains("github.run_attempt"));
+    // Beside the source job, only names that never leave their own runner.
+    let source = workflow_job_block(workflow, "source");
+    assert_eq!(source.matches("GITHUB_RUN_ATTEMPT").count(), 1);
+    let elsewhere: Vec<_> = workflow
+        .lines()
+        .filter(|line| line.contains("GITHUB_RUN_ATTEMPT") && !source.contains(line))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        elsewhere,
+        [
+            "container=\"ignatius-release-postgres-socket-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"",
+            "compile_root=\"$repro_root/compile-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}\"",
+        ]
+    );
+
+    let archive = workflow_job_block(workflow, "archive");
+    let retained = "release-candidate-${{ matrix.target }}-${{ needs.source.outputs.candidate }}";
+    let look = archive
+        .find(&format!("          pattern: {retained}"))
+        .expect("look for a retained bundle");
+    let refuse = archive
+        .find("this candidate already retained a bundle for this target")
+        .expect("refuse a second bundle");
+    let build = archive.find("cargo build --locked").expect("build");
+    let store = archive
+        .find(&format!("          name: {retained}"))
+        .expect("retain the bundle");
+    assert!(look < refuse && refuse < build && build < store);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_second_bundle_check_reads_what_was_retained() {
+    let workflow = include_str!("../.github/workflows/release.yml");
+    let (_, step) = workflow
+        .split_once("- name: Refuse to build a target twice under one candidate")
+        .expect("second bundle check");
+    let (_, script) = step.split_once("        run: |\n").expect("script");
+    let script: Vec<_> = script
+        .lines()
+        .take_while(|line| line.starts_with("          "))
+        .map(str::trim_start)
+        .collect();
+    let temp = tempdir().expect("temporary directory");
+    let retained = temp.path().join("retained");
+    let passes = || {
+        Command::new("bash")
+            .args(["-c", &script.join("\n")])
+            .env("RETAINED", &retained)
+            .output()
+            .expect("run the check")
+            .status
+            .success()
+    };
+    assert!(passes(), "nothing was downloaded");
+    fs::create_dir(&retained).expect("empty download");
+    assert!(passes(), "the download was empty");
+    fs::create_dir(retained.join("record")).expect("retained bundle");
+    assert!(!passes(), "a bundle was retained");
 }
 
 #[test]
@@ -2358,12 +2428,12 @@ fn release_workflow_aggregates_three_reverified_target_bundles() {
         "timeout-minutes: 20",
         "ref: ${{ needs.source.outputs.revision }}",
         "actions/download-artifact@",
-        "pattern: release-candidate-*-${{ github.run_id }}-${{ github.run_attempt }}",
-        "pattern: release-runtime-*-${{ github.run_id }}-${{ github.run_attempt }}",
+        "pattern: release-candidate-*-${{ needs.source.outputs.candidate }}",
+        "pattern: release-runtime-*-${{ needs.source.outputs.candidate }}",
         "merge-multiple: false",
         "downloaded_entries=(\"$inputs_root\"/*)",
         "unexpected number of downloaded target bundles",
-        "Re-run all jobs or start a fresh full dispatch so every target shares one run attempt.",
+        "Re-run all jobs or start a fresh full dispatch so every target belongs to one candidate.",
         "EXPECTED_REVISION: ${{ needs.source.outputs.revision }}",
         "actual_target",
         "actual_version",
@@ -2383,7 +2453,7 @@ fn release_workflow_aggregates_three_reverified_target_bundles() {
         "runtime/%s.json",
         "cargo --locked xtask release evidence-scope --root \"$upload\" --allowlist \"$scope\"",
         "--volume \"$upload:/scan:ro\"",
-        "release-candidate-aggregate-${{ github.run_id }}-${{ github.run_attempt }}",
+        "release-candidate-aggregate-${{ needs.source.outputs.candidate }}",
         "for archive_name in \"${archive_names[@]}\"; do",
         "verified archive count does not match the supported target count",
     ] {
@@ -2413,7 +2483,7 @@ fn release_workflow_aggregates_three_reverified_target_bundles() {
 #[test]
 fn release_workflow_keeps_release_note_identity_stable_across_runs() {
     let workflow = include_str!("../.github/workflows/release.yml");
-    let stable_notes_assignment = "notes_entry=\"release candidate ${version}\"";
+    let stable_notes_assignment = "notes_entry=\"[${version}]\"";
     assert_eq!(
         workflow.matches(stable_notes_assignment).count(),
         1,
@@ -2428,18 +2498,18 @@ fn release_workflow_keeps_release_note_identity_stable_across_runs() {
         "workflow must pass the stable release-note identity into the record"
     );
     assert!(
-        !stable_notes_line.contains("run_key"),
+        !stable_notes_line.contains("CANDIDATE"),
         "release-note identity must not include the retry-scoped run key"
     );
     assert!(
         !stable_notes_line.contains("GITHUB_RUN_"),
         "release-note identity must not include GitHub run or attempt numbers"
     );
+    // The heading release-notes/validate.sh looks up for this version.
     assert!(
-        !workflow.contains(
-            "notes_entry=\"release candidate ${version} from GitHub Actions run ${run_key}\""
-        ),
-        "workflow must not make the release-note identity run-specific"
+        include_str!("../CHANGELOG.md")
+            .lines()
+            .any(|line| line == format!("## [{}]", env!("CARGO_PKG_VERSION")))
     );
 }
 
@@ -2637,7 +2707,7 @@ fn release_workflow_scans_the_actual_retained_candidate_bundles() {
     }
     assert!(
         aggregate.contains(
-            "for target in \"${targets[@]}\"; do\n            bundle=\"$inputs_root/release-candidate-${target}-${run_key}\"\n            docker run --rm --network none \\\n              --volume \"$bundle:/scan:ro\""
+            "for target in \"${targets[@]}\"; do\n            bundle=\"$inputs_root/release-candidate-${target}-${CANDIDATE}\"\n            docker run --rm --network none \\\n              --volume \"$bundle:/scan:ro\""
         ),
         "every retained target bundle must be scanned through a network-isolated read-only mount"
     );
@@ -2788,7 +2858,7 @@ fn release_workflow_uses_the_required_actions_and_pinned_build_inputs() {
         "ci/repro-${source_revision}",
         "rustflags: \"-D warnings -C link-arg=/Brepro\"",
         "cmp -- \"$first\" \"$second\"",
-        "release-reproducibility-${{ github.run_id }}-${{ github.run_attempt }}",
+        "release-reproducibility-${{ needs.source.outputs.candidate }}",
     ] {
         assert!(
             workflow.contains(expected),
@@ -2797,7 +2867,7 @@ fn release_workflow_uses_the_required_actions_and_pinned_build_inputs() {
     }
     assert_eq!(
         workflow.matches("        uses: ").count(),
-        26,
+        27,
         "each external workflow action must remain explicit and pinned"
     );
     assert!(
@@ -2882,8 +2952,8 @@ fn windows_repeat_pair_uses_one_runner_with_independent_cold_compiler_outputs() 
         "rc.exe",
         "kernel32.lib",
         "ucrt.lib",
-        "name: release-repro-${{ matrix.target }}-${{ matrix.repeat }}-${{ github.run_id }}-${{ github.run_attempt }}",
-        "name: release-repro-${{ matrix.target }}-two-${{ github.run_id }}-${{ github.run_attempt }}",
+        "name: release-repro-${{ matrix.target }}-${{ matrix.repeat }}-${{ needs.source.outputs.candidate }}",
+        "name: release-repro-${{ matrix.target }}-two-${{ needs.source.outputs.candidate }}",
         "path: ${{ runner.temp }}/ignatius-repro/${{ matrix.target }}/two/artefacts",
     ] {
         assert!(
