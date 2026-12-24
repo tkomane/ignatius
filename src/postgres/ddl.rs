@@ -324,6 +324,13 @@ const NOT_WRITTEN: &str = "SELECT n.note FROM ( \
          ('OF type', c.reloftype <> 0), \
          ('replica identity', c.relreplident NOT IN ('d', 'n') OR \
              c.relreplident = 'n' AND c.relkind IN ('r', 'p')), \
+         ('the index that CLUSTER uses', EXISTS (SELECT 1 FROM pg_catalog.pg_index i \
+             WHERE i.indrelid = c.oid AND i.indisclustered)), \
+         ('names of NOT NULL constraints', EXISTS ( \
+             SELECT 1 FROM pg_catalog.pg_constraint t JOIN pg_catalog.pg_attribute a \
+               ON a.attrelid = t.conrelid AND a.attnum = t.conkey[1] \
+             WHERE t.conrelid = c.oid AND t.contype = 'n' AND t.conislocal \
+               AND t.conname <> pg_catalog.concat(c.relname, '_', a.attname, '_not_null'))), \
          ('TOAST storage options', EXISTS (SELECT 1 FROM pg_catalog.pg_class t \
              WHERE t.oid = c.reltoastrelid AND t.reloptions IS NOT NULL)), \
          ('column storage, compression, statistics or foreign options', EXISTS ( \

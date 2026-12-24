@@ -1777,14 +1777,20 @@ exactly, upper and lower case included. A schema that does not exist is refused.
 - **Direction**: the script changes the source schema into the shape of the
   target schema. `--source-schema public --target-schema reporting` writes a
   script for `public`. With `--target2`, run it on the first target.
-- **Not compared**: column order, names of `NOT NULL` constraints, views,
-  functions, triggers, rules, types, row-level security, partitions and inherited
-  tables, foreign tables, objects of extensions, comments, owners, privileges,
-  storage settings, statistics objects and values of sequences. Every output,
+- **Not compared**: column order, names, validation and inheritance of `NOT NULL`
+  constraints, names of sequences behind identity columns, views, functions,
+  triggers, rules, types, collations, operators, text search objects, row-level
+  security, partitions and inherited tables, foreign tables, objects of extensions,
+  comments, owners, privileges, storage settings, `UNLOGGED`, `CLUSTER`, replica
+  identity, statistics objects and values of sequences. Every output,
   JSON included, carries this list. It also names the tables it left
   out for that reason, and the types, functions and views that only the target has.
 - **What the script does to data**: it drops tables and columns that the target
-  does not have. A generated column whose expression changed is dropped and added
+  does not have. The partitions of a dropped table go with it, and the script names
+  them. A dropped column takes its statistics objects with it, and the same column
+  of tables that inherit it. A type is changed without a cast where PostgreSQL allows
+  it, so a text that is too long stops the script. Where a cast is needed, a comment
+  says that it can shorten or round values. A generated column whose expression changed is dropped and added
   again, because PostgreSQL cannot change it. A new identity column starts at its
   first value, so move its sequence past the existing rows; the script says where.
   It does not use `CASCADE`: if a view or another object still needs something,

@@ -34,9 +34,14 @@ and run again.
 ## Every file starts the same way
 
 The role, `search_path` and every other setting a file changes with `SET` or
-`set_config` go back to their starting values before the next file. A migration
-therefore does the same whether it runs alone or after others. A file that needs
-a `search_path` sets its own.
+`set_config` go back to their starting values before the next file. A file that
+needs a `search_path` sets its own. Temporary tables, prepared statements and
+session advisory locks stay until the run ends, so do not rely on them in a later
+file.
+
+`SET TRANSACTION ISOLATION LEVEL` fails in a file, because the runner has already
+sent a query in that transaction. Data for `COPY ... FROM STDIN` cannot be in a
+file either; use `INSERT`, or load it with `ignatius import`.
 
 ## Checksums and drift
 

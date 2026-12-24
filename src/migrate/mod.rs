@@ -729,6 +729,9 @@ pub fn render_plan_sql(plan: &MigrationPlan, up_to: Option<u64>) -> String {
             file.checksum
         ));
         output.push_str(file.sql.trim_end());
+        if statements::ends_in_line_comment(file.sql.trim_end()) {
+            output.push('\n');
+        }
         if !file.sql.trim_end().ends_with(';') {
             output.push(';');
         }

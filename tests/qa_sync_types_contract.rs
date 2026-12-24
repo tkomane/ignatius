@@ -173,3 +173,86 @@ fn a_type_that_is_made_of_something_else_is_refused() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Two servers describe the same type in different words: an identifier needs quotes
+/// on one version and not on the other, and an array belongs to its extension on
+/// PostgreSQL 18 and not on 14. One server can be made to answer in both ways.
+#[test]
+fn the_same_type_described_in_other_words_is_copied() {
+    let Some(pair) = Pair::new("words") else {
+        return;
+    };
+    let types = "CREATE TYPE p AS (a int, gone text, \"B b\" numeric(6,2)); \
+         ALTER TYPE p DROP ATTRIBUTE gone; \
+         CREATE DOMAIN d AS p; CREATE TYPE r AS RANGE (SUBTYPE = p); \
+         CREATE TABLE t (v p, w p[], x d[], y r, z citext[])";
+    for (uri, schema) in [(&pair.source, "public"), (&pair.destination, "elsewhere")] {
+        pair.sql(uri, "CREATE SCHEMA elsewhere");
+        pair.sql(uri, &format!("CREATE EXTENSION citext SCHEMA {schema}"));
+        pair.sql(
+            uri,
+            &format!("SET search_path = public, elsewhere; {types}"),
+        );
+    }
+    let [_, destination] = &pair.names;
+    pair.sql(
+        &pair.admin,
+        &format!("ALTER DATABASE {destination} SET quote_all_identifiers = on"),
+    );
+    pair.sql(
+        &pair.destination,
+        "DELETE FROM pg_depend WHERE classid = 'pg_type'::regclass AND deptype = 'e' \
+         AND objid = 'elsewhere.citext[]'::regtype",
+    );
+    pair.sql(
+        &pair.source,
+        "INSERT INTO t VALUES (ROW(1, 2.5), ARRAY[ROW(3, 4.25)::p], ARRAY[ROW(5, 6)::d], \
+         r(ROW(1, 1)::p, ROW(2, 2)::p), '{A,b}')",
+    );
+    let done = pair.sync(&["--table", "t"]).output().expect("run");
+    assert_eq!(code(&done), 0, "{}", stderr(&done));
+    let rows = pair.rows(&pair.source, "SELECT t::text FROM t");
+    assert!(rows.contains("4.25"), "{rows}");
+    assert_eq!(rows, pair.rows(&pair.destination, "SELECT t::text FROM t"));
+}
+
+/// `int2vector` has elements and is no array of them: it counts from zero.
+#[test]
+fn a_type_that_only_looks_like_an_array_is_not_one() {
+    let Some(pair) = Pair::new("vector") else {
+        return;
+    };
+    pair.sql(&pair.source, "CREATE TABLE t (v int2vector)");
+    pair.sql(&pair.destination, "CREATE TABLE t (v int2[])");
+    let done = pair.sync(&["--table", "t"]).output().expect("run");
+    assert_eq!(code(&done), 2, "{}", stderr(&done));
+}
+
+/// The time to describe the columns must not grow with their square. The limit is
+/// some fifty times what the check needs.
+#[test]
+fn a_schema_with_many_columns_is_described_in_time() {
+    let Some(pair) = Pair::new("many") else {
+        return;
+    };
+    for (uri, name) in [&pair.source, &pair.destination]
+        .into_iter()
+        .zip(&pair.names)
+    {
+        pair.sql(
+            uri,
+            "DO $$ BEGIN FOR n IN 1..700 LOOP EXECUTE format('CREATE TABLE t%s (%s)', n, \
+             (SELECT string_agg('c' || c || ' int', ',') FROM generate_series(1, 30) c)); \
+             END LOOP; END $$",
+        );
+        pair.sql(
+            &pair.admin,
+            &format!("ALTER DATABASE {name} SET statement_timeout = '15s'"),
+        );
+    }
+    let done = pair
+        .sync(&["--schema", "public", "--dry-run"])
+        .output()
+        .expect("run");
+    assert_eq!(code(&done), 0, "{}", stderr(&done));
+}
