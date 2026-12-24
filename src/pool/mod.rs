@@ -177,7 +177,7 @@ impl PoolReport {
         if self.server_stats.hidden > 0 {
             let _ = writeln!(
                 out,
-                "Hidden: {} of these connections belong to other roles, so their state is unknown and nothing below counts them. Membership in pg_read_all_stats shows them.",
+                "Hidden: {} of these connections belong to other roles, so their state is unknown and no state below counts them. Membership in pg_read_all_stats shows them.",
                 self.server_stats.hidden
             );
         }

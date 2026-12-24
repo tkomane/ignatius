@@ -68,7 +68,9 @@ then, and `null` in JSON, never zero.
   `pg_stat_io`, and `wal-stats` reads them there.
 - **Other databases.** `wal-stats` names the oldest table, and `maintain progress`
   the table it works on, only in the connected database.
-- **Objects dropped while a report reads them.** They are left out.
+- **Objects dropped while a report reads them.** They are left out. When PostgreSQL
+  raises an error instead of giving no answer, the report ends with that error.
+  Running it again works.
 
 ## Authentication
 
