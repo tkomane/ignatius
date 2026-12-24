@@ -229,6 +229,7 @@ async fn live_session(startup_setting: Option<&str>) -> Option<Session> {
         notice_privacy,
         connection_lost,
         held_back: SessionSettings::default(),
+        lent_by: None,
     })
 }
 

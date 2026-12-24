@@ -1953,8 +1953,9 @@ mod with_server {
     #[test]
     fn read_only_is_accepted_where_the_pooler_keeps_it_for_each_client() {
         let uri = uri_or_skip!();
+        let lends = pooler::Lends::TransactionKeeping(&["default_transaction_read_only"]);
         for sessions in [1, 2] {
-            let pooled = pooled(&uri, sessions, pooler::Lends::TransactionReadOnlyApart);
+            let pooled = pooled(&uri, sessions, lends);
             let run = |arguments: &[&str]| {
                 binary()
                     .args(["query", &pooled, "--format", "csv", "-c"])
@@ -2023,6 +2024,43 @@ mod with_server {
             assert_eq!(code(&found), 0, "{}", stderr(&found));
             assert!(stdout(&found).contains("\nnothing,"), "{}", stdout(&found));
         }
+    }
+
+    /// `migrate apply` takes a lock and `listen` a subscription, and both belong to
+    /// the server session. On a shared one the lock can be released on another
+    /// session than it was taken on, and the notifications reach somebody else.
+    #[test]
+    fn a_command_whose_session_has_to_last_is_refused_on_a_shared_one() {
+        let uri = uri_or_skip!();
+        let state = tempfile::tempdir().expect("private subprocess state");
+        std::fs::write(state.path().join("0001_nothing.sql"), "SELECT 1;\n").expect("a migration");
+        let directory = state.path().to_str().expect("a printable path");
+        let pooled = pooled(&uri, 2, pooler::Lends::Transaction);
+        for (arguments, undone) in [
+            (
+                &["migrate", "apply", &pooled, "--dir", directory][..],
+                "no migration was applied",
+            ),
+            (
+                &["listen", &pooled, "pooled_channel", "--timeout", "1"][..],
+                "the subscription to the channel was not changed",
+            ),
+        ] {
+            let refused = binary().args(arguments).output().expect("run");
+            let said = stderr(&refused);
+            assert_eq!(code(&refused), 4, "{undone}: {said}");
+            let because = "because other clients share this connection's server session";
+            assert!(said.contains(&format!("{undone}, {because}")), "{said}");
+            assert_eq!(stdout(&refused), "", "{undone}");
+        }
+        let locks = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND \
+                     (classid::bigint << 32 | objid::bigint) = $KEY";
+        let locks = locks.replace("$KEY", &ignatius::migrate::ADVISORY_LOCK_KEY.to_string());
+        let held = binary()
+            .args(["query", &uri, "--format", "csv", "-c", &locks])
+            .output()
+            .expect("read the locks");
+        assert_eq!(stdout(&held), "count\n0\n", "{}", stderr(&held));
     }
 
     #[test]
