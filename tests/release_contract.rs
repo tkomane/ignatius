@@ -1225,12 +1225,20 @@ fn generation_captures_identity_and_keeps_a_dirty_candidate_non_ready() {
     );
     assert_eq!(record["status"], json!("blocked"));
     assert_eq!(record["state_history"][1]["to"], json!("blocked"));
-    assert!(
-        record["blockers"]
-            .as_array()
-            .expect("generation blockers")
-            .iter()
-            .any(|blocker| blocker == "source revision is not tagged for this product version")
+    // The release preflight runs this very test in a checkout of the version tag.
+    let tags = Command::new("git")
+        .args(["tag", "--points-at", "HEAD"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("read the tags of this commit");
+    let tagged = String::from_utf8_lossy(&tags.stdout)
+        .lines()
+        .any(|tag| tag == concat!("v", env!("CARGO_PKG_VERSION")));
+    let blockers = record["blockers"].as_array().expect("generation blockers");
+    let blocks = |reason: &str| blockers.iter().any(|blocker| blocker == reason);
+    assert_eq!(
+        blocks("source revision is not tagged for this product version"),
+        !tagged
     );
 
     let validated = run_xtask(vec![
