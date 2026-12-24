@@ -17,6 +17,11 @@
 //! Counts are gathered in one grouped query per catalogue rather than one query
 //! per schema, so opening the tree on a database with hundreds of schemas is a
 //! constant number of round trips.
+//!
+//! PostgreSQL lists objects as they were when the statement began, but functions
+//! such as `pg_get_indexdef`, `pg_relation_size` and `has_schema_privilege` look
+//! at the present. They return NULL for an object that was dropped in between,
+//! and such an object is left out.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::error::from_query_error;
@@ -252,10 +257,12 @@ pub async fn schemas(client: &Client) -> Result<Vec<SchemaSummary>, Diagnostic> 
 
     let mut summaries: Vec<SchemaSummary> = rows
         .iter()
-        .map(|row| SchemaSummary {
-            name: row.get::<_, String>("name"),
-            usable: row.get::<_, bool>("usable"),
-            counts: BTreeMap::new(),
+        .filter_map(|row| {
+            Some(SchemaSummary {
+                name: row.get("name"),
+                usable: row.get::<_, Option<bool>>("usable")?,
+                counts: BTreeMap::new(),
+            })
         })
         .collect();
 
@@ -1009,7 +1016,9 @@ async fn assemble_relation(
         text.push('\n');
         for row in &constraints {
             let name: String = row.get("name");
-            let definition: String = row.get("definition");
+            let Some(definition) = row.get::<_, Option<String>>("definition") else {
+                continue;
+            };
             text.push_str(&format!(
                 "ALTER TABLE {}.{} ADD CONSTRAINT {} {definition};\n",
                 quote_identifier(schema),
@@ -1039,7 +1048,9 @@ async fn assemble_relation(
     if !indexes.is_empty() {
         text.push('\n');
         for row in &indexes {
-            let definition: String = row.get("definition");
+            let Some(definition) = row.get::<_, Option<String>>("definition") else {
+                continue;
+            };
             text.push_str(&format!("{definition};\n"));
         }
     }
@@ -1059,7 +1070,9 @@ async fn assemble_relation(
     if !triggers.is_empty() {
         text.push('\n');
         for row in &triggers {
-            let definition: String = row.get("definition");
+            let Some(definition) = row.get::<_, Option<String>>("definition") else {
+                continue;
+            };
             text.push_str(&format!("{definition};\n"));
         }
     }
@@ -1623,10 +1636,12 @@ pub async fn generate_ddl(
         .map_err(|err| from_query_error(&err, 0))?;
     for row in &fn_rows {
         let name: String = row.get("name");
-        let Some(def_text) = row.get::<_, Option<String>>("definition") else {
+        let (Some(def_text), Some(identity_args)) = (
+            row.get::<_, Option<String>>("definition"),
+            row.get::<_, Option<String>>("identity_args"),
+        ) else {
             continue;
         };
-        let identity_args: String = row.get("identity_args");
         objects.push(DdlObject {
             category: DdlCategory::Routine,
             kind: ObjectKind::Function,
@@ -2064,6 +2079,9 @@ pub async fn schema_snapshot(
 
     for row in &con_rows {
         let tbl_name: String = row.get("table_name");
+        let Some(definition) = row.get("definition") else {
+            continue;
+        };
         if let Some(tbl) = tables.iter_mut().find(|t| t.name == tbl_name) {
             let ctype: String = row.get("constraint_type");
             let kind = match ctype.as_str() {
@@ -2076,17 +2094,20 @@ pub async fn schema_snapshot(
             tbl.constraints.push(ConstraintDef {
                 name: row.get("constraint_name"),
                 kind,
-                definition: row.get("definition"),
+                definition,
             });
         }
     }
 
     for row in &idx_rows {
         let tbl_name: String = row.get("table_name");
+        let Some(definition) = row.get("definition") else {
+            continue;
+        };
         if let Some(tbl) = tables.iter_mut().find(|t| t.name == tbl_name) {
             tbl.indexes.push(IndexDef {
                 name: row.get("index_name"),
-                definition: row.get("definition"),
+                definition,
                 is_unique: row.get("is_unique"),
             });
         }
@@ -2515,9 +2536,15 @@ pub async fn analyze_indexes(
         let index_name: String = row.get("index_name");
         let is_unique: bool = row.get("is_unique");
         let is_primary: bool = row.get("is_primary");
-        let size_i64: i64 = row.get("size_bytes");
+        let size_i64: Option<i64> = row.get("size_bytes");
         let scans_i64: i64 = row.get("scans");
-        let columns: Vec<String> = row.get("columns");
+        let columns: Option<Vec<String>> = row
+            .get::<_, Vec<Option<String>>>("columns")
+            .into_iter()
+            .collect();
+        let (Some(size_i64), Some(columns)) = (size_i64, columns) else {
+            continue;
+        };
         let access_method: String = row.get("access_method");
 
         table_indexes
@@ -2635,7 +2662,9 @@ pub async fn analyze_indexes(
             let schema: String = row.get("schema_name");
             let table: String = row.get("table_name");
             let index_name: String = row.get("index_name");
-            let total_bytes_i64: i64 = row.get("total_bytes");
+            let Some(total_bytes_i64) = row.get::<_, Option<i64>>("total_bytes") else {
+                continue;
+            };
             let reltuples: f64 = row.get("reltuples");
             let relpages: i32 = row.get("relpages");
 

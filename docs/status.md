@@ -12,7 +12,7 @@ before trusting anything else.
 - **Output change**: a line break inside a name shows as `\n`, so each record is one line. A quote in a Mermaid table name shows as `'`. The JSON is unchanged and exact.
 - **Known gaps, not fixed here**:
   - The statements that `ddl`, `diff`, `seed`, `mask-rules` and `partition plan` write stay exact, so a hostile name still reaches the terminal there. **Decision for the owner**: whether a terminal should refuse SQL that holds control characters. The CSV of `seed` is exact too.
-  - `ignatius growth` still fails when a table has no TOAST table.
+  - `ignatius growth` still fails when a table has no TOAST table (addressed by "A report no longer fails when PostgreSQL has no answer" below).
 - **Verification**: recorded in the pull request.
 
 ## A missing Mac is no longer a failed check - 24 December 2026
@@ -22,6 +22,14 @@ before trusting anything else.
 - **Why a workflow of its own**: a run cannot re-run itself, and asking needs `actions: write`. Every other CI job keeps a read-only token.
 - **Why not something simpler**: Intel Macs are reported to be dropped too, and a self-hosted runner on a public repository would run strangers' code.
 - **Limits**: when GitHub has no Macs, the check stays pending, for up to five and a half hours, and so does a merge. The weekly run no longer includes macOS.
+
+## A report no longer fails when PostgreSQL has no answer - 24 December 2026
+
+- **What was wrong**: PostgreSQL answers `NULL` where a report expected a number or a text, and the driver's `row.get` panics on that. `ignatius growth` failed on every database with a table that has no TOAST table.
+- **Dropped objects**: a statement lists objects as they were when it began, but `pg_get_indexdef`, `pg_relation_size`, `has_schema_privilege` and their like look at the present and answer `NULL` for an object dropped in between. When the report waits for the lock of the `DROP`, that happens every time. Such an object is now left out in `growth`, `index-advisor`, `partition`, `docs`, `diff`, `ddl`, `snapshot`, the object tree and the definition view.
+- **Known gaps, not fixed here**:
+  - An object dropped during a report can still end it with an error that says `could not open relation with OID` or `cache lookup failed`, when PostgreSQL raises one instead of answering `NULL`. Running the report again works.
+- **Verification**: `tests/report_unknowns_contract.rs`, on PostgreSQL 14.25 and 18.7. Each test fails without the fix on both.
 
 ## Error messages escape what the server sends - 24 December 2026
 

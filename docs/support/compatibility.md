@@ -46,6 +46,10 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
+## What a report cannot see
+
+Objects dropped while a report reads them are left out.
+
 ## Authentication
 
 | Method | Status |
