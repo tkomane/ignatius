@@ -50,6 +50,22 @@ before trusting anything else.
   - A notice's `DETAIL` and `HINT` never reach a routine's result. `Session::call_routine` leaves both empty.
 - **Verification**: recorded in the pull request.
 
+## Backup, restore, import and export say and do what was asked - 24 December 2026
+
+- **What was wrong**: `pg_dump` and `pg_restore` were started with host, port, user and password only, so the TLS policy did not reach them. `restore` had no production or read-only check. A failed `backup --force` destroyed the last good backup. On PostgreSQL 14 to 16 every drill failed with client tools 17 or later. In TSV, NULL did not survive an import.
+- **What changed**:
+  - `src/transfer/client_tool.rs` turns a resolved target into the arguments and variables of the tools, and holds the rules about their versions. `src/transfer/backup_file.rs` holds the partial file. `src/cli/client_tools.rs` runs the tools.
+  - The tools' messages depend on the server's language, so they do not decide the exit code. After a failure Ignatius connects itself and reports what it finds. This means a second login attempt after a rejected one.
+  - The unknown setting is accepted by counting: `pg_restore` always sends it once, so when it counted one error in all, there was no other. The text of the errors is not trusted for this.
+  - `Session::execute_import_from` reads the source in 64 KB pieces.
+- **Decisions**: `verify-ca` without a root certificate is refused, because libpq has no such check against the system's store. `restore --clean --create` is refused. A TSV export writes `\N`, because an empty field could be NULL or an empty string.
+- **Known gaps, not fixed here**:
+  - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there. Its preview reads the whole file.
+  - An export to standard output holds the whole result in memory.
+  - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included.
+- **Not verified**: `pg_restore` 17 or later on PostgreSQL 15 and 16, and macOS and Windows.
+- **Verification**: recorded in the pull request.
+
 ## `maintain`, `run-routine` and `sync` have no hidden time limit, and `Ctrl+C` cancels - 22 December 2026
 
 - **What was wrong**: the second argument of `session::connect` is the statement timeout, but callers in `src/cli/mod.rs` passed 30 seconds as if it were a connect timeout. PostgreSQL cancelled longer maintenance, routine calls and table copies when no limit was configured. For the destination of `sync`, `--statement-timeout 0` could not lift it, because that flag covers only the source.

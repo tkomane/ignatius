@@ -21,7 +21,9 @@ ignatius restore-drill "$DATABASE_URL" --backup /backups/orders.dump --dry-run
 2. **Create.** The scratch database is created from `TEMPLATE template0`, so it
    starts empty and does not inherit objects from the source database.
 3. **Restore.** `pg_restore --exit-on-error` loads the archive into the scratch
-   database only.
+   database only. `pg_restore` 17 and later sends a setting that a server before
+   17 does not know. There it runs without `--exit-on-error`, and the drill
+   fails when `pg_restore` counted any other error.
 4. **Verify.** The command counts user relations in the source and in the
    scratch database and measures the restored database size. A count mismatch
    is a failed drill, not a warning.
@@ -37,6 +39,10 @@ ignatius restore-drill "$DATABASE_URL" --backup /backups/orders.dump --dry-run
   before the scratch database is created.
 - A connection target classified as production requires `--allow-production`,
   because a drill creates and drops a database on that server.
+- A read-only connection is refused for the same reason.
+- `pg_restore` gets the TLS policy of the target
+  ([backup and restore](../support/compatibility.md#backup-and-restore)). With
+  several hosts, it gets the one on which the scratch database was created.
 - Every identifier in DDL is quoted. The archive path is passed as an argument,
   never through a shell.
 - Dropping terminates connections to the scratch database only, then drops that
@@ -94,8 +100,8 @@ guarantees that the bytes are a valid archive.
 
 The password travels only in the child process environment as `PGPASSWORD`.
 It never appears in the report, diagnostics or standard output. `--dry-run`
-prints the exact steps with `PGPASSWORD=[redacted]` and changes nothing on the
-server.
+prints the steps and the variables `pg_restore` gets, with
+`PGPASSWORD=[redacted]`, and changes nothing on the server.
 
 ## What the relation count compares
 
@@ -112,7 +118,7 @@ comparison.
 - The drill runs against the same server as the source; restoring to another
   server needs its own credential path and is out of scope.
 - The archive must be readable by `pg_restore` on the machine running Ignatius.
-- Supported server versions are PostgreSQL 14 through 18 with matching client
-  tools.
+- Supported server versions are PostgreSQL 14 through 18, with client tools of
+  the same version or a later one.
 - Scheduling, drill history, point-in-time recovery and physical base backups
   are out of scope.

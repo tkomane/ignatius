@@ -300,6 +300,8 @@ pub struct DrillRequest {
     pub keep: bool,
     /// Drop the scratch database even when the drill fails.
     pub drop_on_failure: bool,
+    /// Variables for `pg_restore`, without the password.
+    pub environment: Vec<(String, String)>,
 }
 
 /// One ordered step in a drill plan.
@@ -315,6 +317,11 @@ pub struct DrillStep {
 #[must_use]
 pub fn planned_steps(request: &DrillRequest, summary: &TocSummary) -> Vec<DrillStep> {
     let scratch = crate::query::identifiers::quote_identifier(&request.scratch_database);
+    let environment: String = request
+        .environment
+        .iter()
+        .map(|(name, value)| format!("{name}={value} "))
+        .collect();
     vec![
         DrillStep {
             action: "inspect",
@@ -331,7 +338,7 @@ pub fn planned_steps(request: &DrillRequest, summary: &TocSummary) -> Vec<DrillS
         DrillStep {
             action: "restore",
             detail: format!(
-                "pg_restore --exit-on-error -d {scratch} {} (PGPASSWORD=[redacted])",
+                "pg_restore --exit-on-error -d {scratch} {} ({environment}PGPASSWORD=[redacted])",
                 request.archive_path
             ),
         },

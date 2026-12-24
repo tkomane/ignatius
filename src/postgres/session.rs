@@ -2624,15 +2624,24 @@ impl Session {
 
     /// Executes a bulk data import using `COPY ... FROM STDIN`.
     ///
-    /// Streams input chunks into the database. A transactional import owns its
-    /// transaction and must start in autocommit. Dry-run requires acknowledged
-    /// rollback.
+    /// A transactional import owns its transaction and must start in autocommit.
+    /// Dry-run requires acknowledged rollback.
     pub async fn execute_import(
         &self,
         options: &crate::transfer::ImportOptions,
         data: &[u8],
     ) -> Result<crate::transfer::ImportResult, Diagnostic> {
-        self.execute_import_while_current(options, data, || true)
+        self.execute_import_from(options, data).await
+    }
+
+    /// [`Self::execute_import`] from a source that is read as it is sent, so its
+    /// size is not a limit. A source that fails part way loads nothing.
+    pub async fn execute_import_from(
+        &self,
+        options: &crate::transfer::ImportOptions,
+        source: impl std::io::Read,
+    ) -> Result<crate::transfer::ImportResult, Diagnostic> {
+        self.execute_import_while_current(options, source, || true)
             .await
     }
 
@@ -2640,7 +2649,7 @@ impl Session {
     pub(crate) async fn execute_import_while_current(
         &self,
         options: &crate::transfer::ImportOptions,
-        data: &[u8],
+        source: impl std::io::Read,
         current: impl Fn() -> bool,
     ) -> Result<crate::transfer::ImportResult, Diagnostic> {
         if options.dry_run && !options.transactional {
@@ -2674,14 +2683,12 @@ impl Session {
         // BEGIN may have waited for the server after admission. Only this empty,
         // client-owned wrapper may be rolled back when the approval has expired.
         let copied = if current() {
-            self.copy_import(options, data)
-                .await
-                .map_err(|error| TransferOperation::Import.error(&error, "COPY import"))
+            self.copy_import(options, source).await
         } else {
             Err(import_session_changed())
         };
-        let rows = match copied {
-            Ok(rows) => rows,
+        let (rows, bytes_processed) = match copied {
+            Ok(counts) => counts,
             Err(mut diagnostic) => {
                 if options.transactional && self.client.batch_execute("ROLLBACK;").await.is_err() {
                     diagnostic
@@ -2718,7 +2725,7 @@ impl Session {
 
         Ok(crate::transfer::ImportResult {
             rows_imported: rows,
-            bytes_processed: data.len() as u64,
+            bytes_processed,
             elapsed_ms: start.elapsed().as_millis() as u64,
             status,
         })
@@ -2728,24 +2735,43 @@ impl Session {
     async fn copy_import(
         &self,
         options: &crate::transfer::ImportOptions,
-        data: &[u8],
-    ) -> Result<u64, tokio_postgres::Error> {
+        source: impl std::io::Read,
+    ) -> Result<(u64, u64), Diagnostic> {
         use futures_util::SinkExt;
+        use std::io::BufRead;
 
-        let data = if options.format == crate::transfer::TransferFormat::Tsv && options.has_header {
-            crate::transfer::without_text_header(data)
-        } else {
-            data
+        let refused = |error| TransferOperation::Import.error(&error, "COPY import");
+        let unreadable = |error: std::io::Error| {
+            Diagnostic::new(
+                DiagnosticKind::Usage,
+                "the import file could not be read to its end; nothing was imported",
+                "importing data",
+            )
+            .likely_cause(error.to_string())
+            .next_action("check the file, then import it again")
         };
-        let copy_sql = crate::transfer::build_copy_from_sql(options);
-        let sink = self.client.copy_in(&copy_sql).await?;
-        let mut sink = std::pin::pin!(sink.with_completion());
-        for chunk in data.chunks(64 * 1024) {
-            sink.as_mut()
-                .send(bytes::Bytes::copy_from_slice(chunk))
-                .await?;
+        let mut source = std::io::BufReader::with_capacity(64 * 1024, source);
+        let mut bytes = 0;
+        if options.format == crate::transfer::TransferFormat::Tsv && options.has_header {
+            bytes += crate::transfer::skip_text_header(&mut source).map_err(unreadable)?;
         }
-        sink.finish().await
+        let copy_sql = crate::transfer::build_copy_from_sql(options);
+        let sink = self.client.copy_in(&copy_sql).await.map_err(refused)?;
+        let mut sink = std::pin::pin!(sink.with_completion());
+        loop {
+            // Returning drops the sink, which makes PostgreSQL discard the COPY.
+            let chunk = source.fill_buf().map_err(unreadable)?;
+            let length = chunk.len();
+            if length == 0 {
+                break;
+            }
+            let chunk = bytes::Bytes::copy_from_slice(chunk);
+            sink.as_mut().send(chunk).await.map_err(refused)?;
+            source.consume(length);
+            bytes += length as u64;
+        }
+        let rows = sink.finish().await.map_err(refused)?;
+        Ok((rows, bytes))
     }
 
     /// Executes a bulk data export using `COPY ... TO STDOUT`.

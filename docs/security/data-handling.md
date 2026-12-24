@@ -121,6 +121,11 @@ during the export. `--force` authorizes replacement of the final path after
 the new file is flushed and synced. An interrupted export reports the recovery
 path and leaves the partial available for inspection.
 
+`ignatius backup` works the same way: `pg_dump` writes to a private `.partial`
+file or directory, which takes the final name only when the backup is complete.
+Unlike an export, a failed or cancelled backup is removed, because it cannot be
+restored.
+
 Interactive export chooses CSV, TSV, JSON, NDJSON or Markdown before the path is
 accepted. The choice and retained-row scope are ephemeral model state; they do
 not contact PostgreSQL, add history, transfer clipboard data or expose row

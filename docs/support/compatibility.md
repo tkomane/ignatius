@@ -532,8 +532,9 @@ Deliberate differences:
   [PostgreSQL 18 lexical rules](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-DOLLAR-QUOTING)
 - **NULL rendering.** `psql` shows an empty cell by default. This shows `[null]`,
   because a NULL must be distinguishable from an empty string and from the text
-  `NULL`. In CSV and TSV, NULL is an empty field by default, matching `psql`, and
-  `--null` changes it. `ignatius run-routine` shows `[null]` in its table and
+  `NULL`. `ignatius query` writes NULL as an empty field in CSV and TSV, matching
+  `psql`. `ignatius import` and `export` use the defaults of `COPY`: an empty
+  field in CSV and `\N` in TSV, and `--null` changes them. `ignatius run-routine` shows `[null]` in its table and
   `null` in its JSON. The routine runner screen quotes each returned value and
   leaves `NULL` without quotes.
 - **On error, execution stops.** Statements after a failure do not run, and the
@@ -1398,6 +1399,29 @@ the text format; on 14 it is refused with exit `2` before `COPY` starts
 ([PostgreSQL 15 release notes](https://www.postgresql.org/docs/15/release-15.html),
 checked 21 December 2026).
 
+A TSV file is what `COPY` calls the text format, so NULL is `\N` in both
+directions, an empty field is an empty string, and a `\N` in the data is written
+as `\\N`. A file from `COPY ... TO` or `psql` can be imported as it is, and an
+export with the default options reads back unchanged. For a file whose empty
+fields mean NULL, such as one from a spreadsheet or from `ignatius query
+--format tsv`, pass `--null ''`. In CSV an empty field is NULL and `""` is an
+empty string.
+
+`--delimiter` takes one ASCII character, or `\t` for a tab, and applies to CSV
+only. Anything else, and a delimiter for TSV or binary, is refused with exit `2`
+before a connection is made. Without it a CSV import splits at commas. When the
+header line holds no comma outside quotes but does hold tabs, semicolons or
+pipes, the import splits at those and says so on stderr. The lines below the
+header are never used to guess, and with `--no-header` it is always a comma.
+
+`ignatius import` reads a file as it sends it, so the size of the file is not
+limited by memory. Two reads do hold everything in memory: an import from a pipe,
+and the preview of the import wizard. `ignatius export --output` writes as it
+receives. An export to standard output holds the whole result first, so that a
+script never reads half of one as if it were complete: use `--output` for a
+large one. When the program reading an export stops early, as `head` does, the
+exit code is `0`.
+
 `ignatius export` takes one query or one table. Text that opens with `SELECT`,
 `WITH`, `VALUES (` or `TABLE name`, in any case and behind comments or
 parentheses, is a query. Anything else names a table. A name that opens with
@@ -1418,6 +1442,64 @@ UTF-8 preview clears cached data and shows the file error. If the file
 becomes unreadable after preview, the wizard stops before COPY and returns
 to the source step. A readable header-only CSV remains a valid zero-row
 import.
+
+## Backup and restore
+
+`ignatius backup`, `restore` and `restore-drill` run the `pg_dump` and
+`pg_restore` that come first on `PATH`.
+
+**Connection.** The tools get the resolved target: every host and port,
+`target_session_attrs`, the connect timeout, and the TLS policy with its
+certificate files. `--dry-run` prints all of it, with the password as
+`[redacted]`. `PGSERVICE` and `PGHOSTADDR` are not passed on, because they would
+override it. With several hosts and a password file, the tool gets the file and
+finds the line of each host.
+
+| `sslmode` | `sslrootcert` | What the tools check |
+| --- | --- | --- |
+| `verify-full` | a file | that file |
+| `verify-full` | not set | the trust store of the tools' OpenSSL, through `sslrootcert=system`. This needs client tools 16 or later; older ones are refused |
+| `verify-ca` | a file | that file |
+| `verify-ca` | not set | refused: libpq uses the system's store only with `verify-full` |
+| `require` | any | encryption. With a root certificate libpq also checks the chain |
+
+Both refusals exit `6` before anything is sent. The trust store of OpenSSL can
+differ from the one that Ignatius itself uses, above all on macOS and Windows.
+When only the tools reject a certificate, pass `sslrootcert`.
+
+**A backup is complete or absent.** It is written to `<output>.partial`, readable
+by its owner only on Unix (`0600`, or a `0700` directory), and renamed when
+`pg_dump` has succeeded. After a failure or `Ctrl+C` the partial file is removed
+and an earlier backup is unchanged, also with `--force`. A process that was
+killed can leave the partial file, and the next backup then asks you to remove
+it. `--force` replaces a file, but never a directory with something in it.
+`--schema` and `--table` take a name, matched exactly with its case. A table name
+with a dot or an opening `"` is read by `pg_dump` as typed.
+
+**A restore is not one transaction.** `pg_restore` goes on after an error, and
+what it did stays. The message then says that the database may hold only a part
+of the archive. On a production-classified target `restore` needs
+`--confirm-production`, and a read-only connection is refused, also for
+`restore-drill`.
+
+**`--create`** restores into the database named in the archive. The target is only
+where to connect first, for example `postgres`. It is refused when that database
+already exists, because `pg_restore` would then restore into it, and together
+with `--clean`, which would drop it.
+
+**Server older than the tools.** From version 17 `pg_restore` sets
+`transaction_timeout`, which PostgreSQL 14, 15 and 16 do not know. That one error
+is expected. The restore or drill succeeds when `pg_restore` counted no other
+error, and fails otherwise. `restore --create` is refused in this combination.
+Checked with `pg_restore` 18.7 on PostgreSQL 14.25 on 24 December 2026.
+
+| Exit code | `backup` and `restore` |
+| --- | --- |
+| `2` | refused, or the tool is not installed |
+| `4`, `5`, `6` | the server could not be reached, rejected the login, or TLS failed |
+| `7` | the tool reported any other error |
+| `8` | cancelled with `Ctrl+C` |
+| `9` | the backup is complete but could not be renamed, or `pg_dump` wrote nothing |
 
 ## Binary sync transactions and diagnostics
 
