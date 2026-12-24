@@ -16627,6 +16627,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         None,
                         None,
                     )],
+                    has_identity: false,
                 }],
                 rows_per_table: 20,
                 loading: false,
@@ -16748,8 +16749,6 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             &[
                 "[1/2] Tabs",
                 "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[d] Toggle Dry-Run",
-                "[t] Toggle Truncate",
                 "[r] Refresh",
                 "[Esc] Close",
                 "Read from the server",

@@ -22,6 +22,7 @@ pub mod session;
 mod settings;
 pub mod snapshot;
 mod structured;
+mod sync_tables;
 pub mod tls;
 
 pub use bench::BenchmarkCancelHandle;

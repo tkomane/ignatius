@@ -101,6 +101,7 @@ fn column_generator_inference_heuristics() {
 fn generate_fixtures_parent_child_referential_integrity() {
     let authors_table = TableGenerator {
         key: TableKey::new("public", "authors"),
+        has_identity: false,
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -131,6 +132,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
 
     let books_table = TableGenerator {
         key: TableKey::new("public", "books"),
+        has_identity: false,
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -195,6 +197,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
 fn fixture_report_formatters() {
     let users_table = TableGenerator {
         key: TableKey::new("public", "users"),
+        has_identity: false,
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -287,6 +290,7 @@ fn the_table_and_the_script_comments_escape_every_server_text() {
                 table: name("t"),
             },
             columns: vec![name("col")],
+            sets_identity: false,
             rows: vec![vec![name("1")]],
         }],
         ..Default::default()
@@ -300,4 +304,129 @@ fn the_table_and_the_script_comments_escape_every_server_text() {
         ),
         "{sql}"
     );
+}
+
+#[test]
+fn a_type_is_read_as_a_whole_and_unknown_ones_are_named() {
+    let strategy = |name: &str, data_type: &str, pk: bool| {
+        ColumnGenerator::infer(name, data_type, pk, false, None, None).strategy
+    };
+    for data_type in [
+        "interval",
+        "point",
+        "json",
+        "jsonb",
+        "integer[]",
+        "text[]",
+        "inet",
+        "bytea",
+        "time without time zone",
+        "int4range",
+        "daterange",
+        "\"char\"",
+        "app.mood",
+    ] {
+        for name in ["x", "email", "price"] {
+            assert_eq!(
+                strategy(name, data_type, true),
+                SeedStrategy::Unsupported,
+                "{name} {data_type}"
+            );
+        }
+    }
+    // The name of a column no longer outranks its type.
+    assert!(matches!(
+        strategy("telemetry_count", "integer", false),
+        SeedStrategy::IntegerRange { .. }
+    ));
+    assert!(matches!(
+        strategy("reading", "double precision", false),
+        SeedStrategy::NumericDecimal { .. }
+    ));
+    assert!(matches!(
+        strategy("at", "timestamp(3) with time zone", false),
+        SeedStrategy::TimestampRange { .. }
+    ));
+    assert_eq!(
+        strategy("contact_email", "extensions.citext", false),
+        SeedStrategy::Email
+    );
+}
+
+#[test]
+fn a_value_fits_the_precision_and_the_length_of_its_column() {
+    let values = |name: &str, data_type: &str| {
+        let column = ColumnGenerator::infer(name, data_type, false, false, None, None);
+        let mut prng = DeterministicPrng::new(7);
+        (0..200)
+            .map(|row| column.generate_sql_literal(&mut prng, row, &HashMap::new()))
+            .collect::<Vec<_>>()
+    };
+    for (data_type, limit) in [
+        ("numeric(4,2)", 100.0),
+        ("numeric(3,2)", 10.0),
+        ("numeric(2,0)", 99.5),
+        ("numeric(2,2)", 1.0),
+        ("numeric", 1000.0),
+    ] {
+        for value in values("x", data_type) {
+            assert!(
+                value.parse::<f64>().unwrap() < limit,
+                "{value} in {data_type}"
+            );
+        }
+    }
+    for value in values("owner_name", "character varying(6)") {
+        assert!(bare_value(&value).chars().count() <= 6, "{value}");
+    }
+    assert_eq!(values("code", "character(3)")[0], "'sam'");
+    assert_eq!(values("code", "character varying(11)")[0], "'sample_code'");
+    assert_eq!(values("it's", "character varying(9)")[0], "'sample_it'");
+    assert_eq!(values("it's", "character varying(10)")[0], "'sample_it'''");
+}
+
+#[test]
+fn an_insert_names_the_columns_it_cannot_fill() {
+    let table = |data_type: &str| TableGenerator {
+        key: TableKey::new("app", "events"),
+        has_identity: false,
+        columns: vec![
+            ColumnGenerator::infer("id", "integer", true, false, None, None),
+            ColumnGenerator::infer("payload", data_type, false, true, None, None),
+        ],
+    };
+    assert!(refuse_unsupported_columns(&[table("text")]).is_ok());
+    let text = refuse_unsupported_columns(&[table("text"), table("jsonb")])
+        .unwrap_err()
+        .render_plain(false);
+    assert!(text.contains("nothing was inserted"), "{text}");
+    assert!(text.contains("app.events.payload (jsonb)"), "{text}");
+}
+
+#[test]
+fn an_identity_column_is_overridden_and_a_table_can_refer_to_itself() {
+    let key = TableKey::new("app", "staff");
+    let mut id = ColumnGenerator::infer("id", "integer", true, false, None, None);
+    id.strategy = SeedStrategy::IntegerSequence { start: 50, step: 1 };
+    let table = TableGenerator {
+        key: key.clone(),
+        has_identity: true,
+        columns: vec![
+            id,
+            ColumnGenerator::infer("boss", "integer", false, true, Some((&key, "id")), None),
+        ],
+    };
+    let report = generate_fixtures(&[table], 20, 3);
+    assert!(
+        report
+            .render_sql()
+            .contains("(\"id\", \"boss\") OVERRIDING SYSTEM VALUE VALUES\n")
+    );
+    for (row, values) in report.tables[0].rows.iter().enumerate() {
+        let boss: usize = values[1].parse().unwrap();
+        assert!(
+            (50..=50 + row).contains(&boss),
+            "row {row} refers to {boss}"
+        );
+    }
 }

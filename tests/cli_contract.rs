@@ -6969,6 +6969,7 @@ FOR EACH ROW EXECUTE FUNCTION {schema}.keep_limit();"
                     "--schema",
                     &schema,
                     "--truncate",
+                    "--allow-triggers",
                 ],
             );
             let copied = run(&destination, &format!("SELECT written_under FROM {table}"));
@@ -7186,6 +7187,8 @@ SELECT id, repeat('x', 1000000) FROM generate_series(1, {rows}) AS id;"
 
             binary()
                 .args(["sync", "--source", &self.source, "--target", destination])
+                // Most of these tests hold the copy up with a trigger.
+                .arg("--allow-triggers")
                 .args(extra)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

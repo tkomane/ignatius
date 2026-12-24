@@ -199,6 +199,7 @@ fn sync_report_renderers() {
             duration_ms: 1250,
             message: None,
         }],
+        ..Default::default()
     };
 
     let table = report.render_table();
@@ -242,8 +243,282 @@ fn the_report_escapes_every_server_text() {
                 duration_ms: 1,
                 message: None,
             }],
+            triggers: vec![name("trigger")],
+            sequences: vec![name("sequence")],
             ..Default::default()
         }
         .render_plain()
     });
+}
+
+#[test]
+fn an_edge_never_adds_a_table_to_the_plan() {
+    let orders = TableKey::new("public", "orders");
+    let elsewhere = TableKey::new("other", "audit");
+    let graph = DependencyGraph::build(
+        std::slice::from_ref(&orders),
+        &[ForeignKeyEdge {
+            from: elsewhere,
+            to: orders.clone(),
+            constraint_name: "fk".to_owned(),
+        }],
+    );
+    assert_eq!(graph.compute_sync_plan().insert_order, [orders]);
+}
+
+#[test]
+fn a_dry_run_never_reads_as_a_finished_copy() {
+    let report = SyncReport {
+        dry_run: true,
+        total_rows: 7,
+        total_duration_ms: 1000,
+        table_progress: vec![SyncTableProgress {
+            key: TableKey::new("public", "users"),
+            status: SyncTableStatus::DryRun,
+            rows_copied: 7,
+            bytes_transferred: 0,
+            duration_ms: 1,
+            message: None,
+        }],
+        ..Default::default()
+    };
+    let text = report.render_table();
+    assert!(text.contains("Dry run: nothing was written."), "{text}");
+    assert!(text.contains("DRY RUN"), "{text}");
+    assert!(!text.contains("COMPLETED"), "{text}");
+    assert!(!text.contains("rows/s"), "{text}");
+}
+
+#[test]
+fn the_report_names_triggers_that_ran_and_sequences_left_behind() {
+    let quiet = SyncReport::default().render_table();
+    assert!(!quiet.contains("Notice"), "{quiet}");
+    let text = SyncReport {
+        triggers: vec!["audit on app.t".to_owned()],
+        sequences: vec!["app.t_id_seq".to_owned()],
+        ..Default::default()
+    }
+    .render_table();
+    assert!(text.contains("rows can differ from the source: audit on app.t"));
+    assert!(text.contains("sync does not advance sequences"));
+    assert!(text.contains("app.t_id_seq"));
+}
+
+mod preflight {
+    use crate::sync::TableKey;
+    use crate::sync::preflight::*;
+
+    fn column(name: &str, data_type: &str) -> ColumnShape {
+        ColumnShape {
+            name: name.to_owned(),
+            data_type: data_type.to_owned(),
+            type_identity: vec![Some(data_type.to_owned())],
+            generated: None,
+            holds_object_ids: false,
+        }
+    }
+
+    fn table(columns: Vec<ColumnShape>) -> TableShape {
+        TableShape {
+            key: TableKey::new("app", "t"),
+            relkind: Some("r".to_owned()),
+            row_security: false,
+            foreign_partition: false,
+            triggers: Vec::new(),
+            sequences: Vec::new(),
+            columns,
+        }
+    }
+
+    /// The refusal of one destination table, or an empty text.
+    fn refused(from: &TableShape, to: &TableShape, allow_triggers: bool) -> String {
+        let (from, to) = (std::slice::from_ref(from), std::slice::from_ref(to));
+        check_destination(from, to, allow_triggers)
+            .map_or_else(|error| error.render_plain(true), |()| String::new())
+    }
+
+    #[test]
+    fn both_copies_name_the_source_columns_and_leave_generated_ones_out() {
+        let mut total = column("total", "integer");
+        total.generated = Some("(a * 2)".to_owned());
+        let mut shape = table(vec![column("a", "integer"), total, column("B b", "text")]);
+        let (from, to) = shape.copy_statements();
+        assert_eq!(
+            from,
+            r#"COPY "app"."t" ("a", "B b") TO STDOUT (FORMAT BINARY)"#
+        );
+        assert_eq!(
+            to,
+            r#"COPY "app"."t" ("a", "B b") FROM STDIN (FORMAT BINARY)"#
+        );
+        assert_eq!(shape.own_rows_sql(), r#"ONLY "app"."t""#);
+
+        shape.relkind = Some("p".to_owned());
+        assert_eq!(
+            shape.copy_statements().0,
+            r#"COPY (SELECT "a", "B b" FROM "app"."t") TO STDOUT (FORMAT BINARY)"#
+        );
+        assert_eq!(shape.own_rows_sql(), r#""app"."t""#);
+
+        let empty = table(Vec::new());
+        assert_eq!(
+            empty.copy_statements().0,
+            r#"COPY "app"."t" TO STDOUT (FORMAT BINARY)"#
+        );
+    }
+
+    #[test]
+    fn only_the_order_of_the_columns_may_differ() {
+        let source = table(vec![column("a", "integer"), column("b", "text")]);
+        let same = table(vec![column("b", "text"), column("a", "integer")]);
+        assert_eq!(refused(&source, &same, false), "");
+
+        let mut missing = same.clone();
+        missing.relkind = None;
+        let mut view = same.clone();
+        view.relkind = Some("v".to_owned());
+        let mut foreign = same.clone();
+        foreign.foreign_partition = true;
+        let mut generated = same.clone();
+        generated.columns[1].generated = Some("1".to_owned());
+        let mut lookalike = same.clone();
+        lookalike.columns[1].type_identity = vec![Some("schema other".to_owned())];
+        for (other, reason) in [
+            (missing, "app.t does not exist on the destination"),
+            (view, "app.t is not a table on the destination"),
+            (foreign, "outside its transaction"),
+            (generated, "app.t.a is generated only on the destination"),
+            (lookalike, "these are different types"),
+            (
+                table(vec![column("a", "bigint"), column("b", "text")]),
+                "app.t.a is integer on the source and bigint on the destination",
+            ),
+            (
+                table(vec![column("a", "integer")]),
+                "app.t.b exists only on the source",
+            ),
+            (
+                table(vec![
+                    column("a", "integer"),
+                    column("b", "text"),
+                    column("c", "text"),
+                ]),
+                "app.t.c exists only on the destination",
+            ),
+        ] {
+            let text = refused(&source, &other, true);
+            assert!(text.contains(reason), "{reason}: {text}");
+            assert!(text.contains("nothing was copied"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_generated_column_has_to_be_computed_the_same_way() {
+        let with = |expression: &str| {
+            let mut total = column("total", "integer");
+            total.generated = Some(expression.to_owned());
+            table(vec![total])
+        };
+        assert_eq!(refused(&with("(a * 2)"), &with("(a * 2)"), false), "");
+        assert!(
+            refused(&with("(a * 2)"), &with("(a * 3)"), false).contains("different expressions")
+        );
+        assert!(
+            refused(&with("1"), &table(vec![column("total", "integer")]), false)
+                .contains("generated only on the source")
+        );
+    }
+
+    #[test]
+    fn triggers_need_an_explicit_option_and_row_security_has_none() {
+        let source = table(vec![column("a", "integer")]);
+        let mut busy = source.clone();
+        busy.triggers = vec!["audit".to_owned(), "stamp".to_owned()];
+        let text = refused(&source, &busy, false);
+        assert!(text.contains("audit on app.t; stamp on app.t"), "{text}");
+        assert!(text.contains("--allow-triggers"), "{text}");
+        assert_eq!(refused(&source, &busy, true), "");
+        assert_eq!(triggers_of(&[busy]), ["audit on app.t", "stamp on app.t"]);
+
+        let mut filtered = source.clone();
+        filtered.row_security = true;
+        assert!(
+            refused(&source, &filtered, true).contains("row-level security on the destination")
+        );
+        let text = check_source(&[filtered]).unwrap_err().render_plain(false);
+        assert!(text.contains("row-level security on the source"), "{text}");
+        assert!(text.contains("app.t"), "{text}");
+    }
+
+    #[test]
+    fn object_ids_of_another_server_are_refused() {
+        let mut config = column("search_config", "regconfig");
+        config.holds_object_ids = true;
+        let text = check_source(&[table(vec![config])])
+            .unwrap_err()
+            .render_plain(false);
+        assert!(text.contains("app.t.search_config is regconfig"), "{text}");
+    }
+
+    #[test]
+    fn a_long_list_of_problems_is_cut_with_a_count() {
+        let names = ["a", "b", "c", "d", "e", "f", "g"];
+        let source = table(names.iter().map(|name| column(name, "text")).collect());
+        let text = refused(&source, &table(Vec::new()), false);
+        assert!(text.contains("app.t.e exists only"), "{text}");
+        assert!(!text.contains("app.t.f"), "{text}");
+        assert!(text.contains("and 2 more"), "{text}");
+    }
+
+    #[test]
+    fn a_name_selects_exactly_one_table() {
+        let known = [
+            TableKey::new("a", "users"),
+            TableKey::new("b", "orders"),
+            TableKey::new("b", "users"),
+            TableKey::new("b", "odd.name"),
+        ];
+        let select = |schema: Option<&str>, names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+            select_tables(&known, schema, &names)
+        };
+        assert_eq!(select(None, &[]).unwrap(), known);
+        assert_eq!(select(Some("a"), &[]).unwrap(), known[..1]);
+        assert_eq!(select(None, &["orders", "b.orders"]).unwrap(), known[1..2]);
+        assert_eq!(select(Some("b"), &["users"]).unwrap(), known[2..3]);
+        assert_eq!(select(None, &["b.odd.name"]).unwrap(), known[3..]);
+        assert_eq!(select(None, &["b.\"odd.name\""]).unwrap(), known[3..]);
+
+        assert_eq!(
+            select(None, &["orders", "users"]),
+            Err(SelectionError::Ambiguous(vec![
+                known[0].clone(),
+                known[2].clone()
+            ]))
+        );
+        assert_eq!(
+            select(None, &["Orders"]),
+            Err(SelectionError::NoMatch {
+                schema: None,
+                table: "Orders".to_owned()
+            })
+        );
+        assert_eq!(
+            select(Some("a"), &["orders"]),
+            Err(SelectionError::NoMatch {
+                schema: Some("a".to_owned()),
+                table: "orders".to_owned()
+            })
+        );
+        assert_eq!(
+            select(Some("nope"), &["users"]),
+            Err(SelectionError::EmptySchema("nope".to_owned()))
+        );
+        for names in [&["b.users"][..], &["\"users"][..]] {
+            assert!(matches!(
+                select(Some("a"), names),
+                Err(SelectionError::Unusable(_))
+            ));
+        }
+    }
 }

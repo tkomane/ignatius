@@ -1,5 +1,6 @@
 //! Pure domain models and deterministic PRNG fixture generation for synthetic database seeding.
 
+use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::{quote_identifier, quote_literal};
 use crate::query::value::{ReportText, sanitize_for_display};
 use crate::sync::TableKey;
@@ -101,6 +102,8 @@ pub enum SeedStrategy {
     },
     /// Constant generic text.
     ConstantText { text: String },
+    /// No values exist for this type. The text shown instead is not valid for it.
+    Unsupported,
 }
 
 impl SeedStrategy {
@@ -125,6 +128,7 @@ impl SeedStrategy {
             Self::EnumChoice { .. } => "EnumChoice",
             Self::ForeignKeySample { .. } => "ForeignKeySample",
             Self::ConstantText { .. } => "ConstantText",
+            Self::Unsupported => "Unsupported type",
         }
     }
 }
@@ -182,69 +186,34 @@ impl ColumnGenerator {
             };
         }
 
-        let lower_name = column_name.to_ascii_lowercase();
-        let lower_type = data_type.to_ascii_lowercase();
-
-        let strategy = if is_pk && (lower_type.contains("int") || lower_type.contains("serial")) {
-            SeedStrategy::IntegerSequence { start: 1, step: 1 }
-        } else if lower_type.contains("uuid")
-            || lower_name.ends_with("_uuid")
-            || lower_name == "uuid"
-        {
-            SeedStrategy::UuidV4
-        } else if lower_type.contains("bool") {
-            SeedStrategy::BooleanRatio { true_percent: 50 }
-        } else if lower_type.contains("timestamp") {
-            SeedStrategy::TimestampRange {
-                start_year: 2024,
-                end_year: 2026,
-            }
-        } else if lower_type.contains("date") {
-            SeedStrategy::DateRange {
-                start_year: 2024,
-                end_year: 2026,
-            }
-        } else if lower_name.contains("email") {
-            SeedStrategy::Email
-        } else if lower_name.contains("phone")
-            || lower_name.contains("mobile")
-            || lower_name.contains("tel")
-        {
-            SeedStrategy::PhoneNumber
-        } else if lower_name.contains("company") || lower_name.contains("organization") {
-            SeedStrategy::CompanyName
-        } else if lower_name.contains("city") {
-            SeedStrategy::City
-        } else if lower_name.contains("country") {
-            SeedStrategy::Country
-        } else if lower_name.contains("address") || lower_name.contains("street") {
-            SeedStrategy::Address
-        } else if lower_name.contains("name") {
-            SeedStrategy::PersonName
-        } else if lower_name.contains("price")
-            || lower_name.contains("amount")
-            || lower_name.contains("total")
-            || lower_name.contains("cost")
-            || lower_name.contains("salary")
-            || lower_name.contains("balance")
-            || lower_type.contains("numeric")
-            || lower_type.contains("decimal")
-            || lower_type.contains("money")
-        {
-            SeedStrategy::NumericDecimal {
-                min_cents: 500,
-                max_cents: 99_900,
-                scale: 2,
-            }
-        } else if lower_type.contains("int") || lower_type.contains("serial") {
-            SeedStrategy::IntegerRange {
+        let strategy = match TypeFamily::of(data_type) {
+            TypeFamily::Integer if is_pk => SeedStrategy::IntegerSequence { start: 1, step: 1 },
+            TypeFamily::Integer => SeedStrategy::IntegerRange {
                 min: 1,
                 max: 10_000,
+            },
+            TypeFamily::Number { integer_digits } => {
+                // The largest whole number the column holds, so that rounding
+                // to its scale cannot overflow it.
+                let largest = 10_i64.pow(integer_digits.min(3)) - 1;
+                SeedStrategy::NumericDecimal {
+                    min_cents: 500.min(largest * 100),
+                    max_cents: 99_900.min(largest * 100),
+                    scale: 2,
+                }
             }
-        } else {
-            SeedStrategy::ConstantText {
-                text: format!("sample_{column_name}"),
-            }
+            TypeFamily::Boolean => SeedStrategy::BooleanRatio { true_percent: 50 },
+            TypeFamily::Uuid => SeedStrategy::UuidV4,
+            TypeFamily::Timestamp => SeedStrategy::TimestampRange {
+                start_year: 2024,
+                end_year: 2026,
+            },
+            TypeFamily::Date => SeedStrategy::DateRange {
+                start_year: 2024,
+                end_year: 2026,
+            },
+            TypeFamily::Text => Self::infer_text(column_name),
+            TypeFamily::Unsupported => SeedStrategy::Unsupported,
         };
 
         Self {
@@ -256,8 +225,59 @@ impl ColumnGenerator {
         }
     }
 
+    /// A text column can hold anything, so its name decides.
+    fn infer_text(column_name: &str) -> SeedStrategy {
+        let name = column_name.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+        if name == "uuid" || name.ends_with("_uuid") {
+            SeedStrategy::UuidV4
+        } else if has(&["email"]) {
+            SeedStrategy::Email
+        } else if has(&["phone", "mobile", "tel"]) {
+            SeedStrategy::PhoneNumber
+        } else if has(&["company", "organization"]) {
+            SeedStrategy::CompanyName
+        } else if has(&["city"]) {
+            SeedStrategy::City
+        } else if has(&["country"]) {
+            SeedStrategy::Country
+        } else if has(&["address", "street"]) {
+            SeedStrategy::Address
+        } else if has(&["name"]) {
+            SeedStrategy::PersonName
+        } else if has(&["price", "amount", "total", "cost", "salary", "balance"]) {
+            SeedStrategy::NumericDecimal {
+                min_cents: 500,
+                max_cents: 99_900,
+                scale: 2,
+            }
+        } else {
+            SeedStrategy::ConstantText {
+                text: format!("sample_{column_name}"),
+            }
+        }
+    }
+
     /// Generates a single SQL-escaped literal string representation for a row.
+    /// It is no longer than the column allows.
     pub fn generate_sql_literal(
+        &self,
+        prng: &mut DeterministicPrng,
+        row_idx: usize,
+        pk_pools: &HashMap<TableKey, Vec<String>>,
+    ) -> String {
+        let literal = self.generate_unlimited(prng, row_idx, pk_pools);
+        match text_limit(&self.data_type) {
+            // The quotes make this count generous, and then nothing is cut.
+            Some(limit) if literal.chars().count() > limit => {
+                let value = bare_value(&literal).replace("''", "'");
+                quote_literal(&value.chars().take(limit).collect::<String>())
+            }
+            _ => literal,
+        }
+    }
+
+    fn generate_unlimited(
         &self,
         prng: &mut DeterministicPrng,
         row_idx: usize,
@@ -445,8 +465,124 @@ impl ColumnGenerator {
                 }
             }
             SeedStrategy::ConstantText { text } => quote_literal(text),
+            SeedStrategy::Unsupported => quote_literal(&format!("sample_{}", self.name)),
         }
     }
+}
+
+/// The PostgreSQL types that a strategy has valid values for.
+enum TypeFamily {
+    Integer,
+    Number { integer_digits: u32 },
+    Boolean,
+    Uuid,
+    Timestamp,
+    Date,
+    Text,
+    Unsupported,
+}
+
+impl TypeFamily {
+    /// Reads a type as `format_type` writes it, such as `numeric(4,2)`. The
+    /// whole name has to match: `interval` and `point` also contain `int`.
+    fn of(data_type: &str) -> Self {
+        let (name, modifier) = split_modifier(data_type);
+        match name.as_str() {
+            "smallint" | "integer" | "bigint" | "int" | "serial" | "bigserial" => Self::Integer,
+            "numeric" | "decimal" => Self::Number {
+                integer_digits: match modifier.as_slice() {
+                    [] => u32::MAX,
+                    [precision, scale @ ..] => {
+                        let scale = scale.first().copied().unwrap_or(0);
+                        u32::try_from(precision - scale).unwrap_or(0)
+                    }
+                },
+            },
+            "real" | "double precision" | "money" => Self::Number {
+                integer_digits: u32::MAX,
+            },
+            "boolean" | "bool" => Self::Boolean,
+            "uuid" => Self::Uuid,
+            "date" => Self::Date,
+            "timestamp"
+            | "timestamptz"
+            | "timestamp with time zone"
+            | "timestamp without time zone" => Self::Timestamp,
+            "text" | "character varying" | "varchar" | "character" | "char" | "bpchar" | "name"
+            | "citext" => Self::Text,
+            _ if name.ends_with(".citext") => Self::Text,
+            _ => Self::Unsupported,
+        }
+    }
+}
+
+/// Splits `timestamp(3) with time zone` into the name and the modifier. The
+/// type `"char"` keeps its quotes, and so stays apart from `char`.
+fn split_modifier(data_type: &str) -> (String, Vec<i64>) {
+    let lower = data_type.to_ascii_lowercase();
+    if let Some((before, rest)) = lower.split_once('(')
+        && let Some((inside, after)) = rest.split_once(')')
+    {
+        let numbers = inside
+            .split(',')
+            .filter_map(|number| number.trim().parse().ok())
+            .collect();
+        (format!("{before}{after}"), numbers)
+    } else {
+        (lower, Vec::new())
+    }
+}
+
+/// The most characters a text column holds.
+fn text_limit(data_type: &str) -> Option<usize> {
+    let (name, modifier) = split_modifier(data_type);
+    match name.as_str() {
+        "character varying" | "varchar" | "character" | "char" | "bpchar" => {
+            usize::try_from(*modifier.first()?).ok()
+        }
+        _ => None,
+    }
+}
+
+/// Every column that has no valid values, as `schema.table.column (type)`.
+#[must_use]
+pub fn unsupported_columns(tables: &[TableGenerator]) -> Vec<String> {
+    tables
+        .iter()
+        .flat_map(|table| {
+            table
+                .columns
+                .iter()
+                .filter(|column| column.strategy == SeedStrategy::Unsupported)
+                .map(|column| {
+                    format!(
+                        "{}.{} ({})",
+                        table.key.display(),
+                        column.name,
+                        column.data_type
+                    )
+                })
+        })
+        .collect()
+}
+
+/// Refuses an insert that PostgreSQL would reject anyway, naming the columns.
+///
+/// # Errors
+///
+/// Returns the refusal when a column has a type without values.
+pub fn refuse_unsupported_columns(tables: &[TableGenerator]) -> Result<(), Diagnostic> {
+    let columns = unsupported_columns(tables);
+    if columns.is_empty() {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        "nothing was inserted, because seed has no values for the type of some columns",
+        "inserting synthetic fixtures",
+    )
+    .likely_cause(columns.join(", "))
+    .next_action("choose other tables with --table"))
 }
 
 /// The value inside a generated literal, for the data exports.
@@ -467,6 +603,8 @@ pub struct TableGenerator {
     pub key: TableKey,
     /// Column generators.
     pub columns: Vec<ColumnGenerator>,
+    /// Whether one of the columns is an identity column.
+    pub has_identity: bool,
 }
 
 /// Generated synthetic data rows for a single table.
@@ -476,6 +614,9 @@ pub struct GeneratedTableData {
     pub key: TableKey,
     /// Column names.
     pub columns: Vec<String>,
+    /// Whether the rows give a value to an identity column, which PostgreSQL
+    /// refuses for `GENERATED ALWAYS` unless the statement says so.
+    pub sets_identity: bool,
     /// Rows of string values (unquoted for display/CSV/JSON, SQL literals for SQL).
     pub rows: Vec<Vec<String>>,
 }
@@ -489,8 +630,13 @@ impl GeneratedTableData {
             .map(|c| quote_identifier(c))
             .collect::<Vec<_>>()
             .join(", ");
+        let overriding = if self.sets_identity {
+            " OVERRIDING SYSTEM VALUE"
+        } else {
+            ""
+        };
         let header = format!(
-            "INSERT INTO {} ({columns}) VALUES\n",
+            "INSERT INTO {} ({columns}){overriding} VALUES\n",
             self.key.qualified_sql()
         );
         self.rows.chunks(100).map(move |chunk| {
@@ -664,7 +810,6 @@ pub fn generate_fixtures(
 
     for table in tables {
         let mut table_rows = Vec::with_capacity(rows_per_table);
-        let mut table_pks = Vec::with_capacity(rows_per_table);
         let column_names: Vec<String> = table.columns.iter().map(|c| c.name.clone()).collect();
 
         for row_idx in 0..rows_per_table {
@@ -672,7 +817,11 @@ pub fn generate_fixtures(
             for col in &table.columns {
                 let val = col.generate_sql_literal(&mut prng, row_idx, &pk_pools);
                 if col.is_primary_key {
-                    table_pks.push(val.clone());
+                    // At once, so that a table can refer to its own rows.
+                    pk_pools
+                        .entry(table.key.clone())
+                        .or_default()
+                        .push(val.clone());
                 }
                 row_vals.push(val);
             }
@@ -680,10 +829,10 @@ pub fn generate_fixtures(
             total_rows += 1;
         }
 
-        pk_pools.insert(table.key.clone(), table_pks);
         generated_tables.push(GeneratedTableData {
             key: table.key.clone(),
             columns: column_names,
+            sets_identity: table.has_identity,
             rows: table_rows,
         });
     }

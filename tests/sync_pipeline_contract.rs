@@ -92,6 +92,7 @@ fn sync_pipeline_help_and_options_are_complete() {
     assert!(help.contains("--table"));
     assert!(help.contains("--truncate"));
     assert!(help.contains("--cascade"));
+    assert!(help.contains("--allow-triggers"));
     assert!(help.contains("--dry-run"));
     assert!(help.contains("--format"));
     assert!(help.contains("--output"));
@@ -121,6 +122,50 @@ fn sync_pipeline_protects_existing_output_file_without_force() {
     let err = stderr(&output);
     assert!(err.contains("refusing to overwrite existing file"));
     assert!(err.contains("--force"));
+}
+
+/// The source cannot be reached, which would exit 4. Exit 2 shows that the path
+/// was refused before the command connected, so nothing can have been committed.
+#[test]
+fn an_unusable_output_path_is_refused_before_anything_runs() {
+    let root = tempfile::tempdir().expect("create isolated config");
+    let missing = root.path().join("missing").join("report.txt");
+    let usable = root.path().join("report.txt");
+    let commands: [&[&str]; 3] = [
+        &[
+            "sync",
+            "--source",
+            UNREACHABLE_SOURCE,
+            "--target",
+            LITERAL_DESTINATION,
+        ],
+        &["seed", UNREACHABLE_SOURCE, "--insert"],
+        &[
+            "run-routine",
+            UNREACHABLE_SOURCE,
+            "public.f",
+            "--rollback",
+            "false",
+        ],
+    ];
+    for command in commands {
+        for (path, expected) in [(&missing, 2), (&usable, 4)] {
+            let output = binary_in(root.path())
+                .args(command)
+                .arg("--output")
+                .arg(path)
+                .output()
+                .expect("run with an output path");
+            let message = stderr(&output);
+            assert_eq!(code(&output), expected, "{command:?}: {message}");
+            assert_eq!(
+                message.contains("cannot write to"),
+                expected == 2,
+                "{message}"
+            );
+            assert!(!path.exists(), "the check leaves no file behind");
+        }
+    }
 }
 
 #[test]

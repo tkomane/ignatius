@@ -373,16 +373,13 @@ The scriptable `ignatius mask-rules` CLI subcommand provides non-interactive par
 
 With the workbench active, `Ctrl+K |` (`data-sync`) opens the Cross-Database
 Copy and Sync Pipelines cockpit, inspecting table foreign key dependency graphs,
-calculating Kahn topological insertion/truncation order, detecting dependency cycles,
-and monitoring live streaming binary COPY transfers between source and target databases.
+calculating Kahn topological insertion/truncation order and detecting dependency cycles.
+The screen shows the plan only and copies nothing. `ignatius sync` does the copy.
 Inside the overlay:
 - `1`, `2` switch between tabs (`Dependency Graph & Sync Plan`, `Live Transfer Telemetry`).
 - `Up` / `Down` or `k` / `j` navigates discovered tables in topological order.
-- `s` initiates the topological cross-database streaming synchronization pipeline.
-- `d` toggles dry-run verification mode.
 - `r` refreshes foreign key dependencies and table catalogs.
 - `Esc` closes the overlay without side effects.
-The scriptable `ignatius sync` CLI subcommand provides non-interactive parity.
 
 With the workbench active, `Ctrl+K +` (`synthetic-seed`) opens the Synthetic
 Test Fixture Generator cockpit, analyzing catalog metadata, column data types,
