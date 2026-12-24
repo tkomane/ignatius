@@ -1249,7 +1249,12 @@ impl Session {
         schema: &str,
         object: Option<&str>,
     ) -> Result<crate::ddl::DdlBundle, Diagnostic> {
-        crate::postgres::metadata::generate_ddl(&self.client, schema, object).await
+        self.read_catalogue(
+            "the DDL script",
+            "generating DDL",
+            crate::postgres::metadata::generate_ddl(&self.client, schema, object),
+        )
+        .await
     }
 
     /// Reads the live server activity, lock contention, and database health telemetry.
@@ -1516,7 +1521,12 @@ impl Session {
         &self,
         schema: &str,
     ) -> Result<crate::migration::SchemaSnapshot, Diagnostic> {
-        crate::postgres::metadata::schema_snapshot(&self.client, schema).await
+        self.read_catalogue(
+            "the schema comparison",
+            "comparing schemas",
+            crate::postgres::metadata::schema_snapshot(&self.client, schema, None),
+        )
+        .await
     }
 
     /// Computes structural differences between two schemas.
@@ -1525,7 +1535,35 @@ impl Session {
         source_schema: &str,
         target_schema: &str,
     ) -> Result<crate::migration::SchemaDiff, Diagnostic> {
-        crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema).await
+        self.read_catalogue(
+            "the schema comparison",
+            "comparing schemas",
+            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema),
+        )
+        .await
+    }
+
+    /// Runs catalogue reads in one read-only transaction of their own: they see
+    /// one state of the catalogue, and the `search_path` they set ends with it.
+    async fn read_catalogue<T>(
+        &self,
+        what: &str,
+        task: &str,
+        reads: impl Future<Output = Result<T, Diagnostic>>,
+    ) -> Result<T, Diagnostic> {
+        let _gate = self.user_sql_gate.lock().await;
+        self.require_autocommit(what, task, "catalogue query")
+            .await?;
+        self.client
+            .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let result = reads.await;
+        self.client
+            .batch_execute("ROLLBACK")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        result
     }
 
     /// Reads live query execution statistics from pg_stat_statements.

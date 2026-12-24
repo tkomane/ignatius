@@ -14146,16 +14146,15 @@ fn schema_diff_overlay_lifecycle_navigation_and_editor_loading() {
                 data_type: "bigint".to_owned(),
                 is_nullable: false,
                 default_expr: None,
-                is_identity: true,
+                identity: None,
+                generated: None,
                 is_pk: true,
-                is_unique: true,
             }],
             constraints: Vec::new(),
             indexes: Vec::new(),
-            comment: None,
+            partition_key: None,
         }],
-        dropped_tables: Vec::new(),
-        modified_tables: Vec::new(),
+        ..crate::migration::SchemaDiff::default()
     };
 
     update(

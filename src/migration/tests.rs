@@ -1,216 +1,470 @@
 use super::*;
 
+fn column(name: &str, data_type: &str) -> ColumnDef {
+    ColumnDef {
+        name: name.to_owned(),
+        data_type: data_type.to_owned(),
+        is_nullable: true,
+        default_expr: None,
+        identity: None,
+        generated: None,
+        is_pk: false,
+    }
+}
+
+fn required(name: &str, data_type: &str) -> ColumnDef {
+    ColumnDef {
+        is_nullable: false,
+        ..column(name, data_type)
+    }
+}
+
+fn generated(name: &str, expression: &str) -> ColumnDef {
+    ColumnDef {
+        generated: Some(GeneratedDef {
+            expression: expression.to_owned(),
+            stored: true,
+        }),
+        ..column(name, "integer")
+    }
+}
+
+fn constraint(name: &str, kind: ConstraintKind, definition: &str) -> ConstraintDef {
+    ConstraintDef {
+        name: name.to_owned(),
+        kind,
+        definition: definition.to_owned(),
+        columns: Vec::new(),
+        relies_on: None,
+    }
+}
+
+fn index(name: &str, definition: &str) -> IndexDef {
+    IndexDef {
+        name: name.to_owned(),
+        definition: definition.to_owned(),
+        columns: Vec::new(),
+        is_valid: true,
+    }
+}
+
+fn table(name: &str, columns: Vec<ColumnDef>) -> TableDef {
+    TableDef {
+        schema: "public".to_owned(),
+        name: name.to_owned(),
+        columns,
+        constraints: Vec::new(),
+        indexes: Vec::new(),
+        partition_key: None,
+    }
+}
+
+fn schema(name: &str, tables: Vec<TableDef>) -> SchemaSnapshot {
+    SchemaSnapshot {
+        tables,
+        ..SchemaSnapshot::empty(name)
+    }
+}
+
+fn options(start: i64) -> SequenceOptions {
+    SequenceOptions {
+        data_type: "bigint".to_owned(),
+        start,
+        increment: 1,
+        min: 1,
+        max: 99,
+        cache: 1,
+        cycle: false,
+    }
+}
+
+fn script(source: &SchemaSnapshot, target: &SchemaSnapshot) -> String {
+    generate_migration_sql(
+        &compute_schema_diff(source, target),
+        &MigrationOptions::default(),
+    )
+}
+
+/// Asserts that every text is in `script`, one after the other.
+fn assert_order(script: &str, texts: &[&str]) {
+    let mut from = 0;
+    for text in texts {
+        let at = script[from..]
+            .find(text)
+            .unwrap_or_else(|| panic!("{text} is missing or too early in:\n{script}"));
+        from += at + text.len();
+    }
+}
+
 #[test]
-fn empty_and_identical_schemas_produce_no_diff() {
-    let s1 = SchemaSnapshot::empty("public");
-    let s2 = SchemaSnapshot::empty("public");
-    let diff = compute_schema_diff(&s1, &s2);
+fn no_difference_is_claimed_only_for_what_was_compared() {
+    let same = SchemaSnapshot::empty("public");
+    let diff = compute_schema_diff(&same, &same);
     assert!(diff.is_empty());
     assert_eq!(diff.total_changes(), 0);
-
     let sql = generate_migration_sql(&diff, &MigrationOptions::default());
-    assert!(sql.contains("no migration necessary"));
-}
-
-#[test]
-fn detects_added_table_and_generates_transactional_create_table() {
-    let s1 = SchemaSnapshot::empty("public");
-    let mut s2 = SchemaSnapshot::empty("public");
-    s2.tables.push(TableDef {
-        schema: "public".to_owned(),
-        name: "orders".to_owned(),
-        columns: vec![
-            ColumnDef {
-                name: "id".to_owned(),
-                data_type: "bigint".to_owned(),
-                is_nullable: false,
-                default_expr: None,
-                is_identity: true,
-                is_pk: true,
-                is_unique: true,
-            },
-            ColumnDef {
-                name: "status".to_owned(),
-                data_type: "text".to_owned(),
-                is_nullable: false,
-                default_expr: Some("'pending'::text".to_owned()),
-                is_identity: false,
-                is_pk: false,
-                is_unique: false,
-            },
-        ],
-        constraints: vec![ConstraintDef {
-            name: "chk_orders_status".to_owned(),
-            kind: ConstraintKind::Check,
-            definition: "CHECK (status IN ('pending', 'completed'))".to_owned(),
-        }],
-        indexes: vec![IndexDef {
-            name: "idx_orders_status".to_owned(),
-            definition: "CREATE INDEX idx_orders_status ON public.orders (status)".to_owned(),
-            is_unique: false,
-        }],
-        comment: None,
-    });
-
-    let diff = compute_schema_diff(&s1, &s2);
-    assert!(!diff.is_empty());
-    assert_eq!(diff.added_tables.len(), 1);
-    assert_eq!(diff.total_changes(), 1);
-
-    let sql = generate_migration_sql(&diff, &MigrationOptions::default());
-    assert!(sql.starts_with("-- Ignatius Migration: public -> public"));
-    assert!(sql.contains("BEGIN;"));
-    assert!(sql.contains("CREATE TABLE \"public\".\"orders\""));
-    assert!(sql.contains("\"id\" bigint PRIMARY KEY"));
-    assert!(sql.contains("\"status\" text NOT NULL DEFAULT 'pending'::text"));
-    assert!(sql.contains("ALTER TABLE \"public\".\"orders\" ADD CONSTRAINT \"chk_orders_status\" CHECK (status IN ('pending', 'completed'));"));
-    assert!(sql.contains("CREATE INDEX idx_orders_status ON public.orders (status);"));
-    assert!(sql.ends_with("COMMIT;\n"));
-}
-
-#[test]
-fn detects_dropped_table_and_generates_drop_table_cascade() {
-    let mut s1 = SchemaSnapshot::empty("public");
-    s1.tables.push(TableDef {
-        schema: "public".to_owned(),
-        name: "deprecated_logs".to_owned(),
-        columns: vec![ColumnDef {
-            name: "id".to_owned(),
-            data_type: "integer".to_owned(),
-            is_nullable: false,
-            default_expr: None,
-            is_identity: false,
-            is_pk: true,
-            is_unique: true,
-        }],
-        constraints: Vec::new(),
-        indexes: Vec::new(),
-        comment: None,
-    });
-    let s2 = SchemaSnapshot::empty("public");
-
-    let diff = compute_schema_diff(&s1, &s2);
-    assert_eq!(diff.dropped_tables, vec!["deprecated_logs"]);
-    assert_eq!(diff.total_changes(), 1);
-
-    let sql = generate_migration_sql(&diff, &MigrationOptions::default());
-    assert!(sql.contains("DROP TABLE IF EXISTS \"public\".\"deprecated_logs\" CASCADE;"));
-}
-
-#[test]
-fn detects_column_additions_modifications_and_deletions() {
-    let mut s1 = SchemaSnapshot::empty("public");
-    s1.tables.push(TableDef {
-        schema: "public".to_owned(),
-        name: "users".to_owned(),
-        columns: vec![
-            ColumnDef {
-                name: "id".to_owned(),
-                data_type: "integer".to_owned(),
-                is_nullable: false,
-                default_expr: None,
-                is_identity: false,
-                is_pk: true,
-                is_unique: true,
-            },
-            ColumnDef {
-                name: "email".to_owned(),
-                data_type: "character varying(100)".to_owned(),
-                is_nullable: true,
-                default_expr: None,
-                is_identity: false,
-                is_pk: false,
-                is_unique: false,
-            },
-            ColumnDef {
-                name: "legacy_fax".to_owned(),
-                data_type: "text".to_owned(),
-                is_nullable: true,
-                default_expr: None,
-                is_identity: false,
-                is_pk: false,
-                is_unique: false,
-            },
-        ],
-        constraints: Vec::new(),
-        indexes: Vec::new(),
-        comment: None,
-    });
-
-    let mut s2 = SchemaSnapshot::empty("public");
-    s2.tables.push(TableDef {
-        schema: "public".to_owned(),
-        name: "users".to_owned(),
-        columns: vec![
-            ColumnDef {
-                name: "id".to_owned(),
-                data_type: "integer".to_owned(),
-                is_nullable: false,
-                default_expr: None,
-                is_identity: false,
-                is_pk: true,
-                is_unique: true,
-            },
-            ColumnDef {
-                name: "email".to_owned(),
-                data_type: "text".to_owned(),
-                is_nullable: false,
-                default_expr: Some("''::text".to_owned()),
-                is_identity: false,
-                is_pk: false,
-                is_unique: true,
-            },
-            ColumnDef {
-                name: "phone".to_owned(),
-                data_type: "text".to_owned(),
-                is_nullable: true,
-                default_expr: None,
-                is_identity: false,
-                is_pk: false,
-                is_unique: false,
-            },
-        ],
-        constraints: Vec::new(),
-        indexes: Vec::new(),
-        comment: None,
-    });
-
-    let diff = compute_schema_diff(&s1, &s2);
-    assert_eq!(diff.modified_tables.len(), 1);
-    let tbl_diff = &diff.modified_tables[0];
-    assert_eq!(tbl_diff.table_name, "users");
-    assert_eq!(tbl_diff.added_columns.len(), 1);
-    assert_eq!(tbl_diff.added_columns[0].name, "phone");
-    assert_eq!(tbl_diff.dropped_columns, vec!["legacy_fax"]);
-    assert_eq!(tbl_diff.modified_columns.len(), 1);
-    let col_diff = &tbl_diff.modified_columns[0];
-    assert_eq!(col_diff.column_name, "email");
-    assert!(col_diff.type_changed());
-    assert!(col_diff.nullability_changed());
-    assert!(col_diff.default_changed());
-
-    let sql = generate_migration_sql(&diff, &MigrationOptions::default());
-    assert!(sql.contains("ALTER TABLE \"public\".\"users\" DROP COLUMN IF EXISTS \"legacy_fax\";"));
-    assert!(sql.contains("ALTER TABLE \"public\".\"users\" ADD COLUMN \"phone\" text;"));
-    assert!(sql.contains(
-        "ALTER TABLE \"public\".\"users\" ALTER COLUMN \"email\" TYPE text USING \"email\"::text;"
-    ));
-    assert!(sql.contains("ALTER TABLE \"public\".\"users\" ALTER COLUMN \"email\" SET NOT NULL;"));
+    let tree = render_diff_tree(&diff, false);
+    for output in [&sql, &tree] {
+        assert!(output.contains(&format!("No differences in {COMPARED}.")));
+        assert!(output.contains("Not compared: "), "{output}");
+        assert!(output.contains("views"), "{output}");
+        assert!(!output.contains("identical"), "{output}");
+    }
     assert!(
-        sql.contains(
-            "ALTER TABLE \"public\".\"users\" ALTER COLUMN \"email\" SET DEFAULT ''::text;"
-        )
+        sql.lines().all(|line| line.starts_with("-- ")),
+        "nothing to run: {sql}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&render_diff_json(&diff)).expect("JSON");
+    assert_eq!(json["total_changes"], 0);
+    assert_eq!(
+        json["not_compared"].as_array().expect("list").len(),
+        NOT_COMPARED.len()
+    );
+}
+
+#[test]
+fn a_new_table_gets_its_keys_from_the_constraints_and_its_foreign_keys_last() {
+    let mut child = table(
+        "a_child",
+        vec![
+            ColumnDef {
+                identity: Some(IdentityDef {
+                    always: false,
+                    options: options(5),
+                }),
+                is_pk: true,
+                ..required("id", "bigint")
+            },
+            required("part", "integer"),
+            ColumnDef {
+                default_expr: Some("'pending'::text".to_owned()),
+                ..required("status", "text")
+            },
+            generated("twice", "part * 2"),
+        ],
+    );
+    child.constraints = vec![
+        constraint(
+            "child_parent",
+            ConstraintKind::ForeignKey,
+            "FOREIGN KEY (part) REFERENCES z_parent(id)",
+        ),
+        constraint(
+            "child_pkey",
+            ConstraintKind::PrimaryKey,
+            "PRIMARY KEY (id, part)",
+        ),
+    ];
+    child.indexes = vec![index(
+        "open_once",
+        "CREATE UNIQUE INDEX open_once ON a_child USING btree (part) WHERE status = 'open'",
+    )];
+    let mut parent = table("z_parent", vec![required("id", "integer")]);
+    parent.constraints = vec![constraint(
+        "parent_pkey",
+        ConstraintKind::PrimaryKey,
+        "PRIMARY KEY (id)",
+    )];
+    let target = schema("reporting", vec![child, parent]);
+    let sql = script(&SchemaSnapshot::empty("public"), &target);
+
+    assert!(sql.starts_with("-- Ignatius Migration: public -> reporting\n"));
+    assert!(sql.contains(
+        "\"id\" bigint NOT NULL GENERATED BY DEFAULT AS IDENTITY (INCREMENT BY 1 MINVALUE 1 \
+         MAXVALUE 99 START WITH 5 CACHE 1 NO CYCLE)"
+    ));
+    assert!(sql.contains("\"status\" text NOT NULL DEFAULT 'pending'::text"));
+    assert!(sql.contains("\"twice\" integer GENERATED ALWAYS AS (part * 2) STORED"));
+    assert!(
+        !sql.contains(" UNIQUE,"),
+        "a partial index is no column key: {sql}"
+    );
+    assert_order(
+        &sql,
+        &[
+            "BEGIN;",
+            "SET LOCAL search_path TO \"public\";",
+            "CREATE TABLE \"public\".\"a_child\"",
+            "CREATE TABLE \"public\".\"z_parent\"",
+            "ADD CONSTRAINT \"child_pkey\" PRIMARY KEY (id, part);",
+            "ADD CONSTRAINT \"parent_pkey\" PRIMARY KEY (id);",
+            "CREATE UNIQUE INDEX open_once",
+            "ADD CONSTRAINT \"child_parent\" FOREIGN KEY",
+            "COMMIT;",
+        ],
+    );
+    assert_eq!(sql.matches("PRIMARY KEY").count(), 2, "{sql}");
+}
+
+#[test]
+fn the_script_changes_the_source_schema_with_and_without_a_transaction() {
+    let source = schema("public", vec![table("gone", vec![column("id", "integer")])]);
+    let target = schema(
+        "reporting",
+        vec![table("new", vec![column("id", "integer")])],
+    );
+    let diff = compute_schema_diff(&source, &target);
+    let sql = generate_migration_sql(
+        &diff,
+        &MigrationOptions {
+            use_transaction: false,
+            include_comments: false,
+        },
+    );
+    assert_eq!(
+        sql,
+        "SET search_path TO \"public\";\n\
+         DROP TABLE IF EXISTS \"public\".\"gone\";\n\
+         CREATE TABLE \"public\".\"new\" (\n    \"id\" integer\n);\n\
+         RESET search_path;\n"
+    );
+}
+
+#[test]
+fn a_changed_definition_under_the_same_name_is_a_difference() {
+    let with = |check: &str, action: &str, columns: &str| {
+        let mut orders = table("orders", vec![column("id", "integer")]);
+        orders.constraints = vec![
+            constraint("amount_ok", ConstraintKind::Check, check),
+            constraint("to_customer", ConstraintKind::ForeignKey, action),
+        ];
+        orders.indexes = vec![index("lookup", columns)];
+        schema("public", vec![orders])
+    };
+    let old = with(
+        "CHECK (a > 0)",
+        "FOREIGN KEY (c) REFERENCES c(id)",
+        "CREATE INDEX lookup ON orders (a)",
+    );
+    let new = with(
+        "CHECK (a > 1)",
+        "FOREIGN KEY (c) REFERENCES c(id) ON DELETE CASCADE",
+        "CREATE INDEX lookup ON orders (a, b)",
+    );
+    let diff = compute_schema_diff(&old, &new);
+    assert_eq!(diff.total_changes(), 3);
+    let tree = render_diff_tree(&diff, false);
+    for line in [
+        "~ Constraint amount_ok (CHECK (a > 0) -> CHECK (a > 1))",
+        "~ Constraint to_customer (",
+        "~ Index lookup (CREATE INDEX lookup ON orders (a) -> CREATE INDEX lookup ON orders (a, b))",
+    ] {
+        assert!(tree.contains(line), "{line}: {tree}");
+    }
+    assert_order(
+        &script(&old, &new),
+        &[
+            "DROP CONSTRAINT IF EXISTS \"to_customer\"",
+            "DROP CONSTRAINT IF EXISTS \"amount_ok\"",
+            "DROP INDEX IF EXISTS \"public\".\"lookup\"",
+            "ADD CONSTRAINT \"amount_ok\" CHECK (a > 1)",
+            "CREATE INDEX lookup ON orders (a, b);",
+            "ON DELETE CASCADE;",
+        ],
     );
 
-    let tree = render_diff_tree(&diff, false);
-    assert!(tree.contains("Schema Diff: public -> public"));
-    assert!(tree.contains("~ Table users"));
-    assert!(tree.contains("+ Column phone text"));
-    assert!(tree.contains("- Column legacy_fax"));
+    // An index left behind by a failed CREATE INDEX CONCURRENTLY.
+    let mut unusable = new.clone();
+    unusable.tables[0].indexes[0].is_valid = false;
+    assert_eq!(compute_schema_diff(&unusable, &new).total_changes(), 1);
+    assert_eq!(compute_schema_diff(&new, &unusable).total_changes(), 0);
+}
 
-    let json = render_diff_json(&diff);
-    assert!(json.contains("\"schema_version\": 1"));
-    assert!(json.contains("\"name\": \"users\""));
+#[test]
+fn names_that_differ_only_in_case_are_different_names() {
+    let source = schema(
+        "public",
+        vec![table("Orders", vec![column("Id", "integer")])],
+    );
+    let target = schema(
+        "public",
+        vec![table("orders", vec![column("Id", "integer")])],
+    );
+    let diff = compute_schema_diff(&source, &target);
+    assert_eq!(diff.dropped_tables, ["Orders"]);
+    assert_eq!(diff.added_tables[0].name, "orders");
+
+    let target = schema(
+        "public",
+        vec![table("Orders", vec![column("id", "integer")])],
+    );
+    let diff = compute_schema_diff(&source, &target);
+    assert_eq!(diff.modified_tables[0].dropped_columns, ["Id"]);
+    assert_eq!(diff.modified_tables[0].added_columns[0].name, "id");
+}
+
+#[test]
+fn a_column_change_is_written_in_an_order_the_server_accepts() {
+    let source = schema(
+        "public",
+        vec![table(
+            "users",
+            vec![
+                ColumnDef {
+                    default_expr: Some("'0'::character varying".to_owned()),
+                    ..column("email", "character varying(100)")
+                },
+                column("legacy_fax", "text"),
+                ColumnDef {
+                    default_expr: Some("nextval('users_id_seq'::regclass)".to_owned()),
+                    ..column("id", "integer")
+                },
+                generated("half", "id / 2"),
+            ],
+        )],
+    );
+    let target = schema(
+        "public",
+        vec![table(
+            "users",
+            vec![
+                ColumnDef {
+                    default_expr: Some("''::text".to_owned()),
+                    ..required("email", "text")
+                },
+                ColumnDef {
+                    identity: Some(IdentityDef {
+                        always: true,
+                        options: options(1),
+                    }),
+                    ..required("id", "bigint")
+                },
+                generated("half", "id / 2"),
+                column("phone", "text"),
+            ],
+        )],
+    );
+    let sql = script(&source, &target);
+    assert_order(
+        &sql,
+        &[
+            "DROP COLUMN \"half\";",
+            "DROP COLUMN IF EXISTS \"legacy_fax\";",
+            "ALTER COLUMN \"email\" DROP DEFAULT;",
+            "ADD COLUMN \"phone\" text;",
+            "ALTER COLUMN \"email\" TYPE text USING \"email\"::text;",
+            "ALTER COLUMN \"email\" SET NOT NULL;",
+            "ALTER COLUMN \"email\" SET DEFAULT ''::text;",
+            "ALTER COLUMN \"id\" TYPE bigint",
+            "ALTER COLUMN \"id\" SET NOT NULL;",
+            "-- The new sequence of users.id starts at 1;",
+            "ALTER COLUMN \"id\" ADD GENERATED ALWAYS AS IDENTITY (",
+            "ADD COLUMN \"half\" integer GENERATED ALWAYS AS (id / 2) STORED;",
+        ],
+    );
+    let diff = compute_schema_diff(&source, &target);
+    let tree = render_diff_tree(&diff, false);
+    assert!(
+        tree.contains("Schema Diff: public -> public (4 change(s))"),
+        "{tree}"
+    );
+    assert!(tree.contains("+ Column phone text"), "{tree}");
+    assert!(tree.contains("- Column legacy_fax"), "{tree}");
+    assert!(
+        tree.contains("identity: none -> GENERATED ALWAYS"),
+        "{tree}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&render_diff_json(&diff)).expect("JSON");
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["modified_tables"][0]["name"], "users");
+    assert_eq!(json["modified_tables"][0]["modified_columns"], 2);
+}
+
+#[test]
+fn a_foreign_key_is_made_again_when_the_key_it_relies_on_changes() {
+    let with = |key: &str| {
+        let mut parent = table("parent", vec![column("id", "integer")]);
+        parent.constraints = vec![constraint(
+            key,
+            ConstraintKind::PrimaryKey,
+            "PRIMARY KEY (id)",
+        )];
+        let mut child = table("child", vec![column("parent", "integer")]);
+        child.constraints = vec![ConstraintDef {
+            relies_on: Some(key.to_owned()),
+            ..constraint(
+                "to_parent",
+                ConstraintKind::ForeignKey,
+                "FOREIGN KEY (parent) REFERENCES parent(id)",
+            )
+        }];
+        schema("public", vec![child, parent])
+    };
+    let (old, new) = (with("old_key"), with("new_key"));
+    assert_eq!(
+        compute_schema_diff(&old, &new).total_changes(),
+        2,
+        "the foreign key itself is no change"
+    );
+    assert_order(
+        &script(&old, &new),
+        &[
+            "DROP CONSTRAINT IF EXISTS \"to_parent\"",
+            "DROP CONSTRAINT IF EXISTS \"old_key\"",
+            "ADD CONSTRAINT \"new_key\"",
+            "ADD CONSTRAINT \"to_parent\"",
+        ],
+    );
+}
+
+#[test]
+fn a_table_that_one_side_leaves_out_is_named_and_never_dropped() {
+    let source = schema(
+        "public",
+        vec![table("day_1", vec![column("id", "integer")])],
+    );
+    let mut target = SchemaSnapshot::empty("reporting");
+    target.left_out = vec!["day_1".to_owned()];
+    target.others.insert("type mood".to_owned());
+    let diff = compute_schema_diff(&source, &target);
+    assert!(diff.is_empty(), "{diff:?}");
+    let sql = generate_migration_sql(&diff, &MigrationOptions::default());
+    assert!(
+        sql.contains("Tables left out for that reason: day_1."),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("Only in reporting, and not created by the script: type mood."),
+        "{sql}"
+    );
+}
+
+#[test]
+fn a_partition_key_that_cannot_be_changed_is_said_to_be_left() {
+    let source = schema("public", vec![table("events", vec![column("day", "date")])]);
+    let mut target = source.clone();
+    target.tables[0].partition_key = Some("RANGE (day)".to_owned());
+    let sql = script(&source, &target);
+    assert!(
+        sql.contains("-- NOT DONE: partitioning of events (not partitioned -> RANGE (day))."),
+        "{sql}"
+    );
+    assert!(
+        script(&SchemaSnapshot::empty("public"), &target).contains(") PARTITION BY RANGE (day);")
+    );
+}
+
+#[test]
+fn a_sequence_that_loses_its_owner_outlives_the_owner() {
+    let sequence = |owned_by: Option<(&str, &str)>, start| SequenceDef {
+        name: "ticket".to_owned(),
+        options: options(start),
+        owned_by: owned_by.map(|(table, column)| (table.to_owned(), column.to_owned())),
+    };
+    let mut source = schema("public", vec![table("gone", vec![column("id", "integer")])]);
+    source.sequences = vec![sequence(Some(("gone", "id")), 1)];
+    let mut target = schema("public", vec![table("new", vec![column("id", "integer")])]);
+    target.sequences = vec![sequence(Some(("new", "id")), 2)];
+    assert_order(
+        &script(&source, &target),
+        &[
+            "ALTER SEQUENCE \"public\".\"ticket\" OWNED BY NONE;",
+            "DROP TABLE IF EXISTS \"public\".\"gone\";",
+            "ALTER SEQUENCE \"public\".\"ticket\" AS bigint",
+            "CREATE TABLE \"public\".\"new\"",
+            "ALTER SEQUENCE \"public\".\"ticket\" OWNED BY \"public\".\"new\".\"id\";",
+        ],
+    );
 }
 
 #[test]
@@ -222,77 +476,60 @@ fn table_blueprint_generates_accurate_create_table_ddl() {
     assert!(ddl.contains("\"name\" text NOT NULL"));
     assert!(ddl.contains("\"created_at\" timestamp with time zone NOT NULL DEFAULT now()"));
     assert!(ddl.ends_with(");\n"));
-
-    let table_def = blueprint.to_table_def();
-    assert_eq!(table_def.name, "new_table");
-    assert_eq!(table_def.columns.len(), 3);
-    assert!(table_def.columns[0].is_pk);
-    assert!(table_def.columns[0].is_identity);
 }
 
 #[test]
 fn the_diff_tree_and_the_script_comments_escape_every_server_text() {
-    let column = |name: &dyn Fn(&str) -> String| ColumnDef {
-        name: name("col"),
-        data_type: name("text"),
-        is_nullable: true,
+    type Name<'a> = &'a dyn Fn(&str) -> String;
+    let made_column = |name: Name| ColumnDef {
         default_expr: Some(name("'x'")),
-        is_identity: false,
-        is_pk: false,
-        is_unique: false,
+        ..column(&name("col"), &name("text"))
     };
-    let constraint = |name: &dyn Fn(&str) -> String| ConstraintDef {
-        name: name("con"),
-        kind: ConstraintKind::Check,
-        definition: name("CHECK (true)"),
+    let made_constraint =
+        |name: Name| constraint(&name("con"), ConstraintKind::Check, &name("CHECK (true)"));
+    let made_index = |name: Name| index(&name("idx"), &name("CREATE INDEX"));
+    let sequence = |name: Name| SequenceDef {
+        name: name("seq"),
+        options: options(1),
+        owned_by: Some((name("t"), name("c"))),
     };
-    let index = |name: &dyn Fn(&str) -> String| IndexDef {
-        name: name("idx"),
-        definition: name("CREATE INDEX"),
-        is_unique: false,
-    };
-    let diff = |name: &dyn Fn(&str) -> String| SchemaDiff {
+    let diff = |name: Name| SchemaDiff {
         source_schema: name("a"),
         target_schema: name("b"),
         added_tables: vec![TableDef {
-            schema: name("a"),
-            name: name("new"),
-            columns: vec![column(name)],
-            constraints: vec![],
-            indexes: vec![],
-            comment: None,
+            constraints: vec![made_constraint(name)],
+            indexes: vec![made_index(name)],
+            ..table(&name("new"), vec![made_column(name)])
         }],
         dropped_tables: vec![name("old")],
         modified_tables: vec![TableDiff {
             table_name: name("changed"),
-            added_columns: vec![column(name)],
+            added_columns: vec![made_column(name)],
             dropped_columns: vec![name("gone")],
             modified_columns: vec![ColumnDiff {
-                column_name: name("col"),
-                old_type: name("int"),
-                new_type: name("text"),
-                old_nullable: true,
-                new_nullable: true,
-                old_default: Some(name("1")),
-                new_default: Some(name("2")),
+                old: made_column(name),
+                new: generated(&name("col"), &name("1")),
             }],
-            added_constraints: vec![constraint(name)],
-            dropped_constraints: vec![name("con")],
-            added_indexes: vec![index(name)],
-            dropped_indexes: vec![name("idx")],
+            added_constraints: vec![made_constraint(name)],
+            dropped_constraints: vec![constraint(&name("con2"), ConstraintKind::Check, &name("c"))],
+            added_indexes: vec![made_index(name)],
+            dropped_indexes: vec![made_index(name)],
+            partition_key: Some((Some(name("k")), None)),
         }],
+        added_sequences: vec![sequence(name)],
+        dropped_sequences: vec![name("seq2")],
+        modified_sequences: vec![(sequence(name), sequence(name))],
+        rebuilt: Rebuilt {
+            columns: vec![(name("t"), made_column(name))],
+            ..Rebuilt::default()
+        },
+        left_out: vec![name("part")],
+        missing: vec![name("type")],
     };
     crate::query::value::tests::assert_report_is_safe(|name| render_diff_tree(&diff(name), true));
 
     let evil = |_: &str| "x\nDROP TABLE users; --".to_owned();
-    let sql = generate_migration_sql(
-        &diff(&evil),
-        &MigrationOptions {
-            use_transaction: true,
-            include_comments: true,
-            target_schema_override: None,
-        },
-    );
+    let sql = generate_migration_sql(&diff(&evil), &MigrationOptions::default());
     assert!(
         sql.starts_with(
             "-- Ignatius Migration: x\\nDROP TABLE users; -- -> x\\nDROP TABLE users; --\n-- Total"
@@ -300,9 +537,17 @@ fn the_diff_tree_and_the_script_comments_escape_every_server_text() {
         "{sql}"
     );
     assert!(
-        sql.contains(
-            "\n-- Create table x\\nDROP TABLE users; --.x\\nDROP TABLE users; --\nCREATE TABLE \"x\nDROP"
-        ),
+        sql.contains("\n-- Create table x\\nDROP TABLE users; --\nCREATE TABLE \"x\nDROP"),
         "{sql}"
     );
+    // Outside a comment the text is quoted, so it only ever follows a name.
+    for (at, _) in sql.match_indices("\nDROP TABLE users") {
+        assert!(
+            !sql[..at]
+                .lines()
+                .last()
+                .is_some_and(|line| line.starts_with("--")),
+            "{sql}"
+        );
+    }
 }

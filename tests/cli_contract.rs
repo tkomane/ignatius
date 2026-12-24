@@ -4826,8 +4826,9 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         assert_eq!(code(&output), 0, "diff exits zero: {}", stderr(&output));
         let out = stdout(&output);
         assert!(
-            out.contains("no migration necessary"),
-            "identical schemas report no migration necessary: {out}"
+            out.contains("No differences in tables, columns, constraints, indexes and sequences.")
+                && out.contains("Not compared: "),
+            "no difference is claimed only for what was compared: {out}"
         );
 
         // 2. Run ignatius diff <uri> --source-schema public --target-schema reporting --format tree

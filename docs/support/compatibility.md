@@ -1478,6 +1478,39 @@ uncertain. The CLI success count comes from PostgreSQL after commit.
 The fixture report still describes the generated rows, and SQL export
 includes its own `BEGIN` and `COMMIT`.
 
+## Schema comparison and DDL scripts
+
+`ignatius diff` and the schema diff screen (`Ctrl+K k`) compare tables, columns,
+constraints, indexes and sequences, each by name and definition. Names must match
+exactly, upper and lower case included. A schema that does not exist is refused.
+
+- **Direction**: the script changes the source schema into the shape of the
+  target schema. `--source-schema public --target-schema reporting` writes a
+  script for `public`. With `--target2`, run it on the first target.
+- **Not compared**: column order, names of `NOT NULL` constraints, views,
+  functions, triggers, rules, types, row-level security, partitions and inherited
+  tables, foreign tables, objects of extensions, comments, owners, privileges,
+  storage settings, statistics objects and values of sequences. Every output,
+  JSON included, carries this list. It also names the tables it left
+  out for that reason, and the types, functions and views that only the target has.
+- **What the script does to data**: it drops tables and columns that the target
+  does not have. A generated column whose expression changed is dropped and added
+  again, because PostgreSQL cannot change it. A new identity column starts at its
+  first value, so move its sequence past the existing rows; the script says where.
+  It does not use `CASCADE`: if a view or another object still needs something,
+  the script stops and its transaction rolls back.
+- **Not possible**: PostgreSQL cannot change how a table is partitioned. The
+  script says `NOT DONE` there.
+- **Two server versions**: some versions write the same definition in another
+  way, which then shows as a difference.
+
+`ignatius ddl` writes the statements that make a schema or one object, in an order
+that runs. It is not a complete copy. The script and standard error name what it
+found and did not write, such as an aggregate, a range type or a tablespace, and
+what it needs from elsewhere, such as an extension. It never holds data, current
+values of sequences, owners or privileges. For a complete copy use
+`ignatius backup`.
+
 ## Export
 
 `--output` streams a result into a file. Supported formats: **csv, tsv, ndjson

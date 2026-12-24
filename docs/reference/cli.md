@@ -140,6 +140,7 @@ ignatius import "$DATABASE_URL" --table orders --file orders.csv --dry-run
 ignatius export "$DATABASE_URL" "SELECT * FROM orders" --format csv --output orders.csv
 ignatius backup "$DATABASE_URL" --output orders.dump --format custom
 ignatius restore "$DATABASE_URL" --input orders.dump --dry-run
+# The script changes the source schema (public) into the shape of the target schema (reporting)
 ignatius diff "$DATABASE_URL" --source-schema public --target-schema reporting
 
 # Server activity and locks, roles and RLS, routines, LISTEN and NOTIFY, maintenance

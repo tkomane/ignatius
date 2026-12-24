@@ -473,10 +473,10 @@ pub struct DiffArgs {
     /// Optional second connection target (e.g. staging or production database).
     #[arg(long, value_name = "TARGET")]
     pub target2: Option<String>,
-    /// Source schema name (default: "public").
+    /// Source schema name (default: "public"). The script changes this schema.
     #[arg(long, value_name = "SCHEMA", default_value = "public")]
     pub source_schema: String,
-    /// Target schema name (e.g. "staging" when comparing within one database).
+    /// Target schema name: the shape the source schema should get (e.g. "staging").
     #[arg(long, value_name = "SCHEMA")]
     pub target_schema: Option<String>,
     /// Output representation format: sql (default), tree, or json.
@@ -2597,6 +2597,9 @@ fn ddl_command(
     })?;
 
     let rendered = bundle.render_sql(args.drop);
+    for note in bundle.notes() {
+        writeln!(err, "{note}").map_err(io_diagnostic)?;
+    }
 
     if let Some(ref destination) = args.output {
         let mut export = crate::query::export::Export::create(destination, args.force)?;
@@ -2832,7 +2835,6 @@ fn run_diff(
             let options = crate::migration::MigrationOptions {
                 use_transaction: !args.no_transaction,
                 include_comments: true,
-                target_schema_override: None,
             };
             crate::migration::generate_migration_sql(&diff, &options)
         }

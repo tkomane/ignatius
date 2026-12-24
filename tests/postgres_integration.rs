@@ -3480,21 +3480,22 @@ fn ddl_generator_reconstructs_enums_sequences_tables_constraints_indexes_trigger
         "create statement includes unique constraint: {}",
         tickets_obj.create_statement
     );
-    assert!(
-        tickets_obj.create_statement.contains("idx_tickets_status"),
-        "secondary index in table create statement: {}",
-        tickets_obj.create_statement
-    );
-    assert!(
-        tickets_obj.create_statement.contains("trg_tickets_update"),
-        "trigger in table create statement: {}",
-        tickets_obj.create_statement
-    );
+    let late = |stage| {
+        tickets_obj
+            .late_statements
+            .iter()
+            .filter(|(at, _)| *at == stage)
+            .map(|(_, statement)| statement.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let indexes = late(ignatius::ddl::DdlStage::Index);
+    assert!(indexes.contains("idx_tickets_status"), "{indexes}");
+    let triggers = late(ignatius::ddl::DdlStage::Trigger);
+    assert!(triggers.contains("trg_tickets_update"), "{triggers}");
     // Verify no duplicate constraint-backing index
     assert!(
-        !tickets_obj
-            .create_statement
-            .contains("CREATE UNIQUE INDEX tickets_pkey"),
+        !indexes.contains("tickets_pkey"),
         "primary key index must not be duplicated as separate index statement"
     );
 
@@ -3778,15 +3779,15 @@ fn live_postgres_schema_snapshot_and_diff_detects_tables_columns_and_synthesizes
         &ignatius::migration::MigrationOptions::default(),
     );
     assert!(
-        migration_sql.contains("CREATE TABLE \"diff_test_v2\".\"suppliers\""),
+        migration_sql.contains("CREATE TABLE \"diff_test_v1\".\"suppliers\""),
         "creates new suppliers table: {migration_sql}"
     );
     assert!(
-        migration_sql.contains("ALTER TABLE \"diff_test_v2\".\"inventory\" ADD COLUMN \"price\" numeric(10,2) NOT NULL;"),
+        migration_sql.contains("ALTER TABLE \"diff_test_v1\".\"inventory\" ADD COLUMN \"price\" numeric(10,2) NOT NULL;"),
         "adds price column: {migration_sql}"
     );
     assert!(
-        migration_sql.contains("ALTER TABLE \"diff_test_v2\".\"inventory\" ADD COLUMN \"discontinued\" boolean DEFAULT false;"),
+        migration_sql.contains("ALTER TABLE \"diff_test_v1\".\"inventory\" ADD COLUMN \"discontinued\" boolean DEFAULT false;"),
         "adds discontinued column: {migration_sql}"
     );
 }
