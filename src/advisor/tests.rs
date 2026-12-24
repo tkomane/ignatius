@@ -179,3 +179,48 @@ fn advisor_section_parsing() {
     );
     assert_eq!(AdvisorSection::from_str_loose("unknown"), None);
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        AdvisorReport {
+            redundant_indexes: vec![RedundantIndex {
+                schema: name("s"),
+                table: name("t"),
+                index_name: name("i"),
+                covering_index: Some(name("c")),
+                reason: RedundantReason::Unused,
+                columns: vec![name("col")],
+                size_bytes: 1,
+                scans: 0,
+            }],
+            bloated_indexes: vec![IndexBloatMetric {
+                schema: name("s"),
+                table: name("t"),
+                index_name: name("i"),
+                total_bytes: 2,
+                wasted_bytes: 1,
+                bloat_pct: 50.0,
+            }],
+            unindexed_foreign_keys: vec![UnindexedForeignKey {
+                constraint_name: name("fk"),
+                schema: name("s"),
+                child_table: name("child"),
+                columns: vec![name("col")],
+                parent_table: name("parent"),
+            }],
+            hypo_tests: vec![HypoIndexTestResult {
+                proposed_index_sql: name("CREATE INDEX"),
+                query_text: name("SELECT 1"),
+                hypo_available: true,
+                original_cost: 2.0,
+                hypo_cost: 1.0,
+                cost_reduction_pct: 50.0,
+                used_in_plan: true,
+                notice: None,
+            }],
+            hypopg_installed: true,
+        }
+        .render_plain(AdvisorSection::All)
+    });
+}

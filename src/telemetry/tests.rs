@@ -184,3 +184,33 @@ fn telemetry_report_renders_table_json_and_plain() {
     let plain = report.render_plain(TelemetrySection::Wal);
     assert!(plain.contains("Write-Ahead Log (WAL) & Archiver"));
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        TelemetryReport {
+            wal: WalStats {
+                current_lsn: name("0/0"),
+                last_archived_wal: Some(name("wal")),
+                ..Default::default()
+            },
+            databases: vec![DatabaseXactStats {
+                database_name: name("db"),
+                ..Default::default()
+            }],
+            xid_freeze: vec![XidFreezeMetric {
+                database_name: name("db"),
+                oldest_table_name: Some(name("table")),
+                ..Default::default()
+            }],
+            standbys: vec![ReplicationStandby {
+                application_name: name("standby"),
+                state: name("state"),
+                sync_state: name("sync"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .render_plain(TelemetrySection::All)
+    });
+}

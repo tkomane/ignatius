@@ -9,6 +9,7 @@
 //! and rendered deterministically into Role Hierarchy, Table RLS Posture & Policies,
 //! ACL Privilege Grants, or JSON reports.
 
+use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt::Write as _;
 
 use crate::postgres::metadata::quote_identifier;
@@ -248,15 +249,19 @@ impl SecurityAuditSnapshot {
             out,
             "-- Reviewed RLS Remediation Script for {}.{}\n\
              -- Current posture: {} ({} attached policy/policies)",
-            table.schema,
-            table.table,
+            sanitize_for_display(&table.schema),
+            sanitize_for_display(&table.table),
             table.posture_badge(),
             table.policies.len()
         );
         let _ = writeln!(out, "ALTER TABLE {fq} ENABLE ROW LEVEL SECURITY;");
         if !table.rls_forced {
             let _ = writeln!(out, "-- Optional: enforce RLS for table owner as well:");
-            let _ = writeln!(out, "-- ALTER TABLE {fq} FORCE ROW LEVEL SECURITY;");
+            let _ = writeln!(
+                out,
+                "-- ALTER TABLE {} FORCE ROW LEVEL SECURITY;",
+                sanitize_for_display(&fq)
+            );
         }
         if table.policies.is_empty() {
             let policy_ident = quote_identifier(&format!("{}_isolation_policy", table.table));
@@ -297,7 +302,8 @@ impl SecurityAuditSnapshot {
                      AS {mode}\n  \
                      FOR {}\n  \
                      TO {roles}{using_clause}{check_clause};",
-                    p.policy_name, p.command
+                    sanitize_for_display(&p.policy_name),
+                    p.command
                 );
             }
         }
@@ -313,7 +319,7 @@ impl SecurityAuditSnapshot {
             out,
             "-- Reviewed Role Security Script for {}\n\
              -- Current attributes: {}",
-            role.name,
+            sanitize_for_display(&role.name),
             role.attribute_badges()
         );
         let login = if role.can_login { "LOGIN" } else { "NOLOGIN" };
@@ -376,15 +382,18 @@ impl SecurityAuditSnapshot {
             "-- Reviewed Privilege Grant Script for {}.{}\n\
              GRANT {privs} ON TABLE {fq} TO {grantee}{grant_opt};\n\
              -- To revoke instead:\n\
-             -- REVOKE {privs} ON TABLE {fq} FROM {grantee};\n",
-            grant.schema, grant.table
+             -- REVOKE {privs} ON TABLE {} FROM {};\n",
+            sanitize_for_display(&grant.schema),
+            sanitize_for_display(&grant.table),
+            sanitize_for_display(&fq),
+            sanitize_for_display(&grantee)
         )
     }
 
     /// Renders a human-readable report for the selected `section` (or all sections when `None`).
     #[must_use]
     pub fn render_text(&self, section: Option<AuditSection>, unicode: bool) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let rule_ch = if unicode { '─' } else { '-' };
         let rls_enabled_count = self.tables.iter().filter(|t| t.rls_enabled).count();
         let rls_disabled_count = self.tables.len().saturating_sub(rls_enabled_count);
@@ -525,7 +534,7 @@ impl SecurityAuditSnapshot {
                 MAX_AUDIT_ITEMS
             );
         }
-        out
+        out.into_string()
     }
 
     /// Renders the snapshot as a deterministic JSON document for `ignatius audit --format json`.

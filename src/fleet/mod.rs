@@ -1,9 +1,9 @@
 //! Compare bounded PostgreSQL fleet observations without database I/O.
 
+use crate::query::value::ReportText;
 use crate::snapshot::{SchemaSnapshot, diff_snapshots};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 pub(crate) const MAX_TARGETS: usize = 4;
 pub(crate) const MAX_EXTENSIONS: usize = 256;
@@ -231,7 +231,7 @@ impl<T> Dimension<T> {
         }
     }
 
-    fn render_issues(&self, output: &mut String) {
+    fn render_issues(&self, output: &mut ReportText) {
         if let Some(issue) = self.baseline_issue {
             let _ = write!(output, " baseline_issue={}", issue.label());
         }
@@ -360,7 +360,7 @@ impl Comparison {
         .contains(&ComparisonStatus::Drift)
     }
 
-    fn render(&self, output: &mut String) {
+    fn render(&self, output: &mut ReportText) {
         let _ = write!(
             output,
             "candidate={} schema={}",
@@ -379,7 +379,7 @@ impl Comparison {
                 diff.info,
             );
         }
-        output.push('\n');
+        output.push_str("\n");
 
         let _ = write!(
             output,
@@ -388,7 +388,7 @@ impl Comparison {
             self.extensions.status.label()
         );
         self.extensions.render_issues(output);
-        output.push('\n');
+        output.push_str("\n");
         for change in self.extensions.detail.iter().flatten() {
             let _ = writeln!(
                 output,
@@ -406,7 +406,7 @@ impl Comparison {
             self.settings.status.label()
         );
         self.settings.render_issues(output);
-        output.push('\n');
+        output.push_str("\n");
         for change in self.settings.detail.iter().flatten() {
             let _ = writeln!(
                 output,
@@ -466,8 +466,10 @@ impl FleetReport {
     }
 
     pub(crate) fn render_plain(&self) -> String {
-        let mut output = format!(
-            "baseline={} complete={} drift={}\n",
+        let mut output = ReportText::default();
+        let _ = writeln!(
+            output,
+            "baseline={} complete={} drift={}",
             self.baseline, self.complete, self.drift
         );
         for target in &self.targets {
@@ -492,19 +494,22 @@ impl FleetReport {
             if let Some(issue) = target.issue {
                 let _ = write!(output, " issue={}", issue.label());
             }
-            output.push('\n');
+            output.push_str("\n");
         }
         for comparison in &self.comparisons {
             comparison.render(&mut output);
         }
-        output
+        output.into_string()
     }
 
     pub(crate) fn render_table(&self) -> String {
-        let mut output = format!(
-            "PostgreSQL fleet | baseline @{} | complete {} | drift {}\n\n",
+        let mut output = ReportText::default();
+        let _ = writeln!(
+            output,
+            "PostgreSQL fleet | baseline @{} | complete {} | drift {}",
             self.baseline, self.complete, self.drift
         );
+        output.push_str("\n");
         let profile_width = self
             .targets
             .iter()
@@ -543,11 +548,11 @@ impl FleetReport {
                 target.environment
             );
         }
-        output.push('\n');
+        output.push_str("\n");
         for comparison in &self.comparisons {
             comparison.render(&mut output);
         }
-        output
+        output.into_string()
     }
 }
 

@@ -8,6 +8,7 @@
 //! tabular overviews, structured JSON, or executable masking SQL views.
 
 use crate::query::identifiers::{quote_identifier, quote_literal};
+use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -319,7 +320,7 @@ impl MaskReport {
     /// Renders an aligned tabular overview of discovered PII candidates.
     #[must_use]
     pub fn render_table(&self) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(out, "=== Ignatius Data Masking & PII Forensics ===");
         let _ = writeln!(
             out,
@@ -331,7 +332,7 @@ impl MaskReport {
 
         if self.candidates.is_empty() {
             let _ = writeln!(out, "No sensitive PII columns detected.");
-            return out;
+            return out.into_string();
         }
 
         let _ = writeln!(
@@ -355,7 +356,7 @@ impl MaskReport {
         }
         let _ = writeln!(out);
 
-        out
+        out.into_string()
     }
 
     /// Renders JSON serialization of candidates and policies.

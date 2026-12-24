@@ -12,8 +12,8 @@
 #[cfg(test)]
 mod tests;
 
+use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt;
-use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -358,7 +358,7 @@ impl ReplicationReport {
     /// Renders an aligned ASCII tabular overview for the selected section.
     #[must_use]
     pub fn render_table(&self, section: ReplicationSection) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         out.push_str("=== Ignatius Logical Replication & Slot Safety ===\n");
         let pub_note = if self.publications_truncated {
             " (truncated)"
@@ -389,7 +389,7 @@ impl ReplicationReport {
             self.inactive_slots_count(),
             format_optional_bytes(self.max_retained_bytes())
         );
-        out.push('\n');
+        out.push_str("\n");
 
         if matches!(
             section,
@@ -429,7 +429,7 @@ impl ReplicationReport {
                         "Note: publication list truncated at {MAX_PUBLICATIONS} entries."
                     );
                 }
-                out.push('\n');
+                out.push_str("\n");
             }
         }
 
@@ -476,7 +476,7 @@ impl ReplicationReport {
                         "Note: subscription list truncated at {MAX_SUBSCRIPTIONS} entries."
                     );
                 }
-                out.push('\n');
+                out.push_str("\n");
             }
         }
 
@@ -537,17 +537,17 @@ impl ReplicationReport {
                         }
                     }
                 }
-                out.push('\n');
+                out.push_str("\n");
             }
         }
 
-        out
+        out.into_string()
     }
 
     /// Renders untruncated plain text output suitable for scripts and logs.
     #[must_use]
     pub fn render_plain(&self, section: ReplicationSection) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(
             out,
             "summary publications={} subscriptions={} slots={} inactive_slots={} max_retained_bytes={} publications_truncated={} subscriptions_truncated={} slots_truncated={} subscription_access_restricted={}",
@@ -646,7 +646,7 @@ impl ReplicationReport {
             }
         }
 
-        out
+        out.into_string()
     }
 
     /// Renders the replication report as structured JSON.
@@ -680,8 +680,9 @@ pub fn create_publication_sql(name: &str, all_tables: bool) -> String {
         format!("CREATE PUBLICATION {ident} FOR ALL TABLES;\n")
     } else {
         format!(
-            "-- Add tables with: ALTER PUBLICATION {ident} ADD TABLE schema_name.table_name;\n\
-             CREATE PUBLICATION {ident};\n"
+            "-- Add tables with: ALTER PUBLICATION {} ADD TABLE schema_name.table_name;\n\
+             CREATE PUBLICATION {ident};\n",
+            sanitize_for_display(&ident)
         )
     }
 }

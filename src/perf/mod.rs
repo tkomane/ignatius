@@ -7,8 +7,8 @@
 //! bounded at [`MAX_PERFORMANCE_QUERIES`], and rendered deterministically into an
 //! aligned tabular overview, a machine-readable JSON document, or plain text.
 
+use crate::query::value::{ReportText, sanitize_for_display};
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 
 /// Maximum number of statements retained in a single performance snapshot.
 pub const MAX_PERFORMANCE_QUERIES: usize = 200;
@@ -294,36 +294,37 @@ impl QueryPerformanceSnapshot {
     /// Renders the performance snapshot as an aligned terminal table.
     #[must_use]
     pub fn render_table(&self) -> String {
+        let mut out = ReportText::default();
         if !self.extension_available {
             let reason = self
                 .missing_reason
                 .as_deref()
                 .unwrap_or("pg_stat_statements is not installed");
-            return format!(
-                "Query performance statistics are unavailable:\n\
-                 {reason}\n\n\
-                 To enable pg_stat_statements:\n\
+            out.push_str("Query performance statistics are unavailable:\n");
+            let _ = writeln!(out, "{reason}");
+            out.push_str(
+                "\nTo enable pg_stat_statements:\n\
                  1. Add 'pg_stat_statements' to shared_preload_libraries in postgresql.conf\n\
                  2. Restart PostgreSQL\n\
-                 3. Run: CREATE EXTENSION pg_stat_statements;\n"
+                 3. Run: CREATE EXTENSION pg_stat_statements;\n",
             );
+            return out.into_string();
         }
 
         if self.queries.is_empty() {
             return "No recorded queries in pg_stat_statements.\n".to_owned();
         }
 
-        let mut out = String::new();
         let _ = writeln!(
             out,
-            "STATISTICS SUMMARY: {} queries tracked | total runtime: {:.2}s | total calls: {} | global cache hit: {:.1}%\n\
-             SORT ORDER: {}\n",
+            "STATISTICS SUMMARY: {} queries tracked | total runtime: {:.2}s | total calls: {} | global cache hit: {:.1}%",
             self.queries.len(),
             self.total_time_ms / 1000.0,
             self.total_calls,
-            self.global_hit_ratio,
-            self.sort_order.label()
+            self.global_hit_ratio
         );
+        let _ = writeln!(out, "SORT ORDER: {}", self.sort_order.label());
+        out.push_str("\n");
 
         let _ = writeln!(
             out,
@@ -350,7 +351,7 @@ impl QueryPerformanceSnapshot {
             );
         }
 
-        out
+        out.into_string()
     }
 
     /// Serializes snapshot as structured JSON.
@@ -362,13 +363,14 @@ impl QueryPerformanceSnapshot {
     #[must_use]
     pub fn render_plain(&self) -> String {
         if !self.extension_available {
-            return self
-                .missing_reason
-                .clone()
-                .unwrap_or_else(|| "pg_stat_statements unavailable".to_owned());
+            return sanitize_for_display(
+                self.missing_reason
+                    .as_deref()
+                    .unwrap_or("pg_stat_statements unavailable"),
+            );
         }
 
-        let mut out = String::new();
+        let mut out = ReportText::default();
         for (idx, q) in self.queries.iter().enumerate() {
             let _ = writeln!(
                 out,
@@ -382,7 +384,7 @@ impl QueryPerformanceSnapshot {
                 q.query_snippet(80)
             );
         }
-        out
+        out.into_string()
     }
 }
 

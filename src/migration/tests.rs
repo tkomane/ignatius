@@ -229,3 +229,80 @@ fn table_blueprint_generates_accurate_create_table_ddl() {
     assert!(table_def.columns[0].is_pk);
     assert!(table_def.columns[0].is_identity);
 }
+
+#[test]
+fn the_diff_tree_and_the_script_comments_escape_every_server_text() {
+    let column = |name: &dyn Fn(&str) -> String| ColumnDef {
+        name: name("col"),
+        data_type: name("text"),
+        is_nullable: true,
+        default_expr: Some(name("'x'")),
+        is_identity: false,
+        is_pk: false,
+        is_unique: false,
+    };
+    let constraint = |name: &dyn Fn(&str) -> String| ConstraintDef {
+        name: name("con"),
+        kind: ConstraintKind::Check,
+        definition: name("CHECK (true)"),
+    };
+    let index = |name: &dyn Fn(&str) -> String| IndexDef {
+        name: name("idx"),
+        definition: name("CREATE INDEX"),
+        is_unique: false,
+    };
+    let diff = |name: &dyn Fn(&str) -> String| SchemaDiff {
+        source_schema: name("a"),
+        target_schema: name("b"),
+        added_tables: vec![TableDef {
+            schema: name("a"),
+            name: name("new"),
+            columns: vec![column(name)],
+            constraints: vec![],
+            indexes: vec![],
+            comment: None,
+        }],
+        dropped_tables: vec![name("old")],
+        modified_tables: vec![TableDiff {
+            table_name: name("changed"),
+            added_columns: vec![column(name)],
+            dropped_columns: vec![name("gone")],
+            modified_columns: vec![ColumnDiff {
+                column_name: name("col"),
+                old_type: name("int"),
+                new_type: name("text"),
+                old_nullable: true,
+                new_nullable: true,
+                old_default: Some(name("1")),
+                new_default: Some(name("2")),
+            }],
+            added_constraints: vec![constraint(name)],
+            dropped_constraints: vec![name("con")],
+            added_indexes: vec![index(name)],
+            dropped_indexes: vec![name("idx")],
+        }],
+    };
+    crate::query::value::tests::assert_report_is_safe(|name| render_diff_tree(&diff(name), true));
+
+    let evil = |_: &str| "x\nDROP TABLE users; --".to_owned();
+    let sql = generate_migration_sql(
+        &diff(&evil),
+        &MigrationOptions {
+            use_transaction: true,
+            include_comments: true,
+            target_schema_override: None,
+        },
+    );
+    assert!(
+        sql.starts_with(
+            "-- Ignatius Migration: x\\nDROP TABLE users; -- -> x\\nDROP TABLE users; --\n-- Total"
+        ),
+        "{sql}"
+    );
+    assert!(
+        sql.contains(
+            "\n-- Create table x\\nDROP TABLE users; --.x\\nDROP TABLE users; --\nCREATE TABLE \"x\nDROP"
+        ),
+        "{sql}"
+    );
+}

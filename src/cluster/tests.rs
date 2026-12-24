@@ -605,3 +605,63 @@ fn setting_display_value_and_extension_upgrade_edge_cases() {
     assert!(rendered.contains("CRITICAL"));
     assert!(rendered.contains("parse error"));
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        ClusterReport {
+            settings: vec![SettingEntry {
+                name: name("setting"),
+                setting: name("on"),
+                unit: Some(name("kB")),
+                category: name("category"),
+                context: name("user"),
+                source: name("default"),
+                boot_val: Some(name("off")),
+                reset_val: Some(name("off")),
+                pending_restart: true,
+                is_non_default: true,
+            }],
+            hba_rules: vec![HbaRule {
+                line_number: Some(1),
+                rule_type: name("host"),
+                databases: vec![name("db")],
+                users: vec![name("user")],
+                address: Some(name("all")),
+                auth_method: name("trust"),
+                error: Some(name("error")),
+                risk: HbaRisk::Critical,
+                risk_reason: Some(name("reason")),
+            }],
+            extensions: vec![AvailableExtension {
+                name: name("ext"),
+                default_version: Some(name("2")),
+                installed_version: Some(name("1")),
+                comment: Some(name("comment")),
+                upgrade_available: true,
+            }],
+            tablespaces: vec![TablespaceEntry {
+                name: name("space"),
+                owner: name("owner"),
+                location: Some(name("/x")),
+                size_bytes: None,
+                options: vec![name("a=1")],
+            }],
+            fdws: vec![FdwEntry {
+                name: name("fdw"),
+                owner: name("owner"),
+                handler: Some(name("h")),
+                validator: Some(name("v")),
+                servers: vec![ForeignServerEntry {
+                    name: name("server"),
+                    owner: name("owner"),
+                    server_type: Some(name("t")),
+                    server_version: Some(name("1")),
+                    options: vec![name("host=x")],
+                }],
+            }],
+            ..Default::default()
+        }
+        .render_plain(ClusterSection::All, false, None)
+    });
+}

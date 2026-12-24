@@ -277,3 +277,43 @@ fn sql_generators_escape_quotes_and_include_warnings() {
         "ALTER SUBSCRIPTION \"sub_one\" DISABLE;\n"
     );
 }
+
+#[test]
+fn both_reports_and_the_publication_comment_escape_every_server_text() {
+    use crate::query::value::tests::assert_report_is_safe;
+    let report = |name: &dyn Fn(&str) -> String| ReplicationReport {
+        publications: vec![PublicationSummary {
+            name: name("pub"),
+            owner: name("owner"),
+            tables: vec![name("s.t")],
+            ..Default::default()
+        }],
+        subscriptions: vec![SubscriptionSummary {
+            name: name("sub"),
+            owner: name("owner"),
+            conninfo_redacted: name("host=x"),
+            slot_name: Some(name("slot")),
+            sync_state: name("ready"),
+            received_lsn: Some(name("0/0")),
+            latest_end_lsn: Some(name("0/0")),
+            ..Default::default()
+        }],
+        slots: vec![ReplicationSlotSummary {
+            slot_name: name("slot"),
+            plugin: Some(name("plugin")),
+            slot_type: name("logical"),
+            database: Some(name("db")),
+            wal_status: name("lost"),
+            finding: Some(name("finding")),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_report_is_safe(|name| report(name).render_table(ReplicationSection::All));
+    assert_report_is_safe(|name| report(name).render_plain(ReplicationSection::All));
+
+    let sql = create_publication_sql("x\nDROP TABLE users; --", false);
+    let (comment, statement) = sql.split_once('\n').expect("two lines");
+    assert!(comment.contains("\\nDROP TABLE users"), "{sql}");
+    assert!(statement.starts_with("CREATE PUBLICATION"), "{sql}");
+}

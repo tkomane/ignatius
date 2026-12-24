@@ -7,8 +7,8 @@
 //! rendered deterministically into an aligned tabular overview, structured JSON, or plain text.
 
 use crate::query::identifiers::quote_identifier;
+use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 
 #[cfg(test)]
 mod tests;
@@ -208,7 +208,7 @@ impl AdvisorReport {
     /// Renders the advisor findings into an aligned terminal table.
     #[must_use]
     pub fn render_table(&self, section: AdvisorSection) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(out, "=== Ignatius Index Advisor & Bloat Forensics ===");
         let _ = writeln!(
             out,
@@ -317,19 +317,20 @@ impl AdvisorReport {
         {
             let _ = writeln!(out, "-- Hypothetical Index Results (HypoPG) --");
             for t in &self.hypo_tests {
+                let _ = writeln!(out, "Proposed: {}", t.proposed_index_sql);
                 let _ = writeln!(
                     out,
-                    "Proposed: {}\nOriginal Cost: {:.2} -> Hypo Cost: {:.2} (Savings: {:.1}% | Used: {})\n",
-                    t.proposed_index_sql,
+                    "Original Cost: {:.2} -> Hypo Cost: {:.2} (Savings: {:.1}% | Used: {})",
                     t.original_cost,
                     t.hypo_cost,
                     t.cost_reduction_pct,
                     if t.used_in_plan { "YES" } else { "NO" }
                 );
+                let _ = writeln!(out);
             }
         }
 
-        out
+        out.into_string()
     }
 
     /// Renders the snapshot as formatted JSON.

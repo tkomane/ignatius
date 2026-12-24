@@ -153,3 +153,41 @@ fn reviewed_signal_sql_renders_cancel_and_terminate_statements() {
     assert!(terminate_sql.contains("TERMINATE session for PID 4242"));
     assert!(terminate_sql.contains("SELECT pg_catalog.pg_terminate_backend(4242);"));
 }
+
+#[test]
+fn the_report_and_the_reviewed_signal_escape_every_server_text() {
+    use crate::query::value::tests::assert_report_is_safe;
+    let backend = |name: &dyn Fn(&str) -> String, pid: i32, blocked_by: Vec<i32>| BackendProcess {
+        pid,
+        database: name("db"),
+        username: name("user"),
+        application_name: name("app"),
+        client_addr: name("addr"),
+        state: name("state"),
+        wait_event_type: Some(name("type")),
+        wait_event: Some(name("event")),
+        query_age_ms: 1,
+        xact_age_ms: None,
+        query: name("SELECT 1"),
+        blocked_by,
+        lock_summary: Some(name("lock")),
+        is_self: false,
+    };
+    for mode in [ActivityViewMode::Backends, ActivityViewMode::LocksTree] {
+        assert_report_is_safe(|name| {
+            ServerActivitySnapshot {
+                metrics: DatabaseHealthMetrics {
+                    database: name("db"),
+                    ..Default::default()
+                },
+                backends: vec![backend(name, 1, vec![]), backend(name, 2, vec![1])],
+                truncated_from: None,
+            }
+            .render_text(mode, true)
+        });
+    }
+    // The names stand in comments, where a line break would start a statement.
+    assert_report_is_safe(|name| {
+        ServerActivitySnapshot::reviewed_backend_signal_sql(&backend(name, 1, vec![]), true)
+    });
+}

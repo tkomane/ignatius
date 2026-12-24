@@ -1,6 +1,7 @@
 //! Pure domain models and deterministic PRNG fixture generation for synthetic database seeding.
 
 use crate::query::identifiers::{quote_identifier, quote_literal};
+use crate::query::value::{ReportText, sanitize_for_display};
 use crate::sync::TableKey;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -540,7 +541,7 @@ impl FixtureReport {
             let _ = writeln!(
                 out,
                 "-- Fixtures for table: {} ({} rows)",
-                table.key.display(),
+                sanitize_for_display(&table.key.display()),
                 table.rows.len()
             );
 
@@ -608,7 +609,7 @@ impl FixtureReport {
     /// Generates an aligned tabular summary of synthesized fixtures.
     #[must_use]
     pub fn render_table(&self) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let _ = writeln!(out, "=== Ignatius Synthetic Fixture Generator ===");
         let _ = writeln!(
             out,
@@ -644,7 +645,7 @@ impl FixtureReport {
             );
         }
         let _ = writeln!(out);
-        out
+        out.into_string()
     }
 }
 

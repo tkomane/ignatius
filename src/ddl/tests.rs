@@ -120,3 +120,16 @@ fn ddl_bundle_orders_categories_and_renders_reverse_drop_headers() {
         "forward creation order must create types before tables and tables before views"
     );
 }
+
+#[test]
+fn a_comment_cannot_be_ended_by_a_name() {
+    let evil = "x\nDROP TABLE users; --";
+    let column = canonical_drop_statement(ObjectKind::Column, evil, evil, None);
+    assert_eq!(column.lines().count(), 1, "{column}");
+    let empty = DdlBundle {
+        schema: evil.to_owned(),
+        ..Default::default()
+    }
+    .render_sql(false);
+    assert_eq!(empty.lines().count(), 1, "{empty}");
+}

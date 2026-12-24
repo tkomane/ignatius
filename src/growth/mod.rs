@@ -9,7 +9,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt::Write as _;
+use crate::query::value::ReportText;
 
 use serde::Serialize;
 
@@ -518,7 +518,7 @@ impl GrowthSnapshot {
     #[must_use]
     pub fn render_table(&self, options: &GrowthOptions) -> String {
         let top = options.top.clamp(1, MAX_RELATIONS);
-        let mut out = String::new();
+        let mut out = ReportText::default();
         out.push_str("Growth and retention audit\n");
         out.push_str("==========================\n\n");
         match (&self.stats_reset, self.stats_age_hours) {
@@ -536,7 +536,7 @@ impl GrowthSnapshot {
         }
         let _ = writeln!(
             out,
-            "Retained: {} relation(s){}, {} sequence(s){}\n",
+            "Retained: {} relation(s){}, {} sequence(s){}",
             self.relations.len(),
             if self.truncated_relations {
                 " (truncated)"
@@ -550,6 +550,7 @@ impl GrowthSnapshot {
                 ""
             }
         );
+        out.push_str("\n");
 
         let _ = writeln!(
             out,
@@ -587,7 +588,7 @@ impl GrowthSnapshot {
                     relation.last_maintenance().unwrap_or("never recorded"),
                 );
             }
-            out.push('\n');
+            out.push_str("\n");
         }
 
         out.push_str("Sequence headroom\n");
@@ -622,7 +623,7 @@ impl GrowthSnapshot {
                     sequence.state_label(),
                 );
             }
-            out.push('\n');
+            out.push_str("\n");
         }
 
         let _ = writeln!(
@@ -643,7 +644,7 @@ impl GrowthSnapshot {
                 let _ = writeln!(out, "  {}", finding.message);
             }
         }
-        out
+        out.into_string()
     }
 
     /// Renders the machine-readable report.

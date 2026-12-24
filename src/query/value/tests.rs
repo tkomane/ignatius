@@ -1,5 +1,42 @@
 use super::*;
 
+/// Asserts that no name or value can control the terminal or add a line.
+///
+/// `render` builds a report, passing every text that comes from the server
+/// through the function it is given.
+pub(crate) fn assert_report_is_safe(render: impl Fn(&dyn Fn(&str) -> String) -> String) {
+    let plain = render(&str::to_owned);
+    // The controls come first, because a narrow column keeps only the start.
+    let hostile = render(&|text| format!("\u{1b}[2J\r\n\u{9b}\u{202e}{text}"));
+    assert!(
+        !hostile
+            .chars()
+            .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+        "{hostile:?}"
+    );
+    assert_eq!(
+        hostile.lines().count(),
+        plain.lines().count(),
+        "a value added a line:\n{hostile}"
+    );
+    assert_ne!(hostile, plain, "no server text is in the report");
+}
+
+#[test]
+fn a_report_line_is_escaped_whole_and_only_the_program_can_break_it() {
+    let mut out = ReportText::default();
+    out.push_str("Title\n=====\n\n");
+    let (escape, broken, ending) = ("\u{1b}[2J", "x\ny", "z\n");
+    let _ = write!(out, "a={escape}");
+    let _ = writeln!(out, " b={broken:<6}|");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "ends with a break: {ending}");
+    assert_eq!(
+        out.into_string(),
+        "Title\n=====\n\na=\\x1B[2J b=x\\ny   |\n\nends with a break: z\\n\n"
+    );
+}
+
 #[test]
 fn escape_sequences_from_the_database_cannot_reach_the_terminal() {
     // A value crafted to clear the screen and repaint a fake status line.

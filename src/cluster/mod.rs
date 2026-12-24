@@ -11,6 +11,7 @@
 mod tests;
 
 use crate::query::identifiers::quote_literal;
+use crate::query::value::ReportText;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -736,7 +737,7 @@ impl ClusterReport {
         modified_only: bool,
         filter: Option<&str>,
     ) -> String {
-        let mut out = String::new();
+        let mut out = ReportText::default();
         let server_count: usize = self.fdws.iter().map(|f| f.servers.len()).sum();
 
         out.push_str("Cluster Config, HBA, and Infrastructure Catalog\n");
@@ -766,7 +767,7 @@ impl ClusterReport {
                 normalize_filter(filter).as_deref().unwrap_or("<none>")
             );
         }
-        out.push('\n');
+        out.push_str("\n");
 
         if matches!(section, ClusterSection::All | ClusterSection::Settings) {
             self.render_settings_section(&mut out, modified_only, filter);
@@ -784,7 +785,7 @@ impl ClusterReport {
             self.render_fdw_section(&mut out, filter);
         }
 
-        out
+        out.into_string()
     }
 
     /// Renders plain-ASCII output suitable for scripts, pipes, and screen readers.
@@ -848,7 +849,12 @@ impl ClusterReport {
         create_tablespace_sql(ts)
     }
 
-    fn render_settings_section(&self, out: &mut String, modified_only: bool, filter: Option<&str>) {
+    fn render_settings_section(
+        &self,
+        out: &mut ReportText,
+        modified_only: bool,
+        filter: Option<&str>,
+    ) {
         let rows = self.filtered_settings(modified_only, filter);
         let _ = writeln!(
             out,
@@ -882,10 +888,10 @@ impl ClusterReport {
                 entry.state_label()
             );
         }
-        out.push('\n');
+        out.push_str("\n");
     }
 
-    fn render_hba_section(&self, out: &mut String, filter: Option<&str>) {
+    fn render_hba_section(&self, out: &mut ReportText, filter: Option<&str>) {
         if self.hba_access_restricted {
             out.push_str("-- Host-Based Authentication (pg_hba_file_rules) --\n");
             out.push_str(
@@ -950,10 +956,10 @@ impl ClusterReport {
                 let _ = writeln!(out, "       [{}] {}", rule.risk.label(), reason);
             }
         }
-        out.push('\n');
+        out.push_str("\n");
     }
 
-    fn render_extensions_section(&self, out: &mut String, filter: Option<&str>) {
+    fn render_extensions_section(&self, out: &mut ReportText, filter: Option<&str>) {
         let rows = self.filtered_extensions(filter);
         let _ = writeln!(
             out,
@@ -987,10 +993,10 @@ impl ClusterReport {
                 truncate_cell(ext.comment.as_deref().unwrap_or("-"), 34),
             );
         }
-        out.push('\n');
+        out.push_str("\n");
     }
 
-    fn render_tablespaces_section(&self, out: &mut String, filter: Option<&str>) {
+    fn render_tablespaces_section(&self, out: &mut ReportText, filter: Option<&str>) {
         let rows = self.filtered_tablespaces(filter);
         let _ = writeln!(
             out,
@@ -1033,10 +1039,10 @@ impl ClusterReport {
                 options,
             );
         }
-        out.push('\n');
+        out.push_str("\n");
     }
 
-    fn render_fdw_section(&self, out: &mut String, filter: Option<&str>) {
+    fn render_fdw_section(&self, out: &mut ReportText, filter: Option<&str>) {
         let rows = self.filtered_fdws(filter);
         let _ = writeln!(
             out,
@@ -1081,7 +1087,7 @@ impl ClusterReport {
                 }
             }
         }
-        out.push('\n');
+        out.push_str("\n");
 
         if !visible_servers.is_empty() {
             let _ = writeln!(out, "-- Foreign Servers ({}) --", visible_servers.len());
@@ -1108,7 +1114,7 @@ impl ClusterReport {
                     options,
                 );
             }
-            out.push('\n');
+            out.push_str("\n");
         }
     }
 }

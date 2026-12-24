@@ -39,4 +39,6 @@ pub use update::{
     UpdatePlan, UpdateRefusal, UpdateSource, map_insert_columns,
     parse_source as parse_update_source, plan_update,
 };
-pub use value::{Cell, NULL_MARKER, display_width, sanitize_for_display, truncate_to_width};
+pub use value::{
+    Cell, NULL_MARKER, ReportText, display_width, sanitize_for_display, truncate_to_width,
+};

@@ -146,3 +146,31 @@ fn test_truncate_str() {
     assert_eq!(truncate_str("exactlength", 11), "exactlength");
     assert_eq!(truncate_str("longerstringthanallowed", 10), "longers...");
 }
+
+#[test]
+fn the_report_escapes_every_server_text() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        PoolReport {
+            is_pgbouncer: true,
+            pools: vec![PgBouncerPool {
+                database: name("db"),
+                user: name("user"),
+                pool_mode: name("transaction"),
+                ..Default::default()
+            }],
+            waiting_clients: vec![ClientWaitMetric {
+                database: name("db"),
+                user: name("user"),
+                application_name: name("app"),
+                client_addr: Some(name("addr")),
+                wait_event_type: Some(name("Lock")),
+                wait_event: Some(name("event")),
+                query: name("SELECT 1"),
+                state: name("active"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .render_plain(PoolSection::All)
+    });
+}

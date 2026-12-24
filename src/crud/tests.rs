@@ -453,3 +453,18 @@ fn a_filter_that_would_swallow_a_cursor_literal_with_the_setting_off_is_refused(
         refused.headline
     );
 }
+
+#[test]
+fn a_table_name_cannot_end_the_comment_above_a_batch() {
+    let plan = BatchCrudPlan {
+        schema: "public".to_owned(),
+        table: "x\nDROP TABLE users; --".to_owned(),
+        pk_columns: vec!["id".to_owned()],
+        mutations: vec![RowMutation::Delete {
+            pk_match: vec![("id".to_owned(), "1".to_owned())],
+        }],
+        dry_run_rollback: false,
+    };
+    let sql = plan.build_reviewed_sql().expect("a valid plan");
+    assert_eq!(sql.lines().nth(1), Some("BEGIN;"), "{sql}");
+}
