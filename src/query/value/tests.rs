@@ -278,3 +278,23 @@ fn a_refusal_shows_the_hidden_character_even_deep_in_a_long_line() {
         ))
     );
 }
+
+#[test]
+fn no_control_or_bidirectional_character_gets_past_the_check_for_exact_text() {
+    let controls = ('\0'..='\u{1f}').chain('\u{7f}'..='\u{9f}');
+    // Every character Unicode gives the property Bidi_Control.
+    let bidirectional = ['\u{61c}', '\u{200e}', '\u{200f}']
+        .into_iter()
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}');
+    let missed: Vec<String> = controls
+        .filter(|ch| !matches!(ch, '\t' | '\n'))
+        .chain(bidirectional)
+        .filter(|ch| {
+            first_unprintable_line(&format!("fine\na{ch}b\n"))
+                .is_none_or(|(line, shown)| line != 2 || shown.contains(*ch))
+        })
+        .map(|ch| format!("U+{:04X}", ch as u32))
+        .collect();
+    assert!(missed.is_empty(), "shown on a terminal: {missed:?}");
+}
