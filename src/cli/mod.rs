@@ -5316,8 +5316,11 @@ fn require_writable_report(path: Option<&Path>, operation: &str) -> Result<(), D
     };
     let mut options = std::fs::OpenOptions::new();
     options.write(true);
-    let checked = if path.exists() {
+    let checked = if path.is_file() || path.is_dir() {
         options.open(path).map(drop)
+    } else if path.exists() {
+        // Opening a pipe and closing it again would end its reader.
+        Ok(())
     } else {
         options
             .create_new(true)
