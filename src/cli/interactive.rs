@@ -3496,15 +3496,15 @@ fn spawn_execute_import(
                 && installed.info().database == connection.database
                 && installed.info().environment == connection.environment
         }) {
-            let source = if data.is_empty() {
-                std::fs::read(&options.file_path)
+            let source: std::io::Result<Box<dyn std::io::Read + Send>> = if data.is_empty() {
+                std::fs::File::open(&options.file_path).map(|file| Box::new(file) as _)
             } else {
-                Ok(data)
+                Ok(Box::new(std::io::Cursor::new(data)))
             };
             match source {
-                Ok(data) => installed
+                Ok(source) => installed
                     .session
-                    .execute_import_while_current(&options, &data, || {
+                    .execute_import_while_current(&options, source, || {
                         connection_generation_is_current(&generation, request_generation)
                             && !installed.retired.load(std::sync::atomic::Ordering::SeqCst)
                     })
