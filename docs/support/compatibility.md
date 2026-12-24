@@ -1232,6 +1232,11 @@ it knows is `pg_terminate_backend`: a statement that calls it ends a session, an
 asks first on production. `--read-only` does not stand in for that answer. **It is
 advisory and is described that way wherever it appears.**
 
+`notify` follows the first rule too: a production target refuses it with exit `2`
+unless `--allow-write` is given, because what listens decides what a notification
+does. `n` on the maintenance screen sends none there and points to the editor,
+which holds a typed `NOTIFY` for confirmation.
+
 The maintenance screen (`Ctrl+K >`) and the routine runner (`Ctrl+K (`) send
 commands of their own, so they do not use that classification. On a production
 connection these open a review that needs the exact database name typed:

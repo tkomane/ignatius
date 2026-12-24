@@ -14980,6 +14980,33 @@ fn production_maintenance_that_lets_readers_work_runs_without_asking() {
     }
 }
 
+/// `n` has no review of its own, and a typed `NOTIFY` is held for one.
+#[test]
+fn a_notification_leaves_the_screen_only_outside_production() {
+    for environment in [Environment::Production, Environment::Development] {
+        let production = environment.is_production();
+        let mut model = maintenance_review_model(environment, vacuum(false));
+        let ops = model.maintenance_ops.as_mut().expect("the screen");
+        ops.channel_input = "events".into();
+        let effects = update(&mut model, Message::Action(Action::Insert('n')));
+        let message = model
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .status_message
+            .clone();
+        if production {
+            assert!(effects.is_empty(), "{effects:?}");
+            assert!(message.expect("a reason").contains("Not sent"));
+        } else {
+            assert!(
+                matches!(effects[..], [Effect::DispatchNotification { .. }]),
+                "{effects:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn maintenance_outside_production_runs_without_asking() {
     for environment in other_environments() {

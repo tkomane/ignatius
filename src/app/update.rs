@@ -7349,9 +7349,13 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('n' | 'N') => {
+            let production = model.environment().is_production();
             if let Some(ops) = &mut model.maintenance_ops {
                 let channel = ops.channel_input.trim().to_owned();
-                if !channel.is_empty() {
+                if production {
+                    ops.status_message =
+                        Some("Not sent to production. NOTIFY in the editor asks first.".to_owned());
+                } else if !channel.is_empty() {
                     ops.executing = true;
                     let payload = if ops.payload_input.trim().is_empty() {
                         None

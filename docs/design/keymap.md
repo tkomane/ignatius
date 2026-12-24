@@ -305,7 +305,7 @@ Inside the overlay:
 - `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
 - `l` issues `LISTEN` on the target channel.
-- `n` dispatches `NOTIFY` with the specified payload.
+- `n` dispatches `NOTIFY` with the specified payload. On a production connection it sends nothing and says so: run `NOTIFY` in the editor, which asks first.
 - `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.
 - `Ctrl+C` asks PostgreSQL to cancel the running maintenance command. Maintenance runs on the query connection, so the overlay stays open until the server answers. Live Progress Telemetry still refreshes meanwhile.
 - The `Time Limits` line shows the `statement_timeout` and `lock_timeout` that PostgreSQL reports for the query connection, and `transaction_timeout` when it is set. They are read each time the tab is opened.

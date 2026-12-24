@@ -515,7 +515,7 @@ before trusting anything else.
 - **Transaction outcome**: the vendored driver exposes the command tag. A statement that did not ask for a rollback and was answered with `ROLLBACK` ends as `RolledBack`, in the editor, plain mode, scripts and the history.
 - **Ended sessions**: `from_query_error` now gives every command the same answer when the server ends the session: a connection failure, exit `4`.
 - **Signals**: the full-screen client waits for SIGTERM, SIGINT and SIGHUP on Unix. A terminal that is already gone no longer costs the last checkpoint or causes a panic on the way out.
-- **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation. `replication` and any other parameter without effect only get a note.
+- **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation (addressed by "Commands no longer claim an answer that is wrong or cut" below). `replication` and any other parameter without effect only get a note.
 - **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it (addressed by "Commands no longer claim an answer that is wrong or cut" below).
 - **Verification**:
   - Focused, on PostgreSQL 18.7 and 14: `tests/guards_and_connection_contract.rs`, nine tests. All nine fail with the binary of `9a9863a`.
@@ -638,6 +638,7 @@ before trusting anything else.
 - **`BEGIN ATOMIC` bodies**: the lexer in `src/query/statements.rs` follows `CREATE [OR REPLACE] FUNCTION | PROCEDURE` up to its body. The `END` that closes it is the one that stands where a statement would begin, so neither `CASE` nor a column called `end` is counted. `migrate` used to count for itself and now relies on this.
 - **Import wizard**: the preview hands over the delimiter it used (`ImportPreview::delimiter`). The target is the table selected in the object tree, with its schema.
 - **`--output --force`**: `check_replaceable` in `src/query/export.rs` lets an export replace a regular file and nothing else. It looks when the export begins and again before the move.
+- **`notify`**: the command goes through `refuse_production_write`, the check of `query`. The screen has no review for a notification, so on production it sends none.
 - **Known gaps, not fixed here**:
   - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.

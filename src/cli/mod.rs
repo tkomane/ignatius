@@ -4938,6 +4938,12 @@ pub struct NotifyArgs {
     pub channel: Option<String>,
     /// Notification payload string (text or JSON).
     pub payload: Option<String>,
+    /// Allow the notification when the target is classified as production.
+    ///
+    /// What listens decides what it does, so without this a production target
+    /// refuses it, as `query` refuses a typed NOTIFY.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -5173,6 +5179,8 @@ fn run_notify(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    let sql = crate::ops::build_notify_sql(channel, args.payload.as_deref());
+    refuse_production_write(&target, args.allow_write, &[&sql])?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;

@@ -166,3 +166,29 @@ fn a_forced_export_does_not_replace_a_link() {
     assert!(link.symlink_metadata().expect("still there").is_symlink());
     assert_eq!(std::fs::read(&file).expect("read"), b"kept");
 }
+
+#[test]
+fn a_notification_to_production_needs_the_same_flag_as_a_typed_one() {
+    let nowhere = "postgres://app@127.0.0.1:1/orders";
+    for arguments in [
+        vec!["notify", nowhere, "events", "hello"],
+        vec!["query", nowhere, "-c", "NOTIFY events, 'hello'"],
+    ] {
+        let production = [&arguments[..], &["--environment", "production"]].concat();
+        let refused = ignatius(&production);
+        assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+        assert!(
+            stderr(&refused).contains("--allow-write"),
+            "{}",
+            stderr(&refused)
+        );
+        // Both then go on to the server, which is not there.
+        for allowed in [
+            [&production[..], &["--allow-write"]].concat(),
+            arguments.clone(),
+        ] {
+            let sent = ignatius(&allowed);
+            assert_eq!(sent.status.code(), Some(4), "{}", stderr(&sent));
+        }
+    }
+}
