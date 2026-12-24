@@ -1557,6 +1557,8 @@ before a connection is made. Without it a CSV import splits at commas. When the
 header line holds no comma outside quotes but does hold tabs, semicolons or
 pipes, the import splits at those and says so on stderr. The lines below the
 header are never used to guess, and with `--no-header` it is always a comma.
+The import wizard chooses in the same way and imports with the delimiter of its
+preview.
 
 `ignatius import` reads a file as it sends it, so the size of the file is not
 limited by memory. Two reads do hold everything in memory: an import from a pipe,

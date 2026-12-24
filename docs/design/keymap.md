@@ -259,7 +259,8 @@ The `ignatius diff` CLI command provides non-interactive parity.
 With the workbench active, `Ctrl+K <` (`import-data`) opens the Bulk Data Import
 Wizard overlay, providing interactive source file preview, column mapping, and
 transactional bulk data loading via PostgreSQL's streaming `COPY ... FROM STDIN`
-protocol. Inside the overlay:
+protocol. It imports into the table selected in the object tree, and does not open
+without one. Inside the overlay:
 - `Tab` or `s` or `1` / `2` / `3` cycles between `Source File` (`1`), `Column Mapping` (`2`), and `Review & Run` (`3`).
 - `Up` / `Down` or `k` / `j` navigates columns in the mapping grid.
 - `Space` toggles whether a column is imported or skipped.

@@ -114,7 +114,7 @@ before trusting anything else.
 - **Known gaps found on the way, not fixed here**:
   - A chord whose prerequisite is missing does nothing and does not say why: `d` and `y` with no object selected, `n` with no saved profile, `:` with no watch loop. At 80 columns `v` also shows no sign that recording stopped.
   - The chord guide at 80x24 lists the first 22 keys and does not say that there are more.
-  - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into.
+  - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into (addressed by "Commands no longer claim an answer that is wrong or cut" below).
   - `SIGINT` or `SIGHUP` sent from outside ends the client without restoring the terminal. `SIGTERM` restores it. `Ctrl+C` typed in the client is a key, not a signal.
   - The tab names of the index advisor, WAL observability and connection pool are still cut at 80x24.
   - The notices of a maintenance run or a routine call do not scroll. At 80x24 `ANALYZE VERBOSE` of a whole database shows two of them. Each says its number and the total.
@@ -145,7 +145,7 @@ before trusting anything else.
   - `Session::execute_import_from` reads the source in 64 KB pieces.
 - **Decisions**: `verify-ca` without a root certificate is refused, because libpq has no such check against the system's store. `restore --clean --create` is refused. A TSV export writes `\N`, because an empty field could be NULL or an empty string.
 - **Known gaps, not fixed here**:
-  - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there. Its preview reads the whole file.
+  - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there (addressed by "Commands no longer claim an answer that is wrong or cut" below). Its preview reads the whole file.
   - An export to standard output holds the whole result in memory.
   - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included.
 - **Not verified**: `pg_restore` 17 or later on PostgreSQL 15 and 16, and macOS and Windows.
@@ -636,6 +636,7 @@ before trusting anything else.
 - **Hypothetical index test**: `CHANGELOG.md`, the key guide and the help no longer promise it. Nothing reaches it.
 - **Column types in a transaction**: `describe_columns` in `src/postgres/session.rs` sends its `prepare` only when the server is idle after the statement. The driver copy now tells that from the answer. In a transaction the numbers of the types come with the rows, and only built-in ones have a name here.
 - **`BEGIN ATOMIC` bodies**: the lexer in `src/query/statements.rs` follows `CREATE [OR REPLACE] FUNCTION | PROCEDURE` up to its body. The `END` that closes it is the one that stands where a statement would begin, so neither `CASE` nor a column called `end` is counted. `migrate` used to count for itself and now relies on this.
+- **Import wizard**: the preview hands over the delimiter it used (`ImportPreview::delimiter`). The target is the table selected in the object tree, with its schema.
 - **Known gaps, not fixed here**:
   - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.

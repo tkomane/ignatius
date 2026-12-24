@@ -3505,6 +3505,7 @@ fn spawn_load_import_preview(
                     sample_rows: sample,
                     column_mappings: mappings,
                     estimated_rows: content.lines().count().saturating_sub(1),
+                    delimiter: delim,
                 }
             });
 

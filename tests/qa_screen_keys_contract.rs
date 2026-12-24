@@ -6,9 +6,12 @@
 
 #![allow(clippy::print_stderr)]
 
+use ignatius::app::message::{Direction, Effect};
+use ignatius::app::tree::MetadataPayload;
 use ignatius::app::{Action, Focus, Message, Model, update};
 use ignatius::config::ThemeChoice;
 use ignatius::connection::Environment;
+use ignatius::postgres::metadata::{ObjectKind, ObjectSummary, SchemaSummary};
 use ignatius::postgres::session::SessionInfo;
 use ignatius::postgres::tls::TlsState;
 use ignatius::ui::keymap::chord_action;
@@ -46,6 +49,53 @@ fn connected(tier: GlyphTier) -> Model {
     );
     type_text(&mut model, "SELECT 1");
     model
+}
+
+/// Opens the screen behind `Ctrl+K` and `key`. The import asks for a table first.
+fn open(tier: GlyphTier, key: char) -> Model {
+    let mut model = connected(tier);
+    if key == '<' {
+        select_a_table(&mut model);
+    }
+    update(
+        &mut model,
+        Message::Action(chord_action(key).expect("a chord")),
+    );
+    model
+}
+
+fn select_a_table(model: &mut Model) {
+    let step =
+        |model: &mut Model, direction| update(model, Message::Action(Action::Move(direction)));
+    let schema = SchemaSummary {
+        name: "public".into(),
+        usable: true,
+        counts: [(ObjectKind::Table, 1)].into(),
+    };
+    update(model, Message::SchemasLoaded(Box::new(Ok(vec![schema]))));
+    model.focus = Focus::Objects;
+    step(model, Direction::Right);
+    step(model, Direction::Down);
+    let effects = step(model, Direction::Right);
+    let [Effect::LoadMetadata { request, path, .. }] = &effects[..] else {
+        panic!("expected the tables to load: {effects:?}");
+    };
+    let table = ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".into(),
+        name: "orders".into(),
+        readable: true,
+        detail: None,
+    };
+    update(
+        model,
+        Message::MetadataLoaded {
+            request: *request,
+            path: path.clone(),
+            payload: Box::new(Ok(MetadataPayload::Objects(vec![table]))),
+        },
+    );
+    step(model, Direction::Down);
 }
 
 fn type_text(model: &mut Model, text: &str) {
@@ -106,11 +156,7 @@ fn every_key_of_a_screen_is_whole_at_every_width() {
     let mut missing = Vec::new();
     for tier in TIERS {
         for key in SCREENS.chars() {
-            let mut model = connected(tier);
-            update(
-                &mut model,
-                Message::Action(chord_action(key).expect("a chord")),
-            );
+            let mut model = open(tier, key);
             let expected = hints(&frame(&mut model, 200, 24));
             assert!(expected.len() >= 4, "{key}: {expected:?}");
             for width in 40..=120 {
@@ -137,11 +183,7 @@ fn every_key_of_a_screen_is_whole_at_every_width() {
 #[test]
 fn every_screen_survives_every_small_terminal() {
     for key in SCREENS.chars() {
-        let mut model = connected(GlyphTier::Unicode);
-        update(
-            &mut model,
-            Message::Action(chord_action(key).expect("a chord")),
-        );
+        let mut model = open(GlyphTier::Unicode, key);
         for width in (1..=48).chain([80]) {
             for height in 1..=14 {
                 frame(&mut model, width, height);
