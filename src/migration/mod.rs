@@ -1049,6 +1049,11 @@ impl Script {
                     quote_identifier(&new.name),
                     new.data_type
                 );
+            } else if rounds(&new.data_type) {
+                self.comment(&format!(
+                    "The values of {table}.{} change from {} to {}, and PostgreSQL rounds what does not fit",
+                    new.name, old.data_type, new.data_type
+                ));
             }
             self.alter_column(table, &new.name, &action);
         }
@@ -1129,6 +1134,15 @@ fn converts_without_cast(old: &str, new: &str) -> bool {
     let ((old, old_array), (new, new_array)) = (parts(old), parts(new));
     old_array == new_array
         && (old == new || matches!(new.as_str(), "text" | "character varying" | "character"))
+}
+
+/// Whether PostgreSQL rounds a value to the precision of this type, where a text
+/// that is too long is an error. `numeric(5,0)` stores 1.5 as 2 without a word.
+fn rounds(data_type: &str) -> bool {
+    data_type.contains('(')
+        && ["numeric", "time", "interval"]
+            .iter()
+            .any(|name| data_type.starts_with(name))
 }
 
 /// Generates a reviewable, transactional SQL migration script that changes the
