@@ -1108,10 +1108,11 @@ async fn queued_import_rechecks_approval_after_obtaining_the_user_sql_gate() {
     };
     let held = session.user_sql_gate.lock().await;
     let approved = AtomicBool::new(true);
-    let mut queued = Box::pin(
-        session
-            .execute_import_while_current(&options, b"id\n1\n", || approved.load(Ordering::SeqCst)),
-    );
+    let mut queued = Box::pin(session.execute_import_while_current(
+        &options,
+        b"id\n1\n".as_slice(),
+        || approved.load(Ordering::SeqCst),
+    ));
     assert!(
         queued.as_mut().now_or_never().is_none(),
         "blocked behind user SQL"
@@ -1130,7 +1131,7 @@ async fn queued_import_rechecks_approval_after_obtaining_the_user_sql_gate() {
 
     let checks = std::cell::Cell::new(0);
     let refused_after_begin = session
-        .execute_import_while_current(&options, b"id\n2\n", || {
+        .execute_import_while_current(&options, b"id\n2\n".as_slice(), || {
             let check = checks.get();
             checks.set(check + 1);
             // Allow the two checks before BEGIN and retire at COPY admission.

@@ -1,4 +1,17 @@
+use super::backup_file::PendingBackup;
+use super::client_tool::*;
 use super::*;
+use crate::connection::{ConnectionArgs, ConnectionTarget, EnvSnapshot, resolve};
+
+fn target(uri: &str, env: &[(&str, &str)]) -> ConnectionTarget {
+    resolve(
+        Some(uri),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_pairs(env),
+        &crate::config::schema::ConnectionConfig::default(),
+    )
+    .expect("a valid target")
+}
 
 #[test]
 fn copy_from_sql_builder_formats_clean_csv_and_text_statements() {
@@ -78,11 +91,15 @@ fn a_tsv_header_is_dropped_where_copy_ends_the_line() {
         ("a\\", ""),
         ("", ""),
     ] {
-        assert_eq!(
-            without_text_header(data.as_bytes()),
-            expected.as_bytes(),
-            "{data:?}"
-        );
+        // Whatever the buffer size, so also with a break between any two bytes.
+        for capacity in 1..=data.len().max(1) {
+            let mut source = std::io::BufReader::with_capacity(capacity, data.as_bytes());
+            let taken = skip_text_header(&mut source).expect("readable");
+            let mut rest = String::new();
+            std::io::Read::read_to_string(&mut source, &mut rest).expect("readable");
+            assert_eq!(rest, expected, "{data:?} read {capacity} bytes at a time");
+            assert_eq!(taken as usize, data.len() - expected.len(), "{data:?}");
+        }
     }
 }
 
@@ -210,6 +227,49 @@ fn csv_delimiter_detection_identifies_commas_tabs_semicolons_and_pipes() {
 }
 
 #[test]
+fn only_the_header_line_names_a_delimiter() {
+    for (sample, expected) in [
+        ("note\nhello; world\n", b','),
+        ("note\r\na|b|c\r\n", b','),
+        ("\"a;b\"\nx\n", b','),
+        ("\"a\nb\";c\n", b';'),
+        ("price;now,total\n", b','),
+        ("a|b;c|d\n", b'|'),
+        ("", b','),
+    ] {
+        assert_eq!(detect_csv_delimiter(sample), expected, "{sample:?}");
+    }
+}
+
+#[test]
+fn a_typed_delimiter_is_one_character_that_the_format_can_use() {
+    use TransferFormat::{Binary, Csv, Tsv};
+
+    for (typed, format, expected) in [
+        (";", Csv, b';'),
+        ("\t", Csv, b'\t'),
+        ("\\t", Csv, b'\t'),
+        ("\\", Csv, b'\\'),
+        ("\\t", Tsv, b'\t'),
+    ] {
+        assert_eq!(parse_delimiter(typed, format).ok(), Some(expected));
+    }
+    for (typed, format) in [
+        ("||", Csv),
+        ("", Csv),
+        ("\u{e9}", Csv),
+        ("\"", Csv),
+        ("\n", Csv),
+        ("\0", Csv),
+        (";", Tsv),
+        (",", Binary),
+    ] {
+        let refused = parse_delimiter(typed, format).expect_err(typed);
+        assert_eq!(refused.kind, DiagnosticKind::Usage, "{typed:?}");
+    }
+}
+
+#[test]
 fn csv_parser_handles_quoted_newlines_escapes_and_headers() {
     let data = "id,description,total\n1,\"line 1\nline 2 with \"\"quotes\"\" and , comma\",100.50\n2,simple,200\n";
     let (headers, sample) = parse_csv_header_and_sample(data, b',', 10);
@@ -247,9 +307,12 @@ fn column_type_inference_detects_int_float_bool_date_json_and_text() {
 fn pg_dump_and_restore_command_builders_generate_redacted_env_and_flags() {
     let backup_options = BackupOptions {
         database: "production_db".to_owned(),
-        host: Some("db.internal".to_owned()),
-        port: Some(5432),
-        user: Some("dba".to_owned()),
+        connection: ToolConnection {
+            host: Some("db.internal".to_owned()),
+            port: Some("5432".to_owned()),
+            user: Some("dba".to_owned()),
+            environment: vec![("PGSSLMODE".to_owned(), "verify-full".to_owned())],
+        },
         output_path: "/tmp/backup.dump".to_owned(),
         format: BackupFormat::Custom,
         schema: Some("public".to_owned()),
@@ -268,17 +331,18 @@ fn pg_dump_and_restore_command_builders_generate_redacted_env_and_flags() {
     assert!(args.contains(&"--clean".to_owned()));
     assert!(args.contains(&"--verbose".to_owned()));
     assert!(args.contains(&"-n".to_owned()));
-    assert!(args.contains(&"public".to_owned()));
+    assert!(args.contains(&"\"public\"".to_owned()));
     assert_eq!(
         env,
-        vec![("PGPASSWORD".to_owned(), "[redacted]".to_owned())]
+        vec![
+            ("PGSSLMODE".to_owned(), "verify-full".to_owned()),
+            ("PGPASSWORD".to_owned(), "[redacted]".to_owned())
+        ]
     );
 
     let restore_options = RestoreOptions {
         database: "staging_db".to_owned(),
-        host: Some("127.0.0.1".to_owned()),
-        port: Some(5432),
-        user: Some("postgres".to_owned()),
+        connection: ToolConnection::default(),
         input_path: "/tmp/backup.dump".to_owned(),
         clean: true,
         create: false,
@@ -335,4 +399,259 @@ fn the_exported_query_starts_at_its_first_keyword() {
     ] {
         assert_eq!(export_query(argument), expected, "{argument}");
     }
+}
+
+#[test]
+fn the_client_tools_get_the_resolved_tls_policy() {
+    let variables = |uri: &str| {
+        ToolConnection::for_target(&target(uri, &[]))
+            .expect("a policy the tools can keep")
+            .environment
+    };
+    let pairs = |expected: &[(&str, &str)]| -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    let timeout = ("PGCONNECT_TIMEOUT", "10");
+    let no_kerberos = ("PGGSSENCMODE", "disable");
+
+    // A remote host defaults to verify-full, here as everywhere else.
+    assert_eq!(
+        variables("postgres://u:p@db.example/d"),
+        pairs(&[
+            ("PGSSLMODE", "verify-full"),
+            ("PGSSLROOTCERT", "system"),
+            no_kerberos,
+            timeout
+        ])
+    );
+    assert_eq!(
+        variables(
+            "postgres://u:p@db.example/d?sslmode=verify-ca&sslrootcert=/ca.pem&sslcert=/c.pem&sslkey=/k.pem"
+        ),
+        pairs(&[
+            ("PGSSLMODE", "verify-ca"),
+            ("PGSSLROOTCERT", "/ca.pem"),
+            ("PGSSLCERT", "/c.pem"),
+            ("PGSSLKEY", "/k.pem"),
+            no_kerberos,
+            timeout
+        ])
+    );
+    assert_eq!(
+        variables("postgres://u:p@db.example/d?sslmode=require&connect_timeout=3"),
+        pairs(&[
+            ("PGSSLMODE", "require"),
+            no_kerberos,
+            ("PGCONNECT_TIMEOUT", "3")
+        ])
+    );
+    assert_eq!(
+        variables("postgres://u:p@127.0.0.1/d"),
+        pairs(&[("PGSSLMODE", "prefer"), timeout])
+    );
+}
+
+#[test]
+fn a_tls_policy_the_client_tools_cannot_keep_is_refused() {
+    let refused = ToolConnection::for_target(&target(
+        "postgres://u:p@db.example/d?sslmode=verify-ca",
+        &[],
+    ))
+    .expect_err("libpq has no verify-ca against the system store");
+    assert_eq!(refused.kind, DiagnosticKind::Tls);
+
+    let system = ToolConnection::for_target(&target("postgres://u:p@db.example/d", &[]))
+        .expect("verify-full with the system store");
+    assert!(system.needs_system_roots());
+    assert!(check_system_roots(&system, "pg_dump", 16).is_ok());
+    let old = check_system_roots(&system, "pg_dump", 15).expect_err("15 looks for a file");
+    assert_eq!(old.kind, DiagnosticKind::Tls);
+    assert!(old.headline.contains("pg_dump 15"), "{}", old.headline);
+
+    let file = ToolConnection::for_target(&target(
+        "postgres://u:p@db.example/d?sslrootcert=/ca.pem",
+        &[],
+    ))
+    .expect("verify-full with a file");
+    assert!(check_system_roots(&file, "pg_dump", 14).is_ok());
+}
+
+#[test]
+fn the_client_tools_get_every_host_and_the_password_file_for_it() {
+    let uri =
+        "postgres://u@a.example,b.example:5433/d?sslmode=require&target_session_attrs=primary";
+    let several = target(uri, &[("PGPASSFILE", "/secrets/pgpass")]);
+    let connection = ToolConnection::for_target(&several).expect("connection");
+    assert_eq!(connection.host.as_deref(), Some("a.example,b.example"));
+    assert_eq!(connection.port.as_deref(), Some("5432,5433"));
+    let has = |name: &str, value: &str| {
+        connection
+            .environment
+            .contains(&(name.to_owned(), value.to_owned()))
+    };
+    assert!(has("PGTARGETSESSIONATTRS", "primary"));
+    assert!(has("PGPASSFILE", "/secrets/pgpass"));
+    assert_eq!(tool_password(&several), None);
+
+    let explicit = target(uri, &[("PGPASSWORD", "one-for-all")]);
+    assert_eq!(tool_password(&explicit), Some("one-for-all"));
+    let connection = ToolConnection::for_target(&explicit).expect("connection");
+    assert!(
+        !connection
+            .environment
+            .iter()
+            .any(|(_, value)| value.contains("one-for-all")),
+        "the shown environment holds no password"
+    );
+}
+
+#[test]
+fn names_reach_the_client_tools_as_names() {
+    assert_eq!(exact_schema_pattern("Mixed Case"), "\"Mixed Case\"");
+    assert_eq!(exact_schema_pattern("app.*"), "\"app.*\"");
+    assert_eq!(exact_schema_pattern("a\"b"), "\"a\"\"b\"");
+    assert_eq!(exact_schema_pattern("\"Typed\""), "\"Typed\"");
+    assert_eq!(exact_table_pattern("Orders"), "\"Orders\"");
+    assert_eq!(exact_table_pattern("sales.orders"), "sales.orders");
+
+    assert_eq!(database_argument("orders"), "orders");
+    assert_eq!(
+        database_argument("x' sslmode=disable \\"),
+        "dbname='x\\' sslmode=disable \\\\'"
+    );
+    assert_eq!(
+        database_argument("postgres://other/db"),
+        "dbname='postgres://other/db'"
+    );
+
+    let shown = display_command("pg_dump", &["-n".into(), "\"It's\"".into(), String::new()]);
+    assert_eq!(shown, r#"pg_dump -n '"It'\''s"' ''"#);
+}
+
+#[test]
+fn tool_versions_and_archive_names_are_read() {
+    for (printed, expected) in [
+        ("pg_dump (PostgreSQL) 18.7", Some(18)),
+        (
+            "pg_restore (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1)",
+            Some(16),
+        ),
+        ("pg_dump (PostgreSQL) 19beta1", Some(19)),
+        ("something else", None),
+        ("", None),
+    ] {
+        assert_eq!(tool_major_version(printed), expected, "{printed}");
+    }
+
+    let listing = ";\n; Archive created at 2026-12-24\n;     dbname: my orders\n;\n215; 1259 16400 TABLE public ;     dbname: other\n";
+    assert_eq!(archive_database(listing), Some("my orders"));
+    assert_eq!(
+        archive_database("215; 1259 1 TABLE a b c\n;     dbname: late\n"),
+        None
+    );
+}
+
+#[test]
+fn only_one_counted_error_can_be_the_unknown_setting() {
+    let read = |text: &str| {
+        let mut messages = RestoreMessages::default();
+        text.lines().for_each(|line| messages.read(line));
+        (
+            messages.errors_ignored(),
+            messages.only_the_unknown_setting_failed(),
+        )
+    };
+    let setting = format!(
+        "pg_restore: error: could not execute query: ERROR:  unrecognized configuration parameter \"transaction_timeout\"\n{UNKNOWN_SETTING}\n"
+    );
+    let count = |n: u32| format!("pg_restore: warning: errors ignored on restore: {n}\n");
+
+    assert_eq!(read(&format!("{setting}{}\n", count(1))), (Some(1), true));
+    // Another error, one that repeats the harmless text, and an early stop.
+    assert_eq!(read(&format!("{setting}{}", count(2))), (Some(2), false));
+    assert_eq!(
+        read(&format!("{setting}{setting}{}", count(2))),
+        (Some(2), false)
+    );
+    assert_eq!(
+        read(&format!(
+            "{setting}{}pg_restore: error: could not write\n",
+            count(1)
+        )),
+        (None, false)
+    );
+    assert_eq!(read(&setting), (None, false));
+    // One error that is not this one.
+    assert_eq!(
+        read(&format!("pg_restore: error: other\n{}", count(1))),
+        (Some(1), false)
+    );
+
+    assert!(sends_unknown_setting(18, 14) && sends_unknown_setting(17, 16));
+    assert!(!sends_unknown_setting(16, 14) && !sends_unknown_setting(18, 17));
+}
+
+#[test]
+fn a_backup_takes_its_final_name_only_when_it_is_complete() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let destination = directory.path().join("latest.dump");
+    let create =
+        |force| PendingBackup::create(&destination, BackupFormat::Custom, force).expect("reserve");
+
+    let first = create(false);
+    assert!(!destination.exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = first.partial().metadata().expect("partial").permissions();
+        assert_eq!(mode.mode() & 0o777, 0o600);
+    }
+    // Two backups cannot write the same partial file.
+    let taken = PendingBackup::create(&destination, BackupFormat::Custom, false)
+        .expect_err("the partial name is taken");
+    assert_eq!(taken.kind, DiagnosticKind::Usage);
+    std::fs::write(first.partial(), "first").expect("write");
+    first.publish().expect("publish");
+    assert_eq!(std::fs::read(&destination).expect("backup"), b"first");
+
+    assert!(PendingBackup::create(&destination, BackupFormat::Custom, false).is_err());
+    let failed = create(true);
+    std::fs::write(failed.partial(), "cut").expect("write");
+    let partial = failed.partial().to_path_buf();
+    assert!(failed.discard().contains("is unchanged"));
+    assert!(!partial.exists());
+    assert_eq!(std::fs::read(&destination).expect("backup"), b"first");
+
+    let empty = create(true);
+    let refused = empty.publish().expect_err("nothing was written");
+    assert_eq!(refused.kind, DiagnosticKind::ExportInterrupted);
+    assert!(!partial.exists());
+    assert_eq!(std::fs::read(&destination).expect("backup"), b"first");
+
+    let second = create(true);
+    std::fs::write(second.partial(), "second").expect("write");
+    second.publish().expect("replace");
+    assert_eq!(std::fs::read(&destination).expect("backup"), b"second");
+}
+
+#[test]
+fn a_directory_backup_never_replaces_a_directory_with_contents() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let destination = directory.path().join("archive");
+    std::fs::create_dir(&destination).expect("empty directory");
+
+    let pending = PendingBackup::create(&destination, BackupFormat::Directory, true)
+        .expect("an empty directory can be replaced");
+    std::fs::write(pending.partial().join("toc.dat"), "toc").expect("write");
+    pending.publish().expect("publish");
+    assert!(destination.join("toc.dat").exists());
+
+    for format in [BackupFormat::Directory, BackupFormat::Custom] {
+        let refused = PendingBackup::create(&destination, format, true).expect_err("occupied");
+        assert_eq!(refused.kind, DiagnosticKind::Usage, "{format:?}");
+    }
+    assert!(destination.join("toc.dat").exists());
 }

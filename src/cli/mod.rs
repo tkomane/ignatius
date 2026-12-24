@@ -4,6 +4,7 @@
 //! prompts when it is not attached to a terminal, keeps data on stdout and
 //! diagnostics on stderr, and returns documented exit codes.
 
+mod client_tools;
 mod fleet;
 pub mod interactive;
 pub mod output;
@@ -2964,16 +2965,19 @@ pub struct ImportArgs {
     /// Input file format.
     #[arg(long, value_enum, default_value_t = CliTransferFormat::Csv)]
     pub format: CliTransferFormat,
-    /// Field delimiter character.
+    /// Field delimiter of a CSV file: one character, or \t for a tab. Without
+    /// this it is a comma, unless the header line has none and has tabs,
+    /// semicolons or pipes instead.
     #[arg(long, value_name = "CHAR")]
     pub delimiter: Option<String>,
     /// The input file does not contain a header row. Without this, the first
     /// line of a CSV or TSV file is skipped.
     #[arg(long)]
     pub no_header: bool,
-    /// Text representing NULL values.
-    #[arg(long, value_name = "TEXT", default_value = "")]
-    pub null: String,
+    /// Text representing NULL values. By default an empty field in CSV and \N in
+    /// TSV, as PostgreSQL's COPY writes them.
+    #[arg(long, value_name = "TEXT")]
+    pub null: Option<String>,
     /// Dry-run test: executes inside a transaction and rolls back.
     #[arg(long, conflicts_with = "no_transaction")]
     pub dry_run: bool,
@@ -2998,15 +3002,17 @@ pub struct ExportArgs {
     /// Output file format.
     #[arg(long, value_enum, default_value_t = CliTransferFormat::Csv)]
     pub format: CliTransferFormat,
-    /// Field delimiter character.
+    /// Field delimiter of a CSV file: one character, or \t for a tab. A comma
+    /// by default.
     #[arg(long, value_name = "CHAR")]
     pub delimiter: Option<String>,
     /// Omit header row from output. A TSV header needs PostgreSQL 15 or later.
     #[arg(long)]
     pub no_header: bool,
-    /// Text representing NULL values.
-    #[arg(long, value_name = "TEXT", default_value = "")]
-    pub null: String,
+    /// Text representing NULL values. By default an empty field in CSV and \N in
+    /// TSV, as PostgreSQL's COPY writes them.
+    #[arg(long, value_name = "TEXT")]
+    pub null: Option<String>,
     /// Output file path (defaults to standard output).
     #[arg(short = 'o', long, value_name = "PATH")]
     pub output: Option<PathBuf>,
@@ -3035,10 +3041,11 @@ pub struct BackupArgs {
     /// Backup archive format.
     #[arg(long, value_enum, default_value_t = CliBackupFormat::Custom)]
     pub format: CliBackupFormat,
-    /// Filter backup to a single schema.
+    /// Filter backup to a single schema, matched exactly, including its case.
     #[arg(short = 'n', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
-    /// Filter backup to a single table.
+    /// Filter backup to a single table, matched exactly, including its case. A
+    /// name with a dot or an opening double quote is read by pg_dump as typed.
     #[arg(short = 't', long, value_name = "TABLE")]
     pub table: Option<String>,
     /// Drop database objects before recreating them.
@@ -3059,7 +3066,7 @@ pub struct BackupArgs {
     /// Print the pg_dump command and redacted environment without executing.
     #[arg(long)]
     pub dry_run: bool,
-    /// Overwrite existing output file.
+    /// Replace an existing output file once the new backup is complete.
     #[arg(long)]
     pub force: bool,
     #[command(flatten)]
@@ -3077,7 +3084,8 @@ pub struct RestoreArgs {
     /// Drop database objects before restoring them.
     #[arg(long)]
     pub clean: bool,
-    /// Create the database before restoring into it.
+    /// Create the database named in the archive and restore into that one. The
+    /// target is then only where to connect first, such as the postgres database.
     #[arg(long)]
     pub create: bool,
     /// Restore only table data.
@@ -3092,6 +3100,9 @@ pub struct RestoreArgs {
     /// Print the pg_restore command and redacted environment without executing.
     #[arg(long)]
     pub dry_run: bool,
+    /// Confirm the restore into a production target.
+    #[arg(long)]
+    pub confirm_production: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -3132,6 +3143,15 @@ pub struct RestoreDrillArgs {
     pub connection: ConnectionOptions,
 }
 
+fn typed_delimiter(
+    typed: Option<&str>,
+    format: crate::transfer::TransferFormat,
+) -> Result<Option<u8>, Diagnostic> {
+    typed
+        .map(|typed| crate::transfer::parse_delimiter(typed, format))
+        .transpose()
+}
+
 fn run_import(
     args: &ImportArgs,
     paths: &Paths,
@@ -3151,6 +3171,8 @@ fn run_import(
             },
         ));
     };
+
+    let delimiter = typed_delimiter(args.delimiter.as_deref(), format)?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -3174,22 +3196,46 @@ fn run_import(
         .next_action("pass --confirm-production if this import is intentional"));
     }
 
-    let data = std::fs::read(&args.file).map_err(|e| {
+    let unreadable = |e: std::io::Error| {
         Diagnostic::new(
             DiagnosticKind::Usage,
             format!("could not read import file {}: {e}", args.file.display()),
             "reading input file",
         )
         .next_action("verify that the file exists and is readable")
-    })?;
+    };
+    let mut file = std::fs::File::open(&args.file).map_err(unreadable)?;
+    // The start is read first and put back, so that a pipe works too.
+    let mut start = Vec::new();
+    std::io::Read::by_ref(&mut file)
+        .take(64 * 1024)
+        .read_to_end(&mut start)
+        .map_err(unreadable)?;
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        // A pipe can stall, and a read that waits for it could not be cancelled.
+        file.read_to_end(&mut start).map_err(unreadable)?;
+    }
 
-    let delimiter = if let Some(ref d) = args.delimiter {
-        d.as_bytes().first().copied().unwrap_or(b',')
-    } else if args.format == CliTransferFormat::Tsv {
-        b'\t'
-    } else {
-        let sample = String::from_utf8_lossy(&data[..data.len().min(4096)]);
-        crate::transfer::detect_csv_delimiter(&sample)
+    let delimiter = match (delimiter, format) {
+        (Some(delimiter), _) => delimiter,
+        (None, crate::transfer::TransferFormat::Tsv) => b'\t',
+        (None, crate::transfer::TransferFormat::Csv) if !args.no_header => {
+            let found = crate::transfer::detect_csv_delimiter(&String::from_utf8_lossy(&start));
+            if found != b',' {
+                writeln!(
+                    err,
+                    "The header line separates its fields with {}. Pass --delimiter to choose.",
+                    match found {
+                        b'\t' => "tabs",
+                        b';' => "semicolons",
+                        _ => "pipes",
+                    }
+                )
+                .map_err(io_diagnostic)?;
+            }
+            found
+        }
+        (None, _) => b',',
     };
 
     let options = crate::transfer::ImportOptions {
@@ -3199,7 +3245,10 @@ fn run_import(
         format,
         delimiter,
         has_header: !args.no_header,
-        null_string: args.null.clone(),
+        null_string: args
+            .null
+            .clone()
+            .unwrap_or_else(|| format.default_null().to_owned()),
         quote: b'"',
         escape: b'"',
         columns: Vec::new(),
@@ -3214,14 +3263,16 @@ fn run_import(
         )
         .await
         .value?;
-        let res = until_answered(&session, err, session.execute_import(&options, &data)).await;
+        let source = std::io::Cursor::new(start).chain(file);
+        let import = session.execute_import_from(&options, source);
+        let res = until_answered(&session, err, import).await;
         drop(session);
         res
     })?;
 
     if options.format == crate::transfer::TransferFormat::Tsv
         && options.has_header
-        && !data.is_empty()
+        && result.bytes_processed > 0
     {
         writeln!(
             err,
@@ -3282,6 +3333,7 @@ fn run_export(
     };
     // Refuse an argument COPY cannot read before connecting.
     crate::transfer::export_source(&query_or_table)?;
+    let delimiter = typed_delimiter(args.delimiter.as_deref(), format)?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -3315,13 +3367,10 @@ fn run_export(
         Export::check_destination(destination, args.force)?;
     }
 
-    let delimiter = if let Some(ref d) = args.delimiter {
-        d.as_bytes().first().copied().unwrap_or(b',')
-    } else if args.format == CliTransferFormat::Tsv {
-        b'\t'
-    } else {
-        b','
-    };
+    let delimiter = delimiter.unwrap_or(match format {
+        crate::transfer::TransferFormat::Tsv => b'\t',
+        _ => b',',
+    });
 
     let options = crate::transfer::ExportOptions {
         query: query_or_table,
@@ -3329,7 +3378,10 @@ fn run_export(
         format,
         delimiter,
         has_header: !args.no_header,
-        null_string: args.null.clone(),
+        null_string: args
+            .null
+            .clone()
+            .unwrap_or_else(|| format.default_null().to_owned()),
         quote: b'"',
         escape: b'"',
     };
@@ -3416,33 +3468,19 @@ fn run_backup(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    let format = args.format.to_domain();
+    if !args.dry_run {
+        crate::transfer::backup_file::check_destination(&args.output, format, args.force)?;
+    }
     let target = authenticate_target(target, &loaded.config)?;
 
-    if args.output.exists() && !args.force && !args.dry_run {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!(
-                "refusing to overwrite existing file {}",
-                args.output.display()
-            ),
-            "backing up database with ignatius backup",
-        )
-        .likely_cause("the target output backup file already exists")
-        .next_action("pass --force to overwrite the file"));
-    }
-
-    let host_str = match &target.host {
-        crate::connection::Host::Tcp(h) => Some(h.clone()),
-        crate::connection::Host::Socket(s) => Some(s.display().to_string()),
-    };
-
-    let options = crate::transfer::BackupOptions {
+    let connection = crate::transfer::ToolConnection::for_target(&target)?;
+    check_tool_trust(&connection, "pg_dump", args.dry_run)?;
+    let mut options = crate::transfer::BackupOptions {
         database: target.database.clone(),
-        host: host_str,
-        port: Some(target.port),
-        user: Some(target.user.clone()),
+        connection,
         output_path: args.output.display().to_string(),
-        format: args.format.to_domain(),
+        format,
         schema: args.schema.clone(),
         table: args.table.clone(),
         clean: args.clean,
@@ -3451,42 +3489,47 @@ fn run_backup(
         schema_only: args.schema_only,
         verbose: args.verbose,
     };
-
-    use secrecy::ExposeSecret;
-    let password = target.password.as_ref().map(|p| p.expose_secret());
+    let password = crate::transfer::client_tool::tool_password(&target);
 
     if args.dry_run {
-        let (cmd, cmd_args, env) = crate::transfer::build_pg_dump_command(&options, password, true);
-        writeln!(out, "Command: {} {}", cmd, cmd_args.join(" ")).map_err(io_diagnostic)?;
-        for (k, v) in env {
-            writeln!(out, "Env: {k}={v}").map_err(io_diagnostic)?;
+        let command = crate::transfer::build_pg_dump_command(&options, password, true);
+        return write_tool_command(out, &command);
+    }
+
+    let pending =
+        crate::transfer::backup_file::PendingBackup::create(&args.output, format, args.force)?;
+    options.output_path = pending.partial().display().to_string();
+    let command = crate::transfer::build_pg_dump_command(&options, password, false);
+    let ended = match client_tools::run_tool(&command, err, |_| {}) {
+        Ok(ended) => ended,
+        Err(diagnostic) => {
+            let _ = pending.discard();
+            return Err(diagnostic);
         }
-        return Ok(ExitCode::Success);
-    }
-
-    let (cmd, cmd_args, env) = crate::transfer::build_pg_dump_command(&options, password, false);
-    let mut process = std::process::Command::new(&cmd);
-    process.args(&cmd_args);
-    for (k, v) in env {
-        process.env(k, v);
-    }
-
-    let status = process.status().map_err(|e| {
-        Diagnostic::new(
-            DiagnosticKind::Internal,
-            format!("could not execute {cmd}: {e}"),
-            "running pg_dump subprocess",
-        )
-        .next_action("ensure PostgreSQL client utilities (pg_dump) are installed and on PATH")
-    })?;
-
-    if !status.success() {
+    };
+    if !ended.success {
+        let left = pending.discard();
+        if ended.interrupted {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                format!("the backup was cancelled; {left}"),
+                "backing up database",
+            ));
+        }
+        client_tools::ask_the_server(&target, configured_statement_timeout(&loaded.config))
+            .map_err(|mut diagnostic| {
+                diagnostic.headline.push_str("; ");
+                diagnostic.headline.push_str(&left);
+                diagnostic
+            })?;
         return Err(Diagnostic::new(
-            DiagnosticKind::Internal,
-            format!("pg_dump exited with error code {:?}", status.code()),
+            DiagnosticKind::Query,
+            format!("pg_dump reported an error; {left}"),
             "backing up database",
-        ));
+        )
+        .next_action("correct what the pg_dump message above names, then run the backup again"));
     }
+    pending.publish()?;
 
     writeln!(
         err,
@@ -3494,6 +3537,36 @@ fn run_backup(
         args.output.display()
     )
     .map_err(io_diagnostic)?;
+    Ok(ExitCode::Success)
+}
+
+/// Refuses a client tool that cannot verify the server the way it was asked to.
+///
+/// A dry run runs nothing, so there a missing tool is not a reason to stop.
+fn check_tool_trust(
+    connection: &crate::transfer::ToolConnection,
+    tool: &str,
+    dry_run: bool,
+) -> Result<(), Diagnostic> {
+    if !connection.needs_system_roots() {
+        return Ok(());
+    }
+    match client_tools::tool_version(tool) {
+        Err(_) if dry_run => Ok(()),
+        version => crate::transfer::client_tool::check_system_roots(connection, tool, version?),
+    }
+}
+
+/// Prints a client tool's command line and environment for a dry run.
+fn write_tool_command(
+    out: &mut impl Write,
+    (tool, arguments, environment): &client_tools::ToolCommand,
+) -> Result<ExitCode, Diagnostic> {
+    let line = crate::transfer::client_tool::display_command(tool, arguments);
+    writeln!(out, "Command: {line}").map_err(io_diagnostic)?;
+    for (name, value) in environment {
+        writeln!(out, "Env: {name}={value}").map_err(io_diagnostic)?;
+    }
     Ok(ExitCode::Success)
 }
 
@@ -3513,27 +3586,46 @@ fn run_restore(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
-    let target = authenticate_target(target, &loaded.config)?;
+    let attempted = "restoring database with ignatius restore";
 
-    if !args.input.exists() && !args.dry_run {
+    if !args.dry_run {
+        if target.environment.is_production() && !args.confirm_production {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "refusing to restore into a production database without confirmation",
+                attempted,
+            )
+            .likely_cause("target is classified as production")
+            .next_action("pass --confirm-production if this restore is intentional"));
+        }
+        if target.read_only {
+            return Err(read_only_restore_refusal(attempted));
+        }
+        if !args.input.exists() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("backup file does not exist: {}", args.input.display()),
+                attempted,
+            )
+            .next_action("verify the backup file path"));
+        }
+    }
+    if args.clean && args.create {
         return Err(Diagnostic::new(
             DiagnosticKind::Usage,
-            format!("backup file does not exist: {}", args.input.display()),
-            "restoring database with ignatius restore",
+            "--clean with --create is refused; nothing was sent",
+            attempted,
         )
-        .next_action("verify the backup file path"));
+        .likely_cause("together they drop the whole database named in the archive, not the target")
+        .next_action("drop that database yourself, then restore with --create alone"));
     }
+    let target = authenticate_target(target, &loaded.config)?;
 
-    let host_str = match &target.host {
-        crate::connection::Host::Tcp(h) => Some(h.clone()),
-        crate::connection::Host::Socket(s) => Some(s.display().to_string()),
-    };
-
+    let connection = crate::transfer::ToolConnection::for_target(&target)?;
+    check_tool_trust(&connection, "pg_restore", args.dry_run)?;
     let options = crate::transfer::RestoreOptions {
         database: target.database.clone(),
-        host: host_str,
-        port: Some(target.port),
-        user: Some(target.user.clone()),
+        connection,
         input_path: args.input.display().to_string(),
         clean: args.clean,
         create: args.create,
@@ -3542,42 +3634,76 @@ fn run_restore(
         exit_on_error: false,
         verbose: args.verbose,
     };
-
-    use secrecy::ExposeSecret;
-    let password = target.password.as_ref().map(|p| p.expose_secret());
+    let password = crate::transfer::client_tool::tool_password(&target);
 
     if args.dry_run {
-        let (cmd, cmd_args, env) =
-            crate::transfer::build_pg_restore_command(&options, password, true);
-        writeln!(out, "Command: {} {}", cmd, cmd_args.join(" ")).map_err(io_diagnostic)?;
-        for (k, v) in env {
-            writeln!(out, "Env: {k}={v}").map_err(io_diagnostic)?;
+        let command = crate::transfer::build_pg_restore_command(&options, password, true);
+        return write_tool_command(out, &command);
+    }
+
+    let timeout = configured_statement_timeout(&loaded.config);
+    let restored_into = if args.create {
+        check_restore_create(&args.input, &target, timeout)?
+    } else {
+        target.database.clone()
+    };
+
+    let command = crate::transfer::build_pg_restore_command(&options, password, false);
+    let mut messages = crate::transfer::client_tool::RestoreMessages::default();
+    let ended = client_tools::run_tool(&command, err, |line| messages.read(line))?;
+    if !ended.success {
+        let partial = format!(
+            "{} may now hold only a part of the archive{}",
+            crate::query::identifiers::quote_identifier(&restored_into),
+            if args.clean {
+                ", and objects that --clean dropped may be missing"
+            } else {
+                ""
+            }
+        );
+        let check = "check the database before you use it or restore again; nothing is rolled back";
+        if ended.interrupted {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                format!("the restore was cancelled; {partial}"),
+                "restoring database",
+            )
+            .next_action(check));
         }
-        return Ok(ExitCode::Success);
-    }
-
-    let (cmd, cmd_args, env) = crate::transfer::build_pg_restore_command(&options, password, false);
-    let mut process = std::process::Command::new(&cmd);
-    process.args(&cmd_args);
-    for (k, v) in env {
-        process.env(k, v);
-    }
-
-    let status = process.status().map_err(|e| {
-        Diagnostic::new(
-            DiagnosticKind::Internal,
-            format!("could not execute {cmd}: {e}"),
-            "running pg_restore subprocess",
+        let server = client_tools::ask_the_server(&target, timeout).map_err(|mut diagnostic| {
+            if diagnostic.kind == DiagnosticKind::Connection {
+                diagnostic
+                    .headline
+                    .push_str("; if it was lost during the restore, ");
+                diagnostic.headline.push_str(&partial);
+            }
+            diagnostic
+        })?;
+        let tool = client_tools::tool_version("pg_restore")?;
+        let harmless = server.is_some_and(|server| {
+            crate::transfer::client_tool::sends_unknown_setting(tool, server)
+                && messages.only_the_unknown_setting_failed()
+        });
+        if !harmless {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                match messages.errors_ignored() {
+                    Some(count) => {
+                        format!("pg_restore went on after {count} error(s); {partial}")
+                    }
+                    None => format!("pg_restore stopped with an error; {partial}"),
+                },
+                "restoring database",
+            )
+            .likely_cause("see the pg_restore messages above")
+            .next_action(check));
+        }
+        writeln!(
+            err,
+            "The error above is harmless: pg_restore {tool} sets transaction_timeout, which this \
+             server does not have. pg_restore counted no other error."
         )
-        .next_action("ensure PostgreSQL client utilities (pg_restore) are installed and on PATH")
-    })?;
-
-    if !status.success() {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Internal,
-            format!("pg_restore exited with error code {:?}", status.code()),
-            "restoring database",
-        ));
+        .map_err(io_diagnostic)?;
     }
 
     writeln!(
@@ -3587,6 +3713,66 @@ fn run_restore(
     )
     .map_err(io_diagnostic)?;
     Ok(ExitCode::Success)
+}
+
+fn read_only_restore_refusal(attempted: &str) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Usage,
+        "refusing to restore through a read-only connection",
+        attempted,
+    )
+    .likely_cause("--read-only was passed, or the profile sets read-only = true")
+    .next_action("use a connection that may write if this restore is intentional")
+}
+
+/// Checks that `pg_restore --create` can make the database it would restore into,
+/// and returns its name.
+///
+/// The name comes from the archive. When that database exists, `pg_restore`
+/// reports that it could not create it and then restores into it all the same.
+fn check_restore_create(
+    archive: &Path,
+    target: &crate::connection::ConnectionTarget,
+    timeout: std::time::Duration,
+) -> Result<String, Diagnostic> {
+    let refuse = |headline: String, action: &str| {
+        Diagnostic::new(DiagnosticKind::Usage, headline, "restoring with --create")
+            .next_action(action)
+    };
+    let listing = pg_restore_list(archive)?;
+    let Some(name) = crate::transfer::client_tool::archive_database(&listing) else {
+        return Err(refuse(
+            "the archive does not name the database it was made from; nothing was sent".to_owned(),
+            "create the database yourself and restore into it without --create",
+        ));
+    };
+    let shown = crate::query::identifiers::quote_identifier(name);
+    let tool = client_tools::tool_version("pg_restore")?;
+    let (exists, server) = runtime()?.block_on(async {
+        let session = crate::postgres::session::connect_reported(target, timeout)
+            .await
+            .value?;
+        let exists = session.drill_database_exists(name).await?;
+        Ok::<_, Diagnostic>((exists, session.info().server_version.clone()))
+    })?;
+    if exists {
+        return Err(refuse(
+            format!("--create would create {shown}, which already exists; nothing was restored"),
+            "leave out --create and name that database as the target to restore into it",
+        ));
+    }
+    if let Some(server) = crate::transfer::client_tool::major_version(&server)
+        && crate::transfer::client_tool::sends_unknown_setting(tool, server)
+    {
+        return Err(refuse(
+            format!(
+                "--create needs a pg_restore older than 17 on PostgreSQL {server}, and this is \
+                 {tool}; nothing was restored"
+            ),
+            "create the database yourself and restore into it without --create",
+        ));
+    }
+    Ok(name.to_owned())
 }
 
 /// Runs `pg_restore --list` and returns its bounded stdout.
@@ -3672,6 +3858,13 @@ fn run_restore_drill(
         .likely_cause("the connection target is classified as production")
         .next_action("pass --allow-production when you intend to drill against this server"));
     }
+    if target.read_only && !args.dry_run {
+        return Err(read_only_restore_refusal("running the restore drill"));
+    }
+
+    let tool = client_tools::tool_version("pg_restore")?;
+    let connection = crate::transfer::ToolConnection::for_target(&target)?;
+    crate::transfer::client_tool::check_system_roots(&connection, "pg_restore", tool)?;
 
     let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let scratch = args
@@ -3687,6 +3880,7 @@ fn run_restore_drill(
         format,
         keep: args.keep,
         drop_on_failure: args.drop_on_failure,
+        environment: connection.environment,
     };
 
     if args.dry_run {
@@ -3707,34 +3901,12 @@ fn run_restore_drill(
         return Ok(ExitCode::Success);
     }
 
-    let host_str = match &target.host {
-        crate::connection::Host::Tcp(host) => Some(host.clone()),
-        crate::connection::Host::Socket(socket) => Some(socket.display().to_string()),
-    };
-    let restore_options = crate::transfer::RestoreOptions {
-        database: scratch.clone(),
-        host: host_str,
-        port: Some(target.port),
-        user: Some(target.user.clone()),
-        input_path: args.backup.display().to_string(),
-        clean: false,
-        create: false,
-        data_only: false,
-        schema_only: false,
-        exit_on_error: true,
-        verbose: false,
-    };
-    use secrecy::ExposeSecret;
-    let password = target.password.as_ref().map(|value| value.expose_secret());
-    let (cmd, cmd_args, env) =
-        crate::transfer::build_pg_restore_command(&restore_options, password, false);
-
     let started = std::time::Instant::now();
     let runtime = runtime()?;
     // The scratch database is the user's own work: creating and dropping it can
     // wait for a checkpoint, and measuring it takes longer the larger it is.
     let timeout = configured_statement_timeout(&loaded.config);
-    let source_relations = runtime.block_on(async {
+    let (source_relations, server, endpoint) = runtime.block_on(async {
         let session = crate::postgres::session::connect_reported(&target, timeout)
             .await
             .value?;
@@ -3758,8 +3930,28 @@ fn run_restore_drill(
         }
         let count = session.drill_user_relation_count().await?;
         session.drill_create_database(&scratch).await?;
-        Ok(count)
+        Ok((
+            count,
+            crate::transfer::client_tool::major_version(&session.info().server_version),
+            session.connected_endpoint().clone(),
+        ))
     })?;
+    // Of several hosts, only the one that was just used has the scratch database.
+    let target = target.for_endpoint(&endpoint);
+    let unknown_setting = server
+        .is_some_and(|server| crate::transfer::client_tool::sends_unknown_setting(tool, server));
+    let command = crate::transfer::build_pg_restore_command(
+        &crate::transfer::RestoreOptions {
+            database: scratch.clone(),
+            connection: crate::transfer::ToolConnection::for_target(&target)?,
+            input_path: args.backup.display().to_string(),
+            // It would stop at the setting. Then the count of errors decides.
+            exit_on_error: !unknown_setting,
+            ..crate::transfer::RestoreOptions::default()
+        },
+        crate::transfer::client_tool::tool_password(&target),
+        false,
+    );
 
     let mut report = crate::drill::DrillReport {
         source_database: target.database.clone(),
@@ -3776,7 +3968,7 @@ fn run_restore_drill(
         failure: None,
     };
 
-    let restore_failure = run_drill_restore(&cmd, &cmd_args, &env);
+    let restore_failure = run_drill_restore(&command, unknown_setting);
     if let Some(reason) = restore_failure {
         report.outcome = crate::drill::DrillOutcome::Failed;
         report.failure = Some(reason);
@@ -3880,12 +4072,17 @@ fn run_restore_drill(
 }
 
 /// Runs `pg_restore` with bounded, redacted diagnostics.
-fn run_drill_restore(cmd: &str, cmd_args: &[String], env: &[(String, String)]) -> Option<String> {
+///
+/// `unknown_setting` says that one statement of it is known to fail on this server.
+fn run_drill_restore(
+    (cmd, cmd_args, env): &client_tools::ToolCommand,
+    unknown_setting: bool,
+) -> Option<String> {
+    use crate::transfer::client_tool::{RestoreMessages, UNKNOWN_SETTING};
+
     let mut process = std::process::Command::new(cmd);
     process.args(cmd_args).stdin(std::process::Stdio::null());
-    for (key, value) in env {
-        process.env(key, value);
-    }
+    client_tools::set_environment(&mut process, env);
     let output = match process.output() {
         Ok(output) => output,
         Err(error) => {
@@ -3900,11 +4097,22 @@ fn run_drill_restore(cmd: &str, cmd_args: &[String], env: &[(String, String)]) -
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let detail = if stderr.trim().is_empty() {
+    let mut detail = if stderr.trim().is_empty() {
         stdout.as_ref()
     } else {
         stderr.as_ref()
     };
+    if unknown_setting {
+        let mut messages = RestoreMessages::default();
+        stderr.lines().for_each(|line| messages.read(line));
+        if messages.only_the_unknown_setting_failed() {
+            return None;
+        }
+        // Report the error that counts, not the expected one before it.
+        if let Some((_, rest)) = detail.split_once(UNKNOWN_SETTING) {
+            detail = rest;
+        }
+    }
     let redacted = crate::diagnostics::redaction::redact_text(detail);
     Some(crate::drill::bounded(
         &format!(
@@ -4121,7 +4329,11 @@ async fn print_until_ctrl_c(out: &mut impl Write, bytes: &[u8]) -> Result<(), Di
             )
             .next_action("use --output to keep a result of this size in a file"));
         }
-        out.write_all(chunk).map_err(io_diagnostic)?;
+        match out.write_all(chunk) {
+            // The reader, such as `head`, has all it wanted.
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
+            written => written.map_err(io_diagnostic)?,
+        }
     }
     Ok(())
 }

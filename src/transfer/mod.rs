@@ -10,6 +10,12 @@ use crate::query::statements::{
     Strings, ends_in_line_comment, legacy_count_refusal, scan, single_statement, strip_comments,
 };
 use std::fmt;
+use std::io::{self, BufRead};
+
+pub mod backup_file;
+pub mod client_tool;
+
+pub use client_tool::ToolConnection;
 
 #[cfg(test)]
 mod tests;
@@ -45,6 +51,17 @@ impl TransferFormat {
             Self::Csv => "csv",
             Self::Tsv => "tsv",
             Self::Binary => "binary",
+        }
+    }
+
+    /// How a NULL is written when nothing else was asked for: as `COPY` itself
+    /// writes it. In the text format that is `\N`, which no text value can be
+    /// taken for, because `COPY` doubles a backslash that belongs to the data.
+    #[must_use]
+    pub const fn default_null(&self) -> &'static str {
+        match self {
+            Self::Tsv => "\\N",
+            Self::Csv | Self::Binary => "",
         }
     }
 }
@@ -211,12 +228,8 @@ impl BackupFormat {
 pub struct BackupOptions {
     /// Target database name.
     pub database: String,
-    /// Database host.
-    pub host: Option<String>,
-    /// Database port.
-    pub port: Option<u16>,
-    /// Database user.
-    pub user: Option<String>,
+    /// How the tool reaches the server.
+    pub connection: ToolConnection,
     /// Output file or directory path.
     pub output_path: String,
     /// Backup format.
@@ -241,9 +254,7 @@ impl Default for BackupOptions {
     fn default() -> Self {
         Self {
             database: String::new(),
-            host: None,
-            port: None,
-            user: None,
+            connection: ToolConnection::default(),
             output_path: String::new(),
             format: BackupFormat::Custom,
             schema: None,
@@ -262,17 +273,13 @@ impl Default for BackupOptions {
 pub struct RestoreOptions {
     /// Target database name.
     pub database: String,
-    /// Database host.
-    pub host: Option<String>,
-    /// Database port.
-    pub port: Option<u16>,
-    /// Database user.
-    pub user: Option<String>,
+    /// How the tool reaches the server.
+    pub connection: ToolConnection,
     /// Input file or directory path.
     pub input_path: String,
     /// Clean (drop) database objects prior to restore.
     pub clean: bool,
-    /// Create the database before restoring into it.
+    /// Create the database named in the archive and restore into that one.
     pub create: bool,
     /// Restore only data.
     pub data_only: bool,
@@ -297,33 +304,53 @@ pub struct ImportResult {
     pub status: String,
 }
 
-/// `data` without its header line, in the text format TSV uses.
+/// Reads past the header line, in the text format TSV uses, and returns how many
+/// bytes it took.
 ///
 /// `COPY` takes `HEADER` for that format only from PostgreSQL 15, so the client
 /// drops the line for every version. A line ends as `COPY` ends it: at a line
 /// feed, a carriage return or both, unless a backslash comes first.
-#[must_use]
-pub fn without_text_header(data: &[u8]) -> &[u8] {
-    let mut index = 0;
-    while let Some(byte) = data.get(index) {
-        index += match byte {
-            b'\\' => 2,
-            b'\r' if data.get(index + 1) == Some(&b'\n') => return &data[index + 2..],
-            b'\r' | b'\n' => return &data[index + 1..],
-            _ => 1,
-        };
+///
+/// # Errors
+///
+/// Returns the error of the source.
+pub fn skip_text_header(source: &mut impl BufRead) -> io::Result<u64> {
+    let mut taken = 0;
+    let mut escaped = false;
+    loop {
+        let buffer = source.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(taken);
+        }
+        let mut end = None;
+        for (index, byte) in buffer.iter().enumerate() {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if matches!(byte, b'\r' | b'\n') {
+                end = Some((index + 1, *byte));
+                break;
+            }
+        }
+        let (used, last) = end.unwrap_or((buffer.len(), 0));
+        source.consume(used);
+        taken += used as u64;
+        if last == b'\r' && source.fill_buf()?.first() == Some(&b'\n') {
+            source.consume(1);
+            taken += 1;
+        }
+        if last != 0 {
+            return Ok(taken);
+        }
     }
-    &[]
 }
 
 /// The refusal for a TSV export with a header from a server whose `COPY` cannot
 /// write one. An unreadable version is left for the server to judge.
 #[must_use]
 pub fn text_header_refusal(options: &ExportOptions, server_version: &str) -> Option<Diagnostic> {
-    let digits = server_version
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(server_version.len());
-    let major: u32 = server_version[..digits].parse().ok()?;
+    let major = client_tool::major_version(server_version)?;
     (options.format == TransferFormat::Tsv && options.has_header && major < 15).then(|| {
         Diagnostic::new(
             DiagnosticKind::Usage,
@@ -337,7 +364,7 @@ pub fn text_header_refusal(options: &ExportOptions, server_version: &str) -> Opt
 
 /// Builds the PostgreSQL `COPY ... FROM STDIN` SQL statement.
 ///
-/// A TSV header is not part of the statement: see [`without_text_header`].
+/// A TSV header is not part of the statement: see [`skip_text_header`].
 #[must_use]
 pub fn build_copy_from_sql(options: &ImportOptions) -> String {
     let target = if options.schema.is_empty() {
@@ -535,46 +562,82 @@ pub fn build_copy_to_sql(options: &ExportOptions) -> Result<String, Diagnostic> 
     })
 }
 
-/// Automatically detects the CSV/TSV delimiter by analyzing candidate characters outside quotes.
+/// Reads the delimiter of a CSV file from its header line.
+///
+/// A comma outside quotes settles it. Only a header without one can name
+/// another: a tab, semicolon or pipe, the most frequent first. The lines below
+/// the header hold data, where such a character says nothing about the format.
 #[must_use]
 pub fn detect_csv_delimiter(sample: &str) -> u8 {
-    let candidates = *b",\t;|";
-    let mut scores = [0usize; 4];
-
-    for line in sample.lines().take(20) {
-        let mut in_quotes = false;
-        let mut line_counts = [0usize; 4];
-
-        for &b in line.as_bytes() {
-            if b == b'"' {
-                in_quotes = !in_quotes;
-            } else if !in_quotes {
-                for (idx, &candidate) in candidates.iter().enumerate() {
-                    if b == candidate {
-                        line_counts[idx] += 1;
-                    }
+    let mut counts = [(b',', 0_usize), (b'\t', 0), (b';', 0), (b'|', 0)];
+    let mut in_quotes = false;
+    for byte in sample.bytes() {
+        match byte {
+            b'"' => in_quotes = !in_quotes,
+            _ if in_quotes => {}
+            b'\r' | b'\n' => break,
+            _ => {
+                if let Some((_, count)) = counts.iter_mut().find(|(name, _)| *name == byte) {
+                    *count += 1;
                 }
             }
         }
-
-        for (idx, count) in line_counts.iter().enumerate() {
-            if *count > 0 {
-                scores[idx] += *count;
-            }
+    }
+    if counts[0].1 > 0 {
+        return b',';
+    }
+    let mut best = counts[0];
+    for candidate in counts {
+        if candidate.1 > best.1 {
+            best = candidate;
         }
     }
+    best.0
+}
 
-    // Default to comma if no candidate is detected
-    let mut best_idx = 0;
-    let mut best_score = 0;
-    for (idx, &score) in scores.iter().enumerate() {
-        if score > best_score {
-            best_score = score;
-            best_idx = idx;
+/// Reads a typed `--delimiter` for this format.
+///
+/// `COPY` takes one single-byte character. A tab may also be typed as `\t`,
+/// because most shells make a real one hard to type.
+///
+/// # Errors
+///
+/// Refuses anything else, and a delimiter for a format that has a fixed one or
+/// none, rather than using a part of it or ignoring it.
+pub fn parse_delimiter(typed: &str, format: TransferFormat) -> Result<u8, Diagnostic> {
+    let refuse = |headline: String, action: &str| {
+        Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("{headline}; nothing was sent"),
+            "reading --delimiter",
+        )
+        .next_action(action))
+    };
+    let delimiter = match typed.as_bytes() {
+        b"\\t" => b'\t',
+        [byte] if byte.is_ascii() => *byte,
+        _ => {
+            return refuse(
+                format!("--delimiter takes one ASCII character, not {typed:?}"),
+                "pass one character, for example ';', or '\\t' for a tab",
+            );
         }
+    };
+    match format {
+        TransferFormat::Csv if matches!(delimiter, b'"' | b'\r' | b'\n' | 0) => refuse(
+            format!("{typed:?} cannot separate the fields of a CSV file"),
+            "pass another character, for example ';'",
+        ),
+        TransferFormat::Tsv if delimiter != b'\t' => refuse(
+            "--format tsv always separates fields with a tab".to_owned(),
+            "leave out --delimiter, or use --format csv with it",
+        ),
+        TransferFormat::Binary => refuse(
+            "--format binary has no delimiter".to_owned(),
+            "leave out --delimiter, or use --format csv with it",
+        ),
+        TransferFormat::Csv | TransferFormat::Tsv => Ok(delimiter),
     }
-
-    candidates[best_idx]
 }
 
 /// Parses a CSV or TSV sample into header columns and sample rows.
@@ -707,20 +770,7 @@ pub fn build_pg_dump_command(
     args.push("-F".to_owned());
     args.push(options.format.flag_arg().to_owned());
 
-    if let Some(host) = &options.host {
-        args.push("-h".to_owned());
-        args.push(host.clone());
-    }
-
-    if let Some(port) = options.port {
-        args.push("-p".to_owned());
-        args.push(port.to_string());
-    }
-
-    if let Some(user) = &options.user {
-        args.push("-U".to_owned());
-        args.push(user.clone());
-    }
+    options.connection.push_arguments(&mut args);
 
     if options.clean {
         args.push("--clean".to_owned());
@@ -744,20 +794,21 @@ pub fn build_pg_dump_command(
 
     if let Some(schema) = &options.schema {
         args.push("-n".to_owned());
-        args.push(schema.clone());
+        args.push(client_tool::exact_schema_pattern(schema));
     }
 
     if let Some(table) = &options.table {
         args.push("-t".to_owned());
-        args.push(table.clone());
+        args.push(client_tool::exact_table_pattern(table));
     }
 
     args.push("-f".to_owned());
     args.push(options.output_path.clone());
 
-    args.push(options.database.clone());
+    args.push("-d".to_owned());
+    args.push(client_tool::database_argument(&options.database));
 
-    let mut env = Vec::new();
+    let mut env = options.connection.environment.clone();
     if let Some(pass) = password {
         let val = if redact {
             crate::diagnostics::redaction::REDACTED.to_owned()
@@ -779,23 +830,10 @@ pub fn build_pg_restore_command(
 ) -> (String, Vec<String>, Vec<(String, String)>) {
     let mut args = Vec::new();
 
-    if let Some(host) = &options.host {
-        args.push("-h".to_owned());
-        args.push(host.clone());
-    }
-
-    if let Some(port) = options.port {
-        args.push("-p".to_owned());
-        args.push(port.to_string());
-    }
-
-    if let Some(user) = &options.user {
-        args.push("-U".to_owned());
-        args.push(user.clone());
-    }
+    options.connection.push_arguments(&mut args);
 
     args.push("-d".to_owned());
-    args.push(options.database.clone());
+    args.push(client_tool::database_argument(&options.database));
 
     if options.clean {
         args.push("--clean".to_owned());
@@ -823,7 +861,7 @@ pub fn build_pg_restore_command(
 
     args.push(options.input_path.clone());
 
-    let mut env = Vec::new();
+    let mut env = options.connection.environment.clone();
     if let Some(pass) = password {
         let val = if redact {
             crate::diagnostics::redaction::REDACTED.to_owned()

@@ -171,6 +171,7 @@ fn the_plan_lists_inspect_create_restore_verify_and_drop_in_order() {
         format: ArchiveFormat::Custom,
         keep: false,
         drop_on_failure: false,
+        environment: vec![("PGSSLMODE".to_owned(), "verify-full".to_owned())],
     };
     let summary = parse_toc(LISTING).expect("parse listing");
     let steps = planned_steps(&request, &summary);
@@ -181,7 +182,11 @@ fn the_plan_lists_inspect_create_restore_verify_and_drop_in_order() {
     );
     assert!(steps[1].detail.contains("TEMPLATE template0"));
     assert!(steps[2].detail.contains("--exit-on-error"));
-    assert!(steps[2].detail.contains("PGPASSWORD=[redacted]"));
+    assert!(
+        steps[2]
+            .detail
+            .contains("(PGSSLMODE=verify-full PGPASSWORD=[redacted])")
+    );
     assert!(!steps.iter().any(|step| step.detail.contains("hunter2")));
 }
 

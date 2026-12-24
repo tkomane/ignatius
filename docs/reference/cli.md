@@ -77,7 +77,9 @@ A table trigger function is checked against each table whose trigger uses it, be
 - The extension does not know which event runs which branch. A function that reads the old rows only for `UPDATE` still gets an error for its `INSERT` trigger, which has none. The finding names that trigger.
 - An event trigger function has no table and is checked without one.
 
-Against a production-classified target, `ignatius query`, `ignatius export` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed. In `query` and `export`, `--read-only` also lets a single data statement run, and the server refuses the write.
+Against a production-classified target, `ignatius query`, `ignatius export` and `ignatius bench` refuse any non-read statement unless `--allow-write` is passed. In `query` and `export`, `--read-only` also lets a single data statement run, and the server refuses the write. `ignatius import` and `ignatius restore` need `--confirm-production` there.
+
+`ignatius restore` is not one transaction: after an error the database may hold a part of the archive. `--create` restores into the database named in the archive, not into the target. [Compatibility](../support/compatibility.md#backup-and-restore) has the details, with the TLS policy that `pg_dump` and `pg_restore` get.
 
 ## Exit Codes
 
