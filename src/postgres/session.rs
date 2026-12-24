@@ -42,6 +42,7 @@ use tokio::sync::{Mutex, MutexGuard, TryLockError, watch};
 use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres::{
     AsyncMessage, Client, SimpleColumn, Socket, Transaction, config::SslMode as PgSslMode,
+    types::Type,
 };
 
 /// What is known about a live session.
@@ -3818,9 +3819,7 @@ impl Session {
                         row_cap,
                         budget,
                     ));
-                    if query.structure.is_some() {
-                        original_columns = Some(columns);
-                    }
+                    original_columns = Some(columns);
                 }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
                     let set = result_set.get_or_insert_with(|| {
@@ -3848,14 +3847,18 @@ impl Session {
 
         // Keep the original text and column provenance from the simple
         // query. The separate prepare only enriches the column types, and a
-        // failure here must never turn a successful query into a failed one.
+        // failure here must never turn a successful query into a failed one,
+        // nor end a transaction that the user has open.
+        let may_ask = stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle);
         if !budget.data_is_closed()
             && let Some(set) = result_set
                 .as_mut()
                 .filter(|set| set.is_available() && !set.columns.is_empty())
         {
-            let structure = original_columns.as_deref().zip(query.structure);
-            self.describe_columns(sql, set, budget, structure).await;
+            let sql = may_ask.then_some(sql);
+            let original = original_columns.as_deref().unwrap_or_default();
+            self.describe_columns(sql, set, budget, original, query.structure)
+                .await;
         }
 
         operation.hold_unattributed();
@@ -3872,49 +3875,67 @@ impl Session {
     /// Match the count and names, plus the type OID and modifier when the
     /// original workbench descriptor is available. A failed prepare or
     /// mismatch leaves the result available as server text.
+    ///
+    /// Without `sql` no lookup is sent. The types then come from the
+    /// descriptor that arrived with the rows, which numbers them: the built-in
+    /// ones have a name here and the others stay unnamed.
     async fn describe_columns(
         &self,
-        sql: &str,
+        sql: Option<&str>,
         set: &mut ResultSet,
         budget: &mut RetentionBudget,
-        structure: Option<(&[SimpleColumn], super::structured::EditSettings)>,
+        original: &[SimpleColumn],
+        structure: Option<super::structured::EditSettings>,
     ) {
-        let Ok(statement) = self.client.prepare(sql).await else {
-            return;
-        };
-        let columns = statement.columns();
-        if columns.len() != set.columns.len()
-            || columns
+        let types: Vec<Option<Type>> = match sql {
+            Some(sql) => {
+                let Ok(statement) = self.client.prepare(sql).await else {
+                    return;
+                };
+                let columns = statement.columns();
+                if columns.len() != set.columns.len()
+                    || columns
+                        .iter()
+                        .zip(&set.columns)
+                        .any(|(column, name)| column.name() != name)
+                    || structure.is_some()
+                        && (original.len() != columns.len()
+                            || original.iter().zip(columns).any(|(wire, prepared)| {
+                                wire.type_oid() != prepared.type_().oid()
+                                    || wire.type_modifier() != prepared.type_modifier()
+                            }))
+                {
+                    return;
+                }
+                columns
+                    .iter()
+                    .map(|column| Some(column.type_().clone()))
+                    .collect()
+            }
+            None => original
                 .iter()
-                .zip(&set.columns)
-                .any(|(column, name)| column.name() != name)
-            || structure.is_some_and(|(original, _)| {
-                original.len() != columns.len()
-                    || original.iter().zip(columns).any(|(wire, prepared)| {
-                        wire.type_oid() != prepared.type_().oid()
-                            || wire.type_modifier() != prepared.type_modifier()
-                    })
-            })
+                .map(|column| Type::from_oid(column.type_oid()))
+                .collect(),
+        };
+        if types.len() != set.columns.len()
+            || !matches!(
+                budget.admit_type_names(
+                    types.len(),
+                    types.iter().map(|type_| type_.as_ref().map(Type::name))
+                ),
+                TypeAdmission::Admitted { .. }
+            )
         {
             return;
         }
-        if !matches!(
-            budget.admit_type_names(
-                columns.len(),
-                columns.iter().map(|column| Some(column.type_().name()))
-            ),
-            TypeAdmission::Admitted { .. }
-        ) {
-            return;
-        }
         let _ = set.set_column_types(
-            columns
+            types
                 .iter()
-                .map(|column| Some(column.type_().name().to_owned()))
+                .map(|type_| type_.as_ref().map(|type_| type_.name().to_owned()))
                 .collect(),
         );
-        if let Some((original, before)) = structure {
-            super::structured::describe(&self.client, set, columns, original, budget, before).await;
+        if let Some(before) = structure {
+            super::structured::describe(&self.client, set, &types, original, budget, before).await;
         }
     }
 

@@ -4,7 +4,7 @@ use crate::query::result::{ResultSet, retention_budget::RetentionBudget};
 use crate::structured::{Column, Kind, Origin};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::types::{Kind as PgKind, Type};
-use tokio_postgres::{Client, Column as PgColumn, SimpleColumn};
+use tokio_postgres::{Client, SimpleColumn};
 
 const MAX_CATALOG_TYPES: usize = 128;
 
@@ -38,17 +38,20 @@ pub(super) async fn edit_settings(client: &Client) -> Result<EditSettings, tokio
     })
 }
 
+/// Describes the columns whose type is known. In an open transaction those are
+/// built-in types, which need no question to the catalogue. `SHOW` fails on
+/// nothing that the user's SQL did, so it is asked there too.
 pub(super) async fn describe(
     client: &Client,
     set: &mut ResultSet,
-    columns: &[PgColumn],
+    columns: &[Option<Type>],
     original: &[SimpleColumn],
     budget: &mut RetentionBudget,
     before: EditSettings,
 ) {
     let mut oids = BTreeSet::new();
-    for column in columns {
-        if let Some(oid) = catalog_oid(base_type(column.type_())) {
+    for type_ in columns.iter().flatten() {
+        if let Some(oid) = catalog_oid(base_type(type_)) {
             oids.insert(oid);
             if oids.len() >= MAX_CATALOG_TYPES {
                 break;
@@ -58,7 +61,8 @@ pub(super) async fn describe(
     let rows = catalog(client, oids.into_iter().collect()).await;
     if !columns
         .iter()
-        .any(|column| describe_type(column.type_(), &rows).is_some())
+        .flatten()
+        .any(|type_| describe_type(type_, &rows).is_some())
         || !budget.admit_structured_columns(columns.len())
     {
         return;
@@ -72,9 +76,8 @@ pub(super) async fn describe(
         columns
             .iter()
             .zip(original)
-            .map(|(prepared, wire)| {
-                let mut described =
-                    describe_column(prepared.type_(), &rows, observed_origin(wire))?;
+            .map(|(type_, wire)| {
+                let mut described = describe_column(type_.as_ref()?, &rows, observed_origin(wire))?;
                 if !before.allows(described.kind) || !after.allows(described.kind) {
                     described.origin = None;
                 }

@@ -74,6 +74,7 @@ pub async fn simple_query(client: &InnerClient, query: &str) -> Result<SimpleQue
         responses,
         columns: None,
         command_tag: None,
+        transaction_status: None,
     })
 }
 
@@ -104,7 +105,11 @@ pub async fn transaction_status(client: &InnerClient) -> Result<TransactionStatu
     let Message::ReadyForQuery(body) = responses.next().await? else {
         return Err(Error::unexpected_message());
     };
-    match body.status() {
+    read_status(body.status())
+}
+
+fn read_status(status: u8) -> Result<TransactionStatus, Error> {
+    match status {
         b'I' => Ok(TransactionStatus::Idle),
         b'T' => Ok(TransactionStatus::InTransaction),
         b'E' => Ok(TransactionStatus::FailedTransaction),
@@ -126,6 +131,7 @@ pin_project! {
         responses: Responses,
         columns: Option<Arc<[SimpleColumn]>>,
         command_tag: Option<String>,
+        transaction_status: Option<TransactionStatus>,
     }
 }
 
@@ -133,6 +139,11 @@ impl SimpleQueryStream {
     /// Returns the tag of the last command that completed, such as `INSERT 0 3`.
     pub fn command_tag(&self) -> Option<&str> {
         self.command_tag.as_deref()
+    }
+
+    /// Returns the state that the query left the backend in, once the stream has ended.
+    pub fn transaction_status(&self) -> Option<TransactionStatus> {
+        self.transaction_status
     }
 }
 
@@ -176,7 +187,10 @@ impl Stream for SimpleQueryStream {
                 };
                 Poll::Ready(Some(Ok(SimpleQueryMessage::Row(row))))
             }
-            Message::ReadyForQuery(_) => Poll::Ready(None),
+            Message::ReadyForQuery(body) => {
+                *this.transaction_status = Some(read_status(body.status())?);
+                Poll::Ready(None)
+            }
             _ => Poll::Ready(Some(Err(Error::unexpected_message()))),
         }
     }

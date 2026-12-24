@@ -516,7 +516,7 @@ before trusting anything else.
 - **Ended sessions**: `from_query_error` now gives every command the same answer when the server ends the session: a connection failure, exit `4`.
 - **Signals**: the full-screen client waits for SIGTERM, SIGINT and SIGHUP on Unix. A terminal that is already gone no longer costs the last checkpoint or causes a panic on the way out.
 - **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation. `replication` and any other parameter without effect only get a note.
-- **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it.
+- **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it (addressed by "Commands no longer claim an answer that is wrong or cut" below).
 - **Verification**:
   - Focused, on PostgreSQL 18.7 and 14: `tests/guards_and_connection_contract.rs`, nine tests. All nine fail with the binary of `9a9863a`.
   - Focused, on Linux: `sigint_and_sighup_restore_the_terminal_and_keep_the_draft` runs the client in a pty. It fails with the same old binary.
@@ -634,6 +634,7 @@ before trusting anything else.
 - **Reports with a failed part**: `src/telemetry/missing.rs` holds the reason, for `index-advisor`, `wal-stats` and `pool-stats`.
 - **Signals**: the drafted statement selects from `pg_stat_activity` by PID and start times. When PostgreSQL hides the start time from the role there is no statement, only the reason. `Impact::EndsSession` in `src/query/classify.rs` makes production ask for `pg_terminate_backend`. `pg_cancel_backend` does not ask.
 - **Hypothetical index test**: `CHANGELOG.md`, the key guide and the help no longer promise it. Nothing reaches it.
+- **Column types in a transaction**: `describe_columns` in `src/postgres/session.rs` sends its `prepare` only when the server is idle after the statement. The driver copy now tells that from the answer. In a transaction the numbers of the types come with the rows, and only built-in ones have a name here.
 - **Known gaps, not fixed here**:
   - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.

@@ -1,0 +1,117 @@
+//! Small promises that the release branches left open.
+//!
+//! Set `IGNATIUS_TEST_PG_URI` to run the ones that need a server. Without it
+//! they skip.
+
+#![allow(clippy::print_stderr)]
+
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn uri_or_skip() -> Option<String> {
+    match std::env::var("IGNATIUS_TEST_PG_URI") {
+        Ok(uri) if !uri.is_empty() => Some(uri),
+        _ => {
+            eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+            None
+        }
+    }
+}
+
+/// A name no other test or run uses.
+fn unique(kind: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "ig_{kind}_{}_{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn ignatius(arguments: &[&str]) -> Output {
+    let state = tempfile::tempdir().expect("private directories");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
+    command
+        .env("IGNATIUS_CONFIG_DIR", state.path())
+        .env("IGNATIUS_DATA_DIR", state.path().join("data"));
+    for key in [
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "PGOPTIONS",
+        "PGSERVICE",
+    ] {
+        command.env_remove(key);
+    }
+    command
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ignatius")
+}
+
+/// Runs SQL that must succeed, and gives its last result as CSV without a header.
+fn run(uri: &str, sql: &str) -> String {
+    let output = ignatius(&["query", uri, "--format", "csv", "--no-header", "-c", sql]);
+    assert_eq!(output.status.code(), Some(0), "{sql}\n{}", stderr(&output));
+    stdout(&output).trim_end().to_owned()
+}
+
+/// A schema that is dropped again when the test ends.
+struct Schema {
+    uri: String,
+    name: String,
+}
+
+impl Schema {
+    fn new(kind: &str) -> Option<Self> {
+        let uri = uri_or_skip()?;
+        let name = unique(kind);
+        run(&uri, &format!("CREATE SCHEMA {name}"));
+        Some(Self { uri, name })
+    }
+}
+
+impl Drop for Schema {
+    fn drop(&mut self) {
+        ignatius(&[
+            "query",
+            &self.uri,
+            "-c",
+            &format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name),
+        ]);
+    }
+}
+
+/// The client looks up the types of a result with a request of its own. The
+/// statement here changes the `search_path`, so that request cannot find the
+/// table. Sent inside the transaction, it would end it.
+#[test]
+fn a_type_lookup_never_ends_the_transaction_of_the_user() {
+    let Some(schema) = Schema::new("tx") else {
+        return;
+    };
+    let (uri, name) = (&schema.uri, &schema.name);
+    run(uri, &format!("CREATE TABLE {name}.t (id int)"));
+    let output = ignatius(&[
+        "query",
+        uri,
+        "-c",
+        &format!(
+            "SET search_path = {name}; BEGIN; INSERT INTO t VALUES (3); \
+             SELECT set_config('search_path', 'pg_catalog', true) FROM t; COMMIT"
+        ),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(run(uri, &format!("SELECT id FROM {name}.t")), "3");
+}
