@@ -381,7 +381,7 @@ pub(crate) fn render_footer(
     if let Some(notice) = buffer_notice {
         let remaining = usize::from(area.width).saturating_sub(used + 1);
         let full = sanitize_for_display(notice);
-        let fallback = if full.contains("pinned") {
+        let fallback = if full.starts_with("Buffer") && full.contains("pinned") {
             "Buffer pinned"
         } else {
             &full

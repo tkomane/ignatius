@@ -62,6 +62,34 @@ before trusting anything else.
   - `ddl`, `diff`, `seed`, `mask-rules` and `partition` can write SQL that must stay exact. Whether a terminal should refuse such SQL was a decision for the owner (made in "A terminal is not given SQL that would control it" above).
 - **Verification**: recorded in the pull request.
 
+## Every workbench screen shows its keys at 80x24, and a sweep of the client - 24 December 2026
+
+- **How it was found**: a release build of `9a9863a` was driven in tmux against PostgreSQL 18.7. The sweep opened every `Ctrl+K` screen at 80x24, 120x40 and 42x12, in Unicode and ASCII, and closed it with `Esc`. None panicked, stayed loading or stayed open.
+- **What was wrong**:
+  - The five key rows named as a gap below were cut, and so were those of logical replication, server config, data browser, plan diff, schema snapshot and SQL runbook. The tab names of maintenance were cut too.
+  - Query performance drew no keys when `pg_stat_statements` is missing. Its reset prompt was cut before `[!] to cancel`.
+  - `Model::notices` had no renderer, so a finished export and a saved query were never confirmed on screen.
+  - `/` in Results did nothing, against `docs/design/keymap.md`.
+  - The profile screen took ten lines of a routine's source and did not say so, so there was nothing to scroll.
+  - `execute_maintenance` and `call_routine` took their notices and dropped the operation, which counted them as abandoned. The footer then said so beside the notices themselves.
+  - The last tick of the busy clock arrives after the work ends, so an idle header kept a spinner and `0.0 s`.
+  - `display_signature` put `SETOF` before what `pg_get_function_result` answers, which already says it.
+- **What changed**:
+  - Every hand-built key row uses `hint_rows`, or `keycap_rows` where the keys are drawn as keycaps. `modal_inner_layout` takes the keys and gives them their rows, so a modal that uses it cannot cut one.
+  - `numbered_tabs` draws the tabs of the routine runner and of maintenance.
+  - An export and a save set the footer notice, which the next key clears.
+  - `Operation::deliver_statement` hands notices to a caller that shows them itself. Omitted and shortened notices are still owed to the next report.
+  - Maintenance and query performance mark the selected row with `>` in ASCII. They, and server activity, escape the names, payloads and statements they show.
+- **Limits**: a second row of keys takes one row from the body. In a terminal too short for both, such as 42x12, the last keys are not shown. The workbench footer still names `Esc` where the screen leaves it uncovered.
+- **Known gaps found on the way, not fixed here**:
+  - A chord whose prerequisite is missing does nothing and does not say why: `d` and `y` with no object selected, `n` with no saved profile, `:` with no watch loop. At 80 columns `v` also shows no sign that recording stopped.
+  - The chord guide at 80x24 lists the first 22 keys and does not say that there are more.
+  - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into.
+  - `SIGINT` or `SIGHUP` sent from outside ends the client without restoring the terminal. `SIGTERM` restores it. `Ctrl+C` typed in the client is a key, not a signal.
+  - The tab names of the index advisor, WAL observability and connection pool are still cut at 80x24.
+  - The notices of a maintenance run or a routine call do not scroll. At 80x24 `ANALYZE VERBOSE` of a whole database shows two of them. Each says its number and the total.
+- **Verification**: recorded in the pull request.
+
 ## The routine tables escape what the server sends - 22 December 2026
 
 - **What was wrong**: `ignatius run-routine` and `profile-routine` wrote server text into their tables as it came, so a returned value, a notice, a name or a line of the routine's source could control the terminal or forge output. `SECURITY.md` says no value can.
@@ -260,9 +288,9 @@ before trusting anything else.
   - The rollback mode has a row of its own. At 40 columns it drops its `Mode:` label, so `[PROD]` still fits. When a long status leaves fewer than ten rows, the rule under the signature goes, not the outcome of a call.
 - **Limits**: as below, a second row of keys takes one row from the body, and in a terminal too short for both the last keys are not shown.
 - **Known gaps found on the way, not fixed here**:
-  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time.
+  - Five hand-built key rows are still cut. At 80x24: schema diagram, server activity, maintenance, query performance and snippet library. At 100x30: server activity, query performance and snippet library. `[Esc] Close` is among the lost keys each time (addressed by "Every workbench screen shows its keys at 80x24" above).
   - The tab titles of the index advisor, WAL observability and connection pool are cut at 80x24, so the third tab is partly or wholly out of view. `[1/2/3]` still opens it.
-  - Maintenance and query performance mark the selected row with `▶` in ASCII mode.
+  - Maintenance and query performance mark the selected row with `▶` in ASCII mode (addressed by the same entry).
   - An empty data sync telemetry tab says to press `[s]`, which does nothing.
 - **Verification**: recorded in the pull request.
 

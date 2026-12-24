@@ -247,7 +247,7 @@ impl RoutineSignature {
             .join(", ");
 
         let ret = match &self.return_type {
-            Some(ty) if self.is_set_returning => format!(" -> SETOF {ty}"),
+            // PostgreSQL's own words, which already say `SETOF` or `TABLE`.
             Some(ty) => format!(" -> {ty}"),
             None => String::new(),
         };
