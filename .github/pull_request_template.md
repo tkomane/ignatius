@@ -12,6 +12,15 @@ Report these separately. A skipped test is a skip, not a pass.
 
 <!-- platform, server version, what you observed -->
 
+## Separate QA pass
+
+Written by the principal QA engineer, not by the author. Without it, do not merge.
+
+- [ ] Tests added by the QA engineer:
+- [ ] Signed off at commit:
+
+<!-- What was tried, defects found and fixed, what is unverified. -->
+
 ## Checks
 
 - [ ] Documentation and `CHANGELOG.md` updated in this change, if behaviour changed

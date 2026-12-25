@@ -74,9 +74,21 @@ shipped code.
 - Inspect before writing. Never overwrite a file you have not read.
 - When two changes conflict, keep both behaviours unless one is wrong. A merge
   being inconvenient is not a reason to discard a side.
-- Commits are small, imperative, and explain why. Push verified branches and
-  merge green PRs into main once verification gates pass; do not tag, sign, or
-  publish public releases without owner authority.
+- Commits are small, imperative, and explain why. Do not tag, sign, or publish
+  public releases without owner authority.
+
+## Getting a change merged
+
+This holds for every pull request, whoever or whatever opened it:
+
+1. A dedicated principal QA engineer, separate from the author, writes tests for
+   it and commits them to the same pull request.
+2. The QA engineer signs off the exact commit, or rejects it with a reproduction.
+3. Merge it once that sign-off stands and every check on the head commit is green.
+   Do not ask the owner to review it.
+
+What the QA engineer does is in
+[the agent playbook](docs/operations/agent-playbook.md#quality-assurance-on-every-pull-request).
 
 ## Reporting verification
 

@@ -28,6 +28,11 @@ Main is protected: changes arrive as a pull request, and its required CI checks
 must pass before it can merge. The pre-push hook runs the same gates locally
 first, so a failure is found in seconds rather than after a push.
 
+Every pull request also gets tests from a dedicated principal QA engineer, who did
+not write the change. They are added to your pull request. It is merged once the QA
+engineer has signed it off and every check is green, with no further review by the
+owner.
+
 ## What a good change looks like
 
 - One coherent thing per commit, with an imperative message that explains why

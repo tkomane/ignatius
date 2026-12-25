@@ -1,3 +1,3 @@
-# Requested review owner. Enforced approval depends on the active GitHub ruleset;
-# the 2026-10-25 ruleset requires PRs/checks but sets required approvals to zero.
-* @tkomane
+# No review is requested from anyone, on purpose. A pull request is merged when the
+# principal QA engineer has signed it off and every check is green. The owner does
+# not review pull requests (AGENTS.md, "Getting a change merged").
