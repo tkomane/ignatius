@@ -4938,6 +4938,12 @@ pub struct NotifyArgs {
     pub channel: Option<String>,
     /// Notification payload string (text or JSON).
     pub payload: Option<String>,
+    /// Allow the notification when the target is classified as production.
+    ///
+    /// What listens decides what it does, so without this a production target
+    /// refuses it, as `query` refuses a typed NOTIFY.
+    #[arg(long)]
+    pub allow_write: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -5173,6 +5179,8 @@ fn run_notify(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    let sql = crate::ops::build_notify_sql(channel, args.payload.as_deref());
+    refuse_production_write(&target, args.allow_write, &[&sql])?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
@@ -5492,6 +5500,7 @@ fn write_checked_report(path: &Path, contents: &str, done: Option<&str>) -> Resu
 fn write_report_atomic(path: &Path, contents: &str) -> Result<(), Diagnostic> {
     use std::io::Write as _;
 
+    crate::query::export::check_replaceable(path)?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());

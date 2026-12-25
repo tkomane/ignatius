@@ -100,7 +100,7 @@ then, and `null` in JSON, never zero.
   another name is not found. It lists the columns of every table, also those that
   the role may not read. The e-mail rule keeps the domain, and the first two
   characters of a name of four or more. Anything that is no plain address becomes
-  `***`.
+  `***`. `--format sql` makes each view in the schema of its table.
 - **`browse`.** Each row is on exactly one page while the table does not change,
   whatever the sort. Paging needs a primary key, so a view shows only its first
   page. `--after` takes the key of the last row, and with `--sort` that row must
@@ -1232,6 +1232,11 @@ it knows is `pg_terminate_backend`: a statement that calls it ends a session, an
 asks first on production. `--read-only` does not stand in for that answer. **It is
 advisory and is described that way wherever it appears.**
 
+`notify` follows the first rule too: a production target refuses it with exit `2`
+unless `--allow-write` is given, because what listens decides what a notification
+does. `n` on the maintenance screen sends none there and points to the editor,
+which holds a typed `NOTIFY` for confirmation.
+
 The maintenance screen (`Ctrl+K >`) and the routine runner (`Ctrl+K (`) send
 commands of their own, so they do not use that classification. On a production
 connection these open a review that needs the exact database name typed:
@@ -1557,6 +1562,8 @@ before a connection is made. Without it a CSV import splits at commas. When the
 header line holds no comma outside quotes but does hold tabs, semicolons or
 pipes, the import splits at those and says so on stderr. The lines below the
 header are never used to guess, and with `--no-header` it is always a comma.
+The import wizard chooses in the same way and imports with the delimiter of its
+preview.
 
 `ignatius import` reads a file as it sends it, so the size of the file is not
 limited by memory. Two reads do hold everything in memory: an import from a pipe,
@@ -1841,7 +1848,13 @@ destination. Inspect a leftover partial before moving it. The writer flushes,
 syncs and closes its partial before publishing it. Default publication uses an
 atomic move that preserves a destination created during the export. A filesystem
 that refuses that move leaves the partial available for recovery. `--force`
-authorizes atomic replacement of the final path after successful writing.
+authorizes atomic replacement of a regular file after successful writing. A link,
+a directory, a device such as `/dev/null` or a pipe is refused, with and without
+`--force`, for every `--output` that writes this way. `index-advisor`, `listen`,
+`maintain progress`, `mask-rules`, `pool-stats`, `profile-queries`,
+`profile-routine`, `run-routine`, `seed`, `sync` and `wal-stats` write straight to
+the path instead: with `--force` they write to a device or through a link, and a
+failure can leave a part of the report.
 
 An interrupted export exits 9 and leaves the partial file. Progress counts only
 complete row encodings accepted by the writer. When the partial-file flush

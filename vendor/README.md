@@ -15,6 +15,9 @@ the same query that delivered the text so it can validate the origin of a
 reviewed structured edit. `SimpleQueryStream::command_tag` returns the tag of the
 last command that completed. PostgreSQL answers a `COMMIT` in a failed transaction
 with the tag `ROLLBACK` and no error, so only the tag tells that nothing was kept.
+`SimpleQueryStream::transaction_status` returns the state in the ReadyForQuery that
+ended the stream. Ignatius sends no request of its own into an open transaction to
+look up column types, because a request that fails there ends the transaction.
 The workspace patch applies to the TLS adapter's driver dependency as well.
 
 `Client::process_id` in `src/client.rs` returns the process ID that came with the

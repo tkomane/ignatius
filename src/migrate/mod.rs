@@ -579,91 +579,42 @@ pub fn transaction_control(sql: &str) -> Option<TransactionControl> {
 }
 
 fn control_in(statements: &[statements::Statement]) -> Option<(usize, &'static str)> {
-    // How many `BEGIN ATOMIC` and `CASE` are open where a statement starts.
-    let mut open = 0;
-    for statement in statements {
-        let words = bare_words(&statement.text);
-        let opening: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
-        if open == 0 {
-            let found = match opening[..] {
-                ["BEGIN", ..] => Some("BEGIN"),
-                ["START", ..] => Some("START TRANSACTION"),
-                ["COMMIT", ..] => Some("COMMIT"),
-                ["END", ..] => Some("END"),
-                ["ROLLBACK", ..] => Some("ROLLBACK"),
-                ["ABORT", ..] => Some("ABORT"),
-                ["SAVEPOINT", ..] => Some("SAVEPOINT"),
-                ["RELEASE", ..] => Some("RELEASE"),
-                ["PREPARE", "TRANSACTION", ..] => Some("PREPARE TRANSACTION"),
-                _ => None,
-            };
-            if let Some(found) = found {
-                return Some((statement.start + words[0].start, found));
-            }
-        }
-        let routine = matches!(
-            opening[..],
-            ["CREATE", "FUNCTION" | "PROCEDURE", ..]
-                | ["CREATE", "OR", "REPLACE", "FUNCTION" | "PROCEDURE", ..]
-        );
-        for (index, word) in words.iter().enumerate() {
-            let next = words.get(index + 1).map(|word| word.text.as_str());
-            match word.text.as_str() {
-                "BEGIN" if open == 0 && routine && next == Some("ATOMIC") => open = 1,
-                "CASE" if open > 0 && !word.label => open += 1,
-                "END" if open > 0 && !word.label => open -= 1,
-                _ => {}
-            }
-        }
-    }
-    None
+    statements.iter().find_map(|statement| {
+        let words = opening_words(&statement.text);
+        let opening: Vec<&str> = words.iter().map(|(word, _)| word.as_str()).collect();
+        let found = match opening[..] {
+            ["BEGIN", ..] => "BEGIN",
+            ["START", ..] => "START TRANSACTION",
+            ["COMMIT", ..] => "COMMIT",
+            ["END", ..] => "END",
+            ["ROLLBACK", ..] => "ROLLBACK",
+            ["ABORT", ..] => "ABORT",
+            ["SAVEPOINT", ..] => "SAVEPOINT",
+            ["RELEASE", ..] => "RELEASE",
+            ["PREPARE", "TRANSACTION", ..] => "PREPARE TRANSACTION",
+            _ => return None,
+        };
+        Some((statement.start + words[0].1, found))
+    })
 }
 
-/// An unquoted word outside parentheses.
-struct BareWord {
-    /// The word in upper case.
-    text: String,
-    /// Byte offset in the statement.
-    start: usize,
-    /// Whether it can only be a name, because it follows `AS` or a dot.
-    label: bool,
-}
-
-fn bare_words(statement: &str) -> Vec<BareWord> {
+/// The unquoted words that open a statement, at most two, in upper case with
+/// their byte offsets.
+fn opening_words(statement: &str) -> Vec<(String, usize)> {
     let bytes = statement.as_bytes();
-    let mut words: Vec<BareWord> = Vec::new();
-    let mut depth = 0usize;
-    let mut dot = false;
+    let mut words = Vec::new();
     let mut i = 0;
-    while i < bytes.len() {
+    while i < bytes.len() && words.len() < 2 {
         i = match bytes[i] {
             b'-' if bytes.get(i + 1) == Some(&b'-') => statements::skip_line_comment(statement, i),
             b'/' if bytes.get(i + 1) == Some(&b'*') => statements::skip_block_comment(statement, i),
-            b'\'' => statements::skip_single_quoted(statement, i),
-            b'"' => statements::skip_double_quoted(statement, i),
-            b'$' => statements::skip_dollar_quoted(statement, i).max(i + 1),
+            byte if byte.is_ascii_whitespace() || byte == b'\x0b' => i + 1,
             byte if is_identifier_start(byte) => {
                 let end = unquoted_identifier_end(bytes, i);
-                if depth == 0 {
-                    let label = dot || words.last().is_some_and(|word| word.text == "AS");
-                    words.push(BareWord {
-                        text: statement[i..end].to_ascii_uppercase(),
-                        start: i,
-                        label,
-                    });
-                }
-                dot = false;
+                words.push((statement[i..end].to_ascii_uppercase(), i));
                 end
             }
-            byte => {
-                match byte {
-                    b'(' => depth += 1,
-                    b')' => depth = depth.saturating_sub(1),
-                    _ => {}
-                }
-                dot = byte == b'.' || (dot && byte.is_ascii_whitespace());
-                i + 1
-            }
+            _ => break,
         };
     }
     words

@@ -425,43 +425,35 @@ fn ddl_names_the_index_that_cluster_uses_and_own_names_of_not_null() {
     assert!(!notes.contains("public.plain"), "{notes}");
 }
 
-/// The files are read for `COMMIT` before the run, and here that reading is wrong:
-/// `case` is a column label, so the function ends earlier than it seems to. The
-/// question to the server after each file is what is left.
+/// Here `case` is a column label. Read as an expression, it would make the function
+/// end later than it does and hide what follows. Every file is read before any runs,
+/// so nothing is applied, not even the file before it.
 #[test]
-fn a_transaction_end_that_the_reading_misses_is_found_on_the_server() {
-    let hidden = "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1 case; END; \n";
-    for (end, kept) in [
-        ("ABORT;", "f"),
-        ("ROLLBACK; BEGIN;", "f"),
-        ("COMMIT; BEGIN;", "t"),
-        ("COMMIT AND CHAIN;", "t"),
+fn a_transaction_end_behind_a_function_is_found_before_anything_runs() {
+    let function =
+        "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1 case; END; \n";
+    let Some(database) = Database::new("") else {
+        return;
+    };
+    for (end, word) in [
+        ("ABORT;", "ABORT"),
+        ("ROLLBACK; BEGIN;", "ROLLBACK"),
+        ("COMMIT; BEGIN;", "COMMIT"),
+        ("COMMIT AND CHAIN;", "COMMIT"),
     ] {
-        let Some(database) = Database::new("") else {
-            return;
-        };
-        let file = format!("{hidden}CREATE TABLE half (i int); {end}");
+        let file = format!("{function}CREATE TABLE half (i int); {end}");
         let done = database.migrate(&["CREATE TABLE one (i int)", &file, "CREATE TABLE three ()"]);
-        assert_eq!(done.status.code(), Some(7), "{end}: {}", stdout(&done));
+        assert_eq!(done.status.code(), Some(2), "{end}: {}", stdout(&done));
         let message = words(&stderr(&done));
-        assert!(
-            message.contains("migration 002 ended the transaction it ran in and was not recorded"),
-            "{end}: {message}"
-        );
-        assert!(message.contains("already committed 001"), "{message}");
-        assert_eq!(database.applied(), "001", "{end}");
-        assert_eq!(
-            database.sql("SELECT to_regclass('half') IS NOT NULL")[..1],
-            *kept,
-            "{end}"
-        );
-        assert!(
-            database
-                .sql("SELECT to_regclass('three') IS NULL")
-                .starts_with('t'),
-            "{end}"
-        );
+        let said = format!("migration 002 contains transaction control: {word}");
+        assert!(message.contains(&said), "{end}: {message}");
+        let left = "SELECT count(*) FROM pg_class WHERE relname IN ('one', 'half', 'three')";
+        assert_eq!(database.sql(left), "0", "{end}");
     }
+    let whole = format!("{function}CREATE TABLE half (i int);");
+    let done = database.migrate(&["CREATE TABLE one (i int)", &whole]);
+    assert_eq!(done.status.code(), Some(0), "{}", stderr(&done));
+    assert_eq!(database.applied(), "001 002");
 }
 
 /// None of these can work inside the transaction of the runner. Each has to end the

@@ -26,7 +26,7 @@ before trusting anything else.
 - **`seed --insert`**: the check runs before the rows are inserted, so a refusal has changed nothing.
 - **Decided by the owner on 24 December 2026**: refuse on a terminal, and stay exact everywhere else.
 - **The Arabic letter mark** (`U+061C`) is a bidirectional control that the escaping missed everywhere. It is now escaped, and refused here.
-- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force`. Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
+- **Not covered**: the formats of `query` and other commands that are made for programs, such as CSV and JSON, stay exact on a terminal too. So does a file that is really the terminal, such as `--output /dev/stdout --force` (such a path is refused since "Commands no longer claim an answer that is wrong or cut" below, except by the commands that write straight to it, such as `seed` and `mask-rules`). Characters that only take no room, such as a zero-width space, still print, because joined emoji and some scripts need them.
 - **Verification**: recorded in the pull request.
 
 ## Reports escape what the server sends - 24 December 2026
@@ -114,7 +114,7 @@ before trusting anything else.
 - **Known gaps found on the way, not fixed here**:
   - A chord whose prerequisite is missing does nothing and does not say why: `d` and `y` with no object selected, `n` with no saved profile, `:` with no watch loop. At 80 columns `v` also shows no sign that recording stopped.
   - The chord guide at 80x24 lists the first 22 keys and does not say that there are more.
-  - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into.
+  - `Ctrl+K <` with a schema selected offers the schema's name as the table to import into (addressed by "Commands no longer claim an answer that is wrong or cut" below).
   - `SIGINT` or `SIGHUP` sent from outside ends the client without restoring the terminal. `SIGTERM` restores it. `Ctrl+C` typed in the client is a key, not a signal.
   - The tab names of the index advisor, WAL observability and connection pool are still cut at 80x24.
   - The notices of a maintenance run or a routine call do not scroll. At 80x24 `ANALYZE VERBOSE` of a whole database shows two of them. Each says its number and the total.
@@ -145,9 +145,9 @@ before trusting anything else.
   - `Session::execute_import_from` reads the source in 64 KB pieces.
 - **Decisions**: `verify-ca` without a root certificate is refused, because libpq has no such check against the system's store. `restore --clean --create` is refused. A TSV export writes `\N`, because an empty field could be NULL or an empty string.
 - **Known gaps, not fixed here**:
-  - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there. Its preview reads the whole file.
+  - By reading: the import wizard previews a file with the delimiter of its header line but always imports with a comma, so a file with semicolons fails there (addressed by "Commands no longer claim an answer that is wrong or cut" below). Its preview reads the whole file.
   - An export to standard output holds the whole result in memory.
-  - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included.
+  - By reading: `query --output` and `export --output` with `--force` still replace whatever is at the path, a device included (addressed by "Commands no longer claim an answer that is wrong or cut" below).
 - **Not verified**: `pg_restore` 17 or later on PostgreSQL 15 and 16, and macOS and Windows.
 - **Verification**: recorded in the pull request.
 
@@ -515,8 +515,8 @@ before trusting anything else.
 - **Transaction outcome**: the vendored driver exposes the command tag. A statement that did not ask for a rollback and was answered with `ROLLBACK` ends as `RolledBack`, in the editor, plain mode, scripts and the history.
 - **Ended sessions**: `from_query_error` now gives every command the same answer when the server ends the session: a connection failure, exit `4`.
 - **Signals**: the full-screen client waits for SIGTERM, SIGINT and SIGHUP on Unix. A terminal that is already gone no longer costs the last checkpoint or causes a panic on the way out.
-- **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation. `replication` and any other parameter without effect only get a note.
-- **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it.
+- **Not changed**: `notify` sends without asking on a production target, although a typed `NOTIFY` is held for confirmation (addressed by "Commands no longer claim an answer that is wrong or cut" below). `replication` and any other parameter without effect only get a note.
+- **Known gap**: after a statement that returns rows, the client asks PostgreSQL for the column types with a request of its own. If that request fails inside an open transaction, for example because the statement itself changed `search_path`, PostgreSQL ends the transaction. The `COMMIT` is now reported as rolled back, but the request still causes it (addressed by "Commands no longer claim an answer that is wrong or cut" below).
 - **Verification**:
   - Focused, on PostgreSQL 18.7 and 14: `tests/guards_and_connection_contract.rs`, nine tests. All nine fail with the binary of `9a9863a`.
   - Focused, on Linux: `sigint_and_sighup_restore_the_terminal_and_keep_the_draft` runs the client in a pty. It fails with the same old binary.
@@ -635,12 +635,18 @@ before trusting anything else.
 - **Reports with a failed part**: `src/telemetry/missing.rs` holds the reason, for `index-advisor`, `wal-stats` and `pool-stats`.
 - **Signals**: the drafted statement selects from `pg_stat_activity` by PID and start times. When PostgreSQL hides the start time from the role there is no statement, only the reason. `Impact::EndsSession` in `src/query/classify.rs` makes production ask for `pg_terminate_backend`. `pg_cancel_backend` does not ask.
 - **Hypothetical index test**: `CHANGELOG.md`, the key guide and the help no longer promise it. Nothing reaches it.
+- **Column types in a transaction**: `describe_columns` in `src/postgres/session.rs` sends its `prepare` only when the server is idle after the statement. The driver copy now tells that from the answer. In a transaction the numbers of the types come with the rows, and only built-in ones have a name here. `refuse_in_open_transaction` keeps the requests of the screens out of it when they share the connection, except those of the activity list and the schema snapshot.
+- **`BEGIN ATOMIC` bodies**: the lexer in `src/query/statements.rs` follows `CREATE [OR REPLACE] FUNCTION | PROCEDURE` up to its body. The `END` that closes it is the one that stands where a statement would begin, so neither `CASE` nor a column called `end` is counted. `migrate` used to count for itself and now relies on this.
+- **Import wizard**: the preview hands over the delimiter it used (`ImportPreview::delimiter`). The target is the table selected in the object tree, with its schema.
+- **`--output --force`**: `check_replaceable` in `src/query/export.rs` lets an export replace a regular file and nothing else. It looks when the export begins and again before the move. `docs` and `lint` use it too, and `backup` has its own check. Commands that write a report with `std::fs::write` replace nothing and do not use it.
+- **`notify`**: the command goes through `refuse_production_write`, the check of `query`. The screen has no review for a notification, so on production it sends none.
+- **`mask-rules --format sql`**: a view has the schema of its table in its name.
 - **Known gaps, not fixed here**:
-  - `mask-rules --format sql` names a view after its table alone, so two tables of one name in two schemas give one view.
   - Rows of an inheritance parent and its children can share a key, and paging the parent can then miss one.
   - `Ctrl+K` wraps such as `to_jsonb(sub.*)` run on the server, where a `jsonb` object also keeps one value for each name.
+  - A `CREATE RULE` with several actions in parentheses is still split at their semicolons, so it fails with a syntax error and no rule is made.
   - The last seconds of `docs/assets/motion/lock-chains.gif` show the statement as it was before.
-- **Verification**: `tests/complete_answers_contract.rs`, 13 tests on PostgreSQL 14.25 and 18.7. The standby lag was checked against a real standby, and `profile-queries` with the real extension, both on 18.7. PostgreSQL 15, 16 and 17 and a PgBouncer console were not tried.
+- **Verification**: `tests/complete_answers_contract.rs`, 13 tests on PostgreSQL 14.25 and 18.7. The standby lag was checked against a real standby, and `profile-queries` with the real extension, both on 18.7. `tests/release_leftovers_contract.rs`, 6 tests on both versions, and unit tests for the lexer, the export and the two screens cover the six points from the column types on. PostgreSQL 15, 16 and 17 and a PgBouncer console were not tried.
 
 ## `ignatius listen` works - 22 December 2026
 

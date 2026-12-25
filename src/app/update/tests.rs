@@ -4734,22 +4734,28 @@ fn with_selected_table() -> Model {
 /// A tree with one object of `kind` selected in the first schema.
 fn with_selected_object(kind: crate::postgres::ObjectKind, name: &str) -> Model {
     let mut model = with_tree();
+    select_object(&mut model, kind, "public", name);
+    model
+}
+
+/// Opens the first schema of a loaded tree and selects one object in it.
+fn select_object(model: &mut Model, kind: crate::postgres::ObjectKind, schema: &str, name: &str) {
     model.focus = Focus::Objects;
-    update(&mut model, Message::Action(Action::Move(Direction::Right)));
-    update(&mut model, Message::Action(Action::Move(Direction::Down)));
-    let effects = update(&mut model, Message::Action(Action::Move(Direction::Right)));
+    update(model, Message::Action(Action::Move(Direction::Right)));
+    update(model, Message::Action(Action::Move(Direction::Down)));
+    let effects = update(model, Message::Action(Action::Move(Direction::Right)));
     let Effect::LoadMetadata { request, path, .. } = &effects[0] else {
         panic!("expected a load");
     };
     update(
-        &mut model,
+        model,
         Message::MetadataLoaded {
             request: *request,
             path: path.clone(),
             payload: Box::new(Ok(crate::app::tree::MetadataPayload::Objects(vec![
                 crate::postgres::ObjectSummary {
                     kind,
-                    schema: "public".into(),
+                    schema: schema.into(),
                     name: name.into(),
                     readable: true,
                     detail: None,
@@ -4757,8 +4763,7 @@ fn with_selected_object(kind: crate::postgres::ObjectKind, name: &str) -> Model 
             ]))),
         },
     );
-    update(&mut model, Message::Action(Action::Move(Direction::Down)));
-    model
+    update(model, Message::Action(Action::Move(Direction::Down)));
 }
 
 fn definition_of(name: &str) -> crate::postgres::metadata::Definition {
@@ -14322,7 +14327,7 @@ fn schema_diff_multi_schema_selection_and_swap() {
 
 #[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
-    let mut model = connected();
+    let mut model = with_selected_table();
 
     let initial_text = "SELECT 1;";
     model.editor.set_text(initial_text.to_owned());
@@ -14373,6 +14378,7 @@ fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
             },
         ],
         estimated_rows: 1,
+        delimiter: b',',
     };
 
     update(
@@ -14459,6 +14465,63 @@ fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     assert!(model.import_wizard.is_none());
 }
 
+#[test]
+fn the_import_wizard_loads_into_the_selected_table_as_it_was_previewed() {
+    let mut model = with_tree();
+    update(&mut model, Message::Action(Action::ImportData));
+    assert!(model.import_wizard.is_none(), "no table is selected");
+    let notice = model.buffer_notice.clone().expect("a reason");
+    assert!(notice.contains("Select a table"), "{notice}");
+
+    let mut model = connected();
+    update(
+        &mut model,
+        Message::SchemasLoaded(Box::new(Ok(vec![schema_summary("reporting", 1)]))),
+    );
+    model.focus = Focus::Objects;
+    update(&mut model, Message::Action(Action::ImportData));
+    assert!(model.import_wizard.is_none(), "a schema is selected");
+    select_object(
+        &mut model,
+        crate::postgres::ObjectKind::Table,
+        "reporting",
+        "sales",
+    );
+    let effects = update(&mut model, Message::Action(Action::ImportData));
+    let [
+        Effect::LoadImportPreview {
+            request,
+            schema,
+            table,
+            ..
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected a preview: {effects:?}");
+    };
+    assert_eq!((schema.as_str(), table.as_str()), ("reporting", "sales"));
+    update(
+        &mut model,
+        Message::ImportPreviewLoaded {
+            request: *request,
+            result: Box::new(Ok(crate::transfer::ImportPreview {
+                headers: vec!["id".into()],
+                delimiter: b';',
+                ..Default::default()
+            })),
+        },
+    );
+    let wizard = model.import_wizard.as_ref().expect("the wizard");
+    assert_eq!(wizard.options().delimiter, b';');
+    assert!(
+        wizard
+            .copy_sql
+            .starts_with("COPY \"reporting\".\"sales\" FROM STDIN WITH (FORMAT csv, DELIMITER ';'"),
+        "{}",
+        wizard.copy_sql
+    );
+}
+
 fn import_review_model(environment: Environment, dry_run: bool) -> Model {
     let mut model = connected();
     let mut info = session();
@@ -14473,6 +14536,16 @@ fn import_review_model(environment: Environment, dry_run: bool) -> Model {
         },
     );
     update(&mut model, Message::Resized(100, 30));
+    update(
+        &mut model,
+        Message::SchemasLoaded(Box::new(Ok(vec![schema_summary("public", 1)]))),
+    );
+    select_object(
+        &mut model,
+        crate::postgres::ObjectKind::Table,
+        "public",
+        "orders",
+    );
     update(&mut model, Message::Action(Action::ImportData));
     let request = model.import_wizard_request;
     update(
@@ -14490,6 +14563,7 @@ fn import_review_model(environment: Environment, dry_run: bool) -> Model {
                     skip: false,
                 }],
                 estimated_rows: 1,
+                delimiter: b',',
             })),
         },
     );
@@ -14904,6 +14978,33 @@ fn production_maintenance_that_lets_readers_work_runs_without_asking() {
                 if options.kind == kind && !options.confirm_production),
             "{kind:?}: {effects:?}"
         );
+    }
+}
+
+/// `n` has no review of its own, and a typed `NOTIFY` is held for one.
+#[test]
+fn a_notification_leaves_the_screen_only_outside_production() {
+    for environment in [Environment::Production, Environment::Development] {
+        let production = environment.is_production();
+        let mut model = maintenance_review_model(environment, vacuum(false));
+        let ops = model.maintenance_ops.as_mut().expect("the screen");
+        ops.channel_input = "events".into();
+        let effects = update(&mut model, Message::Action(Action::Insert('n')));
+        let message = model
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .status_message
+            .clone();
+        if production {
+            assert!(effects.is_empty(), "{effects:?}");
+            assert!(message.expect("a reason").contains("Not sent"));
+        } else {
+            assert!(
+                matches!(effects[..], [Effect::DispatchNotification { .. }]),
+                "{effects:?}"
+            );
+        }
     }
 }
 

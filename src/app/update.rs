@@ -1149,6 +1149,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 wizard.loading = false;
                 match *result {
                     Ok(prev) => {
+                        // COPY must split the file as the preview did.
+                        wizard.delimiter = prev.delimiter;
                         wizard.preview = Some(prev);
                         wizard.error = None;
                         wizard.rebuild_sql();
@@ -6348,12 +6350,11 @@ fn import_wizard_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() || model.import_in_flight.is_some() {
         return Vec::new();
     }
-    let table = if let Some(selected) = model.tree.selected_row() {
-        selected.label
-    } else {
-        "orders".to_owned()
+    let Some((schema, table)) = selected_import_target(model) else {
+        model.buffer_notice =
+            Some("Select a table in the object tree first, then open the import.".to_owned());
+        return Vec::new();
     };
-    let schema = "public".to_owned();
     let mut state = crate::app::model::ImportWizardState::new(schema.clone(), table.clone());
     let file_path = format!("{table}.csv");
     state.file_path = file_path.clone();
@@ -6368,6 +6369,18 @@ fn import_wizard_open(model: &mut Model) -> Vec<Effect> {
         schema,
         table,
     }]
+}
+
+/// The relation selected in the Object Tree, when `COPY` can load into it.
+fn selected_import_target(model: &Model) -> Option<(String, String)> {
+    use crate::postgres::ObjectKind;
+
+    let (object, _) = model.tree.selected_object_with_columns()?;
+    matches!(
+        object.kind,
+        ObjectKind::Table | ObjectKind::PartitionedTable | ObjectKind::ForeignTable
+    )
+    .then(|| (object.schema.clone(), object.name.clone()))
 }
 
 /// Handles input while the bulk data import wizard overlay is on screen.
@@ -7336,9 +7349,13 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('n' | 'N') => {
+            let production = model.environment().is_production();
             if let Some(ops) = &mut model.maintenance_ops {
                 let channel = ops.channel_input.trim().to_owned();
-                if !channel.is_empty() {
+                if production {
+                    ops.status_message =
+                        Some("Not sent to production. NOTIFY in the editor asks first.".to_owned());
+                } else if !channel.is_empty() {
                     ops.executing = true;
                     let payload = if ops.payload_input.trim().is_empty() {
                         None

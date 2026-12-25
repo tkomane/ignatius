@@ -279,9 +279,16 @@ pub struct TableMaskPolicy {
 
 impl TableMaskPolicy {
     /// Generates a `CREATE OR REPLACE VIEW` statement masking specified columns.
+    ///
+    /// The view goes into the schema of its table. Without a schema, tables of
+    /// one name in two schemas would replace each other's view.
     #[must_use]
     pub fn generate_view_sql(&self, view_prefix: &str, all_columns: &[String]) -> String {
-        let view_name = quote_identifier(&format!("{view_prefix}{}", self.table));
+        let view_name = format!(
+            "{}.{}",
+            quote_identifier(&self.schema),
+            quote_identifier(&format!("{view_prefix}{}", self.table))
+        );
         let source_table = format!(
             "{}.{}",
             quote_identifier(&self.schema),

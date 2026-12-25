@@ -100,7 +100,7 @@ fn test_table_mask_policy_generate_view_sql() {
     };
 
     let view_sql = policy.generate_view_sql("masked_", &all_cols);
-    assert!(view_sql.contains("CREATE OR REPLACE VIEW \"masked_users\" AS"));
+    assert!(view_sql.contains("CREATE OR REPLACE VIEW \"public\".\"masked_users\" AS"));
     assert!(view_sql.contains("FROM \"public\".\"users\";"));
     assert!(view_sql.contains("\"id\","));
     assert!(view_sql.contains("REGEXP_REPLACE(\"email\"::text"));
@@ -163,7 +163,7 @@ fn test_mask_report_rendering_and_json() {
     assert_eq!(parsed, report);
 
     let sql = report.render_sql("masked_");
-    assert!(sql.contains("CREATE OR REPLACE VIEW \"masked_customers\" AS"));
+    assert!(sql.contains("CREATE OR REPLACE VIEW \"public\".\"masked_customers\" AS"));
 }
 
 #[test]

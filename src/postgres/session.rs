@@ -42,6 +42,7 @@ use tokio::sync::{Mutex, MutexGuard, TryLockError, watch};
 use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 use tokio_postgres::{
     AsyncMessage, Client, SimpleColumn, Socket, Transaction, config::SslMode as PgSslMode,
+    types::Type,
 };
 
 /// What is known about a live session.
@@ -1343,6 +1344,7 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
+        self.refuse_in_open_transaction("the diagram").await?;
         crate::postgres::metadata::schema_graph(&self.client, schema).await
     }
 
@@ -1372,6 +1374,8 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::audit::SecurityAuditSnapshot, Diagnostic> {
+        self.refuse_in_open_transaction("the security audit")
+            .await?;
         crate::postgres::metadata::security_audit(&self.client, schema).await
     }
 
@@ -1395,11 +1399,15 @@ impl Session {
     pub async fn replication_overview(
         &self,
     ) -> Result<crate::replication::ReplicationReport, Diagnostic> {
+        self.refuse_in_open_transaction("the replication report")
+            .await?;
         crate::postgres::replication::replication_report(&self.client).await
     }
 
     /// Reads the bounded cluster settings, HBA rules, extensions, tablespaces, and FDWs overview.
     pub async fn cluster_overview(&self) -> Result<crate::cluster::ClusterReport, Diagnostic> {
+        self.refuse_in_open_transaction("the cluster report")
+            .await?;
         crate::postgres::cluster::cluster_report(&self.client).await
     }
 
@@ -1410,6 +1418,7 @@ impl Session {
     ) -> Result<crate::postgres::crud::BrowsePageResult, Diagnostic> {
         // A view or filter can evaluate functions in the user session.
         let _gate = self.user_sql_gate.lock().await;
+        self.refuse_in_users_transaction("the data browser").await?;
         crate::postgres::crud::browse_table_page(&self.client, request).await
     }
 
@@ -1476,6 +1485,43 @@ impl Session {
             .next_action(
                 format!("end the transaction in the workbench, then try again; no {statement} was sent"),
             )),
+        }
+    }
+
+    /// Refuses a request for a screen while a transaction of the user is open here.
+    ///
+    /// A screen uses the user's session only when the server allowed no second
+    /// connection. Its request would then run inside that transaction, and one
+    /// that fails would undo the user's work. The activity list and the schema
+    /// snapshot are read there all the same: they ask the catalogue alone, and
+    /// who waits for a lock of this transaction is a fair question inside it.
+    ///
+    /// Ignatius opens transactions of its own here too, such as for a schema
+    /// comparison or a benchmark. They end before the SQL gate is free, so what is
+    /// open once this holds the gate belongs to the user. A caller that holds the
+    /// gate already uses [`Self::refuse_in_users_transaction`].
+    async fn refuse_in_open_transaction(&self, what: &str) -> Result<(), Diagnostic> {
+        use crate::query::result::TransactionState;
+        match self.transaction_state().await {
+            TransactionState::Open | TransactionState::Failed => {
+                let _gate = self.user_sql_gate.lock().await;
+                self.refuse_in_users_transaction(what).await
+            }
+            // The request itself reports a lost connection, and the console of a
+            // pooler has no transactions.
+            TransactionState::Autocommit | TransactionState::Unknown => Ok(()),
+        }
+    }
+
+    /// The same for a caller that holds the SQL gate.
+    async fn refuse_in_users_transaction(&self, what: &str) -> Result<(), Diagnostic> {
+        use crate::query::result::TransactionState;
+        match self.transaction_state().await {
+            TransactionState::Open | TransactionState::Failed => {
+                self.require_autocommit(what, "reading for a screen", "request")
+                    .await
+            }
+            TransactionState::Autocommit | TransactionState::Unknown => Ok(()),
         }
     }
 
@@ -1685,12 +1731,15 @@ impl Session {
         limit: usize,
         min_calls: u64,
     ) -> Result<crate::perf::QueryPerformanceSnapshot, Diagnostic> {
+        self.refuse_in_open_transaction("the statement report")
+            .await?;
         crate::postgres::metadata::query_performance(&self.client, sort_order, limit, min_calls)
             .await
     }
 
     /// Resets execution statistics in pg_stat_statements.
     pub async fn reset_performance_stats(&self) -> Result<(), Diagnostic> {
+        self.refuse_in_open_transaction("the reset").await?;
         crate::postgres::metadata::reset_performance_stats(&self.client).await
     }
 
@@ -1699,6 +1748,7 @@ impl Session {
         &self,
         min_size_bytes: u64,
     ) -> Result<crate::advisor::AdvisorReport, Diagnostic> {
+        self.refuse_in_open_transaction("the index report").await?;
         crate::postgres::metadata::analyze_indexes(&self.client, min_size_bytes).await
     }
 
@@ -1708,6 +1758,7 @@ impl Session {
         query_text: &str,
         create_index_sql: &str,
     ) -> Result<crate::advisor::HypoIndexTestResult, Diagnostic> {
+        self.refuse_in_open_transaction("the index test").await?;
         self.check_lasts(Leaves::HypotheticalIndex).await?;
         crate::postgres::metadata::test_hypothetical_index(
             &self.client,
@@ -1721,11 +1772,14 @@ impl Session {
     pub async fn wal_and_transaction_telemetry(
         &self,
     ) -> Result<crate::telemetry::TelemetryReport, Diagnostic> {
+        self.refuse_in_open_transaction("the WAL report").await?;
         crate::postgres::metadata::wal_and_transaction_telemetry(&self.client).await
     }
 
     /// Queries connection pool metrics, server connection saturation, and waiting client forensics.
     pub async fn connection_pool_telemetry(&self) -> Result<crate::pool::PoolReport, Diagnostic> {
+        self.refuse_in_open_transaction("the connection report")
+            .await?;
         crate::postgres::metadata::connection_pool_telemetry(&self.client).await
     }
 
@@ -1734,6 +1788,8 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::mask::MaskReport, Diagnostic> {
+        self.refuse_in_open_transaction("the masking report")
+            .await?;
         crate::postgres::metadata::analyze_data_masking(&self.client, schema).await
     }
 
@@ -1743,6 +1799,7 @@ impl Session {
         schema: Option<&str>,
     ) -> Result<crate::sync::DependencyGraph, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
+        self.refuse_in_users_transaction("the sync plan").await?;
         crate::postgres::metadata::discover_table_dependencies(&self.client, schema).await
     }
 
@@ -1763,6 +1820,7 @@ impl Session {
         schema: Option<&str>,
     ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
+        self.refuse_in_users_transaction("the seed plan").await?;
         crate::postgres::metadata::analyze_seed_plan(&self.client, schema).await
     }
 
@@ -2274,6 +2332,7 @@ impl Session {
         schema: Option<&str>,
         routine_name: Option<&str>,
     ) -> Result<Vec<crate::routine::RoutineSignature>, Diagnostic> {
+        self.refuse_in_open_transaction("the routine list").await?;
         crate::postgres::metadata::discover_routines(&self.client, schema, routine_name).await
     }
 
@@ -2526,6 +2585,8 @@ impl Session {
         &self,
         routine: &crate::routine::RoutineSignature,
     ) -> Result<crate::routine::RoutineProfileReport, Diagnostic> {
+        self.refuse_in_open_transaction("the routine profile")
+            .await?;
         let extension_schema: Option<String> = self
             .client
             .query_opt(
@@ -2845,11 +2906,13 @@ impl Session {
     pub async fn query_maintenance_progress(
         &self,
     ) -> Result<Vec<crate::ops::MaintenanceProgressEntry>, Diagnostic> {
+        self.refuse_in_open_transaction("the progress list").await?;
         crate::postgres::metadata::query_maintenance_progress(&self.client).await
     }
 
     /// Subscribes to an asynchronous pub/sub channel using LISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn listen_channel(&self, channel: &str) -> Result<(), Diagnostic> {
+        self.refuse_in_open_transaction("LISTEN").await?;
         self.check_lasts(Leaves::Subscription).await?;
         let sql = crate::ops::build_listen_sql(channel);
         self.client
@@ -2860,6 +2923,7 @@ impl Session {
 
     /// Unsubscribes from an asynchronous pub/sub channel using UNLISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn unlisten_channel(&self, channel: &str) -> Result<(), Diagnostic> {
+        self.refuse_in_open_transaction("UNLISTEN").await?;
         self.check_lasts(Leaves::Subscription).await?;
         let sql = crate::ops::build_unlisten_sql(channel);
         self.client
@@ -2874,6 +2938,7 @@ impl Session {
         channel: &str,
         payload: Option<&str>,
     ) -> Result<(), Diagnostic> {
+        self.refuse_in_open_transaction("NOTIFY").await?;
         let sql = crate::ops::build_notify_sql(channel, payload);
         self.client
             .batch_execute(&sql)
@@ -3818,9 +3883,7 @@ impl Session {
                         row_cap,
                         budget,
                     ));
-                    if query.structure.is_some() {
-                        original_columns = Some(columns);
-                    }
+                    original_columns = Some(columns);
                 }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
                     let set = result_set.get_or_insert_with(|| {
@@ -3848,14 +3911,18 @@ impl Session {
 
         // Keep the original text and column provenance from the simple
         // query. The separate prepare only enriches the column types, and a
-        // failure here must never turn a successful query into a failed one.
+        // failure here must never turn a successful query into a failed one,
+        // nor end a transaction that the user has open.
+        let may_ask = stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle);
         if !budget.data_is_closed()
             && let Some(set) = result_set
                 .as_mut()
                 .filter(|set| set.is_available() && !set.columns.is_empty())
         {
-            let structure = original_columns.as_deref().zip(query.structure);
-            self.describe_columns(sql, set, budget, structure).await;
+            let sql = may_ask.then_some(sql);
+            let original = original_columns.as_deref().unwrap_or_default();
+            self.describe_columns(sql, set, budget, original, query.structure)
+                .await;
         }
 
         operation.hold_unattributed();
@@ -3872,49 +3939,67 @@ impl Session {
     /// Match the count and names, plus the type OID and modifier when the
     /// original workbench descriptor is available. A failed prepare or
     /// mismatch leaves the result available as server text.
+    ///
+    /// Without `sql` no lookup is sent. The types then come from the
+    /// descriptor that arrived with the rows, which numbers them: the built-in
+    /// ones have a name here and the others stay unnamed.
     async fn describe_columns(
         &self,
-        sql: &str,
+        sql: Option<&str>,
         set: &mut ResultSet,
         budget: &mut RetentionBudget,
-        structure: Option<(&[SimpleColumn], super::structured::EditSettings)>,
+        original: &[SimpleColumn],
+        structure: Option<super::structured::EditSettings>,
     ) {
-        let Ok(statement) = self.client.prepare(sql).await else {
-            return;
-        };
-        let columns = statement.columns();
-        if columns.len() != set.columns.len()
-            || columns
+        let types: Vec<Option<Type>> = match sql {
+            Some(sql) => {
+                let Ok(statement) = self.client.prepare(sql).await else {
+                    return;
+                };
+                let columns = statement.columns();
+                if columns.len() != set.columns.len()
+                    || columns
+                        .iter()
+                        .zip(&set.columns)
+                        .any(|(column, name)| column.name() != name)
+                    || structure.is_some()
+                        && (original.len() != columns.len()
+                            || original.iter().zip(columns).any(|(wire, prepared)| {
+                                wire.type_oid() != prepared.type_().oid()
+                                    || wire.type_modifier() != prepared.type_modifier()
+                            }))
+                {
+                    return;
+                }
+                columns
+                    .iter()
+                    .map(|column| Some(column.type_().clone()))
+                    .collect()
+            }
+            None => original
                 .iter()
-                .zip(&set.columns)
-                .any(|(column, name)| column.name() != name)
-            || structure.is_some_and(|(original, _)| {
-                original.len() != columns.len()
-                    || original.iter().zip(columns).any(|(wire, prepared)| {
-                        wire.type_oid() != prepared.type_().oid()
-                            || wire.type_modifier() != prepared.type_modifier()
-                    })
-            })
+                .map(|column| Type::from_oid(column.type_oid()))
+                .collect(),
+        };
+        if types.len() != set.columns.len()
+            || !matches!(
+                budget.admit_type_names(
+                    types.len(),
+                    types.iter().map(|type_| type_.as_ref().map(Type::name))
+                ),
+                TypeAdmission::Admitted { .. }
+            )
         {
             return;
         }
-        if !matches!(
-            budget.admit_type_names(
-                columns.len(),
-                columns.iter().map(|column| Some(column.type_().name()))
-            ),
-            TypeAdmission::Admitted { .. }
-        ) {
-            return;
-        }
         let _ = set.set_column_types(
-            columns
+            types
                 .iter()
-                .map(|column| Some(column.type_().name().to_owned()))
+                .map(|type_| type_.as_ref().map(|type_| type_.name().to_owned()))
                 .collect(),
         );
-        if let Some((original, before)) = structure {
-            super::structured::describe(&self.client, set, columns, original, budget, before).await;
+        if let Some(before) = structure {
+            super::structured::describe(&self.client, set, &types, original, budget, before).await;
         }
     }
 

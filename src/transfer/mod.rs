@@ -146,6 +146,8 @@ pub struct ImportPreview {
     pub column_mappings: Vec<ImportColumnMapping>,
     /// Estimated total rows in the input.
     pub estimated_rows: usize,
+    /// The delimiter that `headers` and `sample_rows` were split at.
+    pub delimiter: u8,
 }
 
 /// Options configuring a bulk data export.
