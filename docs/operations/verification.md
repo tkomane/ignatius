@@ -93,8 +93,9 @@ The security audit (`GitHub Actions security audit`) and `PostgreSQL
 but are not yet required. Until an owner adds them to the ruleset, failures on
 those jobs are visible on the pull request but do not block a merge at GitHub
 branch protection level. The project's own rule does not wait for that: a red
-check holds the merge, required or not, and so does a missing QA sign-off
-([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
+check holds the merge, required or not, and so does a missing QA sign-off. A pull
+request that someone else or a bot opened waits for the owner, whatever QA and the
+checks say ([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
 
 Text contracts in `tests/workflow_contract.rs` also require, across every
 workflow and local action:

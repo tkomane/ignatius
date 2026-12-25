@@ -1,6 +1,6 @@
 <!--
 Sync Impact Report
-- Version change: 1.3.0 -> 1.3.1
+- Version change: 1.3.0 -> 1.4.0
 - Modified sections:
   - Development Workflow: only the owner's own pull requests are merged on the
     QA sign-off and green checks. Anyone else's, a bot's included, waits for the
@@ -226,4 +226,4 @@ must either be removed or justified in writing in the relevant plan, in a
 
 Operational guidance for working in this repository lives in `CLAUDE.md`.
 
-**Version**: 1.3.1 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25
+**Version**: 1.4.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25

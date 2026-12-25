@@ -41,6 +41,6 @@ Follow "Quality assurance on every pull request" in
   skipped test is not a pass.
 - Sign off that commit, or reject it with a reproduction. Say what you could not
   verify.
-- A sign-off lets only the owner's own pull request merge. Say so when someone else,
-  a bot included, opened it: that one waits for the owner.
+- Only a pull request that the owner's GitHub account opened is merged on a sign-off.
+  Say so when someone else, a bot included, opened it: that one waits for the owner.
 - Do not merge, tag, sign or publish anything.

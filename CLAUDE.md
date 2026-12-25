@@ -84,12 +84,13 @@ For every pull request:
 1. A dedicated principal QA engineer, separate from the author, writes tests for
    it and commits them to the same pull request.
 2. The QA engineer signs off the exact commit, or rejects it with a reproduction.
-3. If the owner's GitHub account opened it, which includes the ones that you open
-   for the owner, merge it once that sign-off stands and every check on the head
-   commit is green. Do not ask the owner to review it.
+3. If the owner's GitHub account (`tkomane`) opened it, which includes the ones that
+   you open for the owner, merge it once that sign-off stands and every check on the
+   head commit is green. Do not ask the owner to review it.
 4. If anyone else opened it, a bot such as Dependabot included, do not merge it and
    do not switch on auto-merge. It waits for the owner, also after a sign-off and
-   green checks.
+   green checks. Do not carry that change into a pull request of your own without
+   asking the owner.
 
 What the QA engineer does is in
 [the agent playbook](docs/operations/agent-playbook.md#quality-assurance-on-every-pull-request).

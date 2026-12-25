@@ -8,7 +8,7 @@ before trusting anything else.
 
 - **Decided by the owner on 25 December 2026**: the merge rule below covers only pull requests that the owner's GitHub account opened, agents that work for the owner included. Anyone else's, a bot such as Dependabot included, waits for the owner.
 - **Why**: the repository is public, and the first wording covered whoever opened a pull request.
-- **What changed**: the constitution (1.3.1) and every instruction that names the rule. `CODEOWNERS` asks the owner for a review again. GitHub asks only for pull requests of others, because it never asks an author.
+- **What changed**: the constitution (1.4.0) and every instruction that names the rule. `CODEOWNERS` asks the owner for a review again. GitHub asks only for pull requests of others, because it never asks an author.
 - **Checked**: no workflow merges a pull request, approves one or runs on `pull_request_target`. Auto-merge is allowed in the repository settings, so a person or agent with write access can switch it on for one pull request.
 - **Limit**: GitHub does not enforce this. The ruleset asks for no approval.
 - **Verification**: recorded in the pull request.

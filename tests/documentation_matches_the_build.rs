@@ -1450,7 +1450,7 @@ fn restore_drills_document_formats_flags_and_exit_codes() {
 fn constitution_editorial_craft_principle_and_widget_token_discipline() {
     for required in [
         "### XI. Editorial craft and tactile restraint",
-        "**Version**: 1.3.1",
+        "**Version**: 1.4.0",
         "Theme::keycap",
         "Theme::recessed_pill",
         "Theme::capsule",

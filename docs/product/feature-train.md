@@ -336,11 +336,12 @@ value a worker could guess wrong, and tasks decomposed per
 docs/operations/agent-orchestration.md with pre-filled playbook
 assignment blocks, the single-writer rules, and a checkable parallelism
 predicate. Analyze, then implement under the standing orchestration and
-review rules, and land through the pull-request gate: a separate principal
-QA engineer adds tests and signs off, every check is green, then merge. A
-missing pinned value means stop and ask. A quota stop is a checkpoint.
-Record focused, full-suite, live and unverified evidence separately before
-checking any box.
+review rules, and land your own pull request, opened from the owner's GitHub
+account, through the pull-request gate: a separate principal QA engineer adds
+tests and signs off, every check is green, then merge. A pull request that
+someone else or a bot opened waits for the owner. A missing pinned value
+means stop and ask. A quota stop is a checkpoint. Record focused,
+full-suite, live and unverified evidence separately before checking any box.
 ```
 
 ## Deferred integrations

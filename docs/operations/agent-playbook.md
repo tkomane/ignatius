@@ -154,7 +154,7 @@ and a synthetic token cannot prove Entra/AWS/GCP authentication.
 
 Every pull request has one dedicated principal QA engineer. The role is separate
 from the author: a person or an agent that did not write any part of the change.
-The rule has no exception for size, for who opened the pull request, or for
+This part has no exception for size, for who opened the pull request, or for
 documentation, workflow and dependency changes.
 
 The QA engineer:
@@ -178,9 +178,10 @@ part before the merge.
 
 Who opened the pull request decides what happens then:
 
-- **The owner's GitHub account**, used by the owner or by an agent that works for
-  the owner: merge it when the sign-off stands and every check on its head commit
-  is green, required or not. The owner does not review these, so do not ask for it.
+- **The owner's GitHub account** (`tkomane`), used by the owner or by an agent that
+  works for the owner: merge it when the sign-off stands and every check on its head
+  commit is green, required or not. The owner does not review these, so do not ask
+  for it.
 - **Anyone else**, a bot such as Dependabot included: do not merge it and do not
   switch on auto-merge. It waits for the owner, also after a sign-off and green
   checks. A pull request of your own must not carry in such a change unseen: say
@@ -198,12 +199,12 @@ material decision that remains; continue independent work while it is pending.
 
 Pushing verified branches, opening pull requests, and merging the owner's own pull
 requests that passed [quality assurance](#quality-assurance-on-every-pull-request)
-into `main` are authorized. Merging anyone else's waits for the owner. Explicit owner authority is still required
-for tagging, signing, publishing public releases, destructive actions,
-production changes, new paid resources, and outbound messages. Existing
-explicit session authority persists; do not request it again. Prepare and
-verify the exact diff, candidate, or external configuration before seeking
-approval when owner authority is needed.
+into `main` are authorized. Anyone else's pull request waits for the owner.
+Explicit owner authority is still required for tagging, signing, publishing
+public releases, destructive actions, production changes, new paid resources,
+and outbound messages. Existing explicit session authority persists; do not
+request it again. Prepare and verify the exact diff, candidate, or external
+configuration before seeking approval when owner authority is needed.
 An instruction to plan a cloud test does not authorize obtaining a production
 credential or creating the test infrastructure.
 
