@@ -42,7 +42,7 @@ closed that feature without building it.
 | `001` T052 | Use by hand on a Linux desktop |
 | `007-plain-line-mode` T032 | Plain mode heard through a screen reader on macOS and Windows |
 | `007-plain-line-mode` T033 | Both clients used by hand in Windows Terminal and a Linux terminal |
-| `008` T033, T035 | The full release check, and the release records after it |
+| `008` T033, T035 | The full release check, and after it the roadmap and this page |
 
 Also missing, without a task of their own:
 
@@ -61,7 +61,8 @@ that found it.
 **Commands**
 
 - `listen` shows nothing until the wait ends, and keeps only the newest 500
-  notifications without saying that it dropped older ones.
+  notifications without saying that it dropped older ones. A wrong `--output` path is
+  noticed only at the end, and what arrived is then lost.
   [Entry](status/archive/2026-12.md#ignatius-listen-works---22-december-2026)
 - `export` to standard output holds the whole result in memory. With `--output` it does
   not. [Entry](status/archive/2026-12.md#backup-restore-import-and-export-say-and-do-what-was-asked---24-december-2026)

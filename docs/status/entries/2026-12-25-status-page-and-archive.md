@@ -9,7 +9,8 @@
   - 361 dated entries moved to `docs/status/archive/`, one file for each month. The
     seven sections without a date are in `undated.md` there. The newest entry, on
     `0.1.0-rc.1`, has a file of its own. Only the targets of their relative links
-    changed, because the files moved.
+    changed, because the files moved. In the newest entry, the name of an older one is
+    a link now, where it said "below".
   - A new entry is a file of its own in `docs/status/entries/`, as this one is. The
     constitution (1.5.0) and the instructions say so.
   - Links from specifications and plans point to the archive. One in the delivery plan,
@@ -18,6 +19,8 @@
   rule against long dashes covers the page, the archive and every new entry.
 - **New check**: `the_status_page_stays_a_page` in
   `tests/documentation_matches_the_build.rs` fails when the page reaches 200 lines or
-  16 KiB.
-- **Limit**: no check stops an entry from being added to the archive.
+  16 KiB. `tests/qa_status_history_contract.rs` checks the links, the names and dates of
+  entries, that the archive neither gains nor loses one, and that the page lists the
+  open tasks.
+- **Limit**: no check notices a changed sentence inside an archived entry.
 - **Verification**: recorded in the pull request.
