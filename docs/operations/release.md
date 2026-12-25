@@ -1,14 +1,14 @@
 # Release
 
-No release has been published. This document defines the intended process and
-labels local rehearsal evidence separately. No artefact may be described as
-signed, notarised or published until a real release proves it.
+This document defines the release process and labels rehearsal evidence
+separately. What has been published is on the
+[releases page](https://github.com/tkomane/ignatius/releases). No artefact may be
+described as signed, notarised or published until a real release proves it.
 
 ## Publishing options
 
-Nothing has been published. The repository is public source at `tkomane/ignatius`
-since 2026-09-11; these are the remaining routes in increasing order of
-commitment. Each row assumes the ones above it.
+The repository is public source at `tkomane/ignatius` since 2026-09-11. These are
+the routes in increasing order of commitment. Each row assumes the ones above it.
 
 | Option | Effort | Ongoing cost | Reversible | Reaches | Needs first |
 | --- | --- | --- | --- | --- | --- |
@@ -20,8 +20,10 @@ commitment. Each row assumes the ones above it.
 | **F. Homebrew tap and Scoop** | Half a day each | A manifest update per release, forever | Yes: delete the tap | macOS and Windows users who expect a package manager | D, and a release cadence you can sustain |
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
-**Current distribution is C (public source).** The repository became public
-on 2026-09-11. [Current verification status](../status.md)
+**Current distribution is C (public source).** On 25 December 2026 the owner
+approved D for the test version `0.1.0-rc.1`
+([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)).
+[Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
 records archive and runtime checks and remaining native hand use. Distribution
@@ -31,12 +33,30 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**This candidate is out of date.** It is the last rehearsal that passed on every
-target. `main` has since changed the TLS provider, which adds C code to each
-binary, and much else. A rehearsal of `71c3731c` on 22 December 2026 passed on
-Linux and Windows, but GitHub gave three of its four macOS jobs no machine and it
-kept no aggregate. Rehearse current `main` before choosing a release commit.
-[Incomplete rehearsal](https://github.com/tkomane/ignatius/actions/runs/51015425198)
+**Rehearsed on 25 December 2026** from `main` at
+`5ad43661692a3b043777b6d41e8260274034bf13` as `ci/51708776655-1`. All three archives
+were built, and their repeat builds matched byte for byte. The installation and
+rollback checks passed on each target. GitHub gave one macOS job no machine;
+**Re-run failed jobs** completed the same candidate.
+[Rehearsal](https://github.com/tkomane/ignatius/actions/runs/51708776655)
+
+The same day `release-sign.yml` ran for the first time. It signed the three
+archives, attested their provenance and verified both.
+[Signing rehearsal](https://github.com/tkomane/ignatius/actions/runs/51713788824)
+
+| Target | Rehearsed archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `f788502db82e1e673a2c041c242ff50835161678e98131e0b006241adcdd81a0` |
+| `x86_64-pc-windows-msvc` | `77bf1fef9e43df1587a127fb9714f5b38cf124c23b5b0bbb45830c4a8406096a` |
+| `x86_64-unknown-linux-gnu` | `59ce867e9b6d28b30ee01f5529608556675d1b2cc0372e487d44f5269087dcdf` |
+
+Those archives name `main` as their signer and are never published. The tag
+`v0.1.0-rc.1` builds and signs its own.
+
+### Earlier candidate - 20 November 2026
+
+This candidate is out of date. `main` has since changed the TLS provider, which
+adds C code to each binary, and much else.
 
 Version `0.1.0` was rehearsed on 20 November 2026 from source
 `5e5712a25e75f08b02df7525b283d7a81ac355c9` as `ci/44721590021-1`.
@@ -171,8 +191,10 @@ retention, and exact publication authorization remain open.
    the evidence and open blockers to the owner. Publication requires
    separate owner approval for the exact product version, source
    revision, target set and distribution destination. If approved, record the
-   controlled `authorization_reference` and rerun the readiness check. Publish
-   only within the approved scope after all release gates pass.
+   controlled `authorization_reference` in ADR-0008 and
+   [publish the signed candidate](#publish-a-signed-candidate). Publish only within
+   the approved scope. A test version may come before the hand checks of step 5
+   when the owner says so, because they are done with it. A stable version may not.
 
 ## Candidate review - 20 November 2026
 
@@ -1149,7 +1171,7 @@ Start from the aggregate of the tag's run, whose record is a `candidate` with a
 be promoted.
 
 ~~~sh
-version=0.1.0; candidate=RUN_ID-ATTEMPT          # as in the artifact names
+version=0.1.0-rc.1; candidate=RUN_ID-ATTEMPT     # as in the artifact names
 aggregate=PATH_TO_AGGREGATE; trust=PATH_TO_TRUST_BUNDLE
 approval=approval:OWNER_REFERENCE                # recorded owner authorization
 evidence="release-evidence/runs/$version/$candidate"
@@ -1171,8 +1193,45 @@ jq '.records[0] | {schema_version, product_version, source_revision,
 cargo --locked xtask release check "$evidence/release-record.json"
 ~~~
 
-The final record also replaces the local rehearsal record of the same version in
-`release-notes/catalog.json`, which allows one record for each version.
+The final record goes into `release-notes/catalog.json`, in place of an earlier
+record of the same version, because the catalogue allows one for each version.
+
+`release-publish.yml` does these steps itself, after it has run both verification
+commands again. Its release holds the result as `release-record.json` and
+`release-evidence-index.json`, which is `index.json` above.
+
+### Publish a signed candidate
+
+`.github/workflows/release-publish.yml` is the only way to publish. It runs on
+`main`, for one version tag.
+
+1. Write the notes as `release-notes/<product_version>.md`, before the tag. The
+   first line is `# Ignatius <product_version>`.
+2. Record the owner's approval in
+   [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)
+   on `main`, as `approval:owner-DATE-v<product_version>`.
+3. After the tag's `release.yml` and `release-sign.yml` runs have passed, check the
+   files without publishing:
+
+   ~~~sh
+   gh workflow run release-publish.yml --ref main \
+     -f tag=v<product_version> -f source_revision=FULL_SOURCE_REVISION \
+     -f candidate_run=RUN_ID -f candidate_attempt=ATTEMPT \
+     -f signing_run=SIGNING_RUN_ID \
+     -f approval=approval:owner-DATE-v<product_version> -f publish=false
+   ~~~
+
+4. Read the list of files in the run summary. Then run the same command with
+   `-f publish=true`.
+
+A version with a hyphen becomes a pre-release, which GitHub never shows as the
+latest release. If the last job stops after it made a draft, the draft stays, and
+the next run refuses to go on until someone has looked at it and deleted it. Nobody
+without write access can see a draft.
+
+After publishing, download one archive as a stranger would, run the commands of the
+notes on it, and put the evidence files under
+`release-evidence/runs/<product_version>/<run_id>-<attempt>/`.
 
 ### Dependency vulnerability triage and emergency patch releases
 
@@ -1319,10 +1378,11 @@ ensure compromised identities cannot publish or validate releases:
 - ADR-0008's CycloneDX, Sigstore keyless and GitHub OIDC/SLSA trust pipeline
   is configured in `.github/workflows/release-sign.yml` (non-publishing) with
   root `THIRD_PARTY_NOTICES.md` covering `aws-lc-rs` 1.20.0 / `aws-lc-sys`
-  0.48.0, the bundled font and vendored `tokio-postgres`. It has not run yet.
+  0.48.0, the bundled font and vendored `tokio-postgres`. It first ran on
+  25 December 2026, as a rehearsal on `main`.
   `THIRD_PARTY_LICENSES.txt` holds the licence texts of the Rust crates in the
-  binaries. Attach both, and `LICENSE`, to the GitHub Release, because the
-  archives hold only the binary. Live public tagging and publication still
+  binaries. `release-publish.yml` attaches both, and `LICENSE`, to the GitHub
+  Release, because the archives hold only the binary. Live public tagging and publication still
   require explicit owner authorization after human acceptance gates pass.
 - GitHub's immutable releases are switched off for this repository, so the
   assets of a published release could be replaced. ADR-0008 expects an immutable

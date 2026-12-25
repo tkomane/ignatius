@@ -1,0 +1,372 @@
+name: Release Publish
+
+# The only workflow that may write to this repository's releases (ADR-0008).
+# It is started by hand, by the owner's account, on main. It publishes the files
+# that release.yml built and release-sign.yml signed for one version tag, after
+# checking them again. It builds, signs and tags nothing.
+#
+# Leave `publish` off to run every check without making a release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to publish, for example v0.1.0-rc.1
+        required: true
+        type: string
+      source_revision:
+        description: Full 40-character lowercase commit that the tag names
+        required: true
+        type: string
+      candidate_run:
+        description: Completed release.yml run ID, started by that tag
+        required: true
+        type: string
+      candidate_attempt:
+        description: Attempt in the retained artifact name (the one that froze the source)
+        required: true
+        type: string
+      signing_run:
+        description: Completed release-sign.yml run ID, dispatched on that tag
+        required: true
+        type: string
+      approval:
+        description: Owner approval as recorded in ADR-0008, approval:owner-DATE-TAG
+        required: true
+        type: string
+      publish:
+        description: Publish the release. Off only checks the files
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the signed candidate again
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.stage.outputs.artifact }}
+      listing: ${{ steps.stage.outputs.listing }}
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      CANDIDATE_RUN: ${{ inputs.candidate_run }}
+      CANDIDATE_ATTEMPT: ${{ inputs.candidate_attempt }}
+      SIGNING_RUN: ${{ inputs.signing_run }}
+      APPROVAL: ${{ inputs.approval }}
+    steps:
+      - name: Validate the request and both runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          [[ "$GITHUB_REF" == refs/heads/main ]] \
+            || fail "dispatch this workflow on main, not $GITHUB_REF"
+          for actor in "$GITHUB_ACTOR" "$TRIGGERING_ACTOR"; do
+            [[ "$actor" == "$GITHUB_REPOSITORY_OWNER" ]] \
+              || fail "only the owner's account may publish, not $actor"
+          done
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] \
+            || fail "tag must be v and one product version"
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]] \
+            || fail "source_revision must be a 40-character lowercase hex SHA"
+          for run in "$CANDIDATE_RUN" "$SIGNING_RUN"; do
+            [[ "$run" =~ ^[1-9][0-9]{0,18}$ ]] || fail "a run ID must be a positive integer"
+          done
+          [[ "$CANDIDATE_ATTEMPT" =~ ^[1-9][0-9]{0,3}$ ]] \
+            || fail "candidate_attempt must be a positive integer"
+          # The approval names its own tag, so one version's cannot serve another.
+          approval_date='[0-9]{4}-[0-9]{2}-[0-9]{2}'
+          [[ "$APPROVAL" =~ ^approval:owner-${approval_date}-(.+)$ && "${BASH_REMATCH[1]}" == "$TAG" ]] \
+            || fail "approval must be approval:owner-DATE-$TAG"
+
+          candidate_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${CANDIDATE_RUN}")"
+          signing_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SIGNING_RUN}")"
+          python3 - "$GITHUB_REPOSITORY" "$SOURCE_REVISION" "$TAG" "$CANDIDATE_ATTEMPT" \
+            "$CANDIDATE_RUN" "$candidate_json" "$SIGNING_RUN" "$signing_json" <<'PY'
+          import json
+          import sys
+
+          repo, rev, tag, attempt, candidate_id, candidate, signing_id, signing = sys.argv[1:9]
+          for label, run_id, text, path, events in (
+              ("candidate", candidate_id, candidate, ".github/workflows/release.yml",
+               ("push", "workflow_dispatch")),
+              ("signing", signing_id, signing, ".github/workflows/release-sign.yml",
+               ("workflow_dispatch",)),
+          ):
+              run = json.loads(text)
+              checks = {
+                  "repository.full_name": (run.get("repository", {}).get("full_name"), repo),
+                  "path": (run.get("path"), path),
+                  "head_branch": (run.get("head_branch"), tag),
+                  "status": (run.get("status"), "completed"),
+                  "conclusion": (run.get("conclusion"), "success"),
+                  "id": (str(run.get("id")), run_id),
+                  "head_sha": (run.get("head_sha"), rev),
+              }
+              for key, (actual, expected) in checks.items():
+                  if actual != expected:
+                      raise SystemExit(f"{label} run {key} is {actual!r}, expected {expected!r}")
+              if run.get("event") not in events:
+                  raise SystemExit(f"{label} run event is {run.get('event')!r}, expected {events}")
+              if label == "candidate" and (
+                  not isinstance(run.get("run_attempt"), int) or run["run_attempt"] < int(attempt)
+              ):
+                  raise SystemExit(f"candidate run has no attempt {attempt}")
+          PY
+
+      # xtask, the notes and the licences come from the tagged source. Only this
+      # file and the recorded approval come from main.
+      - name: Check out the tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REVISION }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require the tag, the version, the notes and the approval to agree
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_REVISION" ]] \
+            || fail "the checkout is not $SOURCE_REVISION"
+          [[ "$(git rev-parse --verify --quiet "refs/tags/$TAG")" == "$SOURCE_REVISION" ]] \
+            || fail "$TAG is not a plain tag on $SOURCE_REVISION"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main || fail "$TAG is not on main"
+          version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)"
+          [[ "$TAG" == "v$version" ]] || fail "$TAG does not name the Cargo.toml version $version"
+          notes="release-notes/$version.md"
+          [[ -f "$notes" && ! -L "$notes" && -s "$notes" ]] || fail "$notes is missing"
+          [[ "$(head -n 1 "$notes")" == "# Ignatius $version" ]] \
+            || fail "$notes does not begin with '# Ignatius $version'"
+          # What the owner approved is written into the ADR, tested and merged, first.
+          decision=docs/architecture/decisions/0008-packaging-and-release.md
+          git show "$GITHUB_SHA:$decision" | grep -F -- "\`$APPROVAL\`" > /dev/null \
+            || fail "ADR-0008 on main does not record $APPROVAL"
+
+      # No build cache here: a restored one could reach what is published.
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.97.1"
+
+      - name: Download the exact retained candidate aggregate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CANDIDATE_RUN }}
+          name: release-candidate-aggregate-${{ env.CANDIDATE_RUN }}-${{ env.CANDIDATE_ATTEMPT }}
+          path: ${{ runner.temp }}/ignatius-candidate
+          digest-mismatch: error
+
+      - name: Download the trust bundle of the signing run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SIGNING_RUN }}
+          name: release-trust-bundle-${{ env.CANDIDATE_RUN }}-${{ env.CANDIDATE_ATTEMPT }}
+          path: ${{ runner.temp }}/ignatius-trust-bundle
+          digest-mismatch: error
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify checksums, inventories, signatures and provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/ignatius-candidate"
+          trust="$RUNNER_TEMP/ignatius-trust-bundle"
+          manifest="$candidate/evidence/release-manifest.json"
+
+          cargo --locked xtask release manifest verify \
+            --record "$candidate/record/release-record.json" \
+            --artefact-dir "$candidate/artefacts" \
+            --manifest "$manifest" \
+            --checksums "$candidate/evidence/SHA256SUMS"
+          jq -e --arg version "${TAG#v}" --arg revision "$SOURCE_REVISION" \
+            --arg build "ci/${CANDIDATE_RUN}-${CANDIDATE_ATTEMPT}" \
+            '.product_version == $version and .source_revision == $revision
+              and .build_identity == $build and (.artefacts | length) == 3' "$manifest"
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            cargo --locked xtask release sbom candidate bind \
+              "--target=$target" \
+              "--manifest=$manifest" \
+              "--sbom=$candidate/evidence/${target}.cdx.json"
+            jq -e --arg target "$target" --arg revision "$SOURCE_REVISION" \
+              '.target == $target and .status == "pass" and .source_revision == $revision' \
+              "$candidate/runtime/${target}.json"
+          done
+          cargo --locked xtask release trust verify \
+            "--manifest-dir=$candidate/evidence" \
+            "--bundle-dir=$trust"
+
+          signer="${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml"
+          mapfile -t archives < <(jq -r '.artefacts[].name' "$manifest")
+          for name in "${archives[@]}"; do
+            cosign verify-blob \
+              --bundle "$trust/${name}.sigstore.json" \
+              --certificate-identity "https://github.com/${signer}@refs/tags/${TAG}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "$candidate/artefacts/${name}"
+            gh attestation verify "$candidate/artefacts/${name}" \
+              --bundle "$trust/${name}.intoto.jsonl" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer" \
+              --source-ref "refs/tags/${TAG}" \
+              --source-digest "$SOURCE_REVISION" \
+              --predicate-type "https://slsa.dev/provenance/v1"
+          done
+          jq -e --arg run "$SIGNING_RUN" --arg tag "$TAG" --arg revision "$SOURCE_REVISION" \
+            '.signing_run_id == $run and .release_tag == $tag and .signing_sha == $revision' \
+            "$trust/trust-verification-summary.json"
+
+      # The step above passed, so the record may say so (docs/operations/release.md,
+      # "Promote a signed candidate"). The readiness check then has the last word.
+      - name: Promote the record and stage the files
+        id: stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          candidate="$RUNNER_TEMP/ignatius-candidate"
+          trust="$RUNNER_TEMP/ignatius-trust-bundle"
+          evidence="release-evidence/runs/$version/${CANDIDATE_RUN}-${CANDIDATE_ATTEMPT}"
+          mkdir -p "$evidence"
+          cp "$candidate"/evidence/* "$trust"/*.sigstore.json "$trust"/*.intoto.jsonl \
+            "$trust/trust-verification-summary.json" "$evidence/"
+          jq --arg approval "$APPROVAL" '.records[0] |= (
+              .artefacts[] |= (.signature_status = "verified" | .provenance_status = "verified")
+              | .evidence_reference.status = "complete"
+              | .status = "ready"
+              | .state_history += [{from: "candidate", to: "ready"}]
+              | .authorization_reference = $approval)' \
+            "$candidate/record/release-record.json" > "$evidence/release-record.json"
+          jq '.records[0] | {schema_version, product_version, source_revision,
+              inventory_status: "verified", artefacts}' \
+            "$evidence/release-record.json" > "$evidence/index.json"
+          cargo --locked xtask release check "$evidence/release-record.json"
+
+          staged="$RUNNER_TEMP/ignatius-publication"
+          mkdir -p "$staged/assets"
+          cp "$candidate"/artefacts/* "$staged/assets/"
+          cp "$evidence"/*.json "$evidence"/*.jsonl "$evidence/SHA256SUMS" "$staged/assets/"
+          mv "$staged/assets/index.json" "$staged/assets/release-evidence-index.json"
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu; do
+            cp "$candidate/runtime/$target.json" "$staged/assets/runtime-$target.json"
+          done
+          cp LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.txt "$staged/assets/"
+          tail -n +2 "release-notes/$version.md" > "$staged/notes.md"
+
+          cd "$staged"
+          count="$(find assets -mindepth 1 -maxdepth 1 -type f | wc -l)"
+          if [[ "$count" -ne 23 ]]; then
+            echo "staged $count files, expected 23" >&2
+            exit 1
+          fi
+          sha256sum -- assets/* notes.md > files.sha256
+          cat files.sha256
+          {
+            echo "listing=$(sha256sum < files.sha256 | cut -d ' ' -f 1)"
+            echo "artifact=release-publication-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2016 # The backticks are Markdown, not a command.
+          {
+            printf '### %s passed every check\n\n' "$TAG"
+            printf '| File | SHA-256 |\n| --- | --- |\n'
+            sed -E 's/^([0-9a-f]{64})  (.*)$/| `\2` | `\1` |/' files.sha256
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the checked files for the publishing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.stage.outputs.artifact }}
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          path: ${{ runner.temp }}/ignatius-publication
+
+  # The one job with a token that can write. It runs no code from the repository
+  # and no tool but gh, on files whose digests the job above recorded.
+  publish:
+    name: Publish the checked files
+    needs: check
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      LISTING: ${{ needs.check.outputs.listing }}
+    steps:
+      - name: Download the checked files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.check.outputs.artifact }}
+          path: ${{ runner.temp }}/ignatius-publication
+          digest-mismatch: error
+
+      # A draft is visible only to people who can write here. It becomes public
+      # after GitHub's own digest of every uploaded file matches.
+      - name: Upload to a draft, compare and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          cd "$RUNNER_TEMP/ignatius-publication"
+          [[ "$(sha256sum < files.sha256 | cut -d ' ' -f 1)" == "$LISTING" ]] \
+            || fail "the file list differs from the checked one"
+          sha256sum --check --strict files.sha256
+          releases="repos/${GITHUB_REPOSITORY}/releases"
+          tagged="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha)"
+          [[ "$tagged" == "$SOURCE_REVISION" ]] || fail "$TAG is on $tagged, not $SOURCE_REVISION"
+          existing="$(gh api --paginate "$releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fx -- "$TAG" <<< "$existing" > /dev/null; then
+            fail "$TAG already has a release or a draft. Look at it first: this never replaces one"
+          fi
+
+          version="${TAG#v}"
+          title="Ignatius $version"
+          kind=()
+          prerelease=false
+          if [[ "$version" == *-* ]]; then
+            title+=" (test version)"
+            kind=(--prerelease)
+            prerelease=true
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "$title" --notes-file notes.md "${kind[@]}" assets/*
+
+          release="$(gh api --paginate "$releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          [[ "$release" =~ ^[0-9]+$ ]] || fail "expected one draft for $TAG, found: $release"
+          expected="$(sed -nE 's/^([0-9a-f]{64})  assets\/(.*)$/sha256:\1 \2/p' files.sha256 | sort)"
+          uploaded="$(gh api "$releases/$release" --jq '.assets[] | "\(.digest) \(.name)"' | sort)"
+          if [[ "$uploaded" != "$expected" ]]; then
+            diff <(echo "$expected") <(echo "$uploaded") >&2 || true
+            fail "the draft of $TAG does not hold the checked files. It stays a draft"
+          fi
+
+          published="$(gh api --method PATCH "$releases/$release" \
+            -F draft=false -F "prerelease=$prerelease" \
+            --jq '"\(.draft) \(.prerelease) \(.tag_name) \(.html_url)"')"
+          [[ "$published" == "false $prerelease $TAG "* ]] || fail "unexpected release: $published"
+          printf '### Published %s\n\n%s\n' "$TAG" "${published##* }" | tee -a "$GITHUB_STEP_SUMMARY"
