@@ -252,6 +252,7 @@ comparisons and live visual table blueprint drafting. Inside the overlay:
 - `r` explicitly refreshes the live schema diff snapshot.
 - `e` or `Enter` loads the generated `BEGIN; ... COMMIT;` migration script or Table Designer DDL into the SQL editor buffer as an undoable edit (`Ctrl+Z`), with zero hidden writes.
 - `Esc` closes the overlay without side effects.
+The script changes the source schema (`a`) into the shape of the target schema (`b`).
 The printable `k` remains ordinary editor input outside the chord and overlay.
 The `ignatius diff` CLI command provides non-interactive parity.
 

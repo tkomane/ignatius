@@ -1352,7 +1352,12 @@ impl Session {
         schema: &str,
         object: Option<&str>,
     ) -> Result<crate::ddl::DdlBundle, Diagnostic> {
-        crate::postgres::metadata::generate_ddl(&self.client, schema, object).await
+        self.read_catalogue(
+            "the DDL script",
+            "generating DDL",
+            crate::postgres::metadata::generate_ddl(&self.client, schema, object),
+        )
+        .await
     }
 
     /// Reads the live server activity, lock contention, and database health telemetry.
@@ -1619,7 +1624,12 @@ impl Session {
         &self,
         schema: &str,
     ) -> Result<crate::migration::SchemaSnapshot, Diagnostic> {
-        crate::postgres::metadata::schema_snapshot(&self.client, schema).await
+        self.read_catalogue(
+            "the schema comparison",
+            "comparing schemas",
+            crate::postgres::metadata::schema_snapshot(&self.client, schema, None),
+        )
+        .await
     }
 
     /// Computes structural differences between two schemas.
@@ -1628,7 +1638,35 @@ impl Session {
         source_schema: &str,
         target_schema: &str,
     ) -> Result<crate::migration::SchemaDiff, Diagnostic> {
-        crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema).await
+        self.read_catalogue(
+            "the schema comparison",
+            "comparing schemas",
+            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema),
+        )
+        .await
+    }
+
+    /// Runs catalogue reads in one read-only transaction of their own: they see
+    /// one state of the catalogue, and the `search_path` they set ends with it.
+    async fn read_catalogue<T>(
+        &self,
+        what: &str,
+        task: &str,
+        reads: impl Future<Output = Result<T, Diagnostic>>,
+    ) -> Result<T, Diagnostic> {
+        let _gate = self.user_sql_gate.lock().await;
+        self.require_autocommit(what, task, "catalogue query")
+            .await?;
+        self.client
+            .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let result = reads.await;
+        self.client
+            .batch_execute("ROLLBACK")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        result
     }
 
     /// Reads live query execution statistics from pg_stat_statements.
@@ -3872,29 +3910,62 @@ impl Session {
     /// Reads every applied migration ledger row.
     ///
     /// A missing ledger table is an empty ledger, not an error: a database that
-    /// has never used this runner is a normal starting state.
+    /// has never used this runner is a normal starting state. A ledger that the
+    /// search path does not reach is refused, see [`crate::migrate::Ledger`].
     pub async fn migration_records(
         &self,
     ) -> Result<Vec<crate::migrate::MigrationRecord>, Diagnostic> {
+        let ledger = self.migration_ledger().await?;
+        self.ledger_records(&ledger).await
+    }
+
+    async fn migration_ledger(&self) -> Result<crate::migrate::Ledger, Diagnostic> {
         let rows = self
             .client
             .query(
-                "SELECT version, name, checksum, applied_at::text, execution_ms \
-                 FROM ignatius_schema_migrations ORDER BY version",
+                "SELECT found.schema, found.place IS NOT NULL \
+                 FROM (SELECT n.nspname::text AS schema, pg_catalog.array_position( \
+                           pg_catalog.current_schemas(false)::text[], n.nspname::text) AS place \
+                       FROM pg_catalog.pg_class c \
+                       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                       WHERE c.relname = $1 AND c.relkind IN ('r', 'p') \
+                         AND n.nspname !~ '^pg_') found \
+                 ORDER BY found.place NULLS LAST, found.schema",
+                &[&crate::migrate::LEDGER_TABLE],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let current: Option<String> = self
+            .client
+            .query_one("SELECT pg_catalog.current_schema()::text", &[])
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .get(0);
+        crate::migrate::Ledger::locate(
+            rows.iter().map(|row| (row.get(0), row.get(1))).collect(),
+            current,
+        )
+    }
+
+    async fn ledger_records(
+        &self,
+        ledger: &crate::migrate::Ledger,
+    ) -> Result<Vec<crate::migrate::MigrationRecord>, Diagnostic> {
+        let crate::migrate::Ledger::Found(schema) = ledger else {
+            return Ok(Vec::new());
+        };
+        let rows = self
+            .client
+            .query(
+                &format!(
+                    "SELECT version, name, checksum, applied_at::text, execution_ms \
+                     FROM {} ORDER BY version",
+                    crate::migrate::Ledger::table(schema)
+                ),
                 &[],
             )
-            .await;
-        let rows = match rows {
-            Ok(rows) => rows,
-            Err(error)
-                if error.code().is_some_and(|code| {
-                    *code == tokio_postgres::error::SqlState::UNDEFINED_TABLE
-                }) =>
-            {
-                return Ok(Vec::new());
-            }
-            Err(error) => return Err(from_query_error(&error, 1)),
-        };
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
         Ok(rows
             .into_iter()
             .map(|row| crate::migrate::MigrationRecord {
@@ -3912,6 +3983,10 @@ impl Session {
     /// The ledger is read again after the advisory lock, so a second runner
     /// cannot apply the same version between planning and writing. Drift or a
     /// missing applied file refuses the whole run before the first write.
+    ///
+    /// Every file starts with the settings and role this session had before the
+    /// first one, so a run applies the same schema whether files go together or
+    /// one at a time.
     ///
     /// Cancelling rolls back the migration that is running and starts no other.
     /// Those already committed stay, as they do when a later one fails.
@@ -3959,7 +4034,8 @@ impl Session {
         up_to: Option<u64>,
         cancellation: &StatementCancellation,
     ) -> Result<crate::migrate::MigrationApplyReport, Diagnostic> {
-        let records = self.migration_records().await?;
+        let ledger = self.migration_ledger().await?;
+        let records = self.ledger_records(&ledger).await?;
         let plan = crate::migrate::MigrationPlan::new(files, records)?;
         let drifted = plan.drifted();
         let missing = plan.missing();
@@ -3981,21 +4057,38 @@ impl Session {
             .next_action("restore the exact applied bytes before applying anything"));
         }
 
+        plan.refuse_transaction_control(up_to)?;
+        let schema = match ledger {
+            crate::migrate::Ledger::Found(schema)
+            | crate::migrate::Ledger::Absent(Some(schema)) => schema,
+            crate::migrate::Ledger::Absent(None) => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "there is no schema to create the migration ledger in",
+                    "applying migrations",
+                )
+                .likely_cause("this session's search_path names no schema that exists")
+                .next_action("connect with a search_path that names an existing schema"));
+            }
+        };
+        let table = crate::migrate::Ledger::table(&schema);
+
         // Only after the ledger and files agree does anything write. The
         // table is created here rather than before the check so a refused run
         // leaves the schema untouched.
         self.client
-            .batch_execute(
-                "CREATE TABLE IF NOT EXISTS ignatius_schema_migrations (
+            .batch_execute(&format!(
+                "CREATE TABLE IF NOT EXISTS {table} (
                     version text PRIMARY KEY,
                     name text NOT NULL,
                     checksum text NOT NULL,
                     applied_at timestamptz NOT NULL DEFAULT now(),
                     execution_ms bigint NOT NULL
-                )",
-            )
+                )"
+            ))
             .await
             .map_err(|error| from_query_error(&error, 1))?;
+        let baseline = self.migration_baseline().await?;
 
         let pending = plan.pending(up_to);
         let skipped = plan.pending(None).len().saturating_sub(pending.len());
@@ -4004,87 +4097,199 @@ impl Session {
             let Some(file) = entry.file.as_ref() else {
                 continue;
             };
-            if crate::migrate::transaction_control(&file.sql).is_some() {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    format!(
-                        "migration {} contains transaction control",
-                        file.raw_version
-                    ),
-                    "applying migrations",
-                )
-                .likely_cause("the runner owns the transaction around each migration")
-                .next_action(
-                    "remove BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE from the file",
-                ));
-            }
-            // A request that arrived between two statements stopped neither.
-            if cancellation.is_cancelled() {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Cancelled,
-                    format!(
-                        "cancelled before migration {} was sent; {} earlier migration(s) were applied",
-                        file.raw_version,
-                        applied.len()
-                    ),
-                    "applying migrations",
-                )
-                .next_action("run `ignatius migrate status` to see what is pending"));
-            }
-            let started = std::time::Instant::now();
-            if let Err(error) = self
-                .client
-                .batch_execute(&format!(
-                    "BEGIN; SET LOCAL lock_timeout = '5s'; {}",
-                    file.sql
-                ))
+            match self
+                .apply_migration(file, &table, &baseline, cancellation)
                 .await
             {
-                let _ = self.client.batch_execute("ROLLBACK;").await;
-                let mut diagnostic = from_query_error(&error, 1);
-                diagnostic.headline = format!(
-                    "migration {} failed: {}",
-                    file.raw_version, diagnostic.headline
-                );
-                diagnostic.attempted = format!("applying migration {}", file.raw_version);
-                return Err(diagnostic);
-            }
-            let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-            let inserted = self
-                .client
-                .execute(
-                    "INSERT INTO ignatius_schema_migrations \
-                     (version, name, checksum, execution_ms) VALUES ($1, $2, $3, $4)",
-                    &[&file.raw_version, &file.name, &file.checksum, &elapsed],
-                )
-                .await;
-            let inserted = match inserted {
-                Ok(rows) => rows,
+                Ok(done) => applied.push(done),
                 Err(error) => {
                     let _ = self.client.batch_execute("ROLLBACK;").await;
-                    let mut diagnostic = from_query_error(&error, 1);
-                    diagnostic.headline = format!(
-                        "migration {} could not be recorded: {}",
-                        file.raw_version, diagnostic.headline
-                    );
-                    diagnostic.attempted = format!("recording migration {}", file.raw_version);
-                    return Err(diagnostic);
+                    return Err(crate::migrate::with_committed(error, &applied));
                 }
-            };
-            debug_assert_eq!(inserted, 1);
-            if let Err(error) = self.client.batch_execute("COMMIT;").await {
-                let _ = self.client.batch_execute("ROLLBACK;").await;
-                return Err(from_query_error(&error, 1));
             }
-            applied.push(crate::migrate::AppliedMigration {
-                version: file.raw_version.clone(),
-                name: file.name.clone(),
-                checksum: file.checksum.clone(),
-                execution_ms: elapsed,
-            });
         }
         Ok(crate::migrate::MigrationApplyReport { applied, skipped })
     }
+
+    /// Applies one file and its ledger row in one transaction. On an error the
+    /// caller rolls back.
+    async fn apply_migration(
+        &self,
+        file: &crate::migrate::MigrationFile,
+        table: &str,
+        baseline: &MigrationBaseline,
+        cancellation: &StatementCancellation,
+    ) -> Result<crate::migrate::AppliedMigration, Diagnostic> {
+        const LOCK_LIMIT: &str = "SET LOCAL lock_timeout = '5s'";
+        let failed = |what: &str, attempted: &str, mut diagnostic: Diagnostic| {
+            diagnostic.headline = format!(
+                "migration {} {what}: {}",
+                file.raw_version, diagnostic.headline
+            );
+            diagnostic.attempted = format!("{attempted} migration {}", file.raw_version);
+            diagnostic
+        };
+        let query_failed = |what: &'static str, attempted: &'static str| {
+            move |error: tokio_postgres::Error| failed(what, attempted, from_query_error(&error, 1))
+        };
+        self.client
+            .batch_execute(&format!("BEGIN; {LOCK_LIMIT}"))
+            .await
+            .map_err(query_failed("did not start", "applying"))?;
+        let transaction = self
+            .transaction_id()
+            .await
+            .map_err(query_failed("did not start", "applying"))?;
+        // A request that arrived between two statements stopped neither.
+        if cancellation.is_cancelled() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                format!("cancelled before migration {} was sent", file.raw_version),
+                "applying migrations",
+            )
+            .next_action("run `ignatius migrate status` to see what is pending"));
+        }
+        let started = std::time::Instant::now();
+        self.client
+            .batch_execute(&file.sql)
+            .await
+            .map_err(query_failed("failed", "applying"))?;
+        // The file was read for transaction control before the run. This asks
+        // the server, so that no reading of the file has to be trusted.
+        if self
+            .transaction_id()
+            .await
+            .map_err(query_failed("failed", "applying"))?
+            != transaction
+        {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                format!(
+                    "migration {} ended the transaction it ran in and was not recorded",
+                    file.raw_version
+                ),
+                format!("applying migration {}", file.raw_version),
+            )
+            .likely_cause("a statement in the file commits or rolls back")
+            .next_action("check what the file changed before running it again: a part of it may be committed"));
+        }
+        // Deferred checks run under the file's own settings, not the restored ones.
+        self.client
+            .batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
+            .await
+            .map_err(query_failed("failed", "applying"))?;
+        let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.restore_migration_baseline(baseline)
+            .await
+            .map_err(|error| {
+                failed(
+                    "was rolled back, because the session settings could not be restored",
+                    "applying",
+                    error,
+                )
+            })?;
+        self.client
+            .batch_execute(LOCK_LIMIT)
+            .await
+            .map_err(query_failed("could not be recorded", "recording"))?;
+        self.client
+            .execute(
+                &format!(
+                    "INSERT INTO {table} (version, name, checksum, execution_ms) \
+                     VALUES ($1, $2, $3, $4)"
+                ),
+                &[&file.raw_version, &file.name, &file.checksum, &elapsed],
+            )
+            .await
+            .map_err(query_failed("could not be recorded", "recording"))?;
+        self.client
+            .batch_execute("COMMIT;")
+            .await
+            .map_err(|error| {
+                query_failed("could not be committed", "committing")(error)
+                    .next_action("run `ignatius migrate status` to see whether it was kept")
+            })?;
+        Ok(crate::migrate::AppliedMigration {
+            version: file.raw_version.clone(),
+            name: file.name.clone(),
+            checksum: file.checksum.clone(),
+            execution_ms: elapsed,
+        })
+    }
+
+    async fn transaction_id(&self) -> Result<String, tokio_postgres::Error> {
+        self.client
+            .query_one("SELECT pg_catalog.pg_current_xact_id()::text", &[])
+            .await
+            .map(|row| row.get(0))
+    }
+
+    async fn migration_baseline(&self) -> Result<MigrationBaseline, Diagnostic> {
+        let role = self
+            .client
+            .query_one("SELECT pg_catalog.current_setting('role')", &[])
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .get(0);
+        Ok(MigrationBaseline {
+            role,
+            settings: self.changeable_settings().await?,
+        })
+    }
+
+    async fn changeable_settings(&self) -> Result<Vec<(String, String)>, Diagnostic> {
+        Ok(self
+            .client
+            .query(
+                "SELECT s.name::text, pg_catalog.current_setting(s.name) \
+                 FROM pg_catalog.pg_settings s \
+                 WHERE s.context IN ('user', 'superuser') AND s.name !~ '^transaction_' \
+                 ORDER BY s.name",
+                &[],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 1))?
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect())
+    }
+
+    /// Puts role and settings back to what they were before the first file.
+    async fn restore_migration_baseline(
+        &self,
+        baseline: &MigrationBaseline,
+    ) -> Result<(), Diagnostic> {
+        // `RESET ALL` also clears custom settings, which pg_settings does not list.
+        self.client
+            .batch_execute("RESET SESSION AUTHORIZATION; RESET ALL")
+            .await
+            .map_err(|error| from_query_error(&error, 1))?;
+        let mut restore = vec![("role".to_owned(), baseline.role.clone())];
+        let now = self.changeable_settings().await?;
+        restore.extend(
+            baseline
+                .settings
+                .iter()
+                .filter(|setting| !now.contains(setting))
+                .cloned(),
+        );
+        for (name, value) in &restore {
+            self.client
+                .execute(
+                    "SELECT pg_catalog.set_config($1, $2, false)",
+                    &[name, value],
+                )
+                .await
+                .map_err(|error| from_query_error(&error, 1))?;
+        }
+        Ok(())
+    }
+}
+
+/// The role and settings every migration starts with.
+struct MigrationBaseline {
+    role: String,
+    settings: Vec<(String, String)>,
 }
 
 /// The actual borrowed-name admission boundary, before owned names/type slots.

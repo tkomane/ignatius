@@ -7,6 +7,7 @@ pub mod bench;
 pub mod cluster;
 pub mod crud;
 mod dbdoc;
+mod ddl;
 pub mod drill;
 pub mod error;
 mod fleet;
