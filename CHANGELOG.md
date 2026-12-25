@@ -8,7 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: For contributors, the pre-push hook ran the tests with the variables that git sets for a hook. Tests that make a repository of their own then acted on the real one: they failed, and could leave `core.bare` set to `true` in it. The hook and those tests now clear the variables. To repair a checkout where git says "this operation must be run in a work tree", run `git config core.bare false` in it.
+- Fixed: For contributors, a push from a linked git worktree with the pre-push hook on ran the tests with the variables that git sets for a hook. Tests that make a repository of their own then acted on the real one. They could set `core.bare` to `true` in it, add commits by "fixture" to the branch of that worktree, and move `origin/main` and the tag of this version. The hook and those tests now clear the variables. To repair a clone where git says "this operation must be run in a work tree", run `git config core.bare false` in it. Then look for such commits with `git log --all --author=fixture`, and compare your tags with `git ls-remote --tags origin`, before you push again.
 
 ## [0.1.0-rc.1]
 

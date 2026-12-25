@@ -7,6 +7,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 
+#[path = "support/own_repository.rs"]
+mod own_repository;
+
 /// Git exports `GIT_DIR` to a hook that runs in a worktree. A test that makes a
 /// repository of its own then reached the real one, and `git init` marked it bare.
 #[test]
@@ -14,13 +17,9 @@ fn a_repository_made_under_the_hook_is_not_the_one_being_pushed() {
     let dir = tempfile::tempdir().expect("a directory");
     let real = dir.path().join("real");
     let git = |directory: &Path, args: &[&str]| {
-        let output = Command::new("git")
+        let output = own_repository::command("git")
             .args(args)
             .current_dir(directory)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_COMMON_DIR")
             .output()
             .expect("run git");
         assert!(output.status.success(), "git {args:?}: {output:?}");
