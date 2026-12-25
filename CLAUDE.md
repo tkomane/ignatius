@@ -84,7 +84,7 @@ This holds for every pull request, whoever or whatever opened it:
 1. A dedicated principal QA engineer, separate from the author, writes tests for
    it and commits them to the same pull request.
 2. The QA engineer signs off the exact commit, or rejects it with a reproduction.
-3. Merge it once that sign-off stands and every check on that commit is green.
+3. Merge it once that sign-off stands and every check on the head commit is green.
    Do not ask the owner to review it.
 
 What the QA engineer does is in

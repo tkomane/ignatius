@@ -13,6 +13,7 @@ Sync Impact Report
   - .github/pull_request_template.md, .github/CODEOWNERS
   - .opencode/agent/qa.md
   - docs/operations/agent-playbook.md, docs/operations/agent-orchestration.md
+  - docs/operations/verification.md, docs/product/feature-train.md
   - tests/documentation_matches_the_build.rs
 - Deferred TODOs: none
 -->

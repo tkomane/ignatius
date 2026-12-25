@@ -129,8 +129,9 @@ Run focused checks that prove the changed claim first, then the required full
 gate. For documentation-only planning changes, check path/anchor validity,
 requirement and dependency coverage, contradictions, whitespace and any
 existing documentation contracts affected; report the application suite as
-not rerun when it was not. New tests should prove a failure boundary, not mirror
-the implementation or merely assert that a document contains its own words.
+not rerun when it was not. The QA engineer runs the full gate in any case. New
+tests should prove a failure boundary, not mirror the implementation or merely
+assert that a document contains its own words.
 
 For every evidence item record:
 

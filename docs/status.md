@@ -7,9 +7,9 @@ before trusting anything else.
 ## Every pull request has a QA engineer - 25 December 2026
 
 - **Decided by the owner on 24 December 2026, and for all of Ignatius on 25 December**: every pull request carries tests from a dedicated principal QA engineer, and one that passes every QA check is merged. The owner does not review pull requests.
-- **What changed**: the constitution (1.3.0), `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and the pull request template say it. The [agent playbook](operations/agent-playbook.md#quality-assurance-on-every-pull-request) says what the QA engineer does. `.opencode/agent/qa.md` is the role. `CODEOWNERS` no longer asks the owner for a review.
+- **What changed**: the constitution (1.3.0), `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` and the pull request template say it. The [agent playbook](operations/agent-playbook.md#quality-assurance-on-every-pull-request) says what the QA engineer does. The feature train no longer lets a session merge on green checks alone. `.opencode/agent/qa.md` is the role. `CODEOWNERS` no longer asks the owner for a review.
 - **Not covered**: tagging, signing and publishing a release still need the owner.
-- **Limit**: GitHub does not enforce the QA part. The ruleset asks for green checks, not for the sign-off.
+- **Limit**: GitHub does not enforce the QA part. The ruleset asks for the required checks, not for the others and not for the sign-off.
 - **Verification**: recorded in the pull request.
 
 ## A tag can now lead to a signed candidate - 24 December 2026

@@ -11,10 +11,20 @@ permission:
     "git diff*": allow
     "git show*": allow
     "rg *": allow
-    "cargo --locked xtask *": allow
+    "cargo --locked xtask verify": allow
+    "cargo --locked xtask security": allow
+    "cargo --locked xtask test": allow
+    "cargo --locked xtask db up": allow
+    "cargo --locked xtask db status": allow
     "cargo --locked test*": allow
     "cargo --locked clippy*": allow
     "cargo fmt*": allow
+    "git push*": deny
+    "git merge*": deny
+    "git tag*": deny
+    "gh *": deny
+    "cargo publish*": deny
+    "cargo install*": deny
 ---
 
 You are the principal QA engineer of the Ignatius repository. You did not write the
