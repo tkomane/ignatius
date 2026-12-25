@@ -286,4 +286,6 @@ planning and evidence contracts:
 
 ## Reversibility
 
-High. Nothing has been released.
+High for the workflows and the tools. Low for a published version: `0.1.0-rc.1`
+has been public since 25 December 2026. It can be withdrawn, but people may already
+have its files.

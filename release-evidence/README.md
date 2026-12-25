@@ -197,7 +197,8 @@ direct logging privacy audit.
 ## Canonical evidence paths and workflow transport
 
 The `evidence_reference.path` in a release record is the semantic retained
-location for that record and must remain under `release-evidence/runs/<run>/<target>/`.
+location for that record and must remain under
+`release-evidence/runs/<product_version>/<run_id>-<attempt>/`.
 The current non-publishing workflow places each checked five-file target bundle
 inside an `upload/` transport envelope, then retains a twelve-file aggregate with
 separate `artefacts/`, `record/`, `evidence/` and `runtime/` directories. That

@@ -266,7 +266,8 @@ pub fn check(path: &Path) -> Result<(), String> {
 
 /// Validates the release-record contract without requiring a publishable state.
 /// Candidate and blocked records remain visibly non-ready; they are not treated
-/// as published merely because their JSON is internally consistent.
+/// as published merely because their JSON is internally consistent. A record that
+/// says it is ready or published must pass what `check` asks for.
 pub fn validate(path: &Path) -> Result<(), String> {
     let (value, evidence_root) = read_catalogue(path)?;
     let mut blockers = Vec::new();
@@ -302,7 +303,7 @@ pub fn validate(path: &Path) -> Result<(), String> {
         .filter(|blocker| !is_expected_non_ready_blocker(&statuses, blocker))
         .collect::<Vec<_>>();
 
-    if unexpected.is_empty() && matches!(status, "candidate" | "blocked") {
+    if unexpected.is_empty() {
         println!("Release record: valid ({status})");
         Ok(())
     } else {
@@ -1366,11 +1367,6 @@ fn load_release_identity(path: &Path) -> Result<ReleaseIdentity, String> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    if matches!(status, "ready" | "published") {
-        let mut readiness_blockers = Vec::new();
-        validate_catalogue(&value, &evidence_root, &mut readiness_blockers, true);
-        blockers.extend(readiness_blockers);
-    }
     let unexpected = blockers
         .iter()
         .filter(|blocker| !is_expected_non_ready_blocker(&statuses, blocker))
@@ -2158,13 +2154,17 @@ fn validate_catalogue(
 
     let mut versions = BTreeSet::new();
     for (index, record) in records.iter().enumerate() {
+        let claims_readiness = matches!(
+            record.get("status").and_then(Value::as_str),
+            Some("ready" | "published")
+        );
         validate_record(
             record,
             index,
             evidence_root,
             &mut versions,
             blockers,
-            require_readiness,
+            require_readiness || claims_readiness,
         );
     }
 }

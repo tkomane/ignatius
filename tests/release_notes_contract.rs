@@ -36,9 +36,11 @@ mod unix {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("Release notes: verified 1 record")
-        );
+        let text = fs::read_to_string(&catalogue).expect("catalogue");
+        let records: Value = serde_json::from_str(&text).expect("catalogue JSON");
+        let count = records["records"].as_array().expect("records").len();
+        let expected = format!("Release notes: verified {count} record");
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&expected));
     }
 
     #[test]
