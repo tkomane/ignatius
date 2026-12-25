@@ -1,13 +1,15 @@
 # The status page is short, and its history is an archive - 25 December 2026
 
 - **What was wrong**: `AGENTS.md` tells every agent to read `docs/status.md` whole. It had
-  822,587 bytes and 10,628 lines. Of the last 332 commits on `main`, in 30 days, 300 wrote
-  to it, mostly at its top, so two pull requests at the same time could collide there.
+  more than 820,000 bytes and 10,600 lines. Nine in ten commits of the last 30 days on
+  `main` wrote to it, mostly at its top, so two pull requests at the same time collided
+  there. One did with this change.
 - **What changed**:
   - `docs/status.md` says what is true now, in under 200 lines.
-  - All 361 dated entries moved to `docs/status/archive/`, one file for each month. The
-    seven sections without a date are in `undated.md` there. Only the targets of their
-    relative links changed, because the files moved.
+  - 361 dated entries moved to `docs/status/archive/`, one file for each month. The
+    seven sections without a date are in `undated.md` there. The newest entry, on
+    `0.1.0-rc.1`, has a file of its own. Only the targets of their relative links
+    changed, because the files moved.
   - A new entry is a file of its own in `docs/status/entries/`, as this one is. The
     constitution (1.5.0) and the instructions say so.
   - Links from specifications and plans point to the archive. One in the delivery plan,

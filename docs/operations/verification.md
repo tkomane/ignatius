@@ -104,7 +104,8 @@ workflow and local action:
 - `persist-credentials: false` on every checkout, including checkouts written
   after `- name:`;
 - a `timeout-minutes` bound on every job and one read-only workflow-level
-  permissions block;
+  permissions block. Only the last job of `release-publish.yml` may write to the
+  repository (ADR-0008);
 - no `pull_request_target` or `workflow_run` trigger;
 - no `${{ }}` expression expanded inside a `run:` script, so expression values
   reach the shell through `env:` as data;

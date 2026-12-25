@@ -597,12 +597,20 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             .enumerate()
             .filter_map(|(index, line)| (line.trim() == "permissions:").then_some(index))
             .collect();
+        // The owner allowed one workflow to write releases (ADR-0008). Only its
+        // last job may, so it alone overrides the workflow's read-only scopes.
+        let publishes = path.ends_with(".github/workflows/release-publish.yml");
         assert_eq!(
             permission_starts.len(),
-            1,
-            "{} must have exactly one workflow-level permissions block and no job override",
+            if publishes { 2 } else { 1 },
+            "{} must have exactly one workflow-level permissions block and no unreviewed job override",
             path.display()
         );
+        if publishes {
+            let publish = job_block(&workflow, "publish");
+            assert!(publish.contains("    permissions:\n      contents: write\n    env:\n"));
+            assert_eq!(workflow.matches(": write").count(), 1);
+        }
         let permission_start = permission_starts[0];
         assert!(
             permission_start < jobs,
@@ -633,7 +641,9 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             ],
             // Asks for another Mac when GitHub had none. It builds nothing.
             Some("macos-gate.yml") => &["actions: write", "checks: read", "contents: read"],
-            Some("windows-archive-runtime-diagnostic.yml") => &["actions: read", "contents: read"],
+            Some("release-publish.yml" | "windows-archive-runtime-diagnostic.yml") => {
+                &["actions: read", "contents: read"]
+            }
             _ => &["contents: read"],
         };
         assert_eq!(
@@ -652,7 +662,7 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             );
         }
         assert!(
-            !workflow.contains("contents: write"),
+            publishes || !workflow.contains("contents: write"),
             "{} must remain non-publishing",
             path.display()
         );

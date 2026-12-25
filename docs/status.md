@@ -9,10 +9,13 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 ## In short
 
-- The product is built and merged. Nothing is tagged, signed for release or published.
-  The version in `Cargo.toml` is `0.1.0`.
-- What stands between `main` and a release is use by hand on real terminals, live cloud
-  accounts and decisions that only the owner can make. It is not missing code.
+- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.1`.
+- The owner approved `0.1.0-rc.1` as a public test version on
+  [25 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25).
+  When this page was last updated it was not tagged yet. The
+  [releases page](https://github.com/tkomane/ignatius/releases) shows what is published.
+- What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
+  that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
   Each feature's `specs/<feature>/tasks.md` is the authority on its own tasks.
 
@@ -25,7 +28,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release rehearsal | On 25 December 2026 both release workflows passed on `main` at `5ad43661`: [build](https://github.com/tkomane/ignatius/actions/runs/51708776655), [signing](https://github.com/tkomane/ignatius/actions/runs/51713788824). Neither publishes | [Release](operations/release.md) |
+| Release rehearsal | On 25 December 2026 the build and signing workflows passed on `main` at `5ad43661`: [build](https://github.com/tkomane/ignatius/actions/runs/51708776655), [signing](https://github.com/tkomane/ignatius/actions/runs/51713788824). Neither publishes | [Result](operations/release.md#current-candidate-review) |
 
 ## Not done
 
@@ -43,6 +46,8 @@ closed that feature without building it.
 
 Also missing, without a task of their own:
 
+- A run of `release-publish.yml`, the only workflow that can publish. It cannot be tried
+  before a signed tag exists. [Steps](operations/release.md#publish-a-signed-candidate)
 - Use by hand in Warp. Automated checks in an installed Warp passed on
   [21 November 2026](status/archive/2026-11.md#wave-64---p3-warp-acceptance-pr-121-and-adr-0008-review---21-november-2026).
 - A sign-in to a real Entra, AWS or Google Cloud database. The mechanism is proven
@@ -100,13 +105,14 @@ that found it.
 
 ## Waiting for the owner
 
-1. The approval of an exact version, commit and place to publish.
+1. The approval of `0.1.0` itself. The one for `0.1.0-rc.1` does not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
 2. A trademark search, and whether to register a domain.
    [What was checked](product/landscape.md)
-3. Whether to switch on immutable releases on GitHub, which ADR-0008 expects.
+3. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
+4. Whether to switch on immutable releases on GitHub, which ADR-0008 expects.
    [Before a release](operations/release.md#before-any-public-release)
-4. Whether the workbench may try out a routine that writes, with rollback on. Today
+5. Whether the workbench may try out a routine that writes, with rollback on. Today
    PostgreSQL refuses it there.
    [Entry](status/archive/2026-12.md#the-routine-runner-works-with-procedures-and-writes---22-december-2026)
 
@@ -117,11 +123,13 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Use the client by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
+1. Tag, sign and publish `0.1.0-rc.1`, inside the approval.
+   [Steps](operations/release.md#publish-a-signed-candidate)
+2. Use that version by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
    with a screen reader. Record each in `docs/support/compatibility.md`.
-2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
+3. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
-3. Close `008` T033 on the exact commit that is to be released, then ask the owner.
+4. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
 
 The [delivery plan](product/agent-delivery-plan.md) has the work packages behind these
 steps.

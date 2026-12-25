@@ -2530,7 +2530,7 @@ Archive and executable checksums, CycloneDX inventories, repeat builds and
 same-path replacement and rollback checks passed for all three targets.
 The two Windows repeat builds shared a runner. Each exact archive passed a
 live verified-TLS query, hostname refusal and scoped log-privacy checks.
-[Candidate review](../operations/release.md#current-candidate-review)
+[Candidate review](../operations/release.md#earlier-candidate---20-november-2026)
 and [exact rehearsal](https://github.com/tkomane/ignatius/actions/runs/44721590021).
 
 | Target triple | Archive format | Workflow runner | Evidence class | Current state |

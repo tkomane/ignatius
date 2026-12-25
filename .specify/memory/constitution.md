@@ -6,8 +6,8 @@ Sync Impact Report
     lines, and a dated entry is a file of its own in `docs/status/entries/`
   - Governance footer metadata (Last Amended 2026-12-25)
 - Reason: every agent is told to read `docs/status.md` whole, and it had grown to
-  822,587 bytes, because each change added an entry to it. Changes made at the same
-  time also wrote to the same lines
+  more than 820,000 bytes, because each change added an entry to it. Changes made at
+  the same time also wrote to the same lines
 - Specifications affected: none. Links in `specs/` point to the archive now
 - Updated affected docs and contracts:
   - AGENTS.md, CLAUDE.md, CONTRIBUTING.md
