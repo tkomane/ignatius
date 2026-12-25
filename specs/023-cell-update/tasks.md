@@ -86,21 +86,21 @@ On PostgreSQL 18.7, the `e8fd6ff` regression selected the temporary row and
 failed to resolve its relation for the edit. The fix resolves the physical
 temporary schema, preserves the row through review, and changes exactly one
 row on explicit execution.
-[Wave 82](../../docs/status.md#wave-82---resolve-temporary-tables-for-reviewed-cell-edits---25-november-2026)
+[Wave 82](../../docs/status/archive/2026-11.md#wave-82---resolve-temporary-tables-for-reviewed-cell-edits---25-november-2026)
 
 - [x] T022 Resolve reviewed cell-edit targets on the query session. Prove the
   unqualified and `pg_temp` forms in the workbench with an independent
   object-tree backend and verify the physical schema, one confirmed update,
   retained snapshot and deliberate readback.
 
-[macOS PTY, PostgreSQL 18.7 and focused evidence](../../docs/status.md#wave-86---resolve-reviewed-edits-on-the-query-session---26-november-2026)
+[macOS PTY, PostgreSQL 18.7 and focused evidence](../../docs/status/archive/2026-11.md#wave-86---resolve-reviewed-edits-on-the-query-session---26-november-2026)
 
 - [x] T023 Detect effective read-only state on the query backend before
   requesting replacement input. Prove explicit read-only transactions,
   changed session defaults and a writable override, and verify refusal and
   recovery through the workbench on disposable PostgreSQL.
 
-[Focused and live workbench evidence](../../docs/status.md#wave-94---refuse-reviewed-cell-edits-in-a-read-only-transaction---26-november-2026)
+[Focused and live workbench evidence](../../docs/status/archive/2026-11.md#wave-94---refuse-reviewed-cell-edits-in-a-read-only-transaction---26-november-2026)
 
 ## Dependencies and execution order
 

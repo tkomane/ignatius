@@ -68,4 +68,4 @@ startup contract remain prerequisites for an automatic provider route.
   precedence. Verify the provider mechanism on disposable TLS PostgreSQL
   and the Windows x64 MSI launch with the existing version-only probe.
 
-[Focused, TLS and Windows evidence](../../docs/status.md#wave-88---bound-cloud-provider-output-capture---26-november-2026)
+[Focused, TLS and Windows evidence](../../docs/status/archive/2026-11.md#wave-88---bound-cloud-provider-output-capture---26-november-2026)

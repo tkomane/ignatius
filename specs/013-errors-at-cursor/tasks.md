@@ -122,7 +122,7 @@ never execute or rewrite SQL because a location exists.
   left, closed or replaced. Preserve the server diagnostic and current
   caret. Verify actual and no-op tab actions plus restored replacement.
 
-[macOS PTY and focused evidence](../../docs/status.md#wave-90---clear-completed-error-markers-on-tab-changes---26-november-2026)
+[macOS PTY and focused evidence](../../docs/status/archive/2026-11.md#wave-90---clear-completed-error-markers-on-tab-changes---26-november-2026)
 
 ## Dependencies and Execution Order
 

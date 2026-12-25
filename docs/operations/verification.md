@@ -2077,7 +2077,8 @@ reported as a pass):
    --test documentation_matches_the_build`.
 2. Pure-Rust repository hygiene: `AGENTS.md == CLAUDE.md` byte-for-byte, zero
    inline `mod tests {` blocks in production `src/` files, and zero Unicode
-   em/en dashes in `README.md`, `docs/status.md`, `docs/product/roadmap.md`,
+   em/en dashes in `README.md`, `docs/status.md`, every file in
+   `docs/status/archive/` and `docs/status/entries/`, `docs/product/roadmap.md`,
    `docs/operations/verification.md`, and `.specify/memory/constitution.md`.
 3. `actionlint`, `zizmor`, and `gitleaks` using the exact `@sha256:` image
    digests parsed from `.github/workflows/ci.yml` when `docker info` succeeds

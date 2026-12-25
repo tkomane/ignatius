@@ -8,4 +8,4 @@ The configured `entra` assertion failed on the baseline's stock label. All 31
 focused cloud, picker and connection-details tests passed with the fix. An owned
 macOS PTY showed configured JSON and standard-output providers at startup and
 after switching to a second profile over verified TLS. Opening the panel again
-did not request a credential. [Wave 74 evidence](../../docs/status.md#wave-74---describe-the-configured-authentication-provider---25-november-2026)
+did not request a credential. [Wave 74 evidence](../../docs/status/archive/2026-11.md#wave-74---describe-the-configured-authentication-provider---25-november-2026)

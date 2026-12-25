@@ -20,7 +20,7 @@
 Both selection regressions failed on the base implementation. The fixed build
 passed 27 focused unit checks and eight recovery binary contracts. An owned
 macOS PTY confirmed `Ctrl+K r` reopened draft A from `[empty, A, B]` and quit
-cleanly. [Wave 73](../../docs/status.md#wave-73---restore-the-active-editor-draft---25-november-2026)
+cleanly. [Wave 73](../../docs/status/archive/2026-11.md#wave-73---restore-the-active-editor-draft---25-november-2026)
 
 - [x] T012 Preserve cleared file-backed drafts across the checkpoint, startup
   decision, status and restore paths. Prove the saved file remains intact and
@@ -30,41 +30,41 @@ The checkpoint and status regressions failed on the base. The fix passed
 1,896 library tests and nine recovery binary contracts. An owned macOS arm64
 PTY confirmed startup offered the cleared draft, `Ctrl+K r` restored its
 empty text, path and dirty marker, and the original file was intact after a
-clean quit. [Wave 79](../../docs/status.md#wave-79---recover-cleared-file-backed-drafts---25-november-2026)
+clean quit. [Wave 79](../../docs/status/archive/2026-11.md#wave-79---recover-cleared-file-backed-drafts---25-november-2026)
 
 - [x] T013 Preserve dirty blank file-backed tabs when accepting the crash
   journal after additional edits. Prove safe capacity refusal, exact
   draft and file state, and the ordinary interactive merge.
 
-[Focused tests and macOS PTY evidence](../../docs/status.md#wave-87---keep-drafts-cleared-while-recovery-is-pending---26-november-2026)
+[Focused tests and macOS PTY evidence](../../docs/status/archive/2026-11.md#wave-87---keep-drafts-cleared-while-recovery-is-pending---26-november-2026)
 
 - [x] T014 Restore the exact split pane pair through a v1 checkpoint and
   filter empty scratch tabs. Verify legacy fallback and preserve the
   previous checkpoint until an atomic replacement succeeds.
 
-[Focused tests and macOS PTY evidence](../../docs/status.md#wave-111---restore-both-editor-panes-after-a-crash---26-november-2026)
+[Focused tests and macOS PTY evidence](../../docs/status/archive/2026-11.md#wave-111---restore-both-editor-panes-after-a-crash---26-november-2026)
 
 - [x] T015 Wait for the painted crash-recovery journey and exact journal
   checkpoint before termination. Verify the capsule, clean Ctrl+Q and
   preserved journal bytes, including with delayed PTY startup.
 
-[Crash checkpoint verification](../../docs/status.md#crash-recovery-after-a-confirmed-checkpoint-043-t015---5-december-2026)
+[Crash checkpoint verification](../../docs/status/archive/2026-12.md#crash-recovery-after-a-confirmed-checkpoint-043-t015---5-december-2026)
 
 - [x] T016 Keep a dirty workbench draft available after external Unix SIGTERM.
   Verify exact headless and interactive restore, preserve an undecided journal,
   and record a clean exit on deliberate Quit after acceptance.
 
-[SIGTERM recovery results](../../docs/status.md#preserve-drafts-on-unix-sigterm-043-t016---5-december-2026)
+[SIGTERM recovery results](../../docs/status/archive/2026-12.md#preserve-drafts-on-unix-sigterm-043-t016---5-december-2026)
 
 - [x] T017 Preserve the missing-tail warning when accepting a truncated draft.
   Verify exact restored bytes, edits and whole-source replacement, Undo and
   Redo, a second crash, and the same headless warning and status count.
 
-[Truncated draft recovery results](../../docs/status.md#keep-the-missing-tail-warning-after-recovery-043-t017---5-december-2026)
+[Truncated draft recovery results](../../docs/status/archive/2026-12.md#keep-the-missing-tail-warning-after-recovery-043-t017---5-december-2026)
 
 - [x] T018 Give one workbench ownership of the existing recovery slot until
   exit, warn an editable secondary, guard headless discard and keep the
   pending decision after a failed interactive discard. Verify exact draft
   preservation, release and retry with isolated processes.
 
-[Recovery slot verification](../../docs/status.md#protect-the-crash-recovery-slot-043-t018---5-december-2026)
+[Recovery slot verification](../../docs/status/archive/2026-12.md#protect-the-crash-recovery-slot-043-t018---5-december-2026)

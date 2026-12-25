@@ -23,4 +23,4 @@
   socket test skipped because its fixture URI was unset. The merge then passed
   [hosted CI](https://github.com/tkomane/ignatius/actions/runs/45557188538),
   including PostgreSQL 14-18 and a real Linux socket, and [CodeQL](https://github.com/tkomane/ignatius/actions/runs/45557188520).
-  [Verification record](../../docs/status.md#wave-71---roadmap-evidence-and-resource-boundaries---25-november-2026)
+  [Verification record](../../docs/status/archive/2026-11.md#wave-71---roadmap-evidence-and-resource-boundaries---25-november-2026)

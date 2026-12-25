@@ -96,4 +96,4 @@ hosted and native hand use remain separate.
   replacement. Verify both export routes, connection refusal, active and
   stale partials, a late destination, and recoverable write failure.
 
-[Focused and executable checks](../../docs/status.md#wave-112---preserve-export-destinations-and-recovery-files---26-november-2026)
+[Focused and executable checks](../../docs/status/archive/2026-11.md#wave-112---preserve-export-destinations-and-recovery-files---26-november-2026)

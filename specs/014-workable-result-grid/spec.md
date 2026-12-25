@@ -5,7 +5,7 @@
 **Created**: 2026-09-04
 
 **Status**: Implemented locally; task list complete and focused/full plain/TLS
-PostgreSQL evidence recorded in `docs/status.md`. Unix-socket and platform
+PostgreSQL evidence recorded in `docs/status/archive/2026-09.md`. Unix-socket and platform
 hand-terminal evidence remain separate gaps.
 
 **Input**: User description: "Continue the roadmap with maximal release

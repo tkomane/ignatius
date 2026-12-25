@@ -60,6 +60,7 @@ fn instructions() -> Vec<(PathBuf, String)> {
         files.extend(files_below(directory).into_iter().filter(|path| {
             path.extension().is_some_and(|extension| extension == "md")
                 && path != Path::new("docs/status.md")
+                && !path.starts_with("docs/status")
         }));
     }
     files

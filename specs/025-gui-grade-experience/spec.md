@@ -6,7 +6,7 @@
 
 **Status**: US1-US10 and all tasks (`T001-T059`, including `T028`, `T028b` and
 `T032` for `ui.theme = "auto"` OSC 11 background luminance detection) are
-implemented and merged on `main` with dated evidence in `docs/status.md` and
+implemented and merged on `main` with dated evidence in `docs/status/archive/` and
 `docs/operations/verification.md`. The feature originated in one owner
 observation on 2026-09-17; automated checks add no participant sample or native
 terminal hand-use claim (`W08`).

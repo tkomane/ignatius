@@ -14,7 +14,7 @@ first three are here; the row view and inspector came first and filtering
 followed. Copying is deferred deliberately rather than for time: putting
 database contents on the system clipboard, or writing them into the terminal
 with OSC 52, moves data out of this process, and that decision belongs in an ADR
-rather than in a keybinding. It is recorded in `docs/status.md` as an owner
+rather than in a keybinding. It is recorded in `docs/status/archive/undated.md` as an owner
 decision.
 
 ## User Scenarios & Testing

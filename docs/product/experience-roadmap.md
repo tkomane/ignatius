@@ -62,7 +62,7 @@ clear result-specific shape while retaining only the documented reading
 preferences. The existing filter, inspector, expanded row, plain output, JSON,
 streaming export, history, and editor contracts remain separate from this view.
 Focused and live plain/TLS PostgreSQL evidence pass and are recorded in
-`docs/status.md`. Unix-socket, platform hand, screen-reader, live-resize, and
+`docs/status/archive/2026-09.md`. Unix-socket, platform hand, screen-reader, live-resize, and
 Warp renderer checks remain separate evidence gates.
 
 Feature 015 guided discovery is now implemented in the local working tree. The
@@ -72,7 +72,7 @@ contextual hints; and the general
 palette searches by intent while retaining prerequisite guidance. Discovery uses
 the active configured keymap and is presentation-only, so opening or searching
 does not run SQL, reload metadata, write files, record history, or persist a
-tutorial. Focused automated evidence is recorded in `docs/status.md`; manual
+tutorial. Focused automated evidence is recorded in `docs/status/archive/2026-09.md`; manual
 terminal and screen-reader evidence remain separate.
 
 As of 2026-09-04, Feature 018 closes the first copy boundary locally. `Ctrl+K c`
@@ -81,7 +81,7 @@ source-row identity through filtering and sorting, and send it only after an
 explicit confirmation. OSC 52 is opt-in, bounded at 1 MiB of UTF-8 bytes, and
 write-only: success reports bytes and characters sent while leaving terminal
 acceptance unconfirmed. Plain, JSON, NDJSON, history, export, and SQL editing
-remain separate. Focused automated evidence is recorded in `docs/status.md`;
+remain separate. Focused automated evidence is recorded in `docs/status/archive/2026-09.md`;
 hand use in actual terminal, SSH, and multiplexer paths remains separate.
 
 As of 2026-09-04, Feature 019 makes the editor locally legible in one action.
@@ -92,7 +92,7 @@ remain exact. A changed buffer is one undoable edit with logical cursor
 recovery; malformed, comment-only and over-limit input stays untouched. This
 is an editor-only transformation: it does not contact PostgreSQL, add history,
 write files or mix interaction text into result output. Focused and full locked
-automated evidence is recorded in `docs/status.md`; manual terminal and
+automated evidence is recorded in `docs/status/archive/2026-09.md`; manual terminal and
 screen-reader evidence remain separate.
 
 As of 2026-09-04, Feature 020 makes implicit startup a choice when named
@@ -138,7 +138,7 @@ sessions before replacement input. The value prompt is separate from the
 review prompt; the latter shows the exact bound `UPDATE` and Enter emits one
 parameterized write. Esc sends nothing, stale result identity is rejected, and
 the source result is never rerun automatically. Focused, live PostgreSQL and
-locked-verifier evidence is recorded in `docs/status.md`; terminal,
+locked-verifier evidence is recorded in `docs/status/archive/2026-09.md`; terminal,
 screen-reader and cross-platform hand checks remain separate.
 
 As of 2026-09-04, Feature 024 is implemented in the local working tree. With

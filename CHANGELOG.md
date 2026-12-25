@@ -9,6 +9,7 @@ source can generate user-facing notes.
 ## Unreleased
 
 - Changed: For contributors, every pull request now gets tests from a dedicated principal QA engineer. The owner's own are merged on that sign-off and green checks, and all others wait for the owner ([how it works](docs/operations/agent-playbook.md#quality-assurance-on-every-pull-request)).
+- Changed: For contributors, `docs/status.md` is a short page with the current state, and a test keeps it under 200 lines. Its history is in `docs/status/archive/`, and a new entry is a file of its own ([where it goes](docs/status.md#where-a-new-entry-goes)).
 - New: For contributors, `IGNATIUS_DEV_PORT` gives a git worktree its own pair of disposable PostgreSQL servers, so `cargo xtask test` and `cargo xtask verify` can run in several worktrees at once. Unset, every checkout still shares the pair on ports 55432 and 55433 ([local development](docs/operations/local-development.md#servers-for-one-checkout)).
 - Improved: For contributors, the `Test on macOS` check no longer fails because GitHub had no Mac to run it on. It asks for another one and stays pending meanwhile ([verification](docs/operations/verification.md)).
 - New: Added root `THIRD_PARTY_NOTICES.md` covering `aws-lc-rs` 1.20.0 / `aws-lc-sys` 0.48.0 (including BoringSSL, OpenSSL/SSLeay, `mlkem-native`, `mldsa-native`, Fiat Cryptography, `s2n-bignum`, Jitter Entropy RNG, and CC0 notices), bundled `SymbolsNerdFontMono-Regular.ttf` v3.5.1, and vendored `tokio-postgres` 0.7.18 ([ADR-0004](docs/architecture/decisions/0004-tls-and-trust.md)).

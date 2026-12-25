@@ -78,8 +78,8 @@ Fallback policy:
 
 1. Prefer the model with remaining monthly bucket headroom for the task class.
 2. On a limit warning, checkpoint the work, record the exact limit and where
-   work stopped in `docs/status.md`, and continue on the fallback model in the
-   same provider. Resume the preferred model when allowance returns.
+   work stopped in a file in `docs/status/entries/`, and continue on the fallback
+   model in the same provider. Resume the preferred model when allowance returns.
 3. Never enable Zen balance overflow, auto-reload or a new provider without the
    owner's approval. A quota stop is a checkpoint, not a reason to spend.
 
@@ -159,7 +159,7 @@ Dated 2026-09-10. Recorded from this session; update at handoff.
 | Slices | 1. Repair `FROM ONLY` misresolution in Feature 023 source analysis. 2. Live reviewed-write evidence (composite quoted key, concurrent change, restricted role, review-to-execution identity) with accepted concurrency semantics documented |
 | Owned files | `src/query/update.rs`, `specs/023-cell-update/`, `tests/postgres_integration.rs`, test module of `src/app/update.rs`, `docs/support/compatibility.md`, `CHANGELOG.md` |
 | Status | Both slices accepted after independent review; `cargo --locked xtask verify` green at the final source on 2026-09-10 (995 workspace tests, 53 live PostgreSQL integration tests, one Unix-socket semantic skip); fixture torn down |
-| Evidence | `docs/status.md` section "W01 reconciliation and W03 reviewed-write evidence - 2026-09-10" |
+| Evidence | `docs/status/archive/2026-09.md` section "W01 reconciliation and W03 reviewed-write evidence - 2026-09-10" |
 | Next candidates | W02 runtime interleavings; `standard_conforming_strings` decision; W04 privacy probes |
 | Blockers | Live cloud-provider evidence needs an account; Windows/WSL hand checks need a Windows host; release evidence needs owner authority |
 

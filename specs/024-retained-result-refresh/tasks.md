@@ -138,7 +138,7 @@ timer, retry, replay or second persistence route.
 
 The focused regression failed on `2ee0040` and passed with the correction.
 An owned macOS PTY confirmed the result on PostgreSQL 18.7.
-[Wave 85](../../docs/status.md#wave-85---keep-refresh-errors-on-the-retained-query---26-november-2026)
+[Wave 85](../../docs/status/archive/2026-11.md#wave-85---keep-refresh-errors-on-the-retained-query---26-november-2026)
 
 ## Dependencies and execution order
 

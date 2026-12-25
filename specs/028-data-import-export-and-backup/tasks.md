@@ -24,14 +24,14 @@
   errors. Verify the unwrapped autocommit CLI, same-session recovery and
   caller rollback.
 
-[Local evidence](../../docs/status.md#wave-92---keep-bulk-import-transactions-under-caller-control---26-november-2026)
+[Local evidence](../../docs/status/archive/2026-11.md#wave-92---keep-bulk-import-transactions-under-caller-control---26-november-2026)
 
-[Production approval and queue evidence](../../docs/status.md#wave-95---require-typed-approval-for-production-imports---26-november-2026)
+[Production approval and queue evidence](../../docs/status/archive/2026-11.md#wave-95---require-typed-approval-for-production-imports---26-november-2026)
 
-[Source read and COPY evidence](../../docs/status.md#wave-96---report-import-source-file-failures-before-copy---26-november-2026)
+[Source read and COPY evidence](../../docs/status/archive/2026-11.md#wave-96---report-import-source-file-failures-before-copy---26-november-2026)
 
-[Bulk export completion evidence](../../docs/status.md#wave-113---confirm-bulk-copy-before-publishing-exports---26-november-2026)
+[Bulk export completion evidence](../../docs/status/archive/2026-11.md#wave-113---confirm-bulk-copy-before-publishing-exports---26-november-2026)
 
-[Named bulk export evidence](../../docs/status.md#wave-114---stream-bulk-copy-exports-to-named-files---26-november-2026)
+[Named bulk export evidence](../../docs/status/archive/2026-11.md#wave-114---stream-bulk-copy-exports-to-named-files---26-november-2026)
 
-[Bulk import completion evidence](../../docs/status.md#wave-115---confirm-bulk-copy-import-completion---26-november-2026)
+[Bulk import completion evidence](../../docs/status/archive/2026-11.md#wave-115---confirm-bulk-copy-import-completion---26-november-2026)
