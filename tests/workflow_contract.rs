@@ -718,8 +718,6 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
         job.lines()
             .map(str::trim)
             .filter(|line| line.contains("cargo ") || line.starts_with("- uses: "))
-            // The cache is a matter of speed, and macos.yml goes without.
-            .filter(|line| !line.contains("rust-cache@"))
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
@@ -729,6 +727,27 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
     assert!(
         !shared.contains("macos"),
         "only macos.yml may ask for a Mac"
+    );
+
+    // macos.yml runs on version tags too. A run for a release must not start from a
+    // cache or leave one behind, and .github/zizmor.yml has no exception for it.
+    let steps: Vec<_> = native.lines().collect();
+    let cache = steps
+        .iter()
+        .position(|line| line.contains("rust-cache@"))
+        .expect("macos.yml restores the dependencies that main compiled");
+    assert_eq!(
+        step_lines(&steps, cache)[1..]
+            .iter()
+            .filter(|line| is_yaml_content(line))
+            .map(|line| line.trim())
+            .collect::<Vec<_>>(),
+        [
+            "with:",
+            "lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}",
+            "save-if: ${{ github.ref == 'refs/heads/main' }}",
+        ],
+        "the macOS cache must stay off on version tags"
     );
 
     // The ruleset requires this name, and one job alone may give it a result.

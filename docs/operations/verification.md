@@ -73,6 +73,10 @@ A pull request from a fork gets a token that cannot re-run jobs, so there the
 gate can only report. The weekly CI run no longer includes macOS; start
 `macos.yml` by hand to repeat it on an unchanged commit.
 
+`macos.yml` restores the compiled dependencies that `main` saved. On a version tag
+it restores and saves none, so it needs no `cache-poisoning` exception, and
+`tests/workflow_contract.rs` pins the two inputs that say so.
+
 The `main` ruleset (`main protection`, ID `22835887`) requires 17 CI contexts,
 including `PostgreSQL 14`, `PostgreSQL 18`, `PostgreSQL 18 Unix socket`, `GitHub
 Actions semantics`, `Dependency advisories and licences`, and `Repository secret
