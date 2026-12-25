@@ -1,16 +1,18 @@
 <!--
 Sync Impact Report
-- Version change: 1.1.0 -> 1.2.0
-- Added sections:
-  - ### XI. Editorial craft and tactile restraint (Core Principles)
-  - Visual tokens constraint (Additional Constraints)
+- Version change: 1.2.0 -> 1.3.0
 - Modified sections:
-  - Governance footer metadata (Last Amended 2026-11-23)
+  - Development Workflow: every pull request carries tests from a dedicated
+    principal QA engineer, and one that passes every QA check is merged without
+    an owner review
+  - Governance footer metadata (Last Amended 2026-12-25)
+- Reason: the owner set this rule on 2026-12-24 and applied it to all of Ignatius
+  on 2026-12-25
 - Updated affected docs and contracts:
-  - specs/062-editorial-tui-aesthetic-and-atelier-themes/spec.md
-  - docs/design/theme-tokens.md
-  - docs/design/interaction-principles.md
-  - README.md
+  - AGENTS.md, CLAUDE.md, CONTRIBUTING.md
+  - .github/pull_request_template.md, .github/CODEOWNERS
+  - .opencode/agent/qa.md
+  - docs/operations/agent-playbook.md, docs/operations/agent-orchestration.md
   - tests/documentation_matches_the_build.rs
 - Deferred TODOs: none
 -->
@@ -197,11 +199,16 @@ and tactile affordances, never visual noise or ungrounded decoration:
   unit and snapshot tests, representative PostgreSQL integration tests,
   dependency advisory and licence checks, secret scanning, and a terminal
   restoration check.
+- Every pull request carries tests from a dedicated principal QA engineer, who
+  did not write the change. This includes documentation, workflow and dependency
+  changes.
+- A pull request that passes every QA check is merged. The owner does not review
+  pull requests. One that lacks the tests, the sign-off or a green check stays
+  open, whoever wrote it.
 - Commits are small and imperative and explain why. Agents may push verified
-  branches, open pull requests, and merge green pull requests (including
-  dependency updates) into main once repository verification gates pass. Signing,
-  tagging, and publishing public releases still require explicit owner
-  authority.
+  branches, open pull requests, and merge them into main under the two rules
+  above. Signing, tagging, and publishing public releases still require explicit
+  owner authority.
 
 ## Governance
 
@@ -215,4 +222,4 @@ must either be removed or justified in writing in the relevant plan, in a
 
 Operational guidance for working in this repository lives in `CLAUDE.md`.
 
-**Version**: 1.2.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-11-23
+**Version**: 1.3.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25

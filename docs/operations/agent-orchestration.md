@@ -17,6 +17,7 @@ the selected feature's `spec.md` and `tasks.md` remain authoritative, and the
 | Explorer | `.opencode/agent/explorer.md` | Bounded repository or documentation investigation; findings with `file:line` | None |
 | Implementer | `.opencode/agent/implementer.md` | One vertical slice in explicitly owned files | Owned files only |
 | Reviewer | `.opencode/agent/reviewer.md` | Independent adversarial review of a diff and its acceptance evidence | None |
+| Principal QA engineer | `.opencode/agent/qa.md` | Tests and sign-off for every pull request, never for work of its own | Tests, and fixes that someone else then reads |
 
 Delegation rules:
 
@@ -33,6 +34,9 @@ Delegation rules:
 - A substantive change gets an independent reviewer on a different model family
   before the lead accepts it. A review is not a substitute for tests or live
   evidence.
+- Every pull request gets the principal QA engineer, whatever its size. It is merged
+  on that sign-off and green checks, without a review by the owner
+  ([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
 - Escalate after two failed attempts at the same problem, or earlier when the
   risk warrants it, with a concise failure summary. Do not repeat a blind retry
   on the same model.
@@ -51,6 +55,7 @@ Zen key, a direct provider key, or an approved overage or auto-reload.
 | Explorer | `opencode-go/deepseek-v4.1-flash` | model default | Bounded, high-volume research; cheap enough to parallelise | `opencode-go/deepseek-v4-flash` (legacy alias; DeepSeek serves it as V4.1 Flash) |
 | Implementer | `opencode-go/deepseek-v4.1-flash` | model default | Bounded, specified slices | `opencode-go/glm-5.3` after a failure summary |
 | Reviewer | `opencode-go/glm-5.3` | model default | Independent family for adversarial review | `opencode-go/kimi-k2.7-code` |
+| Principal QA engineer | `opencode-go/glm-5.3` | model default | Another family than the implementer. Added 2026-12-25, not smoke-tested | `opencode-go/kimi-k2.7-code` |
 
 Notes:
 

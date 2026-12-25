@@ -149,6 +149,37 @@ inspected. A test that returned early is a skip even if the harness prints OK.
 WSL cannot prove native Windows behaviour, a pty cannot prove Warp rendering,
 and a synthetic token cannot prove Entra/AWS/GCP authentication.
 
+## Quality assurance on every pull request
+
+Every pull request has one dedicated principal QA engineer. The role is separate
+from the author: a person or an agent that did not write any part of the change.
+The rule has no exception for size, for who opened the pull request, or for
+documentation, workflow and dependency changes.
+
+The QA engineer:
+
+1. Reads the change, the promises in its text and the documents it touches, and
+   looks for what could be wrong rather than for what is right.
+2. Writes tests from the user's side, as `tests/qa_<subject>_contract.rs`, and
+   commits them to the same branch. A test of a fix fails without the fix. For a
+   change without behaviour of its own, the tests hold what the change promises or
+   what it could break: a link that must resolve, a workflow that must keep a rule,
+   or the behaviour that rests on an updated dependency.
+3. Runs `cargo --locked xtask verify` with the database tests running, on the exact
+   commit, and says what was skipped.
+4. Reads a change from an outside contributor, and a new or updated dependency, for
+   intent as well as for faults, before running any of it.
+5. Signs off that commit, or rejects it with a reproduction. The verdict, the tests
+   and what is unverified go into the pull request under "Separate QA pass".
+
+If the QA engineer changes shipped code to fix a defect, someone else reads that
+part before the merge.
+
+Merge the pull request when the sign-off stands and every check on its head commit
+is green, required or not. A later commit needs a new sign-off, unless it only
+brings in `main` and leaves the signed-off content as it was. The owner does not
+review pull requests, so do not ask for one.
+
 ## Decisions and external actions
 
 Make routine reversible implementation decisions inside the accepted scope.
@@ -156,9 +187,9 @@ For an unresolved architecture choice, first prepare alternatives, consequences,
 the proposed spec/ADR change and a recommended choice. Ask only for the
 material decision that remains; continue independent work while it is pending.
 
-Pushing verified branches, opening pull requests, and merging green pull
-requests (including dependency updates) into `main` are authorized once
-repository verification gates pass. Explicit owner authority is still required
+Pushing verified branches, opening pull requests, and merging pull requests that
+passed [quality assurance](#quality-assurance-on-every-pull-request) into `main`
+are authorized. Explicit owner authority is still required
 for tagging, signing, publishing public releases, destructive actions,
 production changes, new paid resources, and outbound messages. Existing
 explicit session authority persists; do not request it again. Prepare and
