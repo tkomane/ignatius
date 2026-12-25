@@ -7,6 +7,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+#[cfg(unix)]
+#[path = "support/own_repository.rs"]
+mod own_repository;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TARGETS: [(&str, &str); 3] = [
     ("aarch64-apple-darwin", "tar.gz"),
@@ -215,7 +219,8 @@ mod steps {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+
+    use super::own_repository::command;
 
     /// The body of one step's `run:` block.
     fn script(step: &str) -> String {
@@ -270,7 +275,7 @@ mod steps {
         /// Runs a script as the runner does, and gives its success and its words.
         fn run(&self, script: &str, directory: &Path) -> (bool, String) {
             let path = std::env::var("PATH").expect("PATH");
-            let output = Command::new("bash")
+            let output = command("bash")
                 .args([
                     "--noprofile",
                     "--norc",
@@ -461,7 +466,7 @@ mod steps {
         }
 
         fn git(&self, args: &[&str]) -> String {
-            let output = Command::new("git")
+            let output = command("git")
                 .args(["-c", "user.name=fixture", "-c", "commit.gpgsign=false"])
                 .args(["-c", "user.email=fixture@example.invalid"])
                 .args(["-c", "tag.gpgsign=false"])

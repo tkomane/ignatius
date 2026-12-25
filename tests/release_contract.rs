@@ -10,6 +10,9 @@ use std::process::{Command, Output};
 use std::sync::{Mutex, OnceLock};
 use tempfile::{TempDir, tempdir};
 
+#[path = "support/own_repository.rs"]
+mod own_repository;
+
 static CARGO_GATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn fixture(name: &str) -> Value {
@@ -1226,7 +1229,7 @@ fn generation_captures_identity_and_keeps_a_dirty_candidate_non_ready() {
     assert_eq!(record["status"], json!("blocked"));
     assert_eq!(record["state_history"][1]["to"], json!("blocked"));
     // The release preflight runs this very test in a checkout of the version tag.
-    let tags = Command::new("git")
+    let tags = own_repository::command("git")
         .args(["tag", "--points-at", "HEAD"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()

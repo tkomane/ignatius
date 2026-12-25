@@ -11,9 +11,9 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 - The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.1`.
 - The owner approved `0.1.0-rc.1` as a public test version on
-  [25 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25).
-  When this page was last updated it was not tagged yet. The
-  [releases page](https://github.com/tkomane/ignatius/releases) shows what is published.
+  [25 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25),
+  and it was published that day as a pre-release:
+  [release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1).
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -28,7 +28,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release rehearsal | On 25 December 2026 the build and signing workflows passed on `main` at `5ad43661`: [build](https://github.com/tkomane/ignatius/actions/runs/51708776655), [signing](https://github.com/tkomane/ignatius/actions/runs/51713788824). Neither publishes | [Result](operations/release.md#current-candidate-review) |
+| Release path | On 25 December 2026 `v0.1.0-rc.1` was built, signed, checked again and published by the three release workflows. The public Linux archive passed 21 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-25-first-test-version.md) |
 
 ## Not done
 
@@ -46,8 +46,6 @@ closed that feature without building it.
 
 Also missing, without a task of their own:
 
-- A run of `release-publish.yml`, the only workflow that can publish. It cannot be tried
-  before a signed tag exists. [Steps](operations/release.md#publish-a-signed-candidate)
 - Use by hand in Warp. Automated checks in an installed Warp passed on
   [21 November 2026](status/archive/2026-11.md#wave-64---p3-warp-acceptance-pr-121-and-adr-0008-review---21-november-2026).
 - A sign-in to a real Entra, AWS or Google Cloud database. The mechanism is proven
@@ -123,13 +121,11 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Tag, sign and publish `0.1.0-rc.1`, inside the approval.
-   [Steps](operations/release.md#publish-a-signed-candidate)
-2. Use that version by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
+1. Use `0.1.0-rc.1` by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
    with a screen reader. Record each in `docs/support/compatibility.md`.
-3. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
+2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
-4. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
+3. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
 
 The [delivery plan](product/agent-delivery-plan.md) has the work packages behind these
 steps.

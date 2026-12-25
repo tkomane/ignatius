@@ -9,6 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
+#[path = "support/own_repository.rs"]
+mod own_repository;
+#[cfg(unix)]
 #[path = "support/workflow_socket_readiness.rs"]
 mod socket_readiness;
 
@@ -931,7 +934,7 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
     );
     let dir = tempfile::tempdir().expect("isolated repository");
     let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
+        let status = own_repository::command("git")
             .args(["-c", "user.name=fixture", "-c", "commit.gpgsign=false"])
             .args(["-c", "user.email=fixture@example.invalid"])
             .args(args)
@@ -947,7 +950,7 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
         git(&["commit", "--quiet", "--message=fixture"]);
     };
     let check_as = |kind: &str, requested: &str, tag: &str| {
-        let output = std::process::Command::new("bash")
+        let output = own_repository::command("bash")
             .args(["-c", &script])
             .current_dir(dir.path())
             .env("GITHUB_REF_TYPE", kind)

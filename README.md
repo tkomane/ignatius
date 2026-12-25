@@ -24,7 +24,7 @@
 
 Ignatius is a full-screen PostgreSQL client for the terminal. It has an editor that completes from your catalogue, a result grid you can sort and filter, a plan view that names the slow step, and a lock tree that shows which session is holding up the rest. It needs no browser or desktop session, so it runs over SSH, and the same binary works without the interface in scripts and CI.
 
-It supports PostgreSQL 14 to 18 and no other database, so plans, locks, roles, types and `COPY` appear as PostgreSQL has them. There is no packaged release yet; [you build it from source](#try-it).
+It supports PostgreSQL 14 to 18 and no other database, so plans, locks, roles, types and `COPY` appear as PostgreSQL has them. A first [test version](https://github.com/tkomane/ignatius/releases) has binaries for Apple silicon Macs, Windows x64 and Linux x64; or [build it from source](#try-it).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/workbench-tour-still.png" />
@@ -147,11 +147,11 @@ A schema snapshot is a JSON file you commit. It covers tables, columns, constrai
 
 The aim is one tool you can open on any machine you can SSH to, with the whole job in front of you: write the query, read the plan, clear the lock, audit the role, check the migration. Every daily and administrative task that people open pgAdmin for should be possible in the terminal, and from a script.
 
-Every area in [that plan](docs/architecture/pgadmin-parity-plan.md) now has an implementation on `main`, though not every item within each area is finished. What stands between that and a first release:
+Every area in [that plan](docs/architecture/pgadmin-parity-plan.md) now has an implementation on `main`, though not every item within each area is finished. What stands between that and a first stable release:
 
 - **Use by people who did not build it**, on real work and without help. Whatever stops them gets fixed.
 - **Testing by hand** in Warp, Windows Terminal and Linux desktop terminals, with VoiceOver and NVDA, and against live Entra, AWS and Google Cloud databases. Automated checks already run on macOS, Linux and Windows.
-- **A signed release** that you can verify, install and roll back.
+- **A signed stable release** that you can verify, install and roll back. The test version is signed the same way.
 
 Two larger ideas are proposed for later: worksheets that keep the results of several statements together, and one search across commands, objects, saved queries and history.
 
