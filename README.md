@@ -24,7 +24,7 @@
 
 Ignatius is a full-screen PostgreSQL client for the terminal. It has an editor that completes from your catalogue, a result grid you can sort and filter, a plan view that names the slow step, and a lock tree that shows which session is holding up the rest. It needs no browser or desktop session, so it runs over SSH, and the same binary works without the interface in scripts and CI.
 
-It supports PostgreSQL 14 to 18 and no other database, so plans, locks, roles, types and `COPY` appear as PostgreSQL has them. There is no packaged release yet; [you build it from source](#try-it).
+It supports PostgreSQL 14 to 18 and no other database, so plans, locks, roles, types and `COPY` appear as PostgreSQL has them. A first [test version](https://github.com/tkomane/ignatius/releases) has binaries for Apple silicon Macs, Windows x64 and Linux x64; or [build it from source](#try-it).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/motion/workbench-tour-still.png" />

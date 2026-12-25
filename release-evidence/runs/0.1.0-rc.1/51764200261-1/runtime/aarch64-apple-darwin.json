@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "status": "pass",
+  "evidence_level": "observed",
+  "product_version": "0.1.0-rc.1",
+  "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+  "build_identity": "ci/51764200261-1",
+  "target": "aarch64-apple-darwin",
+  "archive_name": "ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz",
+  "binary_sha256": "02724bc43d9e44f64234dd3d816a7ff75cddb6e679adcda885cf0c59259a0ba8",
+  "runner": {
+    "os": "Darwin",
+    "release": "25.6.0",
+    "architecture": "arm64"
+  },
+  "checks": [
+    {
+      "name": "version --verbose",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "doctor --json",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config paths",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config init",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config validate",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "non-interactive connection refusal",
+      "status": "pass",
+      "exit_code": 2
+    },
+    {
+      "name": "side-by-side candidate validation",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "malformed configuration doctor refusal",
+      "status": "pass",
+      "exit_code": 3
+    },
+    {
+      "name": "controlled invalid configuration",
+      "status": "pass",
+      "exit_code": 3
+    },
+    {
+      "name": "known-good rollback validation",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "plain loopback refusal and privacy",
+      "status": "pass",
+      "exit_code": 4
+    }
+  ],
+  "scope": "hosted runtime smoke and side-by-side rollback; no database or publication action"
+}

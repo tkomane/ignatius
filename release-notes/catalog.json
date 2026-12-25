@@ -2,6 +2,110 @@
   "schema_version": 1,
   "records": [
     {
+      "artefacts": [
+        {
+          "build_identity": "ci/51764200261-1",
+          "checksum": "391eeff21b721e9da40b45f36989850a6fb4917016c08ce971c90804bafed3ca",
+          "checksum_algorithm": "sha256",
+          "checksum_status": "present",
+          "format": "tar.gz",
+          "name": "ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz",
+          "provenance_status": "verified",
+          "signature_status": "verified",
+          "size_bytes": 9855098,
+          "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+          "target": "aarch64-apple-darwin"
+        },
+        {
+          "build_identity": "ci/51764200261-1",
+          "checksum": "05cc0f955d5cfef98d84f380171c55ecf3b56ca608b4301d730175ef1cf3d69a",
+          "checksum_algorithm": "sha256",
+          "checksum_status": "present",
+          "format": "zip",
+          "name": "ignatius-0.1.0-rc.1-x86_64-pc-windows-msvc.zip",
+          "provenance_status": "verified",
+          "signature_status": "verified",
+          "size_bytes": 10314453,
+          "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+          "target": "x86_64-pc-windows-msvc"
+        },
+        {
+          "build_identity": "ci/51764200261-1",
+          "checksum": "35430ad7d01ca86157a5213dfceb4e7d951e441f88205e01fb6887f820cdcd3c",
+          "checksum_algorithm": "sha256",
+          "checksum_status": "present",
+          "format": "tar.gz",
+          "name": "ignatius-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz",
+          "provenance_status": "verified",
+          "signature_status": "verified",
+          "size_bytes": 10468307,
+          "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+          "target": "x86_64-unknown-linux-gnu"
+        }
+      ],
+      "build_identity": "ci/51764200261-1",
+      "evidence_reference": {
+        "path": "release-evidence/runs/0.1.0-rc.1/51764200261-1/index.json",
+        "product_version": "0.1.0-rc.1",
+        "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+        "status": "complete"
+      },
+      "notes_reference": {
+        "entry": "[0.1.0-rc.1]",
+        "path": "CHANGELOG.md"
+      },
+      "product_version": "0.1.0-rc.1",
+      "schema_version": 1,
+      "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+      "source_state": "clean",
+      "state_history": [
+        {
+          "from": "draft",
+          "to": "candidate"
+        },
+        {
+          "from": "candidate",
+          "to": "ready"
+        },
+        {
+          "from": "ready",
+          "to": "published"
+        }
+      ],
+      "status": "published",
+      "target_rows": [
+        {
+          "architecture": "aarch64",
+          "artefact_name": "ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz",
+          "coverage": "covered",
+          "platform": "macos",
+          "target": "aarch64-apple-darwin"
+        },
+        {
+          "architecture": "x86_64",
+          "artefact_name": "ignatius-0.1.0-rc.1-x86_64-pc-windows-msvc.zip",
+          "coverage": "covered",
+          "platform": "windows",
+          "target": "x86_64-pc-windows-msvc"
+        },
+        {
+          "architecture": "x86_64",
+          "artefact_name": "ignatius-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz",
+          "coverage": "covered",
+          "platform": "linux",
+          "target": "x86_64-unknown-linux-gnu"
+        }
+      ],
+      "authorization_reference": "approval:owner-2026-12-25-v0.1.0-rc.1",
+      "publication_evidence": {
+        "reference": "publication:github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1",
+        "product_version": "0.1.0-rc.1",
+        "source_revision": "ca5335db5b5a0efbe50e15cf57ec0bfaf5682165",
+        "status": "verified",
+        "observed_at": "2026-12-25T10:16:00Z"
+      }
+    },
+    {
       "schema_version": 1,
       "product_version": "0.1.0",
       "source_revision": "f84afda2eb6b332c2b9659ef5b83671fbbdc4f74",

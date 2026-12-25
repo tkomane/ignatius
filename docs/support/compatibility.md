@@ -2514,8 +2514,8 @@ assertion remains in the explicit-dispatch ConPTY diagnostic workflow; product
 CI passing does not close native restoration acceptance.
 
 Claims are stated by runner rather than by target triple, because the runner is
-what was actually exercised. Cross-architecture builds are release work and
-nothing has been released. The target matrix below is the separate packaging
+what was actually exercised. Cross-architecture builds are release work. The
+test version `0.1.0-rc.1` is the only published one. The target matrix below is the separate packaging
 contract; its rows are not runtime or installation evidence until a workflow
 run and the relevant platform checks are retained.
 
@@ -2524,6 +2524,14 @@ run and the relevant platform checks are retained.
 The non-publishing release workflow defines the first archive targets. A target
 is not inferred from the host that verifies it, and a target outside this table
 has no release artefact claim.
+
+The published archives of `0.1.0-rc.1` are build `ci/51764200261-1`. On hosted
+runners they passed the installation, replacement and rollback checks for all three
+targets, and their repeat builds matched byte for byte. The published Linux archive
+also passed 21 spot checks against PostgreSQL 18.7 and 14.25.
+[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1) and
+[evidence](../../release-evidence/runs/0.1.0-rc.1/51764200261-1/release-record.json).
+Hand use on the three systems is still open, as the table says.
 
 The 20 November rehearsal bound source `5e5712a` and build `ci/44721590021-1`.
 Archive and executable checksums, CycloneDX inventories, repeat builds and

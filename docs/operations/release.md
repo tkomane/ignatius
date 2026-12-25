@@ -20,9 +20,10 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **F. Homebrew tap and Scoop** | Half a day each | A manifest update per release, forever | Yes: delete the tap | macOS and Windows users who expect a package manager | D, and a release cadence you can sustain |
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
-**Current distribution is C (public source).** On 25 December 2026 the owner
-approved D for the test version `0.1.0-rc.1`
-([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)).
+**Current distribution is C (public source), and D for one test version,**
+`0.1.0-rc.1`, since 25 December 2026
+([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1),
+[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)).
 [Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
@@ -50,8 +51,23 @@ archives, attested their provenance and verified both.
 | `x86_64-pc-windows-msvc` | `77bf1fef9e43df1587a127fb9714f5b38cf124c23b5b0bbb45830c4a8406096a` |
 | `x86_64-unknown-linux-gnu` | `59ce867e9b6d28b30ee01f5529608556675d1b2cc0372e487d44f5269087dcdf` |
 
-Those archives name `main` as their signer and are never published. The tag
-`v0.1.0-rc.1` builds and signs its own.
+Those archives name `main` as their signer and were never published.
+
+**Published the same day:** the tag `v0.1.0-rc.1` on
+`ca5335db5b5a0efbe50e15cf57ec0bfaf5682165` built `ci/51764200261-1`, which became the
+pre-release `0.1.0-rc.1` with 23 files.
+[Build](https://github.com/tkomane/ignatius/actions/runs/51764200261),
+[signing](https://github.com/tkomane/ignatius/actions/runs/51768536406),
+[check without publishing](https://github.com/tkomane/ignatius/actions/runs/51768700495),
+[publishing](https://github.com/tkomane/ignatius/actions/runs/51768875397),
+[release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1) and
+[retained evidence](../../release-evidence/runs/0.1.0-rc.1/51764200261-1/release-record.json).
+
+| Target | Published archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `391eeff21b721e9da40b45f36989850a6fb4917016c08ce971c90804bafed3ca` |
+| `x86_64-pc-windows-msvc` | `05cc0f955d5cfef98d84f380171c55ecf3b56ca608b4301d730175ef1cf3d69a` |
+| `x86_64-unknown-linux-gnu` | `35430ad7d01ca86157a5213dfceb4e7d951e441f88205e01fb6887f820cdcd3c` |
 
 ### Earlier candidate - 20 November 2026
 
@@ -1204,6 +1220,9 @@ commands again. Its release holds the result as `release-record.json` and
 
 `.github/workflows/release-publish.yml` is the only way to publish. It runs on
 `main`, for one version tag.
+
+Push the tag from a computer that may push tags. The environment in which agents
+work for this project accepts branches only.
 
 1. Write the notes as `release-notes/<product_version>.md`, before the tag. The
    first line is `# Ignatius <product_version>`.
