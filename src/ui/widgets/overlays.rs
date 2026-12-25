@@ -7146,8 +7146,6 @@ pub(crate) fn render_data_sync(
         &[
             ("1/2", "Tabs"),
             (arrows.as_str(), "Navigate"),
-            ("d", "Toggle Dry-Run"),
-            ("t", "Toggle Truncate"),
             ("r", "Refresh"),
             ("Esc", "Close"),
         ],
@@ -7188,19 +7186,6 @@ pub(crate) fn render_data_sync(
         "STRICT DAG"
     };
 
-    let mode_token = if state.dry_run {
-        Token::Success
-    } else {
-        Token::Warning
-    };
-    let mode_label = if state.dry_run {
-        "DRY-RUN (SAFE)"
-    } else {
-        "LIVE STREAM"
-    };
-
-    let trunc_label = if state.truncate { "ENABLED" } else { "OFF" };
-
     let mut capsules = Vec::new();
     push_kv_capsule(
         &mut capsules,
@@ -7220,19 +7205,8 @@ pub(crate) fn render_data_sync(
         &mut capsules,
         presentation,
         "MODE: ",
-        mode_label.to_owned(),
-        mode_token,
-    );
-    push_kv_capsule(
-        &mut capsules,
-        presentation,
-        "TRUNCATE: ",
-        trunc_label.to_owned(),
-        if state.truncate {
-            Token::Warning
-        } else {
-            Token::Text
-        },
+        "PLAN ONLY".to_owned(),
+        Token::Success,
     );
     push_kv_capsule(
         &mut capsules,
@@ -7396,7 +7370,8 @@ pub(crate) fn render_data_sync(
                             crate::sync::SyncTableStatus::Failed => {
                                 theme.style(Token::Danger).add_modifier(Modifier::BOLD)
                             }
-                            crate::sync::SyncTableStatus::Pending => theme.style(Token::Muted),
+                            crate::sync::SyncTableStatus::Pending
+                            | crate::sync::SyncTableStatus::DryRun => theme.style(Token::Muted),
                         };
                         lines.push(Line::from(vec![
                             Span::styled(
@@ -7422,7 +7397,7 @@ pub(crate) fn render_data_sync(
                     Paragraph::new(lines).render(body_area, buf);
                 } else {
                     Paragraph::new(Line::from(Span::styled(
-                        "  No sync pipeline execution has been triggered yet. Press [s] or pass to CLI.",
+                        "  This screen shows the plan and copies nothing. To copy, run ignatius sync.",
                         theme.style(Token::Muted),
                     )))
                     .render(body_area, buf);

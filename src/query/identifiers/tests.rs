@@ -324,6 +324,7 @@ fn built_from_a_hostile_name() -> Vec<(&'static str, String)> {
     let generated = crate::seed::GeneratedTableData {
         key: crate::sync::TableKey::new("s", "t"),
         columns: vec![name.clone()],
+        sets_identity: false,
         rows: vec![vec!["1".to_owned()]],
     };
 

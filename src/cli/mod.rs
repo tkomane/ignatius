@@ -4638,6 +4638,10 @@ fn run_routine_command(
     }
 
     let parsed_args = parse_cli_routine_args(&args.params)?;
+    require_writable_report(
+        args.output.as_deref(),
+        "executing routine with ignatius run-routine",
+    )?;
 
     let rt = runtime()?;
     let session = rt.block_on(crate::postgres::session::connect(
@@ -4667,7 +4671,8 @@ fn run_routine_command(
     };
 
     if let Some(ref dest) = args.output {
-        std::fs::write(dest, &rendered).map_err(io_diagnostic)?;
+        let done = (!args.rollback).then_some("the routine ran and was not rolled back");
+        write_checked_report(dest, &rendered, done)?;
         writeln!(err, "Routine results written to {}", dest.display()).map_err(io_diagnostic)?;
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;
@@ -5301,6 +5306,56 @@ fn run_maintain(
 fn io_diagnostic(err: std::io::Error) -> Diagnostic {
     Diagnostic::new(DiagnosticKind::Internal, err.to_string(), "writing output")
         .next_action("check the output stream and available space")
+}
+
+/// Refuses a report path that cannot be written, before the command connects or
+/// changes anything. A new file is created and removed again.
+fn require_writable_report(path: Option<&Path>, operation: &str) -> Result<(), Diagnostic> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    let checked = if path.is_file() || path.is_dir() {
+        options.open(path).map(drop)
+    } else if path.exists() {
+        // Opening a pipe and closing it again would end its reader.
+        Ok(())
+    } else {
+        options
+            .create_new(true)
+            .open(path)
+            .map(drop)
+            .and_then(|()| std::fs::remove_file(path))
+    };
+    checked.map_err(|error| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "nothing was run, because the command cannot write to {}: {error}",
+                path.display()
+            ),
+            operation,
+        )
+        .next_action("choose a path in an existing folder that you can write to")
+    })
+}
+
+/// Writes a report whose path was checked before. `done` says what the command
+/// has already changed, so a failure here is not taken for a failure of that.
+fn write_checked_report(path: &Path, contents: &str, done: Option<&str>) -> Result<(), Diagnostic> {
+    std::fs::write(path, contents).map_err(|error| match done {
+        None => io_diagnostic(error),
+        Some(done) => Diagnostic::new(
+            DiagnosticKind::ExportInterrupted,
+            format!(
+                "{done}, but its report could not be written to {}: {error}",
+                path.display()
+            ),
+            "writing output",
+        )
+        .next_action("do not run the command again for the report alone"),
+    })
 }
 
 /// Writes a generated report through an exclusive sibling temp and a rename.
@@ -5980,7 +6035,9 @@ pub struct SyncArgs {
     /// Filter synchronization to one schema.
     #[arg(long, value_name = "SCHEMA")]
     pub schema: Option<String>,
-    /// Specific tables to synchronize (can be repeated). If omitted, all base tables in the schema/database are synchronized.
+    /// Specific tables to synchronize, as name or schema.name (can be repeated).
+    /// A name must fit exactly one table. If omitted, all tables in the
+    /// schema/database are synchronized; a partitioned table counts as one.
     #[arg(long = "table", value_name = "TABLE")]
     pub tables: Vec<String>,
     /// Truncate the selected target tables together before streaming data.
@@ -5989,6 +6046,10 @@ pub struct SyncArgs {
     /// Include foreign-key dependents outside the selection when truncating.
     #[arg(long)]
     pub cascade: bool,
+    /// Let triggers on the destination tables run. They can change the copied
+    /// rows, so without this option the sync is refused.
+    #[arg(long)]
+    pub allow_triggers: bool,
     /// Run dry-run verification queries without writing or truncating.
     #[arg(long)]
     pub dry_run: bool,
@@ -6044,6 +6105,10 @@ fn run_sync(
         .next_action("provide --target <URI> or pass --dry-run to verify without writing"));
     }
 
+    for table in &args.tables {
+        parse_typed_object_name(table, "executing sync command")?;
+    }
+
     let loaded = config::load(paths)?;
     let env = EnvSnapshot::from_process();
     let src_str = args.source.as_deref().or(args.target_pos.as_deref());
@@ -6093,6 +6158,7 @@ fn run_sync(
         None
     };
 
+    require_writable_report(args.output.as_deref(), "executing sync command")?;
     let src_target = authenticate_target(src_target, &loaded.config)?;
     let rt = runtime()?;
     let statement_timeout = configured_statement_timeout(&loaded.config);
@@ -6113,6 +6179,7 @@ fn run_sync(
             tables: &args.tables,
             truncate: args.truncate,
             cascade: args.cascade,
+            allow_triggers: args.allow_triggers,
             dry_run: args.dry_run,
         };
         rt.block_on(cancel_on_ctrl_c(
@@ -6144,7 +6211,8 @@ fn run_sync(
     };
 
     if let Some(ref dest) = args.output {
-        std::fs::write(dest, &rendered).map_err(io_diagnostic)?;
+        let done = (!args.dry_run).then_some("the sync is committed");
+        write_checked_report(dest, &rendered, done)?;
         writeln!(err, "Sync report written to {}", dest.display()).map_err(io_diagnostic)?;
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;
@@ -6175,7 +6243,8 @@ pub struct SeedArgs {
     /// Filter table discovery to one schema.
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
-    /// Filter to specific table name(s).
+    /// Filter to specific tables, as name or schema.name (can be repeated).
+    /// A name must fit exactly one table.
     #[arg(short = 't', long = "table", value_name = "TABLE")]
     pub tables: Vec<String>,
     /// Number of synthetic rows to generate per table (default: 10).
@@ -6248,6 +6317,10 @@ fn run_seed(
             "pass --confirm-production to insert, or omit --insert to generate fixtures",
         ));
     }
+    for table in &args.tables {
+        parse_typed_object_name(table, "executing seed command")?;
+    }
+    require_writable_report(args.output.as_deref(), "executing seed command")?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
@@ -6256,21 +6329,24 @@ fn run_seed(
         std::time::Duration::from_secs(30),
     ))?;
 
-    let all_tables = rt.block_on(session.analyze_seed_plan(args.schema.as_deref()))?;
-    let filtered_tables: Vec<crate::seed::TableGenerator> = if args.tables.is_empty() {
-        all_tables
+    let selected =
+        rt.block_on(session.discover_selected_tables(args.schema.as_deref(), &args.tables))?;
+    let mut tables = rt.block_on(session.analyze_seed_plan(args.schema.as_deref()))?;
+    tables.retain(|table| selected.nodes.iter().any(|node| node.key == table.key));
+    if args.insert {
+        rt.block_on(session.prepare_seed_insert(&mut tables))?;
     } else {
-        all_tables
-            .into_iter()
-            .filter(|t| {
-                args.tables
-                    .iter()
-                    .any(|req| req.eq_ignore_ascii_case(&t.key.table))
-            })
-            .collect()
-    };
-
-    let report = crate::seed::generate_fixtures(&filtered_tables, args.rows, args.seed);
+        let unsupported = crate::seed::unsupported_columns(&tables);
+        if !unsupported.is_empty() {
+            writeln!(
+                err,
+                "Notice: seed has no valid values for these columns, so PostgreSQL will reject them: {}",
+                crate::query::value::sanitize_for_display(&unsupported.join(", "))
+            )
+            .map_err(io_diagnostic)?;
+        }
+    }
+    let report = crate::seed::generate_fixtures(&tables, args.rows, args.seed);
 
     let rendered = match args.format {
         CliSeedFormat::Sql => report.render_sql(),
@@ -6294,7 +6370,8 @@ fn run_seed(
     }
 
     if let Some(ref dest) = args.output {
-        std::fs::write(dest, &rendered).map_err(io_diagnostic)?;
+        let done = args.insert.then_some("the rows are committed");
+        write_checked_report(dest, &rendered, done)?;
         writeln!(err, "Synthetic fixtures written to {}", dest.display()).map_err(io_diagnostic)?;
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;

@@ -5,6 +5,8 @@ use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 
+pub mod preflight;
+
 /// A unique identifier for a database relation (schema + table).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TableKey {
@@ -91,11 +93,11 @@ impl DependencyGraph {
         }
         for edge in edges {
             // Ignore self-referential foreign keys in DAG topological ordering
-            if edge.from != edge.to {
-                parent_map
-                    .entry(edge.from.clone())
-                    .or_default()
-                    .push(edge.to.clone());
+            // An edge never adds a table: only the listed ones are copied.
+            if edge.from != edge.to
+                && let Some(parents) = parent_map.get_mut(&edge.from)
+            {
+                parents.push(edge.to.clone());
             }
         }
 
@@ -108,6 +110,14 @@ impl DependencyGraph {
         nodes.sort_by(|a, b| (&a.key.schema, &a.key.table).cmp(&(&b.key.schema, &b.key.table)));
 
         Self { nodes }
+    }
+
+    /// Keeps only these tables. A foreign key to any other table is kept as a
+    /// parent, which has no place in the plan.
+    #[must_use]
+    pub fn restricted_to(mut self, tables: &[TableKey]) -> Self {
+        self.nodes.retain(|node| tables.contains(&node.key));
+        self
     }
 
     /// Computes topological dependency order for insertion and truncation.
@@ -198,6 +208,8 @@ pub enum SyncTableStatus {
     Completed,
     /// Failed with an error.
     Failed,
+    /// Checked and counted in a dry run. Nothing was written.
+    DryRun,
 }
 
 impl SyncTableStatus {
@@ -209,6 +221,7 @@ impl SyncTableStatus {
             Self::Streaming => "STREAMING",
             Self::Completed => "COMPLETED",
             Self::Failed => "FAILED",
+            Self::DryRun => "DRY RUN",
         }
     }
 }
@@ -218,12 +231,14 @@ impl SyncTableStatus {
 pub struct SyncOptions<'a> {
     /// Only tables of this schema.
     pub schema: Option<&'a str>,
-    /// Only tables with these names. Empty means every table.
+    /// Only these tables, each `name` or `schema.name`. Empty means every table.
     pub tables: &'a [String],
     /// Truncate the selected destination tables before copying.
     pub truncate: bool,
     /// Let the truncation reach foreign-key dependents outside the selection.
     pub cascade: bool,
+    /// Copy although triggers on the destination will run.
+    pub allow_triggers: bool,
     /// Count the source rows and write nothing.
     pub dry_run: bool,
 }
@@ -260,6 +275,15 @@ pub struct SyncReport {
     pub total_duration_ms: u64,
     /// Whether the selected source tables have a foreign-key dependency cycle.
     pub has_cycles: bool,
+    /// Whether this was a dry run, so that nothing was written.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Destination triggers that were allowed to run on the copied rows.
+    #[serde(default)]
+    pub triggers: Vec<String>,
+    /// Destination sequences owned by the tables, which a sync never advances.
+    #[serde(default)]
+    pub sequences: Vec<String>,
     /// Per-table transfer records.
     pub table_progress: Vec<SyncTableProgress>,
 }
@@ -273,20 +297,27 @@ impl SyncReport {
         let _ = writeln!(out, "Source: {}", self.source_endpoint);
         let _ = writeln!(out, "Target: {}", self.target_endpoint);
         let duration_sec = self.total_duration_ms as f64 / 1000.0;
-        let rate_rows = if duration_sec > 0.0 {
-            self.total_rows as f64 / duration_sec
+        let tables = self.table_progress.len();
+        if self.dry_run {
+            let _ = writeln!(out, "Dry run: nothing was written.");
+            let _ = writeln!(
+                out,
+                "Tables to copy: {tables} | Source rows: {} | Duration: {duration_sec:.2}s",
+                self.total_rows
+            );
         } else {
-            0.0
-        };
-        let _ = writeln!(
-            out,
-            "Total Tables: {} | Total Rows: {} | Bytes: {} | Duration: {:.2}s ({:.1} rows/s)",
-            self.table_progress.len(),
-            self.total_rows,
-            format_bytes(self.total_bytes),
-            duration_sec,
-            rate_rows
-        );
+            let rate_rows = if duration_sec > 0.0 {
+                self.total_rows as f64 / duration_sec
+            } else {
+                0.0
+            };
+            let _ = writeln!(
+                out,
+                "Total Tables: {tables} | Total Rows: {} | Bytes: {} | Duration: {duration_sec:.2}s ({rate_rows:.1} rows/s)",
+                self.total_rows,
+                format_bytes(self.total_bytes),
+            );
+        }
         if self.has_cycles {
             let _ = writeln!(
                 out,
@@ -315,6 +346,20 @@ impl SyncReport {
             );
         }
         let _ = writeln!(out);
+        if !self.triggers.is_empty() {
+            let _ = writeln!(
+                out,
+                "Notice: destination triggers ran, so rows can differ from the source: {}",
+                self.triggers.join(", ")
+            );
+        }
+        if !self.sequences.is_empty() {
+            let _ = writeln!(
+                out,
+                "Notice: sync does not advance sequences. Set these with setval() before new rows are inserted: {}",
+                self.sequences.join(", ")
+            );
+        }
 
         out.into_string()
     }
