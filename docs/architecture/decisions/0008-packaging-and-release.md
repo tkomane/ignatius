@@ -137,6 +137,45 @@ identities, lifecycle rules, and retention locations are approved:
   publication still require explicit owner approval once the remaining human
   acceptance gates are complete.
 
+## Owner approval of 0.1.0-rc.1 - 2026-12-25
+
+On 25 December 2026 the owner approved publishing `0.1.0-rc.1` as a public test
+version, and approved a workflow that can write releases. The recorded reference
+is `approval:owner-2026-12-25-v0.1.0-rc.1`. It covers:
+
+- **Version and source:** `0.1.0-rc.1`, from the commit on `main` that the tag
+  `v0.1.0-rc.1` names.
+- **Files:** the three archives of the release target matrix, `LICENSE`,
+  `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, the trust sidecars and the
+  lightweight evidence.
+- **Destination:** one GitHub pre-release. No package manager or registry.
+
+It comes before the human acceptance gates (installed Warp, Windows Terminal,
+Linux desktop, screen reader, trademark and the `SECURITY.md` report test). Those
+are to be done with this version. They still hold for `0.1.0`, which needs its own
+approval.
+
+**Publishing workflow:** `.github/workflows/release-publish.yml`.
+
+- Only the owner's account can start it, by hand and on `main`. It takes a tag, the
+  two runs of that tag and an approval reference. It refuses a reference that this
+  file, on `main`, does not contain.
+- It checks the manifest, checksums, inventories, signatures and provenance again,
+  then runs `release check` on the promoted record. Unless `publish` is switched on,
+  it stops there.
+- Only its last job has `contents: write`. That job runs no code from the
+  repository. It uploads to a draft, compares GitHub's digest of each file with the
+  checked one, and then publishes. It never replaces a release.
+- `release.yml` and `release-sign.yml` keep their scopes and publish nothing.
+
+**Alternative:** uploading by hand from the owner's computer needs no such
+workflow. It was not chosen, because nothing would then tie the uploaded files to
+the checked ones.
+
+**Accepted risk:** a workflow on `main` can now write to the repository. Whoever
+could merge a change to it could publish. The [merge rule](../../operations/agent-playbook.md#quality-assurance-on-every-pull-request)
+and `tests/workflow_contract.rs` guard it.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,

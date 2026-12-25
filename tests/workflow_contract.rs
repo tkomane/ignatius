@@ -9,6 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
+#[path = "support/own_repository.rs"]
+mod own_repository;
+#[cfg(unix)]
 #[path = "support/workflow_socket_readiness.rs"]
 mod socket_readiness;
 
@@ -597,12 +600,20 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             .enumerate()
             .filter_map(|(index, line)| (line.trim() == "permissions:").then_some(index))
             .collect();
+        // The owner allowed one workflow to write releases (ADR-0008). Only its
+        // last job may, so it alone overrides the workflow's read-only scopes.
+        let publishes = path.ends_with(".github/workflows/release-publish.yml");
         assert_eq!(
             permission_starts.len(),
-            1,
-            "{} must have exactly one workflow-level permissions block and no job override",
+            if publishes { 2 } else { 1 },
+            "{} must have exactly one workflow-level permissions block and no unreviewed job override",
             path.display()
         );
+        if publishes {
+            let publish = job_block(&workflow, "publish");
+            assert!(publish.contains("    permissions:\n      contents: write\n    env:\n"));
+            assert_eq!(workflow.matches(": write").count(), 1);
+        }
         let permission_start = permission_starts[0];
         assert!(
             permission_start < jobs,
@@ -633,7 +644,9 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             ],
             // Asks for another Mac when GitHub had none. It builds nothing.
             Some("macos-gate.yml") => &["actions: write", "checks: read", "contents: read"],
-            Some("windows-archive-runtime-diagnostic.yml") => &["actions: read", "contents: read"],
+            Some("release-publish.yml" | "windows-archive-runtime-diagnostic.yml") => {
+                &["actions: read", "contents: read"]
+            }
             _ => &["contents: read"],
         };
         assert_eq!(
@@ -652,7 +665,7 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             );
         }
         assert!(
-            !workflow.contains("contents: write"),
+            publishes || !workflow.contains("contents: write"),
             "{} must remain non-publishing",
             path.display()
         );
@@ -948,7 +961,7 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
     );
     let dir = tempfile::tempdir().expect("isolated repository");
     let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
+        let status = own_repository::command("git")
             .args(["-c", "user.name=fixture", "-c", "commit.gpgsign=false"])
             .args(["-c", "user.email=fixture@example.invalid"])
             .args(args)
@@ -964,7 +977,7 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
         git(&["commit", "--quiet", "--message=fixture"]);
     };
     let check_as = |kind: &str, requested: &str, tag: &str| {
-        let output = std::process::Command::new("bash")
+        let output = own_repository::command("bash")
             .args(["-c", &script])
             .current_dir(dir.path())
             .env("GITHUB_REF_TYPE", kind)
