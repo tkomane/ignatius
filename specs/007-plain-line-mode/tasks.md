@@ -128,7 +128,7 @@ verification gaps without claiming more than has been proven.
   the actual Guard restore native input and output modes, cursor, bracketed
   paste and the main screen across all 24 normal, error and uncaught-panic cases.
   [Native matrix](../../docs/operations/verification.md#native-windows-bracketed-paste-restoration---20-november-2026)
-  and [status](../../docs/status.md#wave-54-native-windows-paste-restoration---20-november-2026).
+  and [status](../../docs/status/archive/2026-11.md#wave-54-native-windows-paste-restoration---20-november-2026).
 - [x] T035 Update the authoritative current-state entry in `docs/status.md` after the plain-mode slice was committed
 
 Partial T033 evidence on 2026-08-16: the pinned Rust 1.97.1 Linux container

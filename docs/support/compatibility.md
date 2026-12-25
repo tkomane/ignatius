@@ -27,7 +27,7 @@ contracts on Linux at source `52872ac` in
 whose executed jobs were rechecked on 2026-09-04. Its PostgreSQL 18 Unix-socket
 job also executed successfully. **Local evidence: PostgreSQL 14.24, 15.19,
 16.15, 17.11 and 18.4 on macOS**, 53/53 plain/TLS integration tests on each
-major against the integration branch on 2026-09-30 (see `docs/status.md`),
+major against the integration branch on 2026-09-30 (see `docs/status/archive/2026-09.md`),
 with an unconfigured socket gate. Fresh local checks on 25 October 2026 passed
 155 scoped contracts per major over PostgreSQL 14.24, 15.19, 16.15, 17.11 and
 18.6 using reviewed immutable fixtures on macOS arm64, including verified-TLS

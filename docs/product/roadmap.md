@@ -248,7 +248,7 @@ below; broadening the feature list does not move a milestone forward.
 
 M9 is delivered in source as of 2026-11-12: Features 041, 042 and 043 are
 implemented, and each carries focused and full verification recorded in
-`docs/status.md`. Native hand use, screen-reader use and live terminal resize
+`docs/status/archive/2026-11.md`. Native hand use, screen-reader use and live terminal resize
 remain evidence gaps under M1/M2 rather than M9 source work.
 
 M10 is delivered in source as of 2026-11-12: the linter, migration runner and
@@ -257,7 +257,7 @@ The milestone is deliberately CLI-first because those are jobs a team performs
 in a repository or release pipeline, not only inside a terminal session.
 
 M11 is delivered in source as of 2026-11-12: Features 047, 048 and 049 are
-implemented and carry focused and full verification in `docs/status.md` Wave 37.
+implemented and carry focused and full verification in `docs/status/archive/2026-11.md` Wave 37.
 
 - **`047-restore-drills`** [Implemented]: `ignatius restore-drill` restores an
   archive into a scratch database created from `TEMPLATE template0`, compares
@@ -274,7 +274,7 @@ implemented and carry focused and full verification in `docs/status.md` Wave 37.
   partitioning candidates, bounded to 200 relations and 200 sequences.
 
 M12 is delivered in source as of 2026-11-18: Features 050, 051 and 052 are
-implemented and recorded in `docs/status.md` Wave 39.
+implemented and recorded in `docs/status/archive/2026-11.md` Wave 39.
 
 - **`050-psql-metacommands-and-watch-mode`** [Implemented]: Interactive TUI and
   headless `-c` backslash meta-commands (`\d`, `\d+`, `\dt`, `\dt+`, `\dv`,
@@ -292,7 +292,7 @@ implemented and recorded in `docs/status.md` Wave 39.
   options) via `ignatius cluster` and `Ctrl+K @` (`cluster-config`).
 
 M13 is delivered in source as of 2026-11-18: Features 053, 054 and 055 are
-implemented and recorded in `docs/status.md` Wave 40.
+implemented and recorded in `docs/status/archive/2026-11.md` Wave 40.
 
 - **`053-live-data-browser-and-batch-crud`** [Implemented]: Keyset-paginated
   table browsing (`ignatius browse`, `Ctrl+K _` / `data-browser`) using tuple
@@ -308,7 +308,7 @@ implemented and recorded in `docs/status.md` Wave 40.
 
 M14 is delivered in source as of 2026-11-19: Features 056, 057 and 058 plus the
 built-in `material` theme and Material 3 quiet-precision polish are implemented
-and recorded in `docs/status.md` Wave 41.
+and recorded in `docs/status/archive/2026-11.md` Wave 41.
 
 - **`056-query-benchmarks-and-regression-suite`** [Implemented]: Warmup-separated
   multi-iteration query benchmark engine (`DEFAULT_WARMUP_RUNS = 2`,
@@ -383,7 +383,7 @@ and the merged revision's hosted CI and CodeQL. The W05 baseline covers plain
 and verified TLS on PostgreSQL 14-18 and a real Linux Unix socket. Native
 hand use and the exact release-candidate gates remain open.
 [Feature 065 tasks](../../specs/065-terminal-workbench-identity-and-kinetic-ux/tasks.md) and
-[current evidence](../status.md#wave-71---roadmap-evidence-and-resource-boundaries---25-november-2026).
+[current evidence](../status/archive/2026-11.md#wave-71---roadmap-evidence-and-resource-boundaries---25-november-2026).
 
 M20 (`066-optimistic-cell-concurrency-and-session-routing`) is delivered in
 source on `main` as of 2026-11-26 (PR #193 `7d68ed5` and PR #194 `759f4f9`):
@@ -397,7 +397,7 @@ source on `main` as of 2026-11-26 (PR #193 `7d68ed5` and PR #194 `759f4f9`):
   `pg_service.conf`, `PGTARGETSESSIONATTRS`, TOML profiles, `doctor`, and
   `Session::bootstrap()` using `transaction_read_only` and
   `pg_is_in_recovery()` without silent retry or downgrade (#193). Recorded in
-  [Wave 116](../status.md#wave-116---m20-optimistic-cell-concurrency-guard-and-target_session_attrs-routing---26-november-2026).
+  [Wave 116](../status/archive/2026-11.md#wave-116---m20-optimistic-cell-concurrency-guard-and-target_session_attrs-routing---26-november-2026).
 
 M21 (`067-multi-column-chords-tabs-and-result-diff`) is delivered in source on
 `main` as of 2026-11-26 (PR #195 `e28dfbb` and PR #196 `7c4cd15`):
@@ -410,7 +410,7 @@ M21 (`067-multi-column-chords-tabs-and-result-diff`) is delivered in source on
   (`pin-result`), the interactive `ResultDiff` A/B overlay (`compare-result`)
   with `SchemaDelta`, `Keyed` vs explicit `Positional` alignment, and offline
   `ignatius result-diff` (#195). Recorded in
-  [Wave 117](../status.md#wave-117---m21-adaptive-multi-column-chords-tab-pinning-and-result-snapshot-diffing---26-november-2026).
+  [Wave 117](../status/archive/2026-11.md#wave-117---m21-adaptive-multi-column-chords-tab-pinning-and-result-snapshot-diffing---26-november-2026).
 
 M22 (`068-saved-query-collections-and-roadmap-alignment`) is delivered in source
 on `main` as of 2026-11-27 (PR #197 `3111f0e` and PR #198 `ad14f6a`):
@@ -422,7 +422,7 @@ on `main` as of 2026-11-27 (PR #197 `3111f0e` and PR #198 `ad14f6a`):
   bounded SQL preview, and offline `ignatius queries list|show` (#197),
   alongside Spec-Kit, roadmap, status, compatibility, CHANGELOG, and README
   reconciliation (#198). Recorded in
-  [Wave 118](../status.md#wave-118---m22-saved-query-collections-offline-cli-and-documentation-alignment---27-november-2026).
+  [Wave 118](../status/archive/2026-11.md#wave-118---m22-saved-query-collections-offline-cli-and-documentation-alignment---27-november-2026).
 
 M23 (`069-multi-host-failover-and-session-timeouts`) is delivered in source on
 `main` as of 2026-11-27 (PR #199 `6b159f3` and PR #200 `dc849e0`):
@@ -437,7 +437,7 @@ M23 (`069-multi-host-failover-and-session-timeouts`) is delivered in source on
   `ms`/`s`/`m`/`h` up to 24h across CLI flags, URI/kv/service, TOML profiles,
   `[connection]` defaults, integer-millisecond `SET` startup enforcement, and
   `ConnectionPicker` / `doctor` surfaces in #200). Recorded in
-  [Wave 119](../status.md#wave-119---m23-multi-host-failover-and-session-timeouts---27-november-2026).
+  [Wave 119](../status/archive/2026-11.md#wave-119---m23-multi-host-failover-and-session-timeouts---27-november-2026).
 
 M24 (`070-sql-editor-power-tools`) is delivered in source on `main` as of
 2026-11-27 (PR #201 `d00c2a7` and PR #202 `f51f727`):
@@ -450,7 +450,7 @@ M24 (`070-sql-editor-power-tools`) is delivered in source on `main` as of
   `replace-in-buffer`, `find-next`, `find-prev`, `Alt+C`/`Alt+R`/`Alt+A`, atomic
   1-undo Replace All, buffer-switch cleanup, and `Theme`/`Token` bar and match
   highlighting in #202). Recorded in
-  [Wave 120](../status.md#wave-120---m24-sql-editor-power-tools---27-november-2026).
+  [Wave 120](../status/archive/2026-11.md#wave-120---m24-sql-editor-power-tools---27-november-2026).
 
 M25 (`071-result-grid-quick-stats-sql-copy-and-docs`) is delivered in source on
 `main` as of 2026-11-28 (PR #203 `de0728e` and PR 3B):
@@ -462,7 +462,7 @@ M25 (`071-result-grid-quick-stats-sql-copy-and-docs`) is delivered in source on
   (`insert-where-clause`, `insert-in-list` capped at 200 distinct non-NULL
   values, and opt-in OSC 52 `copy-row-json` in #203), alongside M23-M25
   documentation reconciliation on `docs/m25-roadmap-and-readme-sync`. Recorded
-  in [Wave 121](../status.md#wave-121---m25-result-grid-quick-stats-query-ready-sqljson-copy-and-docs-sync---28-november-2026).
+  in [Wave 121](../status/archive/2026-11.md#wave-121---m25-result-grid-quick-stats-query-ready-sqljson-copy-and-docs-sync---28-november-2026).
 
 M26 (`072-session-search-path-and-idle-tx-timeout`) is delivered in source on
 `main` as of 2026-11-28 (PR #207 `6c3fdc0` and PR #208 `782a063`):
@@ -473,7 +473,7 @@ M26 (`072-session-search-path-and-idle-tx-timeout`) is delivered in source on
   configurable `search_path` (`MAX_SEARCH_PATH_SCHEMAS = 32`), `quote_identifier`
   startup/live `Session::set_search_path`, and the interactive `set-search-path`
   switcher (`#208`). Recorded in
-  [Wave 122](../status.md#wave-122---m26-session-search_path-and-idle_in_transaction_session_timeout---28-november-2026).
+  [Wave 122](../status/archive/2026-11.md#wave-122---m26-session-search_path-and-idle_in_transaction_session_timeout---28-november-2026).
 
 M27 (`073-structured-result-filtering-and-object-quick-sql`) is delivered in
 source on `main` as of 2026-11-28 (PR #209 `d9da4a5` and PR #210 `1b00fe4`):
@@ -485,7 +485,7 @@ source on `main` as of 2026-11-28 (PR #209 `d9da4a5` and PR #210 `1b00fe4`):
   `src/query/object_sql.rs` (`object-select-preview`, `object-count-rows`,
   `object-insert-template`, `object-column-list`) with single-undo editor
   insertion and zero DB side effects (`#210`). Recorded in
-  [Wave 123](../status.md#wave-123---m27-structured-result-filtering-and-object-quick-sql---28-november-2026).
+  [Wave 123](../status/archive/2026-11.md#wave-123---m27-structured-result-filtering-and-object-quick-sql---28-november-2026).
 
 M28 (`074-history-search-export-and-m26-m28-docs-sync`) is delivered in source
 on `main` as of 2026-11-28 (PR #211 `b168270` and docs sync on
@@ -496,7 +496,7 @@ on `main` as of 2026-11-28 (PR #211 `b168270` and docs sync on
   credential exclusion and `redact_text` sanitization, `Palette::from_history_entries`
   Spotlight SQL preview and `@db:`/`@env:`/`@status:` filters (`#211`), and M26-M28
   documentation reconciliation. Recorded in
-  [Wave 124](../status.md#wave-124---m28-offline-history-searchstatsexport-tui-preview-and-m26-m28-docs-sync---28-november-2026).
+  [Wave 124](../status/archive/2026-11.md#wave-124---m28-offline-history-searchstatsexport-tui-preview-and-m26-m28-docs-sync---28-november-2026).
 
 M29 (`075-first-run-studio-tuner-and-font-setup`) is delivered in source on
 `main` as of 2026-11-30 (PR #213 `fe8f8b7`):
@@ -519,7 +519,7 @@ M30 (`076-guided-command-editing-and-workbench-qa`) is delivered in source on
   64-parameter guards, crash-recovery slot ownership and Unix `SIGTERM` draft
   preservation, and 40x8 compact workbench QA (`T001-T061`). Recorded in
   [076 tasks](../../specs/076-guided-command-editing-and-workbench-qa/tasks.md)
-  and [status](../status.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026).
+  and [status](../status/archive/2026-12.md#find-and-confirm-guided-psql-edits-076-t061---5-december-2026).
 
 M31 (`077-transaction-savepoints-and-tx-controls`) is delivered in source as of
 2026-12-08:

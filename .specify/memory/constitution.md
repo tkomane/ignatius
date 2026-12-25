@@ -1,19 +1,20 @@
 <!--
 Sync Impact Report
-- Version change: 1.3.0 -> 1.4.0
+- Version change: 1.4.0 -> 1.5.0
 - Modified sections:
-  - Development Workflow: only the owner's own pull requests are merged on the
-    QA sign-off and green checks. Anyone else's, a bot's included, waits for the
-    owner
+  - Development Workflow: `docs/status.md` holds the current state in under 200
+    lines, and a dated entry is a file of its own in `docs/status/entries/`
   - Governance footer metadata (Last Amended 2026-12-25)
-- Reason: the owner limited the rule of 1.3.0 to their own pull requests on
-  2026-12-25. The repository is public, so 1.3.0 also covered strangers
+- Reason: every agent is told to read `docs/status.md` whole, and it had grown to
+  more than 820,000 bytes, because each change added an entry to it. Changes made at
+  the same time also wrote to the same lines
+- Specifications affected: none. Links in `specs/` point to the archive now
 - Updated affected docs and contracts:
   - AGENTS.md, CLAUDE.md, CONTRIBUTING.md
-  - .github/pull_request_template.md, .github/CODEOWNERS
-  - .opencode/agent/qa.md
+  - .github/pull_request_template.md, docs/status.md
   - docs/operations/agent-playbook.md, docs/operations/agent-orchestration.md
   - docs/operations/verification.md, docs/product/feature-train.md
+  - docs/product/acceptance.md, docs/product/agent-delivery-plan.md
   - tests/documentation_matches_the_build.rs, tests/qa_merge_rule_contract.rs
 - Deferred TODOs: none
 -->
@@ -191,8 +192,10 @@ and tactile affordances, never visual noise or ungrounded decoration:
 - Work proceeds as thin vertical slices, each specified before it is built:
   specify, clarify where ambiguity is material, plan, generate tasks, analyse for
   cross-artefact conflicts, implement, verify, and record status.
-- `docs/status.md` is kept current, and always before context runs short. A
-  decision that exists only in a chat log does not exist.
+- `docs/status.md` is kept current, and always before context runs short. It says
+  what is true now, in under 200 lines. What was done, why and on what evidence goes
+  into a dated file of its own in `docs/status/entries/`. A decision that exists only
+  in a chat log does not exist.
 - Every change that alters user-visible behaviour updates the documentation and
   the release notes in the same commit.
 - The pull-request gates in `docs/operations/verification.md` are the minimum:
@@ -226,4 +229,4 @@ must either be removed or justified in writing in the relevant plan, in a
 
 Operational guidance for working in this repository lives in `CLAUDE.md`.
 
-**Version**: 1.4.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25
+**Version**: 1.5.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25

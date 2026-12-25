@@ -272,7 +272,7 @@ review remain separate gates. No real clipboard or production write was used.
 The new assertion failed on the baseline's muted primary-key text. The fix
 passed 43 focused checks and the local full verifier. Visual QA confirmed that
 all three disclosures, bound SQL and the command rail are legible in the
-regenerated synthetic still. See the [Wave 72 evidence](../../docs/status.md#wave-72---review-readability-and-release-authorization---25-november-2026).
+regenerated synthetic still. See the [Wave 72 evidence](../../docs/status/archive/2026-11.md#wave-72---review-readability-and-release-authorization---25-november-2026).
 
 ## W09 sending-review disclosure contrast - 25 November 2026
 
@@ -283,4 +283,4 @@ regenerated synthetic still. See the [Wave 72 evidence](../../docs/status.md#wav
 
 The rendered-cell assertion flagged all eight disclosures on the baseline.
 With the fix all 48 focused checks passed, and four synthetic review renders
-confirmed the contrast improvement. [Wave 76 evidence](../../docs/status.md#wave-76---make-sending-review-disclosures-readable---25-november-2026)
+confirmed the contrast improvement. [Wave 76 evidence](../../docs/status/archive/2026-11.md#wave-76---make-sending-review-disclosures-readable---25-november-2026)

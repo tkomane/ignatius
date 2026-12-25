@@ -5,7 +5,7 @@
 **Created**: 2026-09-04
 
 **Status**: Implemented locally; task list complete and locked-verifier evidence
-recorded in `docs/status.md`, with a Unix-socket skip. Manual terminal,
+recorded in `docs/status/archive/2026-09.md`, with a Unix-socket skip. Manual terminal,
 screen-reader and first-use observation remain separate evidence gates.
 
 **Input**: User description: "Continue the roadmap autonomously, with a first-class,

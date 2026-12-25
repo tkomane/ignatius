@@ -60,6 +60,7 @@ fn instructions() -> Vec<(PathBuf, String)> {
         files.extend(files_below(directory).into_iter().filter(|path| {
             path.extension().is_some_and(|extension| extension == "md")
                 && path != Path::new("docs/status.md")
+                && !path.starts_with("docs/status")
         }));
     }
     files
@@ -508,21 +509,46 @@ fn the_constitution_and_the_documents_it_names_agree() {
         .expect("the list")
         .replace("  - ", "");
     let files: Vec<&str> = named.split([',', '\n']).map(str::trim).collect();
-    for file in files.into_iter().filter(|file| !file.is_empty()) {
+    let carries = |file: &str, rule: &[&str]| {
         // Line breaks and the mark of a comment do not count.
         let text = read(file)
             .replace("\n# ", " ")
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let carries = [
-            "waits for the owner",
-            "wait for the owner",
-            "The owner then decides",
-        ];
+        rule.iter().any(|words| text.contains(words))
+    };
+    // 1.5.0: where a dated entry goes.
+    for file in files.into_iter().filter(|file| !file.is_empty()) {
         assert!(
-            file.starts_with("tests/") || carries.iter().any(|words| text.contains(words)),
+            file.starts_with("tests/")
+                || carries(file, &["docs/status/entries/", "#where-a-new-entry-goes"]),
             "{file} does not carry the amended rule"
+        );
+    }
+    // 1.4.0: the documents that its report named keep that rule.
+    for file in [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONTRIBUTING.md",
+        ".github/pull_request_template.md",
+        ".github/CODEOWNERS",
+        QA_ROLE,
+        PLAYBOOK,
+        "docs/operations/agent-orchestration.md",
+        VERIFICATION,
+        "docs/product/feature-train.md",
+    ] {
+        assert!(
+            carries(
+                file,
+                &[
+                    "waits for the owner",
+                    "wait for the owner",
+                    "The owner then decides",
+                ]
+            ),
+            "{file} no longer carries the merge rule"
         );
     }
 }

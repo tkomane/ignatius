@@ -314,8 +314,9 @@ milestones and external blockers named in Sequencing below.
    principal QA engineer has signed it off and every check is green
    ([rule](../operations/agent-playbook.md#quality-assurance-on-every-pull-request)).
    Tags and releases stay owner-only.
-7. Update `docs/status.md`, this document's charter state, and the
-   roadmap linkage in the same integrator change.
+7. Add an entry in `docs/status/entries/` and update `docs/status.md`, this
+   document's charter state, and the roadmap linkage in the same integrator
+   change.
 
 ### Session prompt template
 
@@ -350,7 +351,7 @@ This document lands while feature 025 is mid-implementation, so the
 shared, integrator-owned files were deliberately not touched. The next
 integrator after 025 merges should, in one change: add the feature-train
 pointer to `docs/product/roadmap.md`'s planning section, record the
-train's existence and the 2026-09-18 owner direction in `docs/status.md`,
+train's existence and the 2026-09-18 owner direction in `docs/status/entries/`,
 map the Phase A charters into the delivery plan's package table, and
 consider an architecture decision record for the 025 theming and painted
 surface decisions, which currently live only in design documents and the

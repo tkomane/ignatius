@@ -22,6 +22,6 @@
   Verify 64 and 65 writable columns, generated omissions, retention of the
   draft and visible guidance from the palette and direct binding.
 
-[Catalogue SQL verification](../../docs/status.md#preserve-exact-catalogue-sql-in-the-editor-076-t056---5-december-2026)
-[Generated INSERT verification](../../docs/status.md#generate-insert-templates-with-server-defaults-076-t057---5-december-2026)
-[Wide INSERT verification](../../docs/status.md#explain-the-wide-insert-limit-before-staging-076-t058---5-december-2026)
+[Catalogue SQL verification](../../docs/status/archive/2026-12.md#preserve-exact-catalogue-sql-in-the-editor-076-t056---5-december-2026)
+[Generated INSERT verification](../../docs/status/archive/2026-12.md#generate-insert-templates-with-server-defaults-076-t057---5-december-2026)
+[Wide INSERT verification](../../docs/status/archive/2026-12.md#explain-the-wide-insert-limit-before-staging-076-t058---5-december-2026)

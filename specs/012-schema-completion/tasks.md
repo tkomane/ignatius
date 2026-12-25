@@ -160,13 +160,13 @@ explicit rather than per-keystroke.
   Compare release-build acquisition with the same live control and scaled
   PostgreSQL catalogues and verify existing completion contracts.
 
-[Catalogue evidence](../../docs/status.md#wave-99---index-completion-catalogue-column-assembly---26-november-2026)
+[Catalogue evidence](../../docs/status/archive/2026-11.md#wave-99---index-completion-catalogue-column-assembly---26-november-2026)
 
 - [x] T033 Stream relation, function and column rows into the existing
   catalogue snapshot. Compare content, order, observed process memory and
   latency on matched live control and scaled fixtures.
 
-[Streaming evidence](../../docs/status.md#wave-101---stream-completion-catalogue-rows---26-november-2026)
+[Streaming evidence](../../docs/status/archive/2026-11.md#wave-101---stream-completion-catalogue-rows---26-november-2026)
 
 - [x] T034 Resolve an in-scope relation qualifier before a same-named schema
   in expressions, retain schema completion in relation-name slots, and
@@ -187,7 +187,7 @@ explicit rather than per-keystroke.
 - [x] T040 Run the full local verification and security gates and reconcile
   user documentation and the status record.
 
-[Completion verification](../../docs/status.md#completion-at-the-caret-and-after-resize-012---4-december-2026)
+[Completion verification](../../docs/status/archive/2026-12.md#completion-at-the-caret-and-after-resize-012---4-december-2026)
 
 - [x] T041 Share exact relation binding between alias-qualified and bare
   column completion. Verify quoted and folded names, comments, CTE shadowing,
@@ -219,11 +219,11 @@ explicit rather than per-keystroke.
 - [x] T048 Keep each candidate reachable with the wheel when the popup has
   fewer than three visible rows. Verify one notch matches Down in a one-row PTY.
 
-[Column binding verification](../../docs/status.md#column-completion-follows-the-named-relation-012---4-december-2026)
-[Join completion verification](../../docs/status.md#join-completion-inserts-the-selected-source-012-t045---4-december-2026)
-[Transaction-safe catalogue verification](../../docs/status.md#catalogue-reads-preserve-transaction-setup-012-t046---4-december-2026)
-[Effective namespace verification](../../docs/status.md#completion-follows-the-query-backends-schema-order-012-t043t044---4-december-2026)
-[Compact pointer wheel verification](../../docs/status.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
+[Column binding verification](../../docs/status/archive/2026-12.md#column-completion-follows-the-named-relation-012---4-december-2026)
+[Join completion verification](../../docs/status/archive/2026-12.md#join-completion-inserts-the-selected-source-012-t045---4-december-2026)
+[Transaction-safe catalogue verification](../../docs/status/archive/2026-12.md#catalogue-reads-preserve-transaction-setup-012-t046---4-december-2026)
+[Effective namespace verification](../../docs/status/archive/2026-12.md#completion-follows-the-query-backends-schema-order-012-t043t044---4-december-2026)
+[Compact pointer wheel verification](../../docs/status/archive/2026-12.md#guided-command-picker-mouse-navigation-076-t011-012-t048---4-december-2026)
 
 ## Dependencies and execution order
 

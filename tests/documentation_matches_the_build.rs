@@ -63,6 +63,18 @@ const RESTORE_DRILLS: &str = include_str!("../docs/design/restore-drills.md");
 const AGENT_DELIVERY_PLAN: &str = include_str!("../docs/product/agent-delivery-plan.md");
 const VISION: &str = include_str!("../docs/product/vision.md");
 const STATUS: &str = include_str!("../docs/status.md");
+/// The entries that stood on the status page until it became a short one.
+const STATUS_ARCHIVE: &str = concat!(
+    include_str!("../docs/status/archive/2026-12.md"),
+    "\n",
+    include_str!("../docs/status/archive/2026-11.md"),
+    "\n",
+    include_str!("../docs/status/archive/2026-10.md"),
+    "\n",
+    include_str!("../docs/status/archive/2026-09.md"),
+    "\n",
+    include_str!("../docs/status/archive/undated.md"),
+);
 const VERIFICATION: &str = include_str!("../docs/operations/verification.md");
 const CONSTITUTION: &str = include_str!("../.specify/memory/constitution.md");
 
@@ -933,20 +945,20 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         "docs/product/roadmap.md must document Ctrl+K j"
     );
     assert!(
-        STATUS.contains("029-server-activity-and-locks-dashboard"),
-        "docs/status.md must document 029-server-activity-and-locks-dashboard"
+        STATUS_ARCHIVE.contains("029-server-activity-and-locks-dashboard"),
+        "docs/status/archive must document 029-server-activity-and-locks-dashboard"
     );
     assert!(
-        STATUS.contains("ignatius activity"),
-        "docs/status.md must document ignatius activity"
+        STATUS_ARCHIVE.contains("ignatius activity"),
+        "docs/status/archive must document ignatius activity"
     );
     assert!(
-        STATUS.contains("server-activity"),
-        "docs/status.md must document server-activity"
+        STATUS_ARCHIVE.contains("server-activity"),
+        "docs/status/archive must document server-activity"
     );
     assert!(
-        STATUS.contains("Ctrl+K j"),
-        "docs/status.md must document Ctrl+K j"
+        STATUS_ARCHIVE.contains("Ctrl+K j"),
+        "docs/status/archive must document Ctrl+K j"
     );
 
     assert!(
@@ -1002,20 +1014,20 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         "docs/product/roadmap.md must document Ctrl+K t"
     );
     assert!(
-        STATUS.contains("031-roles-privileges-and-rls-auditor"),
-        "docs/status.md must document 031-roles-privileges-and-rls-auditor"
+        STATUS_ARCHIVE.contains("031-roles-privileges-and-rls-auditor"),
+        "docs/status/archive must document 031-roles-privileges-and-rls-auditor"
     );
     assert!(
-        STATUS.contains("ignatius audit"),
-        "docs/status.md must document ignatius audit"
+        STATUS_ARCHIVE.contains("ignatius audit"),
+        "docs/status/archive must document ignatius audit"
     );
     assert!(
-        STATUS.contains("security-audit"),
-        "docs/status.md must document security-audit"
+        STATUS_ARCHIVE.contains("security-audit"),
+        "docs/status/archive must document security-audit"
     );
     assert!(
-        STATUS.contains("Ctrl+K t"),
-        "docs/status.md must document Ctrl+K t"
+        STATUS_ARCHIVE.contains("Ctrl+K t"),
+        "docs/status/archive must document Ctrl+K t"
     );
 
     assert!(
@@ -1071,20 +1083,20 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         "docs/product/roadmap.md must document Ctrl+K k"
     );
     assert!(
-        STATUS.contains("030-visual-schema-designer-and-migrations"),
-        "docs/status.md must document 030-visual-schema-designer-and-migrations"
+        STATUS_ARCHIVE.contains("030-visual-schema-designer-and-migrations"),
+        "docs/status/archive must document 030-visual-schema-designer-and-migrations"
     );
     assert!(
-        STATUS.contains("ignatius diff"),
-        "docs/status.md must document ignatius diff"
+        STATUS_ARCHIVE.contains("ignatius diff"),
+        "docs/status/archive must document ignatius diff"
     );
     assert!(
-        STATUS.contains("schema-diff"),
-        "docs/status.md must document schema-diff"
+        STATUS_ARCHIVE.contains("schema-diff"),
+        "docs/status/archive must document schema-diff"
     );
     assert!(
-        STATUS.contains("Ctrl+K k"),
-        "docs/status.md must document Ctrl+K k"
+        STATUS_ARCHIVE.contains("Ctrl+K k"),
+        "docs/status/archive must document Ctrl+K k"
     );
 
     assert!(
@@ -1156,20 +1168,20 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         "docs/product/roadmap.md must document Ctrl+K <"
     );
     assert!(
-        STATUS.contains("028-data-import-export-and-backup"),
-        "docs/status.md must document 028-data-import-export-and-backup"
+        STATUS_ARCHIVE.contains("028-data-import-export-and-backup"),
+        "docs/status/archive must document 028-data-import-export-and-backup"
     );
     assert!(
-        STATUS.contains("ignatius import"),
-        "docs/status.md must document ignatius import"
+        STATUS_ARCHIVE.contains("ignatius import"),
+        "docs/status/archive must document ignatius import"
     );
     assert!(
-        STATUS.contains("import-data"),
-        "docs/status.md must document import-data"
+        STATUS_ARCHIVE.contains("import-data"),
+        "docs/status/archive must document import-data"
     );
     assert!(
-        STATUS.contains("Ctrl+K <"),
-        "docs/status.md must document Ctrl+K <"
+        STATUS_ARCHIVE.contains("Ctrl+K <"),
+        "docs/status/archive must document Ctrl+K <"
     );
 
     assert!(
@@ -1237,20 +1249,20 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         "docs/product/roadmap.md must document Ctrl+K ("
     );
     assert!(
-        STATUS.contains("032-plpgsql-routine-runner-and-profiler"),
-        "docs/status.md must document 032-plpgsql-routine-runner-and-profiler"
+        STATUS_ARCHIVE.contains("032-plpgsql-routine-runner-and-profiler"),
+        "docs/status/archive must document 032-plpgsql-routine-runner-and-profiler"
     );
     assert!(
-        STATUS.contains("ignatius run-routine"),
-        "docs/status.md must document ignatius run-routine"
+        STATUS_ARCHIVE.contains("ignatius run-routine"),
+        "docs/status/archive must document ignatius run-routine"
     );
     assert!(
-        STATUS.contains("routine-runner"),
-        "docs/status.md must document routine-runner"
+        STATUS_ARCHIVE.contains("routine-runner"),
+        "docs/status/archive must document routine-runner"
     );
     assert!(
-        STATUS.contains("Ctrl+K ("),
-        "docs/status.md must document Ctrl+K ("
+        STATUS_ARCHIVE.contains("Ctrl+K ("),
+        "docs/status/archive must document Ctrl+K ("
     );
     assert!(
         KEYMAP.contains("| `>` | Open maintenance operations and pub-sub monitor |"),
@@ -1309,20 +1321,20 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
         "docs/product/roadmap.md must document Ctrl+K >"
     );
     assert!(
-        STATUS.contains("033-listen-notify-and-maintenance-ops"),
-        "docs/status.md must document 033-listen-notify-and-maintenance-ops"
+        STATUS_ARCHIVE.contains("033-listen-notify-and-maintenance-ops"),
+        "docs/status/archive must document 033-listen-notify-and-maintenance-ops"
     );
     assert!(
-        STATUS.contains("ignatius maintain"),
-        "docs/status.md must document ignatius maintain"
+        STATUS_ARCHIVE.contains("ignatius maintain"),
+        "docs/status/archive must document ignatius maintain"
     );
     assert!(
-        STATUS.contains("maintenance-ops"),
-        "docs/status.md must document maintenance-ops"
+        STATUS_ARCHIVE.contains("maintenance-ops"),
+        "docs/status/archive must document maintenance-ops"
     );
     assert!(
-        STATUS.contains("Ctrl+K >"),
-        "docs/status.md must document Ctrl+K >"
+        STATUS_ARCHIVE.contains("Ctrl+K >"),
+        "docs/status/archive must document Ctrl+K >"
     );
 
     for (name, content) in [
@@ -1347,6 +1359,56 @@ fn pgadmin_parity_roadmap_and_architecture_plan_matches_the_build() {
             !content.contains('\u{2013}'),
             "{name} must not contain Unicode en dashes"
         );
+    }
+}
+
+/// Why a status page is too long to be one, or nothing when it is short enough.
+fn status_page_over_limit(page: &str) -> Option<String> {
+    const LINES: usize = 200;
+    const BYTES: usize = 16 * 1024;
+    let (lines, bytes) = (page.lines().count(), page.len());
+    (lines >= LINES || bytes >= BYTES).then(|| {
+        format!(
+            "docs/status.md has {lines} lines and {bytes} bytes. Every agent reads it whole, \
+             so it stays under {LINES} lines and {BYTES} bytes. Put a dated entry in a file \
+             of its own in docs/status/entries/, and replace text on the page instead of \
+             adding to it."
+        )
+    })
+}
+
+#[test]
+fn the_status_page_stays_a_page() {
+    assert_eq!(status_page_over_limit(STATUS), None);
+
+    // The check has to fail when the page grows, by lines or by long lines.
+    assert_eq!(status_page_over_limit(&"x\n".repeat(199)), None);
+    assert!(status_page_over_limit(&"x\n".repeat(200)).is_some());
+    assert!(status_page_over_limit(&"x".repeat(16 * 1024)).is_some());
+}
+
+/// The entries were held to plain hyphens while they stood on the status page. New ones
+/// are files that no list names, so this reads the folder.
+#[test]
+fn status_entries_use_plain_hyphens() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/status");
+    for (folder, at_least) in [("archive", 5), ("entries", 1)] {
+        let folder = root.join(folder);
+        let files: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap_or_else(|error| panic!("{}: {error}", folder.display()))
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
+            .collect();
+        assert!(files.len() >= at_least, "{}", folder.display());
+        for file in files {
+            let text = std::fs::read_to_string(&file)
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            assert!(
+                !text.contains(['\u{2013}', '\u{2014}']),
+                "{} must not contain Unicode en or em dashes",
+                file.display()
+            );
+        }
     }
 }
 
@@ -1450,7 +1512,7 @@ fn restore_drills_document_formats_flags_and_exit_codes() {
 fn constitution_editorial_craft_principle_and_widget_token_discipline() {
     for required in [
         "### XI. Editorial craft and tactile restraint",
-        "**Version**: 1.4.0",
+        "**Version**: 1.5.0",
         "Theme::keycap",
         "Theme::recessed_pill",
         "Theme::capsule",
@@ -1545,9 +1607,9 @@ fn m23_to_m25_documentation_matches_the_build() {
             "docs/product/agent-delivery-plan.md",
             "M25 (`071`)",
         ),
-        (STATUS, "docs/status.md", "Wave 119"),
-        (STATUS, "docs/status.md", "Wave 120"),
-        (STATUS, "docs/status.md", "Wave 121"),
+        (STATUS_ARCHIVE, "docs/status/archive", "Wave 119"),
+        (STATUS_ARCHIVE, "docs/status/archive", "Wave 120"),
+        (STATUS_ARCHIVE, "docs/status/archive", "Wave 121"),
         (
             COMPATIBILITY,
             "docs/support/compatibility.md",
@@ -1639,9 +1701,9 @@ fn m26_to_m28_documentation_matches_the_build() {
             "docs/product/agent-delivery-plan.md",
             "M28 (`074`)",
         ),
-        (STATUS, "docs/status.md", "Wave 122"),
-        (STATUS, "docs/status.md", "Wave 123"),
-        (STATUS, "docs/status.md", "Wave 124"),
+        (STATUS_ARCHIVE, "docs/status/archive", "Wave 122"),
+        (STATUS_ARCHIVE, "docs/status/archive", "Wave 123"),
+        (STATUS_ARCHIVE, "docs/status/archive", "Wave 124"),
         (
             COMPATIBILITY,
             "docs/support/compatibility.md",

@@ -72,6 +72,7 @@ can execute the same work packages sequentially.
 | `app/model.rs`, `app/message.rs`, `app/update.rs`, `cli/interactive.rs`, `ui/layout.rs` | One integrator owns the combined transition/API changes; independently developed patches agree on message/effect contracts first |
 | Query helpers, connection adapters, terminal test harnesses | Can be isolated once inputs/outputs and fixtures are agreed; do not edit another lane's shared reducer or runtime silently |
 | `Cargo.toml`, lockfile, toolchain, CI and release schemas | One change owner at a time; preserve pins, minimum Rust and release contracts |
+| `docs/status/entries/` | One new file for each change, so no coordination is needed |
 | `docs/status.md`, roadmap, compatibility, changelog, release catalogue | Integrator publishes the combined local record after reviewing each lane's evidence; reread immediately before editing |
 | Existing feature task files | Feature owner updates its checkbox evidence; shared scenario results are linked, not independently relabelled |
 
@@ -214,8 +215,10 @@ must stay explicit. Never weaken a constitutional gate to meet a schedule.
 
 ## Stop and hand off cleanly
 
-Before ending, update the selected tasks and `docs/status.md` with the exact
-state, evidence boundaries and next action. If blocked, identify the unavailable
+Before ending, update the selected tasks and write the exact state, evidence
+boundaries and next action into a file of its own in `docs/status/entries/`
+([how](../status.md#where-a-new-entry-goes)). Update `docs/status.md` when something
+on it is no longer true. If blocked, identify the unavailable
 platform/account/decision and continue an independent package where possible.
 Do not rerun or restart another agent's process because a poll timed out.
 

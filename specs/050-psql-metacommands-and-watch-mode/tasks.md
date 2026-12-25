@@ -18,7 +18,7 @@ Two reducer regressions failed on `e8fd6ff` and the rejected-switch control
 passed. The fix passed all three. An owned macOS arm64 PTY and PostgreSQL
 18.7 confirmed the first watch repeated, ended on the second profile, and
 bare `\watch` needed a query from that profile before repeating it.
-[Wave 80](../../docs/status.md#wave-80---retire-watch-state-on-profile-switch---25-november-2026)
+[Wave 80](../../docs/status/archive/2026-11.md#wave-80---retire-watch-state-on-profile-switch---25-november-2026)
 
 - [x] T010 Associate positioned watch failures with the submitted SQL.
   Preserve editor caret and focus for retained queries, and verify normal
@@ -26,4 +26,4 @@ bare `\watch` needed a query from that profile before repeating it.
   Exercise changed tabs, crash recovery and timer deferral while another
   submission owns a prompt.
 
-[macOS PTY and reducer evidence](../../docs/status.md#wave-89---keep-watch-positions-with-the-watched-query---26-november-2026)
+[macOS PTY and reducer evidence](../../docs/status/archive/2026-11.md#wave-89---keep-watch-positions-with-the-watched-query---26-november-2026)

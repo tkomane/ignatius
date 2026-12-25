@@ -40,8 +40,8 @@ programme, AI query upload, generic database layer or plugin platform to build.
 | Scheduled fixture-drift job was skipped in that run | Same run's job list; `.github/workflows/ci.yml` | That scheduled-only check did not run. It is not included in the passed gates |
 | Branch protection flag is false | GitHub branch API read on 2026-09-04 | Required checks are not currently enforced by branch protection. No assumption about plan entitlement is needed |
 | Advertised private vulnerability reporting is not verified | Repository private-vulnerability-reporting API returned HTTP 404 on 2026-09-04 | Availability or access remains unresolved; the response does not prove the feature is disabled. W13 must verify a usable private route before public distribution |
-| Recent local verifiers are recorded for Features 013-024 | Dated entries in `docs/status.md` and each available `tasks.md` | Recorded local macOS/PostgreSQL 18.4 results, with semantic Unix-socket skips and manual evidence gaps; these were not rerun for this planning assessment |
-| Feature 024 completed while this assessment was running | Re-read its spec, all 21 checked tasks and the new `docs/status.md` Feature 024 evidence entry | Focused and locked-verifier plain/TLS evidence recorded, with the socket boundary skipped. Preserve the newer completion and terminal-key follow-up records there; integration and hand-terminal evidence still remain |
+| Recent local verifiers are recorded for Features 013-024 | Dated entries in `docs/status/archive/2026-09.md` and each available `tasks.md` | Recorded local macOS/PostgreSQL 18.4 results, with semantic Unix-socket skips and manual evidence gaps; these were not rerun for this planning assessment |
+| Feature 024 completed while this assessment was running | Re-read its spec, all 21 checked tasks and the new `docs/status/archive/2026-09.md` Feature 024 evidence entry | Focused and locked-verifier plain/TLS evidence recorded, with the socket boundary skipped. Preserve the newer completion and terminal-key follow-up records there; integration and hand-terminal evidence still remain |
 | Release tooling exists; acceptance remains open | Feature 008 T033/T035, ADR-0008, `release-evidence/`, release operations guide | Packaging and a green CI run do not establish a release-ready candidate, signing, provenance or authorization |
 
 Hosted evidence above does **not** cover the newer local features. Historical
@@ -84,7 +84,7 @@ Existing feature task lists remain the authority for their checkboxes.
 | [021-intentional-exports](../../specs/021-intentional-exports/spec.md) | Local task list complete | Retained-versus-streamed scope, file recovery and hand workflow |
 | [022-parameters-prompted](../../specs/022-parameters-prompted/spec.md) | Local task list complete | Combined execution/refresh/history/error privacy and platform prompts |
 | [023-cell-update](../../specs/023-cell-update/spec.md) | Local task list complete | Review-to-write identity, concurrent server changes, count/outcome and terminal evidence |
-| [024-retained-result-refresh](../../specs/024-retained-result-refresh/spec.md) | Implemented locally; its 21-task list is reconciled after this baseline inspection | Retain the recorded plain/TLS verifier evidence, semantic Unix-socket skip and terminal hand gaps in `docs/status.md` |
+| [024-retained-result-refresh](../../specs/024-retained-result-refresh/spec.md) | Implemented locally; its 21-task list is reconciled after this baseline inspection | Retain the recorded plain/TLS verifier evidence, semantic Unix-socket skip and terminal hand gaps in `docs/status/archive/2026-09.md` |
 
 For older features without `plan.md` or `tasks.md`, do not fabricate historical
 implementation tasks or test results. Before changing their behaviour, create a

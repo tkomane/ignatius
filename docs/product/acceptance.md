@@ -3,8 +3,9 @@
 Planning targets set on **2026-09-04**. These operationalise the
 [vision](vision.md) and [experience brief](experience-roadmap.md); they are not
 measured results. Existing feature requirements and the constitution take
-precedence. Record actual results in [status](../status.md), feature evidence
-and the [compatibility matrix](../support/compatibility.md).
+precedence. Record actual results in a
+[status entry](../status.md#where-a-new-entry-goes), feature evidence and the
+[compatibility matrix](../support/compatibility.md).
 
 ## Outcomes that define the product
 

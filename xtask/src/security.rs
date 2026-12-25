@@ -28,6 +28,10 @@ const GOVERNED_DASH_DOCS: [&str; 11] = [
     ".specify/memory/constitution.md",
 ];
 
+/// Every Markdown file in these folders is governed too. They hold the dated entries that stood
+/// in `docs/status.md`, and the new ones.
+const GOVERNED_DASH_FOLDERS: [&str; 2] = ["docs/status/archive", "docs/status/entries"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PinnedSecurityImages {
     pub(crate) actionlint: String,
@@ -396,8 +400,22 @@ fn has_inline_mod_tests_on_line(line: &str) -> bool {
 }
 
 pub(crate) fn check_no_em_or_en_dashes(root: &Path) -> Result<usize, String> {
+    let mut governed: Vec<String> = GOVERNED_DASH_DOCS.map(str::to_owned).to_vec();
+    for folder in GOVERNED_DASH_FOLDERS {
+        let entries = fs::read_dir(root.join(folder))
+            .map_err(|err| format!("could not read {folder}: {err}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|err| format!("could not read {folder}: {err}"))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".md") {
+                governed.push(format!("{folder}/{name}"));
+            }
+        }
+    }
+    governed.sort();
+
     let mut violations = Vec::new();
-    for relative in GOVERNED_DASH_DOCS {
+    for relative in &governed {
         let path = root.join(relative);
         let text = fs::read_to_string(&path)
             .map_err(|err| format!("could not read {}: {err}", path.display()))?;
@@ -412,7 +430,7 @@ pub(crate) fn check_no_em_or_en_dashes(root: &Path) -> Result<usize, String> {
     }
 
     if violations.is_empty() {
-        Ok(GOVERNED_DASH_DOCS.len())
+        Ok(governed.len())
     } else {
         Err(format!(
             "disallowed Unicode dashes in governed docs: {}",

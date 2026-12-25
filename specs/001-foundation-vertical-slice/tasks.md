@@ -198,7 +198,7 @@ when the behaviour exists and a test or recorded evidence proves it.
   the occupied destination and nearby saved bytes and removes the temporary
   sibling. Use the production unit and fixture-backed retained
   result tests for the execution-wide 32 MiB allowance.
-  [Configuration and retained-data verification](../../docs/status.md#verify-real-resource-and-file-recovery-paths-w10-014---5-december-2026)
+  [Configuration and retained-data verification](../../docs/status/archive/2026-12.md#verify-real-resource-and-file-recovery-paths-w10-014---5-december-2026)
 - [x] T056 Private repository with CI on three platforms and three server versions
 - [x] T057 Advertised keys that no operating system claims by default
 - [x] T058 Visual system: glyph tiers, icons, capsules, striping, motion
@@ -206,39 +206,39 @@ when the behaviour exists and a test or recorded evidence proves it.
   actual PostgreSQL Unix socket in the existing Linux-hosted integration
   job. Record fixture version, bounded completion and SQLSTATE 57014.
 
-[Linux socket rehearsal and local scope](../../docs/status.md#wave-91---verify-cancellation-over-a-postgresql-unix-socket---26-november-2026)
+[Linux socket rehearsal and local scope](../../docs/status/archive/2026-11.md#wave-91---verify-cancellation-over-a-postgresql-unix-socket---26-november-2026)
 
 - [x] T060 Verify Unix SIGTERM reaches quit while a key chord is active.
   Exercise actual terminal acquisition, signal delivery and restoration
   in an owned PTY with the steady-state workbench.
 
-[Owned PTY and focused evidence](../../docs/status.md#wave-93---restore-the-unix-terminal-on-sigterm-during-a-key-chord---26-november-2026)
+[Owned PTY and focused evidence](../../docs/status/archive/2026-11.md#wave-93---restore-the-unix-terminal-on-sigterm-during-a-key-chord---26-november-2026)
 
 - [x] T061 Add live Linux socket coverage for cancellation in an explicit
   transaction. Require SQLSTATE 57014 and failed transaction state, 25P02 on
   a subsequent query, explicit rollback and a successful query on the same
   socket backend. Preserve T059's autocommit case.
 
-[Socket test scope](../../docs/status.md#wave-98---verify-explicit-rollback-after-unix-socket-cancellation---26-november-2026)
+[Socket test scope](../../docs/status/archive/2026-11.md#wave-98---verify-explicit-rollback-after-unix-socket-cancellation---26-november-2026)
 
 - [x] T062 Preserve transaction setup in the plain client and workbench by
   reading the query backend's `ReadyForQuery` status through an empty Query.
   Exercise separate `BEGIN`, isolation setup, read-back and `ROLLBACK` requests.
   Keep failed and disconnected state truthful through the existing contracts.
 
-[Transaction setup verification](../../docs/status.md#transaction-status-preserves-isolation-setup-001-t062---4-december-2026)
+[Transaction setup verification](../../docs/status/archive/2026-12.md#transaction-status-preserves-isolation-setup-001-t062---4-december-2026)
 
 - [x] T063 Let the configured quit action reach ordinary dispatch when the
   chord guide is open. Verify Escape, one-key quit, and terminal restoration
   after the guide renders. Retain the independent Unix SIGTERM coverage.
 
-[Keyboard quit verification](../../docs/status.md#ctrlq-exits-from-the-chord-guide-001-t063---4-december-2026)
+[Keyboard quit verification](../../docs/status/archive/2026-12.md#ctrlq-exits-from-the-chord-guide-001-t063---4-december-2026)
 
 - [x] T064 Keep the minimum-size warning readable with the chord guide active.
   Exercise resizing below 40x8, refusing a new prefix there, typing and opening
   the guide after resizing back, and quitting while the warning is visible.
 
-[Viewport recovery verification](../../docs/status.md#keep-the-resize-warning-visible-001-t064---4-december-2026)
+[Viewport recovery verification](../../docs/status/archive/2026-12.md#keep-the-resize-warning-visible-001-t064---4-december-2026)
 
 ## Dependencies
 

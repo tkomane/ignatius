@@ -105,7 +105,7 @@ description: "Implementation tasks for prompted named parameters"
   case, unfinished bodies, positional parameters and unquoted identifiers
   that contain a dollar sign. Verify both statement results on the fixture.
 
-[Focused and live CLI evidence](../../docs/status.md#wave-97---preserve-postgresql-dollar-quote-boundaries---26-november-2026)
+[Focused and live CLI evidence](../../docs/status/archive/2026-11.md#wave-97---preserve-postgresql-dollar-quote-boundaries---26-november-2026)
 
 ## Dependencies and execution order
 

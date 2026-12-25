@@ -190,7 +190,7 @@ existing hosted Unix-socket fixture.
 
 Exit codes 5, 6, 8 and 9 are produced by library-level tests but not yet by a
 subprocess invocation; 9 has no producer at all until export lands in Feature
-004. This gap is recorded in `docs/status.md` rather than papered over.
+004. This gap is recorded in `docs/status/archive/undated.md` rather than papered over.
 
 ## Complexity Tracking
 
