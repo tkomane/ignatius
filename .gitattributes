@@ -6,4 +6,8 @@
 *.png binary
 *.jpg binary
 *.ico binary
+# Retained release evidence equals the published files byte for byte. One of them
+# was made on Windows and has CRLF line endings.
+release-evidence/runs/** -text
+
 Cargo.lock text eol=lf linguist-generated=true

@@ -1367,11 +1367,6 @@ fn load_release_identity(path: &Path) -> Result<ReleaseIdentity, String> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    if matches!(status, "ready" | "published") {
-        let mut readiness_blockers = Vec::new();
-        validate_catalogue(&value, &evidence_root, &mut readiness_blockers, true);
-        blockers.extend(readiness_blockers);
-    }
     let unexpected = blockers
         .iter()
         .filter(|blocker| !is_expected_non_ready_blocker(&statuses, blocker))

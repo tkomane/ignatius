@@ -1251,7 +1251,10 @@ without write access can see a draft.
 
 After publishing, download one archive as a stranger would, run the commands of the
 notes on it, and put the evidence files under
-`release-evidence/runs/<product_version>/<run_id>-<attempt>/`.
+`release-evidence/runs/<product_version>/<run_id>-<attempt>/`, unchanged. There
+`release-evidence-index.json` is `index.json`, and `runtime-<target>.json` is
+`runtime/<target>.json`. Add the record to `release-notes/catalog.json` as
+`published`, with its `publication_evidence`, and run `release-notes/validate.sh`.
 
 ### Dependency vulnerability triage and emergency patch releases
 

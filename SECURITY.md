@@ -68,14 +68,15 @@ marketing:
   transaction controls and server-side read-only settings are authoritative.
 - **On Windows, owner-only file permissions are not enforced by this program.**
   Files inherit the profile's ACL, which is weaker than the Unix guarantee.
-- **A download warns, although it is signed.** Every published archive has a
+- **A download may be blocked, although it is signed.** Every published archive has a
   keyless Sigstore signature and GitHub SLSA v1 build provenance from
   `.github/workflows/release-sign.yml`. The release notes give the command that
   checks them. Apple has not notarised the macOS binary, and the Windows one has
   no Authenticode signature, so either system may warn about it or block it.
 - **A published file could still be replaced.** GitHub's immutable releases are
-  off for this repository. The signature and the provenance would show a file that
-  the release workflow did not build.
+  off for this repository, and `SHA256SUMS` could be replaced with it. The check of
+  the signature or the provenance would fail for a file that the release workflows
+  did not sign.
 
 ## Severity triage and response targets
 
