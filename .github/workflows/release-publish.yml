@@ -314,6 +314,7 @@ jobs:
       TAG: ${{ inputs.tag }}
       SOURCE_REVISION: ${{ inputs.source_revision }}
       LISTING: ${{ needs.check.outputs.listing }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
     steps:
       - name: Download the checked files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -331,6 +332,9 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "$1" >&2; exit 1; }
+          # Re-running only this job would skip the check in the first one.
+          [[ "$TRIGGERING_ACTOR" == "$GITHUB_REPOSITORY_OWNER" ]] \
+            || fail "only the owner's account may publish, not $TRIGGERING_ACTOR"
           cd "$RUNNER_TEMP/ignatius-publication"
           [[ "$(sha256sum < files.sha256 | cut -d ' ' -f 1)" == "$LISTING" ]] \
             || fail "the file list differs from the checked one"

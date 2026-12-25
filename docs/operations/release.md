@@ -1211,7 +1211,8 @@ commands again. Its release holds the result as `release-record.json` and
    [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)
    on `main`, as `approval:owner-DATE-v<product_version>`.
 3. After the tag's `release.yml` and `release-sign.yml` runs have passed, check the
-   files without publishing:
+   files without publishing. GitHub deletes the candidate 7 days after its run, so
+   publish before that:
 
    ~~~sh
    gh workflow run release-publish.yml --ref main \
