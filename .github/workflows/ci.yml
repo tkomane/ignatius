@@ -42,9 +42,6 @@ concurrency:
 env:
   CARGO_INCREMENTAL: "0"
   CARGO_NET_RETRY: "10"
-  # Enough for the lines in a backtrace. The rest is compiled, linked and cached
-  # for a debugger that no job runs.
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
   RUSTFLAGS: "-D warnings"
