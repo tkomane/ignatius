@@ -7,5 +7,11 @@
 #
 # Skip it deliberately when you mean to: git push --no-verify
 set -e
+# Git tells a hook which repository it serves through GIT_DIR and its companions.
+# A test that makes a repository of its own would inherit them, and act on this one.
+# Named first, so that the push stops here if git cannot name them.
+names=$(git rev-parse --local-env-vars)
+# shellcheck disable=SC2086 # One name for each word.
+unset $names
 echo "pre-push: running the verification gates..."
 exec cargo xtask verify
