@@ -183,12 +183,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo run --locked --quiet --package ignatius -- version --verbose
-          cargo run --locked --quiet --package ignatius -- doctor
+          # The binary that this job tested. `cargo run --package ignatius` compiles
+          # another one, because without xtask serde_json has other features.
+          ignatius=target/debug/ignatius
+          "$ignatius" version --verbose
+          "$ignatius" doctor
           set +e
-          cargo run --locked --quiet --package ignatius -- connect "postgres://x@127.0.0.1:1/y?connect_timeout=2" >/dev/null 2>&1
+          "$ignatius" connect "postgres://x@127.0.0.1:1/y?connect_timeout=2" >/dev/null 2>&1
           connect_status=$?
-          cargo run --locked --quiet --package ignatius -- query "postgres://x@127.0.0.1:1/y?connect_timeout=2" -c "SELECT 1" >/dev/null 2>&1
+          "$ignatius" query "postgres://x@127.0.0.1:1/y?connect_timeout=2" -c "SELECT 1" >/dev/null 2>&1
           query_status=$?
           set -e
           if [[ "$connect_status" -ne 2 ]]; then
