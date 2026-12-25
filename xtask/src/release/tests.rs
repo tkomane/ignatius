@@ -1,4 +1,4 @@
-use super::{is_tagged_for, json_u64, source_identity};
+use super::{git_in, is_tagged_for, json_u64, source_identity};
 use serde_json::Value;
 
 fn number(text: &str) -> Value {
@@ -273,7 +273,7 @@ fn repository_with_one_commit() -> (std::path::PathBuf, impl Fn(&[&str])) {
     let root = sbom_scratch_dir("source-state");
     let work = root.clone();
     let git = move |args: &[&str]| {
-        let status = std::process::Command::new("git")
+        let status = git_in(&work)
             .args([
                 "-c",
                 "user.name=fixture",
@@ -282,7 +282,6 @@ fn repository_with_one_commit() -> (std::path::PathBuf, impl Fn(&[&str])) {
             ])
             .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
             .args(args)
-            .current_dir(&work)
             .stdout(std::process::Stdio::null())
             .status()
             .expect("run git");
