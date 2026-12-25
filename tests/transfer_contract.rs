@@ -199,17 +199,25 @@ fn nothing_in_the_environment_overrides_the_resolved_target() {
     let path = stub_pg_dump(root.path(), "echo dump > \"$2\"");
     let services = root.path().join("services");
     std::fs::write(&services, "[other]\nsslmode=disable\n").expect("write");
-    let output = binary(root.path())
-        .env("PATH", path)
-        .env("PGSERVICE", "other")
-        .env("PGSERVICEFILE", &services)
-        .env("PGHOSTADDR", "192.0.2.1")
-        .args(["backup", "postgres://u:p@db.example/d?sslmode=verify-full"])
-        .arg("--output")
-        .arg(root.path().join("x.dump"))
-        .env("PGSSLROOTCERT", "/ca.pem")
-        .output()
-        .expect("run");
+    let backup = |variable: &str, value: &str| {
+        binary(root.path())
+            .env("PATH", &path)
+            .env("PGSERVICEFILE", &services)
+            .env(variable, value)
+            .args(["backup", "postgres://u:p@db.example/d?sslmode=verify-full"])
+            .arg("--output")
+            .arg(root.path().join("x.dump"))
+            .env("PGSSLROOTCERT", "/ca.pem")
+            .output()
+            .expect("run")
+    };
+    // It names another server, so no command goes on with it.
+    let refused = backup("PGHOSTADDR", "192.0.2.1");
+    assert_eq!(code(&refused), 3, "{}", stderr(&refused));
+    assert!(stderr(&refused).contains("PGHOSTADDR"));
+    assert!(!root.path().join("env").exists(), "pg_dump was started");
+
+    let output = backup("PGSERVICE", "other");
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let seen = std::fs::read_to_string(root.path().join("env")).expect("environment");
     let value = |name: &str| {
@@ -220,7 +228,6 @@ fn nothing_in_the_environment_overrides_the_resolved_target() {
     assert_eq!(value("PGSSLROOTCERT"), Some("/ca.pem"));
     assert_eq!(value("PGPASSWORD"), Some("p"));
     assert_eq!(value("PGSERVICE"), None);
-    assert_eq!(value("PGHOSTADDR"), None);
 }
 
 #[cfg(unix)]

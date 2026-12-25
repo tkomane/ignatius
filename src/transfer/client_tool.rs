@@ -85,6 +85,9 @@ impl ToolConnection {
         if let Some(path) = &target.client_key {
             set("PGSSLKEY", path_text(path)?);
         }
+        if target.withhold_client_cert {
+            set("PGSSLCERTMODE", "disable".to_owned());
+        }
         if target.sslmode.requires_tls() {
             // Otherwise libpq prefers Kerberos encryption, whatever sslmode says.
             set("PGGSSENCMODE", "disable".to_owned());

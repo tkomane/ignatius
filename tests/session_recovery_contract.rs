@@ -664,15 +664,20 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
     }
 
     fn terminate(&mut self) {
+        self.end_with("-TERM");
+    }
+
+    /// Sends one signal and expects an orderly end: success, and the terminal back.
+    fn end_with(&mut self, signal: &str) {
         assert!(
-            self.signal_client("-TERM"),
-            "SIGTERM must reach the owned client process"
+            self.signal_client(signal),
+            "{signal} must reach the owned client process"
         );
-        let status = self.wait_for_exit("exit after one SIGTERM");
-        assert!(status.success(), "SIGTERM exited unsuccessfully: {status}");
+        let status = self.wait_for_exit(&format!("exit after one {signal}"));
+        assert!(status.success(), "{signal} exited unsuccessfully: {status}");
         assert!(
             self.transcript().contains("\x1b[?1049l"),
-            "SIGTERM must restore the alternate screen"
+            "{signal} must restore the alternate screen"
         );
     }
 }
@@ -1064,4 +1069,33 @@ fn a_restored_truncated_draft_keeps_its_warning_after_a_second_crash() {
         after == before,
         "the SQL export must retain the warning and the exact prefix"
     );
+}
+
+/// SIGINT and SIGHUP from outside end the client as SIGTERM does. A Ctrl+C that is
+/// typed is a key, and does not.
+#[test]
+#[cfg(unix)]
+fn sigint_and_sighup_restore_the_terminal_and_keep_the_draft() {
+    if !script_available() {
+        eprintln!("skipping: `script` is not available to allocate a pty");
+        return;
+    }
+    for signal in ["-INT", "-HUP"] {
+        let draft = format!("SELECT 'kept on {signal}';");
+        let root = tempfile::TempDir::new().expect("private recovery state");
+        let journal_dir = recovery_dir(root.path());
+        let mut pty = RecoveryPty::start(root.path(), "signal");
+        pty.wait_for_initial_editor();
+        pty.send(b"\x03");
+        // The draft is typed after the key, so the client outlived it.
+        pty.replace_draft(&draft);
+        pty.wait_for_checkpoint(&journal_dir, &draft);
+        pty.end_with(signal);
+
+        let journal = RecoveryJournal::load_from_disk(&journal_dir)
+            .expect("read the journal")
+            .expect("the interrupted session left one");
+        assert!(!journal.clean_exit, "{signal}");
+        assert_eq!(journal.buffers[journal.active_buffer_idx].sql, draft);
+    }
 }

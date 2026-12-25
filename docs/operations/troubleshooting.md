@@ -34,10 +34,12 @@ It is deliberately refused rather than approximated, because approximating it
 would mean claiming a verification that did not happen. Use `verify-full` for a
 full identity check, or `require` to accept encryption without one. See ADR-0004.
 
-## "security parameter(s) are not supported yet"
+## "connection parameter(s) are not supported yet"
 
-You passed something like `sslrootcert` or `channel_binding`. Ignoring it would
-give you weaker protection than you asked for, so the connection fails instead.
+You passed something like `channel_binding` or `hostaddr`, or an environment
+variable such as `PGHOSTADDR` is set. The message says which. Ignoring it would
+give you weaker protection than you asked for, or another server, so the connection
+fails instead. For `PGOPTIONS` the message names the setting inside it.
 `docs/support/compatibility.md` lists what is supported. Use `psql` for that
 connection until the parameter is implemented.
 

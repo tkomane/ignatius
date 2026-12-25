@@ -442,6 +442,16 @@ pub(crate) fn strip_comments(sql: &str) -> String {
 
 /// [`strip_comments`] under either string reading.
 pub(crate) fn strip_comments_in(sql: &str, strings: Strings) -> String {
+    without_comments(sql, strings, true)
+}
+
+/// The keywords and plain names of a statement: comments, strings, quoted names
+/// and dollar bodies are each one space.
+pub(crate) fn unquoted_text(sql: &str, strings: Strings) -> String {
+    without_comments(sql, strings, false)
+}
+
+fn without_comments(sql: &str, strings: Strings, keep_quoted: bool) -> String {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
     let mut i = 0usize;
@@ -464,6 +474,7 @@ pub(crate) fn strip_comments_in(sql: &str, strings: Strings) -> String {
         };
         match space {
             Some(space) => out.push(space),
+            None if !keep_quoted && matches!(bytes[i], b'\'' | b'"' | b'$') => out.push(' '),
             None => out.push_str(&sql[i..next]),
         }
         i = next;

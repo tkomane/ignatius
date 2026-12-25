@@ -1,4 +1,5 @@
-// Modified by Ignatius to retain RowDescription identity and read transaction status.
+// Modified by Ignatius to retain RowDescription identity and the command tag, and to
+// read transaction status.
 use crate::client::{InnerClient, Responses};
 use crate::codec::FrontendMessage;
 use crate::connection::RequestMessages;
@@ -72,6 +73,7 @@ pub async fn simple_query(client: &InnerClient, query: &str) -> Result<SimpleQue
     Ok(SimpleQueryStream {
         responses,
         columns: None,
+        command_tag: None,
     })
 }
 
@@ -123,6 +125,14 @@ pin_project! {
     pub struct SimpleQueryStream {
         responses: Responses,
         columns: Option<Arc<[SimpleColumn]>>,
+        command_tag: Option<String>,
+    }
+}
+
+impl SimpleQueryStream {
+    /// Returns the tag of the last command that completed, such as `INSERT 0 3`.
+    pub fn command_tag(&self) -> Option<&str> {
+        self.command_tag.as_deref()
     }
 }
 
@@ -134,6 +144,7 @@ impl Stream for SimpleQueryStream {
         match ready!(this.responses.poll_next(cx)?) {
             Message::CommandComplete(body) => {
                 let rows = extract_row_affected(&body)?;
+                *this.command_tag = Some(body.tag().map_err(Error::parse)?.to_owned());
                 Poll::Ready(Some(Ok(SimpleQueryMessage::CommandComplete(rows))))
             }
             Message::EmptyQueryResponse => {

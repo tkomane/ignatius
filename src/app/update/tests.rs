@@ -21478,7 +21478,7 @@ fn bench_model(environment: Environment, read_only: bool, sql: &str) -> Model {
 #[test]
 fn rollback_off_benchmark_writes_are_refused_on_production_and_read_only_sessions() {
     for (environment, read_only, place) in [
-        (Environment::Production, false, "on a production connection"),
+        (Environment::Production, false, "this is production"),
         (Environment::Development, true, "the session is read-only"),
     ] {
         for sql in [
@@ -21502,6 +21502,94 @@ fn rollback_off_benchmark_writes_are_refused_on_production_and_read_only_session
             );
             assert!(status.contains(place), "{sql}: {status}");
             assert!(status.contains("Nothing was sent."), "{sql}: {status}");
+        }
+    }
+}
+
+#[test]
+fn a_benchmark_of_a_write_is_refused_on_production_with_rollback_on_too() {
+    let mut model = bench_model(Environment::Production, false, "DELETE FROM orders;");
+    assert!(update(&mut model, Message::Action(Action::QueryBench)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::Insert('r'))).is_empty());
+    let bench = model.query_bench.as_ref().expect("bench overlay open");
+    assert!(!bench.loading);
+    let status = bench.status_message.as_deref().unwrap_or_default();
+    assert!(status.contains("this is production"), "{status}");
+    assert!(status.contains("bench --allow-write"), "{status}");
+
+    for (environment, sql) in [
+        (Environment::Production, "SELECT * FROM orders;"),
+        (Environment::Staging, "DELETE FROM orders;"),
+    ] {
+        let mut model = bench_model(environment, false, sql);
+        let effects = update(&mut model, Message::Action(Action::QueryBench));
+        assert_eq!(effects.len(), 1, "{sql}");
+    }
+}
+
+#[test]
+fn an_analysed_plan_comparison_of_a_write_is_refused_on_production() {
+    let analysed = |effects: &[Effect]| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadExtendedExplain { analyze: true, .. }))
+    };
+    let mut model = bench_model(Environment::Production, false, "DELETE FROM orders;");
+    // Planning runs nothing, so it is not held back.
+    let effects = update(&mut model, Message::Action(Action::PlanDiff));
+    assert!(!effects.is_empty() && !analysed(&effects));
+
+    assert!(update(&mut model, Message::Action(Action::Insert('m'))).is_empty());
+    let diff = model.plan_diff.as_ref().expect("plan diff open");
+    assert!(!diff.analyze_mode, "a refused switch changes nothing");
+    let status = diff.status_message.as_deref().unwrap_or_default();
+    assert!(
+        status.starts_with("Not run: it destroys data, and this is production. Nothing was sent."),
+        "{status}"
+    );
+
+    // With ANALYZE on for a read, a write put in later is held back as well.
+    let mut model = bench_model(Environment::Production, false, "SELECT 1;");
+    update(&mut model, Message::Action(Action::PlanDiff));
+    assert!(analysed(&update(
+        &mut model,
+        Message::Action(Action::Insert('m'))
+    )));
+    model.editor.set_text("UPDATE orders SET value = 0;");
+    for key in ['a', 'b'] {
+        assert!(
+            update(&mut model, Message::Action(Action::Insert(key))).is_empty(),
+            "{key}"
+        );
+    }
+
+    let mut model = bench_model(Environment::Staging, false, "DELETE FROM orders;");
+    update(&mut model, Message::Action(Action::PlanDiff));
+    assert!(analysed(&update(
+        &mut model,
+        Message::Action(Action::Insert('m'))
+    )));
+}
+
+#[test]
+fn query_statistics_are_not_reset_from_a_read_only_session() {
+    for (read_only, sent) in [(true, false), (false, true)] {
+        let mut model = bench_model(Environment::Production, read_only, "SELECT 1;");
+        update(&mut model, Message::Action(Action::QueryPerformance));
+        update(&mut model, Message::Action(Action::Insert('!')));
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        assert_eq!(
+            matches!(effects.as_slice(), [Effect::ResetQueryPerformance { .. }]),
+            sent,
+            "{effects:?}"
+        );
+        if read_only {
+            let perf = model.query_performance.as_ref().expect("overlay open");
+            assert!(
+                perf.status_message
+                    .as_deref()
+                    .is_some_and(|status| status.contains("read-only"))
+            );
         }
     }
 }
