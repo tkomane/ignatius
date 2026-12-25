@@ -34,9 +34,10 @@ Delegation rules:
 - A substantive change gets an independent reviewer on a different model family
   before the lead accepts it. A review is not a substitute for tests or live
   evidence.
-- Every pull request gets the principal QA engineer, whatever its size. It is merged
-  on that sign-off and green checks, without a review by the owner
-  ([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
+- Every pull request gets the principal QA engineer, whatever its size. One that
+  the owner's GitHub account opened, also through an agent, is merged on that sign-off
+  and green checks, without a review by the owner. Anyone else's, a bot's included,
+  waits for the owner ([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
 - Escalate after two failed attempts at the same problem, or earlier when the
   risk warrants it, with a concise failure summary. Do not repeat a blind retry
   on the same model.

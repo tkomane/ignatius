@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 const PLAYBOOK: &str = "docs/operations/agent-playbook.md";
 const CONSTITUTION: &str = ".specify/memory/constitution.md";
+const VERIFICATION: &str = "docs/operations/verification.md";
 const QA_ROLE: &str = ".opencode/agent/qa.md";
 
 fn root() -> &'static Path {
@@ -20,9 +21,8 @@ fn read(path: impl AsRef<Path>) -> String {
         .replace("\r\n", "\n")
 }
 
-/// Every Markdown file that gives instructions. Specifications, the changelog, the
-/// status and the verification record say what was done, so they stay as they are.
-fn instructions() -> Vec<PathBuf> {
+/// Every file below a directory, sorted.
+fn files_below(directory: &str) -> Vec<PathBuf> {
     fn collect(directory: &Path, files: &mut Vec<PathBuf>) {
         let entries = std::fs::read_dir(root().join(directory))
             .unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
@@ -31,11 +31,21 @@ fn instructions() -> Vec<PathBuf> {
             let path = directory.join(entry.file_name());
             if entry.file_type().expect("a file type").is_dir() {
                 collect(&path, files);
-            } else if path.extension().is_some_and(|extension| extension == "md") {
+            } else {
                 files.push(path);
             }
         }
     }
+    let mut files = Vec::new();
+    collect(Path::new(directory), &mut files);
+    files.sort();
+    files
+}
+
+/// Every Markdown file that gives instructions, with its text. Specifications, the
+/// changelog and the status say what was done, so they stay as they are. So do the
+/// dated sections of the verification document. Its other sections are rules.
+fn instructions() -> Vec<(PathBuf, String)> {
     let mut files = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md"]
         .map(PathBuf::from)
         .to_vec();
@@ -47,12 +57,31 @@ fn instructions() -> Vec<PathBuf> {
         ".specify",
         "docs",
     ] {
-        collect(Path::new(directory), &mut files);
+        files.extend(files_below(directory).into_iter().filter(|path| {
+            path.extension().is_some_and(|extension| extension == "md")
+                && path != Path::new("docs/status.md")
+        }));
     }
-    let records = ["docs/status.md", "docs/operations/verification.md"].map(Path::new);
-    files.retain(|file| !records.contains(&file.as_path()));
-    files.sort();
     files
+        .into_iter()
+        .map(|file| {
+            let mut text = read(&file);
+            if file == Path::new(VERIFICATION) {
+                let mut dated = false;
+                text = text
+                    .lines()
+                    .filter(|line| {
+                        if line.starts_with("## ") {
+                            dated = line.contains("2026");
+                        }
+                        !dated
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            (file, text)
+        })
+        .collect()
 }
 
 /// The paragraphs and list items of a text, each on one line and in lower case.
@@ -93,37 +122,77 @@ fn anchor(heading: &str) -> String {
         .collect()
 }
 
+/// The sentences of a text, so that a limit in one does not cover for the next.
+fn sentences(text: &str) -> Vec<String> {
+    statements(text)
+        .iter()
+        .flat_map(|statement| statement.split(". ").map(str::to_owned))
+        .collect()
+}
+
+/// Whether a sentence lets a pull request in because of QA or the checks. One that
+/// only holds a merge back does not.
+fn allows_a_merge(sentence: &str) -> bool {
+    // The permissions of a role are not a sentence about pull requests.
+    let sentence = sentence.replace("git merge", "");
+    let because = [
+        "green",
+        "gates pass",
+        "checks pass",
+        "qa check",
+        "sign-off",
+        "signs off",
+        "signed off",
+        "signed it off",
+    ];
+    let holds_back = [
+        "never merge",
+        "do not merge",
+        "holds the merge",
+        "waits for the owner",
+    ];
+    sentence.contains("merge")
+        && because.iter().any(|words| sentence.contains(words))
+        && !holds_back.iter().any(|words| sentence.contains(words))
+}
+
 /// Whoever reads only one of these files must not learn there that green checks are
-/// enough. The search covers every instruction, so a new file is covered as well.
+/// enough, or that they are enough for a pull request of a stranger or a bot. The
+/// search covers every instruction, so a new file is covered as well.
 #[test]
-fn no_instruction_merges_without_qa_or_waits_for_the_owner() {
+fn only_the_owners_own_pull_request_is_merged_on_qa() {
     let mut with_the_rule = Vec::new();
-    for file in instructions() {
-        for statement in statements(&read(&file)) {
+    for (file, text) in instructions() {
+        for sentence in sentences(&text) {
+            // "Review rules" are those between agents.
+            let asks = sentence.replace("review rules", "");
             if ["pull request", "owner", "review"]
                 .iter()
-                .all(|words| statement.contains(words))
+                .all(|words| asks.contains(words))
             {
                 assert!(
                     [" not ", " no ", " without "]
                         .iter()
-                        .any(|word| statement.contains(word)),
-                    "{} asks the owner for a review:{statement}",
+                        .any(|word| sentence.contains(word)),
+                    "{} asks the owner for a review:{sentence}",
                     file.display()
                 );
             }
-            let merges = statement.contains("merge") && !statement.contains("never merge");
-            let on_checks = ["green", "gates pass", "checks pass"]
-                .iter()
-                .any(|words| statement.contains(words));
-            if !merges || !on_checks {
+            if !allows_a_merge(&sentence) {
                 continue;
             }
             assert!(
-                ["qa engineer", "sign-off"]
+                ["qa engineer", "qa check", "sign-off"]
                     .iter()
-                    .any(|words| statement.contains(words)),
-                "{} allows a merge without QA:{statement}",
+                    .any(|words| sentence.contains(words)),
+                "{} allows a merge without QA:{sentence}",
+                file.display()
+            );
+            assert!(
+                ["owner's own", "owner's github account"]
+                    .iter()
+                    .any(|words| sentence.contains(words)),
+                "{} allows a merge of anyone's pull request:{sentence}",
                 file.display()
             );
             with_the_rule.push(file.clone());
@@ -135,12 +204,67 @@ fn no_instruction_merges_without_qa_or_waits_for_the_owner() {
         "CONTRIBUTING.md",
         CONSTITUTION,
         PLAYBOOK,
+        QA_ROLE,
         "docs/operations/agent-orchestration.md",
         "docs/product/feature-train.md",
     ] {
         assert!(
             with_the_rule.iter().any(|found| found == Path::new(file)),
             "{file} no longer says when a pull request is merged"
+        );
+    }
+}
+
+/// The other half of the rule. A file that says how to merge also says what becomes of
+/// the rest, and nothing gives a bot or an outsider a shorter way in.
+#[test]
+fn everyone_elses_pull_request_waits_for_the_owner() {
+    let others = ["anyone else", "someone else", "the owner did not open"];
+    for (file, text) in instructions() {
+        let statements = statements(&text);
+        let waits = statements.iter().any(|statement| {
+            others.iter().any(|words| statement.contains(words))
+                && statement.contains("waits for the owner")
+        }) || statements
+            .iter()
+            .any(|statement| statement.contains("the owner then decides whether to merge"));
+        let template = file == Path::new(".github/pull_request_template.md");
+        if template
+            || sentences(&text)
+                .iter()
+                .any(|sentence| allows_a_merge(sentence))
+        {
+            assert!(waits, "{}: anyone else's has to wait", file.display());
+        }
+        for statement in &statements {
+            // "PR #121" is a report of one that was merged, not an instruction.
+            let report = statement
+                .split('#')
+                .skip(1)
+                .any(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit()));
+            let bot = [" bot ", " bot's ", "dependabot", "renovate"]
+                .iter()
+                .any(|words| statement.contains(words));
+            let short_way = ["auto-merge", "automerge", "auto merge"]
+                .iter()
+                .any(|words| statement.contains(words));
+            if !report && (short_way || (bot && statement.contains("merge"))) {
+                assert!(
+                    statement.contains("waits for the owner"),
+                    "{} lets a bot's or an outsider's in:{statement}",
+                    file.display()
+                );
+            }
+        }
+    }
+    // The agents that merge read these. They name Dependabot, because its pull requests
+    // look like the project's own.
+    for file in ["AGENTS.md", "CLAUDE.md", CONSTITUTION, PLAYBOOK] {
+        assert!(
+            statements(&read(file)).iter().any(|statement| {
+                statement.contains("dependabot") && statement.contains("waits for the owner")
+            }),
+            "{file}: Dependabot"
         );
     }
 }
@@ -172,25 +296,131 @@ fn a_file_that_lets_an_agent_merge_keeps_releases_for_the_owner() {
     }
 }
 
-/// GitHub asks everyone on an active line of `CODEOWNERS` for a review, whatever the
-/// comments around it say. Dependabot can ask for one too.
+/// The account that owns the repository, from the address that the crate publishes.
+fn owner() -> &'static str {
+    env!("CARGO_PKG_REPOSITORY")
+        .strip_prefix("https://github.com/")
+        .and_then(|path| path.split('/').next())
+        .expect("a repository on GitHub")
+}
+
+/// `CODEOWNERS` is the one thing GitHub acts on: it asks the owner for a review of a
+/// pull request that someone else opened, and never asks an author. The account there,
+/// the one in the instructions and the owner of the repository have to be the same.
 #[test]
-fn github_asks_nobody_for_a_review() {
-    for file in ["CODEOWNERS", "docs/CODEOWNERS", ".github/CODEOWNERS"] {
-        let Ok(owners) = std::fs::read_to_string(root().join(file)) else {
-            continue;
-        };
-        for line in owners.lines().map(str::trim) {
-            assert!(line.is_empty() || line.starts_with('#'), "{file}: {line}");
-        }
+fn github_asks_the_owner_about_everyone_elses_pull_request() {
+    // GitHub reads the first of the three places that has the file, and no other.
+    for unread in ["CODEOWNERS", "docs/CODEOWNERS"] {
+        assert!(!root().join(unread).exists(), "{unread} beside .github");
+    }
+    let owners = read(".github/CODEOWNERS");
+    let active: Vec<Vec<&str>> = owners
+        .lines()
+        .map(|line| line.split('#').next().expect("a line"))
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|words| !words.is_empty())
+        .collect();
+    // The last pattern that matches a file decides, so a second line could take
+    // files away from the owner.
+    let account = format!("@{}", owner());
+    assert_eq!(active, [["*", account.as_str()]], "every file, the owner");
+
+    for file in ["AGENTS.md", "CLAUDE.md", PLAYBOOK] {
+        assert!(
+            read(file).contains(&format!("GitHub account** (`{}`)", owner()))
+                || read(file).contains(&format!("GitHub account (`{}`)", owner())),
+            "{file} does not say which account is the owner's"
+        );
     }
     let dependabot = read(".github/dependabot.yml");
     assert!(
         !dependabot
             .lines()
             .any(|line| line.trim().starts_with("reviewers:")),
-        "Dependabot asks for a review"
+        "CODEOWNERS is the one place that says who reviews"
     );
+}
+
+/// What in a workflow or script would let a pull request in without the owner. The
+/// text has to be in lower case.
+fn lets_a_pull_request_in(text: &str) -> Option<&'static str> {
+    // "gh  pr \<newline> merge" is the same command.
+    let text = text
+        .replace("\\\n", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let merge_request = text
+        .match_indices("/pulls/")
+        .any(|(start, _)| {
+            text[start..]
+                .split([' ', '"', '\''])
+                .next()
+                .is_some_and(|path| path.ends_with("/merge") || path.ends_with("/reviews"))
+        })
+        .then_some("a request that merges or reviews");
+    merge_request.or_else(|| {
+        [
+            "gh pr merge",
+            "gh pr review",
+            "auto-merge",
+            "automerge",
+            "auto_merge",
+            "mergepullrequest",
+            "addpullrequestreview",
+            "submitpullrequestreview",
+            "pulls.merge",
+            "pulls.createreview",
+            "pulls.submitreview",
+            "hub merge",
+            "pull-requests: write",
+            "permissions: write-all",
+            "pull_request_target",
+            "workflow_run:",
+            "[workflow_run",
+            "- workflow_run",
+        ]
+        .into_iter()
+        .find(|words| text.contains(words))
+    })
+}
+
+/// The rule is a text that people and agents follow. Nothing that runs by itself may
+/// merge, approve or switch on auto-merge, or run a stranger's code with the rights of
+/// the repository. `tests/workflow_contract.rs` holds the rights of each workflow.
+#[test]
+fn nothing_that_runs_by_itself_lets_a_pull_request_in() {
+    let mut workflows = 0;
+    for directory in [".github", ".githooks", "scripts", "xtask/src"] {
+        for file in files_below(directory) {
+            // Prose is held by the tests above.
+            if file.extension().is_some_and(|extension| extension == "md") {
+                continue;
+            }
+            let bytes = std::fs::read(root().join(&file)).expect("a file");
+            let text = String::from_utf8_lossy(&bytes)
+                .replace("\r\n", "\n")
+                .to_lowercase();
+            assert_eq!(lets_a_pull_request_in(&text), None, "{}", file.display());
+            workflows += usize::from(file.starts_with(".github/workflows"));
+        }
+    }
+    assert!(workflows > 0, "no workflow was read");
+
+    // The search has to find what it looks for.
+    for bad in [
+        "run: gh pr merge --auto \"$url\"",
+        "gh pr \\\n  review --approve 1",
+        "gh api -x put repos/o/r/pulls/$n/merge -f sha=$h",
+        "gh api \"repos/o/r/pulls/7/reviews\" -f event=approve",
+        "on:\n  workflow_run:\n    workflows: [ci]",
+        "on: [push, pull_request_target]",
+        "permissions:\n  pull-requests: write",
+    ] {
+        assert!(lets_a_pull_request_in(bad).is_some(), "{bad}");
+    }
+    let harmless = "git merge-base head; --jq '.workflow_runs[0]'; merge-multiple: false";
+    assert_eq!(lets_a_pull_request_in(harmless), None);
 }
 
 /// The short texts send the reader on to the full rule. A heading that is renamed
@@ -279,9 +509,19 @@ fn the_constitution_and_the_documents_it_names_agree() {
         .replace("  - ", "");
     let files: Vec<&str> = named.split([',', '\n']).map(str::trim).collect();
     for file in files.into_iter().filter(|file| !file.is_empty()) {
-        let text = read(file);
+        // Line breaks and the mark of a comment do not count.
+        let text = read(file)
+            .replace("\n# ", " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let carries = [
+            "waits for the owner",
+            "wait for the owner",
+            "The owner then decides",
+        ];
         assert!(
-            file.starts_with("tests/") || text.contains("QA"),
+            file.starts_with("tests/") || carries.iter().any(|words| text.contains(words)),
             "{file} does not carry the amended rule"
         );
     }
