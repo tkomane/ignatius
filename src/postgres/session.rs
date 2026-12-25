@@ -1675,7 +1675,18 @@ impl Session {
         sort_order: crate::perf::PerformanceSortOrder,
         limit: usize,
     ) -> Result<crate::perf::QueryPerformanceSnapshot, Diagnostic> {
-        crate::postgres::metadata::query_performance(&self.client, sort_order, limit).await
+        self.query_performance_from(sort_order, limit, 0).await
+    }
+
+    /// The same, for statements that ran at least `min_calls` times.
+    pub async fn query_performance_from(
+        &self,
+        sort_order: crate::perf::PerformanceSortOrder,
+        limit: usize,
+        min_calls: u64,
+    ) -> Result<crate::perf::QueryPerformanceSnapshot, Diagnostic> {
+        crate::postgres::metadata::query_performance(&self.client, sort_order, limit, min_calls)
+            .await
     }
 
     /// Resets execution statistics in pg_stat_statements.
@@ -2805,17 +2816,17 @@ impl Session {
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
         match query_res {
-            Ok(_) => Ok(crate::ops::MaintenanceResult {
-                executed_sql: sql,
-                success: true,
-                elapsed_ms,
-                notices: operation
-                    .deliver_statement()
-                    .into_iter()
-                    .map(|n| n.message)
-                    .collect(),
-                message: format!("Maintenance completed successfully in {elapsed_ms:.2} ms"),
-            }),
+            Ok(_) => {
+                let captured = operation.deliver_statement();
+                let outcome = crate::ops::MaintenanceOutcome::read(&options, &captured);
+                Ok(crate::ops::MaintenanceResult {
+                    executed_sql: sql,
+                    success: outcome != crate::ops::MaintenanceOutcome::TargetSkipped,
+                    elapsed_ms,
+                    notices: captured.into_iter().map(|n| n.message).collect(),
+                    message: outcome.message(elapsed_ms),
+                })
+            }
             Err(e) => {
                 // The error shows none of them, so they count as abandoned.
                 drop(operation.take_statement());

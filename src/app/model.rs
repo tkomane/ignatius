@@ -2427,6 +2427,8 @@ pub struct DataBrowserState {
     pub table: String,
     /// Current keyset browse request.
     pub request: crate::crud::BrowseRequest,
+    /// The request that gave the loaded page, restored when a later one fails.
+    pub loaded_request: Option<crate::crud::BrowseRequest>,
     /// Loaded browse page, if available.
     pub page: Option<crate::crud::BrowsePage>,
     /// Selected row index within the visible page.
@@ -2466,6 +2468,7 @@ impl DataBrowserState {
             sort_column: None,
             sort_order: crate::crud::SortOrder::Asc,
             page_size: crate::crud::DEFAULT_PAGE_SIZE,
+            has_ctid: true,
             cursor: None,
             direction: crate::crud::PageDirection::Next,
             filter_predicate: None,
@@ -2474,6 +2477,7 @@ impl DataBrowserState {
             schema,
             table,
             request,
+            loaded_request: None,
             page: None,
             selected_row: 0,
             selected_col: 0,

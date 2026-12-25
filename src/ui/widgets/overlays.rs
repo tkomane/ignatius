@@ -4585,7 +4585,13 @@ pub(crate) fn render_maintenance_ops(
                     Span::styled("Execution Result: ", theme.style(Token::Muted)),
                     Span::styled(
                         &res.message,
-                        theme.style(Token::Success).add_modifier(Modifier::BOLD),
+                        theme
+                            .style(if res.success {
+                                Token::Success
+                            } else {
+                                Token::Warning
+                            })
+                            .add_modifier(Modifier::BOLD),
                     ),
                 ]));
                 let total = res.notices.len();
@@ -4844,7 +4850,7 @@ pub(crate) fn render_query_performance(
     push_kv_capsule(
         &mut capsules,
         presentation,
-        "TRACKED: ",
+        "SHOWN: ",
         format!("{tracked_count}"),
         Token::Text,
     );
@@ -5110,6 +5116,13 @@ pub(crate) fn render_query_performance(
 }
 
 /// Renders the interactive Index Advisor & Bloat Forensics overlay.
+fn not_available_line(reason: &str, theme: &crate::ui::theme::Theme) -> Line<'static> {
+    Line::from(Span::styled(
+        sanitize_for_display(&crate::telemetry::missing::line(reason)),
+        theme.style(Token::Warning),
+    ))
+}
+
 pub(crate) fn render_index_advisor(
     state: &crate::app::model::IndexAdvisorState,
     presentation: &Presentation,
@@ -5190,13 +5203,16 @@ pub(crate) fn render_index_advisor(
 
     let report_opt = state.report.as_ref();
     let health_score = report_opt.map_or(100, |r| r.health_score());
+    let health_label = report_opt.map_or_else(|| "100%".to_owned(), |r| r.health_label());
     let reclaimable_str = report_opt.map_or_else(|| "0 B".to_string(), |r| r.format_reclaimable());
     let redundant_cnt = report_opt.map_or(0, |r| r.redundant_indexes.len());
-    let bloated_cnt = report_opt.map_or(0, |r| r.bloated_indexes.len());
-    let unindexed_cnt = report_opt.map_or(0, |r| r.unindexed_foreign_keys.len());
+    let bloated_cnt = report_opt.map_or_else(|| "0".to_owned(), |r| r.bloat_count_label());
+    let unindexed_cnt = report_opt.map_or_else(|| "0".to_owned(), |r| r.foreign_key_count_label());
     let hypo_ready = report_opt.is_some_and(|r| r.hypopg_installed);
 
-    let score_token = if health_score >= 90 {
+    let score_token = if report_opt.is_some_and(|r| !r.not_available.is_empty()) {
+        Token::Warning
+    } else if health_score >= 90 {
         Token::Success
     } else if health_score >= 75 {
         Token::Focus
@@ -5209,7 +5225,7 @@ pub(crate) fn render_index_advisor(
         &mut capsules,
         presentation,
         "HEALTH: ",
-        format!("{health_score}%"),
+        health_label,
         score_token,
     );
     push_kv_capsule(
@@ -5230,14 +5246,14 @@ pub(crate) fn render_index_advisor(
         &mut capsules,
         presentation,
         "BLOATED: ",
-        format!("{bloated_cnt}"),
+        bloated_cnt.clone(),
         Token::Text,
     );
     push_kv_capsule(
         &mut capsules,
         presentation,
         "UNINDEXED FK: ",
-        format!("{unindexed_cnt}"),
+        unindexed_cnt.clone(),
         Token::Text,
     );
     push_kv_capsule(
@@ -5372,11 +5388,21 @@ pub(crate) fn render_index_advisor(
             }
             1 => {
                 if report.bloated_indexes.is_empty() {
-                    Paragraph::new(Line::from(Span::styled(
-                        "No bloated B-Tree indexes exceeding threshold detected.",
-                        theme.style(Token::Muted),
-                    )))
-                    .render(table_area, buf);
+                    let mut lines = vec![match report.bloat_missing() {
+                        Some(reason) => not_available_line(reason, theme),
+                        None => Line::from(Span::styled(
+                            "No bloated B-Tree indexes exceeding threshold detected.",
+                            theme.style(Token::Muted),
+                        )),
+                    }];
+                    lines.extend(
+                        report
+                            .bloat_not_estimated_note()
+                            .map(|note| Line::from(Span::styled(note, theme.style(Token::Text)))),
+                    );
+                    Paragraph::new(lines)
+                        .wrap(Wrap { trim: true })
+                        .render(table_area, buf);
                 } else {
                     let mut lines = Vec::new();
                     lines.push(modal_table_header_row(
@@ -5446,11 +5472,16 @@ pub(crate) fn render_index_advisor(
             }
             2 => {
                 if report.unindexed_foreign_keys.is_empty() {
-                    Paragraph::new(Line::from(Span::styled(
-                        "All foreign keys have supporting child indexes.",
-                        theme.style(Token::Muted),
-                    )))
-                    .render(table_area, buf);
+                    let line = match report.foreign_keys_missing() {
+                        Some(reason) => not_available_line(reason, theme),
+                        None => Line::from(Span::styled(
+                            "All foreign keys have supporting child indexes.",
+                            theme.style(Token::Muted),
+                        )),
+                    };
+                    Paragraph::new(line)
+                        .wrap(Wrap { trim: true })
+                        .render(table_area, buf);
                 } else {
                     let mut lines = Vec::new();
                     lines.push(modal_table_header_row(
@@ -5646,7 +5677,7 @@ pub(crate) fn render_wal_observability(
     let wal_str = crate::telemetry::known_bytes(report_opt.map_or(Some(0), |r| r.wal.wal_bytes));
     let timed_pct = report_opt.map_or(100.0, |r| r.checkpointer.timed_ratio());
     let max_xid = report_opt.map_or(0, |r| r.max_xid_age());
-    let standby_cnt = report_opt.map_or(0, |r| r.standbys.len());
+    let standby_cnt = report_opt.map_or(Some(0), |r| r.standby_count());
 
     let rollback_token = if rollback_pct < 2.0 {
         Token::Success
@@ -5704,8 +5735,8 @@ pub(crate) fn render_wal_observability(
         &mut capsules,
         presentation,
         "STANDBYS: ",
-        format!("{standby_cnt}"),
-        if standby_cnt > 0 {
+        crate::telemetry::known(standby_cnt),
+        if standby_cnt.is_some_and(|count| count > 0) {
             Token::Success
         } else {
             Token::Text
@@ -5717,7 +5748,10 @@ pub(crate) fn render_wal_observability(
         " [2] Transactions & XID Freeze ({}) ",
         report_opt.map_or(0, |r| r.databases.len())
     );
-    let standby_tab = format!(" [3] Replication & Standbys ({standby_cnt}) ");
+    let standby_tab = format!(
+        " [3] Replication & Standbys ({}) ",
+        crate::telemetry::known(standby_cnt)
+    );
     render_overlay_tabs(
         &[" [1] Checkpoints & WAL ", &xid_tab, &standby_tab],
         state.active_tab,
@@ -5972,7 +6006,10 @@ pub(crate) fn render_wal_observability(
                         format!("{:<26}", "Archived Segments:"),
                         theme.style(Token::Muted),
                     ),
-                    Span::styled(format!("{}", wal.archived_count), theme.style(Token::Text)),
+                    Span::styled(
+                        crate::telemetry::known(wal.archived_count),
+                        theme.style(Token::Text),
+                    ),
                 ]));
                 right_lines.push(Line::from(vec![
                     Span::styled(
@@ -5980,11 +6017,11 @@ pub(crate) fn render_wal_observability(
                         theme.style(Token::Muted),
                     ),
                     Span::styled(
-                        format!("{}", wal.failed_count),
-                        theme.style(if wal.failed_count > 0 {
-                            Token::Danger
-                        } else {
-                            Token::Success
+                        crate::telemetry::known(wal.failed_count),
+                        theme.style(match wal.failed_count {
+                            Some(0) => Token::Success,
+                            Some(_) => Token::Danger,
+                            None => Token::Text,
                         }),
                     ),
                 ]));
@@ -6114,7 +6151,13 @@ pub(crate) fn render_wal_observability(
             }
             2 => {
                 // Tab 2: Replication & Standbys
-                if report.standbys.is_empty() {
+                if let Some(reason) =
+                    crate::telemetry::missing::reason(&report.not_available, "standbys")
+                {
+                    Paragraph::new(not_available_line(reason, theme))
+                        .wrap(Wrap { trim: true })
+                        .render(body_area, buf);
+                } else if report.standbys.is_empty() {
                     let lines = vec![
                         Line::from(""),
                         Line::from(Span::styled(
@@ -6370,32 +6413,40 @@ pub(crate) fn render_connection_pool(
 
     let report_opt = state.report.as_ref();
     let is_pgbouncer = report_opt.is_some_and(|r| r.is_pgbouncer);
-    let total_conns = report_opt.map_or(0, |r| r.server_stats.total_connections);
-    let max_conns = report_opt.map_or(0, |r| r.server_stats.max_connections);
-    let headroom = report_opt.map_or(0, |r| r.server_stats.headroom());
-    let saturation = report_opt.map_or(0.0, |r| r.server_stats.saturation_ratio());
-    let active_conns = report_opt.map_or(0, |r| r.server_stats.active);
-    let idle_conns = report_opt.map_or(0, |r| r.server_stats.idle);
+    // Before the first report arrives the capsules show zero, as they do in the
+    // other screens. A report without these numbers shows that they are unknown.
+    let unread = crate::pool::ServerConnectionStats::default();
+    let server = report_opt.map_or(Some(&unread), |r| r.server_stats.as_ref());
+    let known = |value: Option<String>| value.unwrap_or_else(|| "unknown".to_owned());
+    let headroom = server.map(crate::pool::ServerConnectionStats::headroom);
+    let saturation = server.map(crate::pool::ServerConnectionStats::saturation_ratio);
+    let waiting_missing = report_opt
+        .and_then(|r| crate::telemetry::missing::reason(&r.not_available, "waiting_clients"));
     let wait_clients_cnt = report_opt.map_or(0, |r| r.waiting_clients.len());
+    let wait_label = known(
+        waiting_missing
+            .is_none()
+            .then(|| wait_clients_cnt.to_string()),
+    );
     let pools_cnt = report_opt.map_or(0, |r| r.pools.len());
 
-    let sat_token = if saturation < 70.0 {
-        Token::Success
-    } else if saturation < 85.0 {
-        Token::Focus
-    } else {
-        Token::Danger
+    let sat_token = match saturation {
+        None => Token::Text,
+        Some(saturation) if saturation < 70.0 => Token::Success,
+        Some(saturation) if saturation < 85.0 => Token::Focus,
+        Some(_) => Token::Danger,
     };
 
-    let headroom_token = if headroom > 20 {
-        Token::Success
-    } else if headroom > 5 {
-        Token::Focus
-    } else {
-        Token::Danger
+    let headroom_token = match headroom {
+        None => Token::Text,
+        Some(21..) => Token::Success,
+        Some(6..) => Token::Focus,
+        Some(_) => Token::Danger,
     };
 
-    let queue_token = if wait_clients_cnt == 0 {
+    let queue_token = if waiting_missing.is_some() {
+        Token::Text
+    } else if wait_clients_cnt == 0 {
         Token::Success
     } else {
         Token::Danger
@@ -6418,35 +6469,42 @@ pub(crate) fn render_connection_pool(
         &mut capsules,
         presentation,
         "SATURATION: ",
-        format!("{saturation:.1}% ({total_conns}/{max_conns})"),
+        known(server.map(|s| {
+            format!(
+                "{:.1}% ({}/{})",
+                s.saturation_ratio(),
+                s.total_connections,
+                s.max_connections
+            )
+        })),
         sat_token,
     );
     push_kv_capsule(
         &mut capsules,
         presentation,
         "HEADROOM: ",
-        format!("{headroom}"),
+        known(headroom.map(|headroom| headroom.to_string())),
         headroom_token,
     );
     push_kv_capsule(
         &mut capsules,
         presentation,
         "ACTIVE: ",
-        format!("{active_conns}"),
+        known(server.map(|s| s.active.to_string())),
         Token::Text,
     );
     push_kv_capsule(
         &mut capsules,
         presentation,
         "IDLE: ",
-        format!("{idle_conns}"),
+        known(server.map(|s| s.idle.to_string())),
         Token::Text,
     );
     push_kv_capsule(
         &mut capsules,
         presentation,
         "WAIT QUEUE: ",
-        format!("{wait_clients_cnt}"),
+        wait_label.clone(),
         queue_token,
     );
     push_kv_capsule(
@@ -6459,7 +6517,7 @@ pub(crate) fn render_connection_pool(
     render_capsule_bar(capsules, capsule_area, buf);
 
     let tab_1 = format!(" [1] Pool Allocations & Queues ({pools_cnt}) ");
-    let tab_3 = format!(" [3] Client Wait Forensics ({wait_clients_cnt}) ");
+    let tab_3 = format!(" [3] Client Wait Forensics ({wait_label}) ");
     render_overlay_tabs(
         &[&tab_1, " [2] Server Connections & Saturation ", &tab_3],
         state.active_tab,
@@ -6558,9 +6616,14 @@ pub(crate) fn render_connection_pool(
                     Paragraph::new(lines).render(body_area, buf);
                 }
             }
+            1 if report.server_stats.is_none() => {
+                Paragraph::new(not_available_line(report.server_stats_reason(), theme))
+                    .wrap(Wrap { trim: true })
+                    .render(body_area, buf);
+            }
             1 => {
                 // Tab 1: Server Connections & Saturation
-                let s = &report.server_stats;
+                let s = server.unwrap_or(&unread);
                 let bar_width = 30;
                 let filled = ((s.saturation_ratio() / 100.0) * bar_width as f64).round() as usize;
                 let filled_clamped = filled.min(bar_width);
@@ -6697,8 +6760,12 @@ pub(crate) fn render_connection_pool(
             }
             2 => {
                 // Tab 2: Client Wait Forensics (Dual Pane Table + Detail)
-                if report.waiting_clients.is_empty() {
-                    let hidden = report.server_stats.hidden;
+                if let Some(reason) = waiting_missing {
+                    Paragraph::new(not_available_line(reason, theme))
+                        .wrap(Wrap { trim: true })
+                        .render(body_area, buf);
+                } else if report.waiting_clients.is_empty() {
+                    let hidden = report.hidden_connections().unwrap_or(0);
                     let (text, token) = if hidden == 0 {
                         (
                             "  No client connections currently blocked or waiting on pool resources."
@@ -6988,7 +7055,7 @@ pub(crate) fn render_data_masking(
                 // Tab 0: Sensitive Columns & Rules
                 if report.candidates.is_empty() {
                     Paragraph::new(Line::from(Span::styled(
-                        "  No sensitive PII columns detected in analyzed schema.",
+                        format!("  {}", report.nothing_found()),
                         theme.style(Token::Success),
                     )))
                     .render(body_area, buf);
@@ -9731,7 +9798,7 @@ fn render_data_browser_frame(
         .filter(|v| !v.is_empty())
         .unwrap_or(&state.request.pk_columns);
     let pk_label = if pk_vec.is_empty() {
-        "ctid".to_owned()
+        "none".to_owned()
     } else {
         sanitize_for_display(&pk_vec.join(","))
     };
@@ -9740,12 +9807,16 @@ fn render_data_browser_frame(
         .request
         .sort_column
         .as_deref()
-        .or_else(|| pk_vec.first().map(String::as_str))
-        .unwrap_or("ctid");
-    let sort_label = format!(
-        "{} {}",
-        sanitize_for_display(sort_col),
-        state.request.sort_order.sql_keyword()
+        .or_else(|| pk_vec.first().map(String::as_str));
+    let sort_label = sort_col.map_or_else(
+        || "none".to_owned(),
+        |column| {
+            format!(
+                "{} {}",
+                sanitize_for_display(column),
+                state.request.sort_order.sql_keyword()
+            )
+        },
     );
     let (page_badge, page_token) = if page_opt.is_some_and(|p| p.has_more) {
         ("MORE", Token::Info)

@@ -1640,8 +1640,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         browser.selected_row = 0;
                         browser.selected_col = 0;
                         browser.status_message = None;
+                        browser.loaded_request = Some(browser.request.clone());
                     }
                     Err(diag) => {
+                        // The rows on screen are still those of the last page that
+                        // loaded, so its sort and cursors must stay with them.
+                        if let Some(loaded) = &browser.loaded_request {
+                            browser.request = loaded.clone();
+                        }
                         browser.status_message =
                             Some(format!("Browse load failed: {}", diag.headline));
                     }
@@ -8039,7 +8045,18 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 browser.move_col(1);
             }
         }
+        // The page on screen is about to be replaced, and its cursors with it.
+        Action::Insert('n' | 'N' | ']' | 'p' | 'P' | '[')
+            if model.data_browser.as_ref().is_some_and(|b| b.loading) => {}
         Action::Insert('n' | 'N' | ']') => {
+            if let Some(browser) = &mut model.data_browser
+                && let Some(page) = &browser.page
+                && page.has_more
+                && page.next_cursor.is_none()
+            {
+                browser.status_message =
+                    Some(format!("No next page: {}.", crate::crud::NO_KEY_TO_PAGE_BY));
+            }
             let next_req = if let Some(browser) = &mut model.data_browser
                 && let Some(page) = &browser.page
                 && page.has_more

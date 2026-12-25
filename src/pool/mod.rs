@@ -8,6 +8,7 @@
 //! or plain text.
 
 use crate::query::value::ReportText;
+use crate::telemetry::missing::{self, MissingPart};
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -131,12 +132,17 @@ pub struct ClientWaitMetric {
 pub struct PoolReport {
     /// Whether connected through a PgBouncer administrative pooler console.
     pub is_pgbouncer: bool,
-    /// Server-level connection exhaustion and saturation telemetry.
-    pub server_stats: ServerConnectionStats,
+    /// Server-level connection exhaustion and saturation telemetry. `None` when
+    /// it could not be read, as on the console of PgBouncer, which knows neither
+    /// the server's limit nor its other connections.
+    pub server_stats: Option<ServerConnectionStats>,
     /// Active pools tracked.
     pub pools: Vec<PgBouncerPool>,
     /// Waiting or lock-blocked client connections.
     pub waiting_clients: Vec<ClientWaitMetric>,
+    /// Parts that could not be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_available: Vec<MissingPart>,
 }
 
 impl PoolReport {
@@ -152,6 +158,21 @@ impl PoolReport {
         self.pools.iter().map(|p| p.cl_waiting).sum()
     }
 
+    /// How many connections PostgreSQL hides from this role, when it hides any.
+    #[must_use]
+    pub fn hidden_connections(&self) -> Option<u64> {
+        self.server_stats
+            .as_ref()
+            .map(|stats| stats.hidden)
+            .filter(|hidden| *hidden > 0)
+    }
+
+    /// Why the server's connection counts are missing.
+    #[must_use]
+    pub fn server_stats_reason(&self) -> &str {
+        missing::reason(&self.not_available, "server_stats").unwrap_or("the server did not say")
+    }
+
     /// Renders an aligned tabular overview for the chosen section.
     #[must_use]
     pub fn render_table(&self, section: PoolSection) -> String {
@@ -160,13 +181,21 @@ impl PoolReport {
             out,
             "=== Ignatius Connection Pool & Saturation Telemetry ==="
         );
+        let connections = self.server_stats.as_ref().map_or_else(
+            || "Connections: unknown | Headroom: unknown".to_owned(),
+            |stats| {
+                format!(
+                    "Connections: {}/{} ({:.1}%) | Headroom: {}",
+                    stats.total_connections,
+                    stats.max_connections,
+                    stats.saturation_ratio(),
+                    stats.headroom()
+                )
+            },
+        );
         let _ = writeln!(
             out,
-            "Connections: {}/{} ({:.1}%) | Headroom: {} | Mode: {} | Waiting Clients: {}",
-            self.server_stats.total_connections,
-            self.server_stats.max_connections,
-            self.server_stats.saturation_ratio(),
-            self.server_stats.headroom(),
+            "{connections} | Mode: {} | Waiting Clients: {}",
             if self.is_pgbouncer {
                 "PgBouncer"
             } else {
@@ -174,33 +203,36 @@ impl PoolReport {
             },
             self.total_client_waiting()
         );
-        if self.server_stats.hidden > 0 {
+        if let Some(hidden) = self.hidden_connections() {
             let _ = writeln!(
                 out,
-                "Hidden: {} of these connections belong to other roles, so their state is unknown and no state below counts them. Membership in pg_read_all_stats shows them.",
-                self.server_stats.hidden
+                "Hidden: {hidden} of these connections belong to other roles, so their state is unknown and no state below counts them. Membership in pg_read_all_stats shows them."
             );
         }
         let _ = writeln!(out);
 
         if matches!(section, PoolSection::All | PoolSection::Server) {
             let _ = writeln!(out, "-- Server Connection Saturation & States --");
-            let _ = writeln!(
-                out,
-                "{:<10} {:<10} {:<16} {:<16} {:<10} {:<10}",
-                "ACTIVE", "IDLE", "IDLE IN XACT", "ABORTED XACT", "RESERVED", "HEADROOM"
-            );
-            let _ = writeln!(out, "{}", "-".repeat(78));
-            let _ = writeln!(
-                out,
-                "{:<10} {:<10} {:<16} {:<16} {:<10} {:<10}",
-                self.server_stats.active,
-                self.server_stats.idle,
-                self.server_stats.idle_in_transaction,
-                self.server_stats.idle_in_transaction_aborted,
-                self.server_stats.superuser_reserved_connections,
-                self.server_stats.headroom()
-            );
+            if let Some(stats) = &self.server_stats {
+                let _ = writeln!(
+                    out,
+                    "{:<10} {:<10} {:<16} {:<16} {:<10} {:<10}",
+                    "ACTIVE", "IDLE", "IDLE IN XACT", "ABORTED XACT", "RESERVED", "HEADROOM"
+                );
+                let _ = writeln!(out, "{}", "-".repeat(78));
+                let _ = writeln!(
+                    out,
+                    "{:<10} {:<10} {:<16} {:<16} {:<10} {:<10}",
+                    stats.active,
+                    stats.idle,
+                    stats.idle_in_transaction,
+                    stats.idle_in_transaction_aborted,
+                    stats.superuser_reserved_connections,
+                    stats.headroom()
+                );
+            } else {
+                let _ = writeln!(out, "{}", missing::line(self.server_stats_reason()));
+            }
             let _ = writeln!(out);
         }
 
@@ -229,9 +261,15 @@ impl PoolReport {
             let _ = writeln!(out);
         }
 
-        if matches!(section, PoolSection::All | PoolSection::Wait)
-            && !self.waiting_clients.is_empty()
+        let shows_waiting = matches!(section, PoolSection::All | PoolSection::Wait);
+        if shows_waiting
+            && let Some(reason) = missing::reason(&self.not_available, "waiting_clients")
         {
+            let _ = writeln!(out, "-- Blocked & Waiting Client Forensics --");
+            let _ = writeln!(out, "{}", missing::line(reason));
+            let _ = writeln!(out);
+        }
+        if shows_waiting && !self.waiting_clients.is_empty() {
             let _ = writeln!(out, "-- Blocked & Waiting Client Forensics --");
             let _ = writeln!(
                 out,
@@ -261,7 +299,7 @@ impl PoolReport {
     /// Renders the report as structured JSON.
     #[must_use]
     pub fn render_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+        missing::json(self, &self.not_available)
     }
 
     /// Renders plain text output suitable for scripts.

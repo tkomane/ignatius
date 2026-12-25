@@ -144,6 +144,7 @@ fn test_mask_report_rendering_and_json() {
                 ("phone_number".to_string(), MaskRule::Phone),
             ],
         }],
+        ..Default::default()
     };
 
     assert_eq!(report.total_candidates(), 2);
@@ -185,7 +186,43 @@ fn the_report_escapes_every_server_text() {
                 confidence: 1,
             }],
             policies: vec![],
+            ..Default::default()
         }
         .render_plain()
     });
+}
+
+#[test]
+fn finding_nothing_says_what_was_looked_at() {
+    assert!(
+        MaskReport::default()
+            .render_table()
+            .contains("no tables to check")
+    );
+    let report = MaskReport {
+        tables_checked: 2,
+        columns_checked: 9,
+        ..Default::default()
+    };
+    let text = report.render_table();
+    assert!(text.contains("9 columns in 2 tables"), "{text}");
+    assert!(text.contains("Values were not read"), "{text}");
+}
+
+#[test]
+fn an_address_or_phone_number_is_found_inside_a_longer_name() {
+    for name in ["emails", "work_email2", "e_mail", "EmailAddress"] {
+        assert_eq!(
+            PiiType::infer_from_name(name),
+            Some(PiiType::Email),
+            "{name}"
+        );
+    }
+    for name in ["phonenumber", "homePhone", "phone2"] {
+        assert_eq!(
+            PiiType::infer_from_name(name),
+            Some(PiiType::Phone),
+            "{name}"
+        );
+    }
 }

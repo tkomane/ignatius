@@ -41,6 +41,8 @@ fn backend(
 ) -> BackendProcess {
     BackendProcess {
         pid,
+        backend_start: Some("2026-12-24T08:00:00.000001Z".into()),
+        query_start: Some("2026-12-24T09:00:00.000002Z".into()),
         database: "ignatius_demo".into(),
         username: user.into(),
         application_name: app.into(),
@@ -193,7 +195,8 @@ fn lock_chains() -> MotionSequence {
     tour.animate();
     tour.expect("TERMINATE session for PID 71");
     tour.expect("UPDATE orders SET status = 'paid' WHERE id = 8;");
-    tour.expect("SELECT pg_catalog.pg_terminate_backend(71);");
+    tour.expect("SELECT a.pid, pg_catalog.pg_terminate_backend(a.pid) AS signalled");
+    tour.expect("AND a.backend_start = '2026-12-24T08:00:00.000001Z'::timestamptz;");
     tour.hold(2_800);
     tour.finish()
 }

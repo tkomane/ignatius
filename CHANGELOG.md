@@ -128,6 +128,21 @@ source can generate user-facing notes.
 - Fixed: `wal-stats` named the oldest table of the connected database next to every other database too. The others now show `-`.
 - Fixed: For a role without `pg_read_all_stats`, `activity` and `pool-stats` left out the sessions of all other roles without a word, so a nearly full server showed one connection. `activity` now lists them with an `unknown` state and age, and `pool-stats` counts them in the total and the headroom. Both say how many are hidden.
 - Changed: **A value that the server does not give is now `null` in JSON, where it was `0`**: in `wal-stats`, `buffers_backend` and `buffers_backend_fsync` from PostgreSQL 17 on, the WAL times with `track_wal_io_timing` off, `oldest_table_age` of another database, and the lag of a standby that has not reported it. In `activity`, `query_age_ms` of a hidden session. In `growth`, `toast_bytes` of a table rewritten during the audit. The tables show `unknown`, `-` or `?`.
+- Fixed: `query --format json` and `ndjson` lost a column when two had the same name, such as the two `id` columns of a join. **Such a result is now refused with exit `2`**, and the message names the columns and suggests `AS`. The JSON copies and exports of the Results pane refuse it too. A result with unique names is written as before.
+- Fixed: `ignatius analytics --format parquet` wrote the first 10,000 rows of a larger result and said nothing. **It now writes no file and exits with `9`** when `max-buffered-rows` does not hold every row. `analytics` also refuses SQL that returns more than one result set, where it read only the first.
+- Fixed: Paging a sorted table skipped rows and repeated others, in the data browser (`Ctrl+K _`) and in `ignatius browse --sort --after`. Every row is now on exactly one page, with `NULL`, equal values, descending order and composite keys. With `--sort`, `--after` still takes only the key, and refuses one that is not in the table.
+- Fixed: `ignatius browse` and the data browser failed on a view. They now show its first page and say that paging needs a primary key.
+- Fixed: `index-advisor` and its screen suggested dropping indexes that are needed. It now never lists one that enforces something, and compares the condition, `INCLUDE` columns, operator class, collation, sort order and access method before it calls an index redundant.
+- Fixed: `index-advisor` called wide indexes bloated right after they were built. It now estimates from the measured column widths, and says how many indexes it cannot estimate. It also reported foreign keys on mixed-case columns, on partitioned tables and with their columns in another order as not indexed.
+- Fixed: `profile-queries --limit` took that many statements in no order and then sorted them, so the slowest could be missing. PostgreSQL now chooses them, after `--min-calls`.
+- Security: The e-mail rule of `mask-rules` left some values as they were, such as addresses with one character before the `@` and text around an address. No value passes through now. **An address with three characters or fewer before the `@` now shows none of them.** Views you made earlier with the old rule need to be created again.
+- Fixed: `mask-rules` said `No sensitive PII columns detected` to a role without rights on the tables, and for a schema that does not exist. It now finds the columns whatever the rights, and refuses an unknown schema. It also finds names such as `emails` and `phonenumber`.
+- Fixed: The statement that `c` and `x` on the server activity screen (`Ctrl+K j`) prepare could reach another session or a later statement, because it named only the PID. It now also checks when the session began, and to cancel, when the statement began.
+- Changed: **A statement that calls `pg_terminate_backend` now asks first on a production connection**, and `ignatius query` refuses it there without `--allow-write`.
+- Fixed: `wal-stats` showed the time since a standby last reported as its lag, which grew on an idle standby. It now shows the replay lag that PostgreSQL measures.
+- Fixed: When a query behind `index-advisor`, `wal-stats` or `pool-stats` failed, that part was empty or zero, and `pool-stats` made up a limit of 100 connections. It now says `Not available` and why. In JSON the part is `null`, and `not_available` gives the reason.
+- Fixed: `ignatius maintain` said that maintenance completed when PostgreSQL had skipped the table. **It now exits with `7`** when a table you named was skipped, and says so when the whole database was maintained in part.
+- New: `ignatius query` shows what the server says, such as `NOTICE` and `WARNING`, on stderr as `psql` does. Standard output is unchanged. With `--format json` the messages are in the status object on stderr.
 - Fixed: A routine with a `VARIADIC` parameter could never be called. Its value is the whole array, such as `{1,2}`.
 - Fixed: A routine could not be called when a parameter had no name and a type of several words, such as `f(double precision)`, or a quoted name holding a space, a comma or a parenthesis. The runner, `run-routine` and `profile-routine` now read parameters from the catalog. `run-routine -a MyArg=5` reaches a parameter declared `"MyArg"`, and `-a '"MyArg"=5'` still does.
 - Changed: A routine whose parameter type depends on the call, such as `anyelement`, is refused before anything is sent when PostgreSQL could not tell which type a value has. The runner says so on the arguments tab, and `run-routine` exits with `2`. A default that settles the type lets the call run.
@@ -1276,10 +1291,10 @@ source can generate user-facing notes.
   node detail inspector.
 
 - New: Feature `035-index-advisor-and-bloat-forensics` delivers the pure
-  `src/advisor/` index advisor, bloat forensics, and hypothetical indexing engine;
+  `src/advisor/` index advisor and bloat forensics engine;
   live PostgreSQL `Session::analyze_indexes` (redundant, duplicate, prefix-covered,
   unused, bloat estimation, unindexed foreign keys) and `Session::test_hypothetical_index`
-  (HypoPG harness with automatic reset guarantees) primitives; the scriptable
+  (HypoPG harness) primitives, the second of which no command or key uses yet; the scriptable
   `ignatius index-advisor` CLI subcommand (`--section all|redundant|bloat|unindexed|hypo`,
   `--format table|json|plain`, `--output`, `--force`, `--min-size`); and the
   interactive `Ctrl+K ^` (`index-advisor`) TUI Index Advisor and Bloat Forensics

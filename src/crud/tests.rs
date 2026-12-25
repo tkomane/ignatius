@@ -7,6 +7,7 @@ fn sample_request() -> BrowseRequest {
         columns: vec!["id".to_owned(), "customer".to_owned(), "status".to_owned()],
         pk_columns: vec!["id".to_owned()],
         sort_column: None,
+        has_ctid: true,
         sort_order: SortOrder::Asc,
         page_size: DEFAULT_PAGE_SIZE,
         cursor: None,
@@ -50,6 +51,7 @@ fn build_keyset_browse_sql_quotes_identifiers_and_supports_ctid_fallback() {
         columns: Vec::new(),
         pk_columns: Vec::new(),
         sort_column: Some("created\"at".to_owned()),
+        has_ctid: true,
         sort_order: SortOrder::Desc,
         page_size: 25,
         cursor: None,
@@ -84,6 +86,7 @@ fn build_keyset_browse_sql_composite_cursor_and_prev_reversal() {
     req.cursor = Some(KeysetCursor {
         pk_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
         pk_values: vec![Some("acme'co".to_owned()), Some("42".to_owned())],
+        sort: None,
     });
 
     let next_asc = build_keyset_browse_sql(&req).expect("composite next asc");
@@ -122,6 +125,7 @@ fn build_keyset_browse_sql_rejects_invalid_identifiers_and_cursors() {
     no_pk_cursor.cursor = Some(KeysetCursor {
         pk_columns: vec!["id".to_owned()],
         pk_values: vec![Some("1".to_owned())],
+        sort: None,
     });
     let err = build_keyset_browse_sql(&no_pk_cursor).expect_err("cursor without pk");
     assert_eq!(err.kind, DiagnosticKind::Usage);
@@ -130,6 +134,7 @@ fn build_keyset_browse_sql_rejects_invalid_identifiers_and_cursors() {
     mismatch.cursor = Some(KeysetCursor {
         pk_columns: vec!["other_id".to_owned()],
         pk_values: vec![Some("1".to_owned())],
+        sort: None,
     });
     let err = build_keyset_browse_sql(&mismatch).expect_err("cursor column mismatch");
     assert_eq!(err.kind, DiagnosticKind::Usage);
@@ -138,6 +143,7 @@ fn build_keyset_browse_sql_rejects_invalid_identifiers_and_cursors() {
     null_cursor.cursor = Some(KeysetCursor {
         pk_columns: vec!["id".to_owned()],
         pk_values: vec![None],
+        sort: None,
     });
     let err = build_keyset_browse_sql(&null_cursor).expect_err("null cursor value");
     assert_eq!(err.kind, DiagnosticKind::Usage);
@@ -150,6 +156,7 @@ fn build_keyset_browse_sql_validates_filter_predicates() {
     req.cursor = Some(KeysetCursor {
         pk_columns: vec!["id".to_owned()],
         pk_values: vec![Some("100".to_owned())],
+        sort: None,
     });
     let sql = build_keyset_browse_sql(&req).expect("safe single expression filter");
     assert!(
@@ -188,6 +195,7 @@ fn cursor_extraction_handles_rows_and_cells() {
         KeysetCursor {
             pk_columns: pks.clone(),
             pk_values: vec![Some("t1".to_owned()), Some("7".to_owned())],
+            sort: None,
         }
     );
 
@@ -392,6 +400,7 @@ fn browse_page_renderers_produce_plain_ascii_and_distinguish_null() {
         next_cursor: Some(KeysetCursor {
             pk_columns: vec!["id".to_owned()],
             pk_values: vec![Some("2".to_owned())],
+            sort: None,
         }),
         prev_cursor: None,
     };
@@ -442,6 +451,7 @@ fn a_filter_that_would_swallow_a_cursor_literal_with_the_setting_off_is_refused(
     request.cursor = Some(KeysetCursor {
         pk_columns: columns,
         pk_values: vec![Some("z".to_owned())],
+        sort: None,
     });
     assert!(build_keyset_browse_sql(&request).is_ok(), "a harmless key");
     request.cursor.as_mut().expect("cursor").pk_values =
@@ -467,4 +477,123 @@ fn a_table_name_cannot_end_the_comment_above_a_batch() {
     };
     let sql = plan.build_reviewed_sql().expect("a valid plan");
     assert_eq!(sql.lines().nth(1), Some("BEGIN;"), "{sql}");
+}
+
+#[test]
+fn a_sorted_page_continues_after_the_sort_value_and_then_the_key() {
+    let page = |order: SortOrder, direction: PageDirection, value: Option<&str>| {
+        let mut request = sample_request();
+        request.sort_column = Some("status".to_owned());
+        request.sort_order = order;
+        request.direction = direction;
+        request.cursor = Some(KeysetCursor {
+            pk_columns: vec!["id".to_owned()],
+            pk_values: vec![Some("9".to_owned())],
+            sort: Some(SortAnchor {
+                column: "status".to_owned(),
+                value: value.map(str::to_owned),
+            }),
+        });
+        let sql = build_keyset_browse_sql(&request).expect("sorted page");
+        let (_, rest) = sql.split_once(" WHERE ").expect("a condition");
+        rest.split_once(" LIMIT ").expect("a limit").0.to_owned()
+    };
+    // NULL is last in ascending order and first in descending order.
+    assert_eq!(
+        page(SortOrder::Asc, PageDirection::Next, Some("paid")),
+        "(\"status\" > 'paid' OR \"status\" IS NULL OR (\"status\" = 'paid' AND \"id\" > '9')) \
+         ORDER BY \"status\" ASC, \"id\" ASC"
+    );
+    assert_eq!(
+        page(SortOrder::Asc, PageDirection::Next, None),
+        "(\"status\" IS NULL AND \"id\" > '9') ORDER BY \"status\" ASC, \"id\" ASC"
+    );
+    assert_eq!(
+        page(SortOrder::Desc, PageDirection::Next, Some("paid")),
+        "(\"status\" < 'paid' OR (\"status\" = 'paid' AND \"id\" < '9')) \
+         ORDER BY \"status\" DESC, \"id\" DESC"
+    );
+    assert_eq!(
+        page(SortOrder::Desc, PageDirection::Next, None),
+        "(\"status\" IS NOT NULL OR \"id\" < '9') ORDER BY \"status\" DESC, \"id\" DESC"
+    );
+    // A step back is a step forward in the opposite order.
+    for (order, opposite) in [
+        (SortOrder::Asc, SortOrder::Desc),
+        (SortOrder::Desc, SortOrder::Asc),
+    ] {
+        for value in [None, Some("paid")] {
+            assert_eq!(
+                page(order, PageDirection::Prev, value),
+                page(opposite, PageDirection::Next, value)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sort_by_a_later_key_column_leads_the_comparison() {
+    let mut request = sample_request();
+    request.pk_columns = vec!["tenant".to_owned(), "id".to_owned()];
+    request.sort_column = Some("id".to_owned());
+    request.cursor = Some(KeysetCursor {
+        pk_columns: request.pk_columns.clone(),
+        pk_values: vec![Some("a".to_owned()), Some("9".to_owned())],
+        sort: None,
+    });
+    let sql = build_keyset_browse_sql(&request).expect("sorted by the key");
+    assert!(
+        sql.contains("(\"id\", \"tenant\") > ('9', 'a') ORDER BY \"id\" ASC, \"tenant\" ASC"),
+        "{sql}"
+    );
+}
+
+#[test]
+fn a_cursor_from_another_sort_is_refused() {
+    let mut request = sample_request();
+    request.sort_column = Some("status".to_owned());
+    for sort in [
+        None,
+        Some(SortAnchor {
+            column: "customer".to_owned(),
+            value: None,
+        }),
+    ] {
+        request.cursor = Some(KeysetCursor {
+            pk_columns: vec!["id".to_owned()],
+            pk_values: vec![Some("9".to_owned())],
+            sort,
+        });
+        let refusal = build_keyset_browse_sql(&request).expect_err("no sort value");
+        assert_eq!(refusal.kind, DiagnosticKind::Usage);
+    }
+}
+
+#[test]
+fn a_relation_without_ctid_is_read_in_the_order_it_comes() {
+    let mut request = BrowseRequest::new("public", "v");
+    request.has_ctid = false;
+    let sql = build_keyset_browse_sql(&request).expect("a view");
+    assert_eq!(sql, "SELECT * FROM \"public\".\"v\" LIMIT 51;");
+}
+
+#[test]
+fn an_unsorted_cursor_serializes_as_before() {
+    let columns = vec!["id".to_owned(), "status".to_owned()];
+    let row = vec![Some("9".to_owned()), None];
+    let mut request = sample_request();
+    let cursor = cursor_for_row(&request, &columns, &row).expect("a cursor");
+    assert_eq!(
+        serde_json::to_string(&cursor).expect("JSON"),
+        r#"{"pk_columns":["id"],"pk_values":["9"]}"#
+    );
+    request.sort_column = Some("status".to_owned());
+    let cursor = cursor_for_row(&request, &columns, &row).expect("a cursor");
+    assert_eq!(
+        cursor.sort,
+        Some(SortAnchor {
+            column: "status".to_owned(),
+            value: None
+        })
+    );
 }

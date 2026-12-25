@@ -226,8 +226,8 @@ Activity & Locks Dashboard overlay, displaying real-time telemetry from
 - `Up` / `Down` navigates and selects active backend processes.
 - `l` toggles between the flat Active Backends table and the hierarchical Lock Blocker Tree (`LocksTree`).
 - `r` explicitly refreshes the live snapshot without closing the overlay.
-- `c` or `Enter` prepares a reviewed `SELECT pg_catalog.pg_cancel_backend(pid);` statement and loads it into the SQL editor buffer (undoable via `Ctrl+Z`, zero hidden writes).
-- `x` prepares a reviewed `SELECT pg_catalog.pg_terminate_backend(pid);` statement and loads it into the SQL editor buffer (undoable via `Ctrl+Z`, zero hidden writes).
+- `c` or `Enter` prepares a reviewed statement that calls `pg_cancel_backend` for the selected session, only if it still runs the same statement, and loads it into the SQL editor buffer (undoable via `Ctrl+Z`, zero hidden writes).
+- `x` prepares a reviewed statement that calls `pg_terminate_backend`, only if the PID still belongs to the same session, and loads it into the SQL editor buffer (undoable via `Ctrl+Z`, zero hidden writes). Running it on a production connection asks first.
 - `Esc` closes the overlay without side effects.
 The printable `j` remains ordinary editor input outside the chord and overlay.
 The `ignatius activity` CLI command provides non-interactive parity.
@@ -331,8 +331,9 @@ The scriptable `ignatius profile-queries` CLI subcommand provides non-interactiv
 
 With the workbench active, `Ctrl+K ^` (`index-advisor`) opens the Index Advisor
 and Bloat Forensics overlay, providing catalog analysis of duplicate and prefix-covered
-indexes, lock-free B-tree page bloat estimation, unindexed foreign key detection, and
-HypoPG hypothetical index profiling. Inside the overlay:
+indexes, B-tree bloat estimation and unindexed foreign key detection. It also says
+whether the HypoPG extension is installed, but no key tests a hypothetical index yet.
+An index that enforces something is never suggested for removal. Inside the overlay:
 - `1`, `2`, `3` switch between tabs (`Redundant & Unused`, `B-Tree Bloat`, `Unindexed FKs`).
 - `Up` / `Down` or `k` / `j` navigates the findings in the active tab.
 - `e` loads the remediation SQL (DROP, REINDEX, or CREATE INDEX) into the editor buffer as an undoable edit (`Ctrl+Z`).
@@ -555,8 +556,8 @@ The scriptable `ignatius cluster` CLI subcommand provides non-interactive parity
 
 With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginated Data Browser & Batch CRUD cockpit:
 - `j`, `k`, `Up`, `Down`, `h`, `l`, `Left`, `Right` navigate rows and columns on the current page.
-- `n` / `]` advances forward via the primary-key keyset cursor (`has_more`); `p` / `[` steps backward (`Prev`).
-- `s` toggles sort direction; `r` reloads the current page.
+- `n` / `]` advances forward and `p` / `[` steps backward. Each row is on exactly one page, under every sort, while the table does not change. A view or a table without a primary key has no next page, and the screen says so.
+- `s` sorts by the selected column the first time and then toggles the direction; `r` reloads the current page.
 - `Enter` / `g` loads a reviewed, primary-key-guarded `BEGIN; UPDATE ...; COMMIT;` (or `INSERT` on empty tables) into the SQL editor without executing automatically; `d` loads a primary-key-guarded `DELETE`. Keyless tables refuse batch `UPDATE`/`DELETE`.
 - `Esc` closes the overlay without modifying rows or the editor.
 The scriptable `ignatius browse` CLI subcommand provides non-interactive parity.

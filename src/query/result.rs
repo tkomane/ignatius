@@ -417,6 +417,22 @@ impl RetentionLossSummary {
     }
 }
 
+/// The column names that a result carries more than once, in result order.
+///
+/// PostgreSQL allows it, and a join on two `id` columns gives it. A JSON object
+/// does not: writing both would keep only the last value.
+#[must_use]
+pub fn repeated_columns(columns: &[String]) -> Vec<&str> {
+    let mut seen = std::collections::HashSet::with_capacity(columns.len());
+    let mut repeated: Vec<&str> = Vec::new();
+    for name in columns {
+        if !seen.insert(name.as_str()) && !repeated.contains(&name.as_str()) {
+            repeated.push(name);
+        }
+    }
+    repeated
+}
+
 /// Rows returned by one statement, bounded by a cap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultSet {

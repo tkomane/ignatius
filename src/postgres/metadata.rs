@@ -1433,6 +1433,8 @@ pub async fn server_activity(
     // then, which leaves out the server's own processes.
     const ACTIVITY_QUERY: &str = "SELECT \
          a.pid AS pid, \
+         pg_catalog.to_char(a.backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS backend_start, \
+         pg_catalog.to_char(a.query_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS query_start, \
          COALESCE(a.datname::text, '-') AS database, \
          COALESCE(a.usename::text, 'system') AS username, \
          COALESCE(a.application_name::text, '') AS application_name, \
@@ -1494,6 +1496,8 @@ pub async fn server_activity(
     for row in &act_rows {
         backends.push(BackendProcess {
             pid: row.get("pid"),
+            backend_start: row.get("backend_start"),
+            query_start: row.get("query_start"),
             database: row.get("database"),
             username: row.get("username"),
             application_name: row.get("application_name"),
@@ -2322,8 +2326,9 @@ pub async fn query_performance(
     client: &Client,
     sort_order: crate::perf::PerformanceSortOrder,
     limit: usize,
+    min_calls: u64,
 ) -> Result<crate::perf::QueryPerformanceSnapshot, Diagnostic> {
-    use crate::perf::{QueryPerformanceSnapshot, StatStatementEntry};
+    use crate::perf::{PerformanceSortOrder, QueryPerformanceSnapshot, StatStatementEntry};
 
     // 1. Check if pg_stat_statements extension is installed
     const EXTENSION_CHECK_SQL: &str =
@@ -2340,7 +2345,22 @@ pub async fn query_performance(
     }
 
     // 2. Query pg_stat_statements
-    const PERF_SQL: &str = r#"
+    //
+    // PostgreSQL chooses the rows, because only it sees them all. The hit ratio
+    // is the one order that starts at the bottom.
+    let order = match sort_order {
+        PerformanceSortOrder::MeanTime => "s.mean_exec_time DESC",
+        PerformanceSortOrder::TotalTime => "s.total_exec_time DESC",
+        PerformanceSortOrder::Calls => "s.calls DESC",
+        PerformanceSortOrder::HitRatio => {
+            "CASE WHEN s.shared_blks_hit + s.shared_blks_read = 0 THEN 1 \
+             ELSE s.shared_blks_hit::float8 / (s.shared_blks_hit + s.shared_blks_read) END ASC"
+        }
+        PerformanceSortOrder::IoRead => "s.shared_blks_read DESC",
+        PerformanceSortOrder::Rows => "s.rows DESC",
+    };
+    let perf_sql = format!(
+        r#"
         SELECT
             s.queryid,
             COALESCE(s.query, '') AS query,
@@ -2357,15 +2377,20 @@ pub async fn query_performance(
             COALESCE(s.shared_blks_written, 0) AS shared_blks_written
         FROM pg_stat_statements s
         WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND s.calls >= $2
+        ORDER BY {order}, s.total_exec_time DESC, s.queryid
         LIMIT $1;
-    "#;
+    "#
+    );
 
     let limit_param = (limit.clamp(1, crate::perf::MAX_PERFORMANCE_QUERIES)) as i64;
-    let rows = match client.query(PERF_SQL, &[&limit_param]).await {
+    let min_calls = i64::try_from(min_calls).unwrap_or(i64::MAX);
+    let rows = match client.query(&perf_sql, &[&limit_param, &min_calls]).await {
         Ok(rows) => rows,
         Err(err) => {
             return Ok(QueryPerformanceSnapshot::unavailable(format!(
-                "Failed to read pg_stat_statements: {err}"
+                "Failed to read pg_stat_statements: {}",
+                from_query_error(&err, 1).headline
             )));
         }
     };
@@ -2417,296 +2442,339 @@ pub async fn reset_performance_stats(client: &Client) -> Result<(), Diagnostic> 
     Ok(())
 }
 
+/// Every index of the user's tables, with what decides whether another index can
+/// replace it. Arrays keep the order of the key columns.
+const ADVISOR_INDEXES_SQL: &str = r#"
+SELECT
+    n.nspname::text AS schema_name,
+    t.relname::text AS table_name,
+    i.relname::text AS index_name,
+    am.amname::text AS access_method,
+    pg_catalog.pg_relation_size(i.oid) AS size_bytes,
+    COALESCE(stat.idx_scan, 0) AS scans,
+    pg_catalog.pg_get_expr(idx.indpred, idx.indrelid) AS predicate,
+    idx.indpred IS NOT NULL AS is_partial,
+    COALESCE(i.reloptions, '{}') AS storage_options,
+    (idx.indisunique OR idx.indisprimary OR idx.indisexclusion OR idx.indisreplident
+        OR i.relispartition
+        OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conindid = i.oid)
+    ) AS enforces,
+    (idx.indisvalid AND idx.indisready AND idx.indislive) AS usable,
+    ARRAY(
+        SELECT pg_catalog.pg_get_indexdef(i.oid, k, true)
+        FROM pg_catalog.generate_series(1, idx.indnkeyatts::integer) AS k ORDER BY k
+    ) AS key_definitions,
+    ARRAY(
+        SELECT pg_catalog.pg_get_indexdef(i.oid, k, true)
+        FROM pg_catalog.generate_series(idx.indnkeyatts + 1, idx.indnatts::integer) AS k ORDER BY k
+    ) AS included,
+    ARRAY(
+        SELECT idx.indclass[k - 1]
+        FROM pg_catalog.generate_series(1, idx.indnkeyatts::integer) AS k ORDER BY k
+    ) AS operator_classes,
+    ARRAY(
+        SELECT idx.indcollation[k - 1]
+        FROM pg_catalog.generate_series(1, idx.indnkeyatts::integer) AS k ORDER BY k
+    ) AS collations,
+    ARRAY(
+        SELECT idx.indoption[k - 1]
+        FROM pg_catalog.generate_series(1, idx.indnkeyatts::integer) AS k ORDER BY k
+    ) AS sort_options,
+    ARRAY(
+        SELECT COALESCE(a.attoptions::text, '')
+        FROM pg_catalog.pg_attribute a
+        WHERE a.attrelid = i.oid AND a.attnum BETWEEN 1 AND idx.indnkeyatts
+        ORDER BY a.attnum
+    ) AS class_options
+FROM pg_catalog.pg_index idx
+JOIN pg_catalog.pg_class i ON i.oid = idx.indexrelid
+JOIN pg_catalog.pg_class t ON t.oid = idx.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+JOIN pg_catalog.pg_am am ON am.oid = i.relam
+LEFT JOIN pg_catalog.pg_stat_user_indexes stat ON stat.indexrelid = idx.indexrelid
+WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND t.relkind = 'r'
+ORDER BY n.nspname, t.relname, pg_catalog.pg_relation_size(i.oid) DESC, i.relname
+"#;
+
+/// Size and row count of each B-tree, with the measured width of its columns. A
+/// width is NULL when the table was never analyzed or when `pg_stats` hides it.
+const ADVISOR_BLOAT_SQL: &str = r#"
+SELECT
+    n.nspname::text AS schema_name,
+    t.relname::text AS table_name,
+    i.relname::text AS index_name,
+    pg_catalog.pg_relation_size(i.oid) AS total_bytes,
+    i.reltuples::float8 AS reltuples,
+    i.relpages AS relpages,
+    pg_catalog.current_setting('block_size')::integer AS block_size,
+    COALESCE((
+        SELECT option_value::integer
+        FROM pg_catalog.pg_options_to_table(i.reloptions)
+        WHERE option_name = 'fillfactor'
+    ), 90) AS fillfactor,
+    columns.widths,
+    columns.null_fractions,
+    columns.type_lengths,
+    columns.alignments
+FROM pg_catalog.pg_class i
+JOIN pg_catalog.pg_index idx ON idx.indexrelid = i.oid
+JOIN pg_catalog.pg_class t ON t.oid = idx.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+JOIN pg_catalog.pg_am am ON am.oid = i.relam
+CROSS JOIN LATERAL (
+    SELECT
+        pg_catalog.array_agg(s.avg_width ORDER BY ia.attnum) AS widths,
+        pg_catalog.array_agg(s.null_frac::float8 ORDER BY ia.attnum) AS null_fractions,
+        pg_catalog.array_agg(ia.attlen ORDER BY ia.attnum) AS type_lengths,
+        pg_catalog.array_agg(
+            CASE ia.attalign WHEN 'c' THEN 1 WHEN 's' THEN 2 WHEN 'i' THEN 4 ELSE 8 END
+            ORDER BY ia.attnum
+        ) AS alignments
+    FROM pg_catalog.pg_attribute ia
+    -- An expression has no table column. Its statistics are kept for the index.
+    LEFT JOIN pg_catalog.pg_attribute ta
+        ON ta.attrelid = idx.indrelid
+       AND ta.attnum = idx.indkey[ia.attnum - 1]
+       AND ta.attnum > 0
+    LEFT JOIN pg_catalog.pg_stats s
+        ON s.schemaname = n.nspname
+       AND s.tablename = CASE WHEN ta.attnum IS NULL THEN i.relname ELSE t.relname END
+       AND s.attname = COALESCE(ta.attname, ia.attname)
+       AND NOT s.inherited
+    WHERE ia.attrelid = i.oid
+) AS columns
+WHERE am.amname = 'btree'
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND t.relkind = 'r'
+  AND i.relpages > 5
+ORDER BY pg_catalog.pg_relation_size(i.oid) DESC, i.relname
+"#;
+
+/// Foreign keys whose columns do not lead a usable index of the child table.
+///
+/// It compares column numbers, so quoting plays no part, and the order of the
+/// columns among themselves does not matter for equality. A partial index counts
+/// only when it leaves out nothing but NULL, which no foreign key check looks for.
+/// Partitions are listed one by one, because that is where an index can be built
+/// without blocking.
+const ADVISOR_FOREIGN_KEYS_SQL: &str = r#"
+SELECT
+    c.conname::text AS constraint_name,
+    n.nspname::text AS schema_name,
+    child.relname::text AS child_table,
+    parent.relname::text AS parent_table,
+    ARRAY(
+        SELECT a.attname::text
+        FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+        ORDER BY k.ord
+    ) AS fk_columns
+FROM pg_catalog.pg_constraint c
+JOIN pg_catalog.pg_class child ON child.oid = c.conrelid
+JOIN pg_catalog.pg_class parent ON parent.oid = c.confrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = child.relnamespace
+WHERE c.contype = 'f'
+  AND child.relkind = 'r'
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  -- A reference to a partitioned table has one more row for each partition.
+  AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_constraint whole
+      WHERE whole.oid = c.conparentid AND whole.conrelid = c.conrelid
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_index idx
+      JOIN pg_catalog.pg_class i ON i.oid = idx.indexrelid
+      JOIN pg_catalog.pg_am am ON am.oid = i.relam
+      WHERE idx.indrelid = c.conrelid
+        AND idx.indisvalid AND idx.indisready AND idx.indislive
+        AND am.amname <> 'brin'
+        AND idx.indnkeyatts >= pg_catalog.cardinality(c.conkey)
+        AND c.conkey <@ (idx.indkey::int2[])[0:pg_catalog.cardinality(c.conkey) - 1]
+        AND (idx.indpred IS NULL
+             OR pg_catalog.pg_get_expr(idx.indpred, idx.indrelid) IN (
+                 SELECT pg_catalog.format('(%I IS NOT NULL)', a.attname)
+                 FROM pg_catalog.pg_attribute a
+                 WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+             ))
+  )
+ORDER BY n.nspname, child.relname, c.conname
+"#;
+
+/// Reads one index, or `None` when it was dropped while the query ran.
+fn index_facts(row: &tokio_postgres::Row) -> Option<crate::advisor::IndexFacts> {
+    use crate::advisor::{IndexFacts, IndexKey};
+
+    let texts = |name: &str| -> Option<Vec<String>> {
+        row.get::<_, Vec<Option<String>>>(name)
+            .into_iter()
+            .collect()
+    };
+    let definitions = texts("key_definitions")?;
+    let operator_classes: Vec<u32> = row.get("operator_classes");
+    let collations: Vec<u32> = row.get("collations");
+    let sort_options: Vec<i16> = row.get("sort_options");
+    let class_options: Vec<String> = row.get("class_options");
+    let predicate: Option<String> = row.get("predicate");
+    if row.get::<_, bool>("is_partial") && predicate.is_none() {
+        return None;
+    }
+    let keys = definitions
+        .into_iter()
+        .enumerate()
+        .map(|(at, definition)| {
+            Some(IndexKey {
+                definition,
+                operator_class: *operator_classes.get(at)?,
+                collation: *collations.get(at)?,
+                sort_options: *sort_options.get(at)?,
+                class_options: class_options.get(at)?.clone(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(IndexFacts {
+        schema: row.get("schema_name"),
+        table: row.get("table_name"),
+        index_name: row.get("index_name"),
+        access_method: row.get("access_method"),
+        keys,
+        included: texts("included")?,
+        predicate,
+        storage_options: row.get("storage_options"),
+        enforces: row.get("enforces"),
+        usable: row.get("usable"),
+        size_bytes: row.get::<_, Option<i64>>("size_bytes")?.max(0) as u64,
+        scans: row.get::<_, i64>("scans").max(0) as u64,
+    })
+}
+
+/// What one B-tree could give back, or why that is not known.
+enum BloatEstimate {
+    Bloated(crate::advisor::IndexBloatMetric),
+    Tight,
+    NotEstimated,
+}
+
+/// Compares the size of a B-tree with what a fresh build of it would need.
+/// `None` when it was dropped while the query ran.
+fn estimate_bloat(row: &tokio_postgres::Row, min_size_bytes: u64) -> Option<BloatEstimate> {
+    use crate::advisor::{IndexBloatMetric, StoredColumn, expected_btree_pages};
+
+    let total_bytes = row.get::<_, Option<i64>>("total_bytes")?.max(0) as u64;
+    let widths: Vec<Option<i32>> = row.get("widths");
+    let null_fractions: Vec<Option<f64>> = row.get("null_fractions");
+    let type_lengths: Vec<i16> = row.get("type_lengths");
+    let alignments: Vec<i32> = row.get("alignments");
+    let columns = widths
+        .iter()
+        .enumerate()
+        .map(|(at, width)| {
+            Some(StoredColumn {
+                average_width: (*width)?,
+                null_fraction: (*null_fractions.get(at)?)?,
+                type_length: *type_lengths.get(at)?,
+                alignment: usize::try_from(*alignments.get(at)?).ok()?,
+            })
+        })
+        .collect::<Option<Vec<_>>>();
+    let block_size = row.get::<_, i32>("block_size").max(1) as usize;
+    let expected = columns.and_then(|columns| {
+        expected_btree_pages(
+            row.get("reltuples"),
+            &columns,
+            row.get::<_, i32>("fillfactor").max(1) as u32,
+            block_size,
+        )
+    });
+    let Some(expected) = expected else {
+        return Some(BloatEstimate::NotEstimated);
+    };
+    let pages = row.get::<_, i32>("relpages").max(0) as u64;
+    let wasted_bytes = pages
+        .saturating_sub(expected)
+        .saturating_mul(block_size as u64)
+        .min(total_bytes);
+    let bloat_pct = (wasted_bytes as f64 / total_bytes.max(1) as f64 * 100.0).clamp(0.0, 99.9);
+    if bloat_pct < 25.0 || wasted_bytes < min_size_bytes {
+        return Some(BloatEstimate::Tight);
+    }
+    Some(BloatEstimate::Bloated(IndexBloatMetric {
+        schema: row.get("schema_name"),
+        table: row.get("table_name"),
+        index_name: row.get("index_name"),
+        total_bytes,
+        wasted_bytes,
+        bloat_pct,
+    }))
+}
+
 /// Queries the database catalog for index redundancy, bloat metrics, and unindexed foreign keys.
 pub async fn analyze_indexes(
     client: &Client,
     min_size_bytes: u64,
 ) -> Result<crate::advisor::AdvisorReport, Diagnostic> {
-    use crate::advisor::{
-        AdvisorReport, IndexBloatMetric, RedundantIndex, RedundantReason, UnindexedForeignKey,
-    };
-    use std::collections::HashMap;
+    use crate::advisor::{AdvisorReport, UnindexedForeignKey, redundant_indexes};
+    use crate::telemetry::missing::MissingPart;
 
-    // 1. Check if hypopg is available
     const EXT_CHECK: &str = "SELECT 1 FROM pg_catalog.pg_extension WHERE extname = 'hypopg'";
-    let hypopg_installed = client
-        .query(EXT_CHECK, &[])
+    let mut report = AdvisorReport {
+        hypopg_installed: !client
+            .query(EXT_CHECK, &[])
+            .await
+            .map_err(|e| from_query_error(&e, 1))?
+            .is_empty(),
+        ..AdvisorReport::default()
+    };
+
+    let indexes: Vec<_> = client
+        .query(ADVISOR_INDEXES_SQL, &[])
         .await
-        .map(|rows| !rows.is_empty())
-        .unwrap_or(false);
+        .map_err(|e| from_query_error(&e, 1))?
+        .iter()
+        .filter_map(index_facts)
+        .collect();
+    report.redundant_indexes = redundant_indexes(&indexes, min_size_bytes);
 
-    // 2. Query user indexes
-    const INDEXES_SQL: &str = r#"
-        SELECT
-            n.nspname AS schema_name,
-            t.relname AS table_name,
-            i.relname AS index_name,
-            idx.indisunique AS is_unique,
-            idx.indisprimary AS is_primary,
-            pg_relation_size(i.oid) AS size_bytes,
-            COALESCE(stat.idx_scan, 0) AS scans,
-            ARRAY(
-                SELECT pg_get_indexdef(idx.indexrelid, k + 1, true)
-                FROM generate_subscripts(idx.indkey, 1) as k
-                ORDER BY k
-            ) AS columns,
-            am.amname AS access_method
-        FROM pg_index idx
-        JOIN pg_class i ON i.oid = idx.indexrelid
-        JOIN pg_class t ON t.oid = idx.indrelid
-        JOIN pg_namespace n ON n.oid = t.relnamespace
-        JOIN pg_am am ON am.oid = i.relam
-        LEFT JOIN pg_stat_user_indexes stat ON stat.indexrelid = idx.indexrelid
-        WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
-          AND t.relkind = 'r'
-        ORDER BY n.nspname, t.relname, pg_relation_size(i.oid) DESC;
-    "#;
-
-    let index_rows = client
-        .query(INDEXES_SQL, &[])
-        .await
-        .map_err(|e| from_query_error(&e, 1))?;
-
-    struct RawIdx {
-        schema: String,
-        table: String,
-        index_name: String,
-        is_unique: bool,
-        is_primary: bool,
-        size_bytes: u64,
-        scans: u64,
-        columns: Vec<String>,
-        access_method: String,
-    }
-
-    let mut table_indexes: HashMap<(String, String), Vec<RawIdx>> = HashMap::new();
-    for row in index_rows {
-        let schema: String = row.get("schema_name");
-        let table: String = row.get("table_name");
-        let index_name: String = row.get("index_name");
-        let is_unique: bool = row.get("is_unique");
-        let is_primary: bool = row.get("is_primary");
-        let size_i64: Option<i64> = row.get("size_bytes");
-        let scans_i64: i64 = row.get("scans");
-        let columns: Option<Vec<String>> = row
-            .get::<_, Vec<Option<String>>>("columns")
-            .into_iter()
-            .collect();
-        let (Some(size_i64), Some(columns)) = (size_i64, columns) else {
-            continue;
-        };
-        let access_method: String = row.get("access_method");
-
-        table_indexes
-            .entry((schema.clone(), table.clone()))
-            .or_default()
-            .push(RawIdx {
-                schema,
-                table,
-                index_name,
-                is_unique,
-                is_primary,
-                size_bytes: size_i64.max(0) as u64,
-                scans: scans_i64.max(0) as u64,
-                columns,
-                access_method,
-            });
-    }
-
-    let mut redundant_indexes = Vec::new();
-    for ((_schema, _table), idxs) in &table_indexes {
-        for (i, current) in idxs.iter().enumerate() {
-            let mut flagged = false;
-            for (j, other) in idxs.iter().enumerate() {
-                if i == j {
-                    continue;
-                }
-                if current.access_method != other.access_method {
-                    continue;
-                }
-                // Check exact duplicate
-                if current.columns == other.columns {
-                    // Pick the smaller or lexicographically later as redundant
-                    if (current.size_bytes < other.size_bytes)
-                        || (current.size_bytes == other.size_bytes
-                            && current.index_name > other.index_name)
-                    {
-                        redundant_indexes.push(RedundantIndex {
-                            schema: current.schema.clone(),
-                            table: current.table.clone(),
-                            index_name: current.index_name.clone(),
-                            covering_index: Some(other.index_name.clone()),
-                            reason: RedundantReason::ExactDuplicate,
-                            columns: current.columns.clone(),
-                            size_bytes: current.size_bytes,
-                            scans: current.scans,
-                        });
-                        flagged = true;
-                        break;
-                    }
-                }
-                // Check prefix covered
-                else if other.columns.len() > current.columns.len()
-                    && other.columns[..current.columns.len()] == current.columns[..]
-                    && (!current.is_unique || other.is_unique)
-                {
-                    redundant_indexes.push(RedundantIndex {
-                        schema: current.schema.clone(),
-                        table: current.table.clone(),
-                        index_name: current.index_name.clone(),
-                        covering_index: Some(other.index_name.clone()),
-                        reason: RedundantReason::PrefixCovered,
-                        columns: current.columns.clone(),
-                        size_bytes: current.size_bytes,
-                        scans: current.scans,
-                    });
-                    flagged = true;
-                    break;
-                }
-            }
-
-            if !flagged
-                && current.scans == 0
-                && !current.is_unique
-                && !current.is_primary
-                && current.size_bytes >= min_size_bytes
+    match client.query(ADVISOR_BLOAT_SQL, &[]).await {
+        Ok(rows) => {
+            for estimate in rows
+                .iter()
+                .filter_map(|row| estimate_bloat(row, min_size_bytes))
             {
-                redundant_indexes.push(RedundantIndex {
-                    schema: current.schema.clone(),
-                    table: current.table.clone(),
-                    index_name: current.index_name.clone(),
-                    covering_index: None,
-                    reason: RedundantReason::Unused,
-                    columns: current.columns.clone(),
-                    size_bytes: current.size_bytes,
-                    scans: 0,
-                });
-            }
-        }
-    }
-
-    // 3. Query B-Tree bloat metrics
-    const BLOAT_SQL: &str = r#"
-        SELECT
-            n.nspname AS schema_name,
-            t.relname AS table_name,
-            i.relname AS index_name,
-            pg_relation_size(i.oid) AS total_bytes,
-            COALESCE(i.reltuples, 0)::float8 AS reltuples,
-            COALESCE(i.relpages, 0) AS relpages
-        FROM pg_class i
-        JOIN pg_index idx ON idx.indexrelid = i.oid
-        JOIN pg_class t ON t.oid = idx.indrelid
-        JOIN pg_namespace n ON n.oid = t.relnamespace
-        JOIN pg_am am ON am.oid = i.relam
-        WHERE am.amname = 'btree'
-          AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
-          AND t.relkind = 'r'
-          AND i.relpages > 5
-        ORDER BY pg_relation_size(i.oid) DESC;
-    "#;
-
-    let mut bloated_indexes = Vec::new();
-    if let Ok(bloat_rows) = client.query(BLOAT_SQL, &[]).await {
-        for row in bloat_rows {
-            let schema: String = row.get("schema_name");
-            let table: String = row.get("table_name");
-            let index_name: String = row.get("index_name");
-            let Some(total_bytes_i64) = row.get::<_, Option<i64>>("total_bytes") else {
-                continue;
-            };
-            let reltuples: f64 = row.get("reltuples");
-            let relpages: i32 = row.get("relpages");
-
-            let total_bytes = total_bytes_i64.max(0) as u64;
-            let relpages = relpages.max(0) as u64;
-
-            // Estimated live pages assuming ~32 bytes per index tuple and 7960 usable page bytes
-            let expected_pages = ((reltuples.max(0.0) * 32.0) / 7960.0).ceil() as u64;
-            if relpages > expected_pages && expected_pages > 0 {
-                let wasted_pages = relpages.saturating_sub(expected_pages);
-                let wasted_bytes = (wasted_pages.saturating_mul(8192)).min(total_bytes);
-                let bloat_pct =
-                    ((wasted_bytes as f64) / (total_bytes.max(1) as f64) * 100.0).clamp(0.0, 99.9);
-
-                if bloat_pct >= 25.0 && wasted_bytes >= min_size_bytes {
-                    bloated_indexes.push(IndexBloatMetric {
-                        schema,
-                        table,
-                        index_name,
-                        total_bytes,
-                        wasted_bytes,
-                        bloat_pct,
-                    });
+                match estimate {
+                    BloatEstimate::Bloated(metric) => report.bloated_indexes.push(metric),
+                    BloatEstimate::Tight => {}
+                    BloatEstimate::NotEstimated => report.bloat_not_estimated += 1,
                 }
             }
         }
+        Err(error) => report.not_available.push(MissingPart::new(
+            "bloated_indexes",
+            from_query_error(&error, 1).headline,
+        )),
     }
 
-    // 4. Query unindexed foreign keys
-    const FK_SQL: &str = r#"
-        SELECT
-            c.conname AS constraint_name,
-            n.nspname AS schema_name,
-            child.relname AS child_table,
-            parent.relname AS parent_table,
-            ARRAY(
-                SELECT a.attname
-                FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
-                JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-                ORDER BY k.ord
-            ) AS fk_columns
-        FROM pg_constraint c
-        JOIN pg_class child ON child.oid = c.conrelid
-        JOIN pg_class parent ON parent.oid = c.confrelid
-        JOIN pg_namespace n ON n.oid = child.relnamespace
-        WHERE c.contype = 'f'
-          AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
-        ORDER BY n.nspname, child.relname, c.conname;
-    "#;
-
-    let mut unindexed_foreign_keys = Vec::new();
-    if let Ok(fk_rows) = client.query(FK_SQL, &[]).await {
-        for row in fk_rows {
-            let constraint_name: String = row.get("constraint_name");
-            let schema: String = row.get("schema_name");
-            let child_table: String = row.get("child_table");
-            let parent_table: String = row.get("parent_table");
-            let fk_columns: Vec<String> = row.get("fk_columns");
-
-            if let Some(table_idxs) = table_indexes.get(&(schema.clone(), child_table.clone())) {
-                let has_covering_index = table_idxs.iter().any(|idx| {
-                    idx.columns.len() >= fk_columns.len()
-                        && idx.columns[..fk_columns.len()] == fk_columns[..]
-                });
-                if !has_covering_index {
-                    unindexed_foreign_keys.push(UnindexedForeignKey {
-                        constraint_name,
-                        schema,
-                        child_table,
-                        columns: fk_columns,
-                        parent_table,
-                    });
-                }
-            } else {
-                unindexed_foreign_keys.push(UnindexedForeignKey {
-                    constraint_name,
-                    schema,
-                    child_table,
-                    columns: fk_columns,
-                    parent_table,
-                });
-            }
+    match client.query(ADVISOR_FOREIGN_KEYS_SQL, &[]).await {
+        Ok(rows) => {
+            report.unindexed_foreign_keys = rows
+                .iter()
+                .map(|row| UnindexedForeignKey {
+                    constraint_name: row.get("constraint_name"),
+                    schema: row.get("schema_name"),
+                    child_table: row.get("child_table"),
+                    columns: row.get("fk_columns"),
+                    parent_table: row.get("parent_table"),
+                })
+                .collect();
         }
+        Err(error) => report.not_available.push(MissingPart::new(
+            "unindexed_foreign_keys",
+            from_query_error(&error, 1).headline,
+        )),
     }
 
-    Ok(AdvisorReport {
-        redundant_indexes,
-        bloated_indexes,
-        unindexed_foreign_keys,
-        hypo_tests: Vec::new(),
-        hypopg_installed,
-    })
+    Ok(report)
 }
 
 /// Tests a proposed index against a query using the HypoPG extension.
@@ -2813,9 +2881,16 @@ fn plan_uses_index(plan: &serde_json::Value, index: &str) -> bool {
 pub async fn wal_and_transaction_telemetry(
     client: &tokio_postgres::Client,
 ) -> Result<crate::telemetry::TelemetryReport, Diagnostic> {
+    use crate::telemetry::missing::MissingPart;
     use crate::telemetry::{
         CheckpointerStats, DatabaseXactStats, ReplicationStandby, TelemetryReport, WalStats,
         XidFreezeMetric,
+    };
+
+    let mut not_available = Vec::new();
+    // A part that fails leaves the others standing, but never without a word.
+    let mut missing = |part: &str, error: &tokio_postgres::Error| {
+        not_available.push(MissingPart::new(part, from_query_error(error, 1).headline));
     };
 
     // 1. Detect if pg_stat_checkpointer exists (PostgreSQL 17+)
@@ -2951,7 +3026,13 @@ pub async fn wal_and_transaction_telemetry(
          FROM pg_catalog.pg_stat_wal, \
          (SELECT pg_catalog.current_setting('track_wal_io_timing')::boolean AS timed) setting"
     );
-    let wal_row = client.query_opt(&wal_sql, &[]).await.ok().flatten();
+    let wal_row = client
+        .query_opt(&wal_sql, &[])
+        .await
+        .unwrap_or_else(|error| {
+            missing("wal_counters", &error);
+            None
+        });
     let wal_count = |index: usize| {
         let count = wal_row.as_ref()?.get::<_, Option<i64>>(index)?;
         Some(count.max(0) as u64)
@@ -2969,18 +3050,20 @@ pub async fn wal_and_transaction_telemetry(
             &[],
         )
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_else(|error| {
+            missing("archiver", &error);
+            None
+        });
 
     let (arch_count, fail_count, last_arch, last_fail) = if let Some(r) = arch_row {
         (
-            r.get::<_, i64>(0).max(0) as u64,
-            r.get::<_, i64>(1).max(0) as u64,
+            Some(r.get::<_, i64>(0).max(0) as u64),
+            Some(r.get::<_, i64>(1).max(0) as u64),
             r.get::<_, Option<String>>(2),
             r.get::<_, Option<String>>(3),
         )
     } else {
-        (0, 0, None, None)
+        (None, None, None, None)
     };
 
     let wal = WalStats {
@@ -3052,8 +3135,10 @@ pub async fn wal_and_transaction_telemetry(
             &[],
         )
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_else(|error| {
+            missing("oldest_table", &error);
+            None
+        });
 
     let oldest_table =
         oldest_table_row.map(|r| (r.get::<_, String>(0), r.get::<_, i64>(1).max(0) as u64));
@@ -3084,13 +3169,15 @@ pub async fn wal_and_transaction_telemetry(
              pg_wal_lsn_diff(sent_lsn, write_lsn)::bigint, \
              pg_wal_lsn_diff(sent_lsn, flush_lsn)::bigint, \
              pg_wal_lsn_diff(sent_lsn, replay_lsn)::bigint, \
-             EXTRACT(EPOCH FROM (now() - reply_time))::float8 * 1000.0 \
+             EXTRACT(EPOCH FROM replay_lag)::float8 * 1000.0 \
              FROM pg_catalog.pg_stat_replication;",
             &[],
         )
         .await
-        .ok()
-        .unwrap_or_default();
+        .unwrap_or_else(|error| {
+            missing("standbys", &error);
+            Vec::new()
+        });
 
     let mut standbys = Vec::with_capacity(rep_rows.len());
     for r in rep_rows {
@@ -3118,6 +3205,7 @@ pub async fn wal_and_transaction_telemetry(
         databases,
         xid_freeze,
         standbys,
+        not_available,
     })
 }
 
@@ -3127,6 +3215,9 @@ pub async fn connection_pool_telemetry(
     client: &tokio_postgres::Client,
 ) -> Result<crate::pool::PoolReport, Diagnostic> {
     use crate::pool::{ClientWaitMetric, PgBouncerPool, PoolReport, ServerConnectionStats};
+    use crate::telemetry::missing::MissingPart;
+
+    let mut not_available = Vec::new();
 
     // 1. Check if connected to a PgBouncer admin console or direct PostgreSQL.
     // PgBouncer console responds to SHOW POOLS and SHOW STATS.
@@ -3232,8 +3323,8 @@ pub async fn connection_pool_telemetry(
             WHERE backend_type = 'client backend' \
                OR (backend_type IS NULL AND datid IS NOT NULL AND usesysid IS NOT NULL);";
 
-        if let Ok(row) = client.query_one(stats_query, &[]).await {
-            ServerConnectionStats {
+        match client.query_one(stats_query, &[]).await {
+            Ok(row) => Some(ServerConnectionStats {
                 total_connections: row.get::<_, i64>(0).max(0) as u64,
                 hidden: row.get::<_, i64>(9).max(0) as u64,
                 active: row.get::<_, i64>(1).max(0) as u64,
@@ -3244,25 +3335,13 @@ pub async fn connection_pool_telemetry(
                 disabled: row.get::<_, i64>(6).max(0) as u64,
                 max_connections: row.get::<_, i64>(7).max(0) as u64,
                 superuser_reserved_connections: row.get::<_, i64>(8).max(0) as u64,
-            }
-        } else {
-            let total = pools
-                .iter()
-                .map(|p| p.sv_active + p.sv_idle + p.sv_used)
-                .sum();
-            let active = pools.iter().map(|p| p.sv_active).sum();
-            let idle = pools.iter().map(|p| p.sv_idle).sum();
-            ServerConnectionStats {
-                total_connections: total,
-                hidden: 0,
-                active,
-                idle,
-                idle_in_transaction: 0,
-                idle_in_transaction_aborted: 0,
-                fastpath: 0,
-                disabled: 0,
-                max_connections: total.max(100),
-                superuser_reserved_connections: 3,
+            }),
+            Err(error) => {
+                not_available.push(MissingPart::new(
+                    "server_stats",
+                    from_query_error(&error, 1).headline,
+                ));
+                None
             }
         }
     };
@@ -3288,7 +3367,13 @@ pub async fn connection_pool_telemetry(
             ORDER BY duration_seconds DESC \
             LIMIT 50;";
 
-        let rows = client.query(wait_query, &[]).await.ok().unwrap_or_default();
+        let rows = client.query(wait_query, &[]).await.unwrap_or_else(|error| {
+            not_available.push(MissingPart::new(
+                "waiting_clients",
+                from_query_error(&error, 1).headline,
+            ));
+            Vec::new()
+        });
 
         let mut metrics = Vec::with_capacity(rows.len());
         for r in rows {
@@ -3313,6 +3398,7 @@ pub async fn connection_pool_telemetry(
         server_stats,
         pools,
         waiting_clients,
+        not_available,
     })
 }
 
@@ -3325,24 +3411,48 @@ pub async fn analyze_data_masking(
     use crate::mask::{MaskReport, MaskRule, PiiCandidate, PiiType, TableMaskPolicy};
     use std::collections::HashMap;
 
+    if let Some(name) = schema {
+        let exists = client
+            .query(
+                "SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1::text",
+                &[&name],
+            )
+            .await
+            .map_err(|e| from_query_error(&e, 1))?;
+        if exists.is_empty() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                format!("schema \"{name}\" does not exist"),
+                "looking for sensitive columns",
+            )
+            .next_action("check the name; it is case-sensitive"));
+        }
+    }
+
+    // information_schema leaves out every table that the role has no privilege on,
+    // so "nothing found" could mean "nothing seen". The catalog names them all.
     let columns_query = "SELECT \
-        c.table_schema::text, \
-        c.table_name::text, \
-        c.column_name::text, \
-        c.data_type::text \
-        FROM information_schema.columns c \
-        JOIN information_schema.tables t \
-          ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
-        WHERE t.table_type = 'BASE TABLE' \
-          AND c.table_schema NOT IN ('pg_catalog', 'information_schema', 'pg_toast') \
-          AND ($1::text IS NULL OR c.table_schema = $1::text) \
-        ORDER BY c.table_schema, c.table_name, c.ordinal_position;";
+        n.nspname::text, \
+        c.relname::text, \
+        a.attname::text, \
+        pg_catalog.format_type(a.atttypid, NULL)::text \
+        FROM pg_catalog.pg_attribute a \
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+        WHERE c.relkind IN ('r', 'p') \
+          AND a.attnum > 0 \
+          AND NOT a.attisdropped \
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast') \
+          AND NOT pg_catalog.pg_is_other_temp_schema(n.oid) \
+          AND ($1::text IS NULL OR n.nspname = $1::text) \
+        ORDER BY n.nspname, c.relname, a.attnum;";
 
     let rows = client
         .query(columns_query, &[&schema])
         .await
         .map_err(|e| from_query_error(&e, 1))?;
 
+    let columns_checked = rows.len();
     let mut candidates = Vec::new();
     let mut table_rules: HashMap<(String, String), Vec<(String, MaskRule)>> = HashMap::new();
     let mut table_cols: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -3378,6 +3488,7 @@ pub async fn analyze_data_masking(
         }
     }
 
+    let tables_checked = table_cols.len();
     let mut policies = Vec::with_capacity(table_rules.len());
     for ((sch, tbl), rules) in table_rules {
         let all_columns = table_cols
@@ -3396,6 +3507,8 @@ pub async fn analyze_data_masking(
     Ok(MaskReport {
         candidates,
         policies,
+        tables_checked,
+        columns_checked,
     })
 }
 

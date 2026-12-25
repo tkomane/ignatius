@@ -9,6 +9,7 @@
 //! live backend activity view, a hierarchical lock blocker tree view, or a
 //! structured JSON document.
 
+use crate::query::identifiers::quote_literal;
 use crate::query::value::{ReportText, sanitize_for_display};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -94,6 +95,13 @@ impl DatabaseHealthMetrics {
 pub struct BackendProcess {
     /// PostgreSQL backend process ID (`pid`).
     pub pid: i32,
+    /// When the session began, as an ISO 8601 instant in UTC with microseconds.
+    /// With the process ID it names one session for good, where the ID alone is
+    /// reused. `None` when PostgreSQL hides it.
+    pub backend_start: Option<String>,
+    /// When its current or last statement began, in the same form. `None` when it
+    /// has run none or PostgreSQL hides it.
+    pub query_start: Option<String>,
     /// Connected database name (`datname`).
     pub database: String,
     /// Authenticated role name (`usename`).
@@ -296,6 +304,8 @@ impl ServerActivitySnapshot {
         let backend = by_pid.get(&pid).map_or_else(
             || BackendProcess {
                 pid,
+                backend_start: None,
+                query_start: None,
                 database: "-".to_owned(),
                 username: "unknown".to_owned(),
                 application_name: String::new(),
@@ -336,6 +346,11 @@ impl ServerActivitySnapshot {
     /// Generates a safe, reviewed SQL statement to cancel (`pg_cancel_backend`)
     /// or terminate (`pg_terminate_backend`) a target PID, including an
     /// explanatory comment header with the target backend's identity.
+    ///
+    /// The snapshot may be old when the statement runs. It therefore names the
+    /// session by its start time too, and a cancel also names the statement, so
+    /// that a later session with the same PID, or later work in this one, is left
+    /// alone. Without those times there is no statement, only the reason.
     #[must_use]
     pub fn reviewed_backend_signal_sql(backend: &BackendProcess, terminate: bool) -> String {
         let fn_name = if terminate {
@@ -349,11 +364,44 @@ impl ServerActivitySnapshot {
             "CANCEL running query"
         };
         let snippet = sanitize_for_display(&backend.query_snippet());
+        let statement = match (&backend.backend_start, &backend.query_start) {
+            (None, _) => {
+                "-- Nothing to run: PostgreSQL hides from this role when the session began, so a\n\
+                 -- statement could not make sure that the PID still belongs to it. Membership in\n\
+                 -- pg_read_all_stats shows it.\n"
+                    .to_owned()
+            }
+            (Some(_), None) if !terminate => {
+                "-- Nothing to run: this session has not run a statement.\n".to_owned()
+            }
+            (Some(session), query) => {
+                let same_statement = query
+                    .as_ref()
+                    .filter(|_| !terminate)
+                    .map(|start| {
+                        format!(
+                            "\n   AND a.query_start = {}::timestamptz",
+                            quote_literal(start)
+                        )
+                    })
+                    .unwrap_or_default();
+                let subject = if terminate { "session" } else { "statement" };
+                format!(
+                    "-- No row in the result: that {subject} had already ended, and nothing was signalled.\n\
+                     SELECT a.pid, pg_catalog.{fn_name}(a.pid) AS signalled\n  \
+                       FROM pg_catalog.pg_stat_activity AS a\n \
+                      WHERE a.pid = {}\n   \
+                        AND a.backend_start = {}::timestamptz{same_statement};\n",
+                    backend.pid,
+                    quote_literal(session),
+                )
+            }
+        };
         format!(
             "-- Reviewed Server Activity action: {action_word} for PID {pid}\n\
              -- Role: {user} | Database: {db} | State: {state} | Age: {age}\n\
              -- Query: {snippet}\n\
-             SELECT pg_catalog.{fn_name}({pid});\n",
+             {statement}",
             pid = backend.pid,
             user = sanitize_for_display(&backend.username),
             db = sanitize_for_display(&backend.database),

@@ -1089,6 +1089,15 @@ fn parse_ignatius_export_object(
             )),
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some(name) = crate::query::result::repeated_columns(&columns).first() {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("{label} has more than one column named '{name}'"),
+            context,
+        )
+        .likely_cause("a JSON row keeps one value for each name, so the others are not in the file")
+        .next_action("export again with a different name for each column, using AS"));
+    }
 
     let raw_rows = map
         .remove("rows")

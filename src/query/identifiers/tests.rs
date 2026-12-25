@@ -42,6 +42,7 @@ fn built_from_a_hostile_value() -> Vec<(&'static str, String)> {
     browse.cursor = Some(KeysetCursor {
         pk_columns: columns.clone(),
         pk_values: vec![Some(value.clone())],
+        sort: None,
     });
     let plan = BatchCrudPlan {
         schema: "public".to_owned(),

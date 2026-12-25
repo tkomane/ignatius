@@ -782,3 +782,40 @@ fn unavailable_description_preserves_machine_set_separators_and_available_bytes(
         }
     }
 }
+
+#[test]
+fn json_refuses_repeated_names_before_the_first_byte() {
+    let mut good = ResultSet::new(vec!["a".into()], 10);
+    good.push(vec![Cell::Null]);
+    let mut repeated = ResultSet::new(vec!["a".into(), "b".into(), "a".into()], 10);
+    repeated.push(vec![Cell::Null, Cell::Null, Cell::Null]);
+    let options = OutputOptions {
+        format: Format::Json,
+        ..OutputOptions::default()
+    };
+    let mut out = Vec::new();
+    let error = write_execution(&mut out, &execution(vec![good, repeated]), &options)
+        .expect_err("repeated names");
+    assert!(
+        out.is_empty(),
+        "a later result set leaves no first half behind"
+    );
+    let diagnostic = refusal(&error);
+    assert!(
+        diagnostic.headline.ends_with("named \"a\""),
+        "{diagnostic:?}"
+    );
+    assert_eq!(
+        diagnostic.next_action.as_deref(),
+        Some(REPEATED_COLUMN_ADVICE)
+    );
+
+    let mut writer = StreamWriter::new(OutputOptions {
+        format: Format::Ndjson,
+        ..OutputOptions::default()
+    })
+    .expect("ndjson streams");
+    writer
+        .columns(&mut out, vec!["a".into(), "a".into()])
+        .expect_err("refused before any row");
+}

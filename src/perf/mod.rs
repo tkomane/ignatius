@@ -318,7 +318,7 @@ impl QueryPerformanceSnapshot {
 
         let _ = writeln!(
             out,
-            "STATISTICS SUMMARY: {} queries tracked | total runtime: {:.2}s | total calls: {} | global cache hit: {:.1}%",
+            "STATISTICS SUMMARY: {} queries shown | their runtime: {:.2}s | their calls: {} | their cache hit: {:.1}%",
             self.queries.len(),
             self.total_time_ms / 1000.0,
             self.total_calls,

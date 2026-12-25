@@ -138,9 +138,18 @@ fn notice_cli_csv_discloses_loss_after_positive_rows() {
     let output = fx.query(FLOOD, "csv");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "value\n42\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "Client omitted 1 observed server notices after reaching the notice-retention limit.\n"
+        lines.len(),
+        257,
+        "256 retained notices and the note on the rest"
+    );
+    assert_eq!(lines[0], "NOTICE: synthetic notice 1");
+    assert_eq!(lines[255], "NOTICE: synthetic notice 256");
+    assert_eq!(
+        lines[256],
+        "Client omitted 1 observed server notices after reaching the notice-retention limit."
     );
 }
 

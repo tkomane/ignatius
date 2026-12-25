@@ -71,6 +71,44 @@ then, and `null` in JSON, never zero.
 - **Objects dropped while a report reads them.** They are left out. When PostgreSQL
   raises an error instead of giving no answer, the report ends with that error.
   Running it again works.
+- **A part that failed.** When one of the queries behind `index-advisor`,
+  `wal-stats` or `pool-stats` fails, the rest is still shown. That part reads
+  `Not available` with the reason. In JSON it is `null`, and `not_available`
+  gives the reason.
+
+## What a report judges, and how
+
+- **`index-advisor`, redundant indexes.** An index is called redundant only when
+  another usable one on the same table has the same access method and `WHERE`
+  condition, and starts with the same keys: column or expression, operator class,
+  collation and sort order. Its `INCLUDE` columns must be in the other one too.
+  Only a B-tree can cover a shorter one. An index that is unique, backs a
+  constraint, is the replica identity or belongs to a partitioned index is never
+  in the list, used or not. `UNUSED` counts scans on this server since its
+  statistics began. A standby counts its own.
+- **`index-advisor`, bloat.** The estimate compares the size of a B-tree with that
+  of a fresh one, from the row count, the fillfactor and the column widths that
+  `ANALYZE` measured. Without those widths there is no estimate, and the report
+  says how many indexes that concerns.
+- **`index-advisor`, foreign keys.** An index supports a foreign key when it
+  begins with its columns in any order. A partial index does only when it leaves
+  out nothing but `NULL`. Partitions are listed one by one.
+- **`profile-queries`.** PostgreSQL picks the first `--limit` statements, at most
+  200, by the chosen order and after `--min-calls`. The totals are those of the
+  statements shown.
+- **`mask-rules`.** It judges columns by name and reads no values, so a column with
+  another name is not found. It lists the columns of every table, also those that
+  the role may not read. The e-mail rule keeps the domain, and the first two
+  characters of a name of four or more. Anything that is no plain address becomes
+  `***`.
+- **`browse`.** Each row is on exactly one page while the table does not change,
+  whatever the sort. Paging needs a primary key, so a view shows only its first
+  page. `--after` takes the key of the last row, and with `--sort` that row must
+  still exist. Paging is refused when `extra_float_digits` or `DateStyle` makes
+  the session round a value it would continue from.
+- **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a
+  view, with only a warning. If you named it, the exit code is `7`. For the whole
+  database it is `0`, and the message says that tables were skipped.
 
 ## Authentication
 
@@ -1189,7 +1227,9 @@ write. `EXPLAIN` is a read, but `EXPLAIN ANALYZE` (in either the word form or th
 parenthesised option list) executes its statement, so it is judged by that
 statement: `EXPLAIN ANALYZE DELETE ...` is destructive. `SELECT ... INTO` creates
 a table and counts as a change of structure. It cannot see inside a function, so
-`SELECT wipe_all()` is a read as far as it can tell. **It is
+`SELECT wipe_all()` is a read as far as it can tell. The one function
+it knows is `pg_terminate_backend`: a statement that calls it ends a session, and
+asks first on production. `--read-only` does not stand in for that answer. **It is
 advisory and is described that way wherever it appears.**
 
 The maintenance screen (`Ctrl+K >`) and the routine runner (`Ctrl+K (`) send
@@ -1446,8 +1486,11 @@ retention limits, not incoming-frame, aggregate-result or process-memory limits.
 
 Client omission, shortening and abandoned-delivery counts use explicit exact,
 lower-bound or unknown wording. Scripted formats keep stdout data unchanged.
-JSON success adds one client status object on stderr when needed; a JSON error
-keeps its existing single diagnostic object with additive `notice_report`.
+`ignatius query` writes the messages themselves, such as `NOTICE` and `WARNING`,
+to stderr as `psql` does. With `--format json` they are the `notices` of the one
+status object on stderr. JSON success adds that object when needed; a JSON error
+keeps its existing single diagnostic object with additive `notice_report` and
+`notices`.
 Plain mode adds accounting before its next prompt/interaction or exit. A closed
 or failed output stream does not establish that a report was visibly delivered.
 Public payload-only stream/explain/connect compatibility APIs do not return
@@ -1772,6 +1815,16 @@ Result-set ordinals exclude command-only statements. A successful prefix keeps
 its disclosure before a later query error; the actual error/exit code is
 preserved. Table and JSON already carry their in-band counts. Successful query
 execution remains exit zero even when client retention is explicitly limited.
+
+`--format json` and `ndjson` refuse a result in which two columns have the same
+name, with exit `2`, because a JSON object keeps one value for each name. Give each
+column a name with `AS`. The refusal comes after the SQL was sent, as the names are
+not known before. The JSON copies and exports of the Results pane refuse it too.
+`csv` and `tsv` keep every column.
+
+`ignatius analytics --format parquet` holds the result in memory, up to
+`query.max-buffered-rows`, 10000 by default. When that does not hold every row it
+writes no file and exits `9`. `analytics` reads one result set and refuses more.
 
 `--format insert` is deliberately explicit: it requires a non-empty
 `--insert-table TABLE` and rejects `--no-header`. The table and every result

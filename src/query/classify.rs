@@ -30,6 +30,8 @@ use crate::query::statements::{
 pub enum Impact {
     /// Appears to read only.
     Read,
+    /// Appears to end another session, which undoes its open transaction.
+    EndsSession,
     /// Appears to change rows.
     Write,
     /// Appears to change or remove a schema object, or grant rights.
@@ -44,6 +46,7 @@ impl Impact {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Read => "reads",
+            Self::EndsSession => "ends a session",
             Self::Write => "writes",
             Self::Structural => "changes structure",
             Self::Destructive => "destroys data",
@@ -85,6 +88,35 @@ fn legacy_impact(sql: &str) -> Impact {
 }
 
 fn classify_in(statement: &Statement, strings: Strings) -> Impact {
+    let impact = classify_words(statement, strings);
+    // The one function that is looked for by name, because the activity screen
+    // drafts it. A statement that is only planned does not call it, and one that
+    // EXPLAIN executes was judged on its own.
+    if impact == Impact::Read
+        && leading_words(&statement.text, strings)
+            .first()
+            .is_some_and(|first| first != "explain")
+        && calls_terminate(&strip_comments_in(&statement.text, strings))
+    {
+        return Impact::EndsSession;
+    }
+    impact
+}
+
+/// Whether the text holds a call of `pg_terminate_backend`, quoted or not.
+fn calls_terminate(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.match_indices("pg_terminate_backend")
+        .any(|(at, name)| {
+            let rest = &text[at + name.len()..];
+            rest.strip_prefix('"')
+                .unwrap_or(rest)
+                .trim_start()
+                .starts_with('(')
+        })
+}
+
+fn classify_words(statement: &Statement, strings: Strings) -> Impact {
     let words = leading_words(&statement.text, strings);
     let Some(first) = words.first().map(String::as_str) else {
         return Impact::Read;
@@ -188,6 +220,10 @@ pub fn classify_sql(sql: &str) -> Impact {
 /// do none of that, so only those are listed, and anything else is `false`.
 #[must_use]
 pub fn read_only_session_binds(sql: &str) -> bool {
+    // Read-only is about data. It does not stop a call that ends a session.
+    if calls_terminate(&strip_comments_in(sql, Strings::Standard)) {
+        return false;
+    }
     single_statement(sql).is_some_and(|statement| {
         leading_words(&statement.text, Strings::Standard)
             .first()

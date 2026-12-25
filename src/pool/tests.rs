@@ -43,12 +43,12 @@ fn test_server_connection_stats_calculations() {
 fn test_pool_report_aggregates() {
     let report = PoolReport {
         is_pgbouncer: true,
-        server_stats: ServerConnectionStats {
+        server_stats: Some(ServerConnectionStats {
             total_connections: 20,
             max_connections: 100,
             superuser_reserved_connections: 3,
             ..Default::default()
-        },
+        }),
         pools: vec![
             PgBouncerPool {
                 database: "app_db".to_string(),
@@ -91,6 +91,7 @@ fn test_pool_report_aggregates() {
             state: "active".to_string(),
             duration_seconds: 4.5,
         }],
+        ..Default::default()
     };
 
     assert_eq!(report.total_client_active(), 20);
@@ -179,21 +180,47 @@ fn the_report_escapes_every_server_text() {
 #[test]
 fn hidden_connections_use_headroom_and_are_explained() {
     let mut report = PoolReport {
-        server_stats: ServerConnectionStats {
+        server_stats: Some(ServerConnectionStats {
             total_connections: 90,
             hidden: 89,
             active: 1,
             max_connections: 100,
             superuser_reserved_connections: 3,
             ..Default::default()
-        },
+        }),
         ..Default::default()
     };
     let text = report.render_table(PoolSection::All);
     assert!(text.contains("Connections: 90/100"), "{text}");
     assert!(text.contains("Hidden: 89 of these connections"), "{text}");
 
-    report.server_stats.hidden = 0;
+    report.server_stats.as_mut().expect("counts").hidden = 0;
     let text = report.render_table(PoolSection::All);
     assert!(!text.contains("Hidden"), "{text}");
+}
+
+#[test]
+fn no_limit_is_invented_when_the_server_did_not_give_one() {
+    let report = PoolReport {
+        is_pgbouncer: true,
+        not_available: vec![
+            MissingPart::new("server_stats", "no such view"),
+            MissingPart::new("waiting_clients", "no such view"),
+        ],
+        ..Default::default()
+    };
+    let text = report.render_table(PoolSection::All);
+    assert!(
+        text.contains("Connections: unknown | Headroom: unknown | Mode: PgBouncer"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("Not available: no such view").count(),
+        2,
+        "{text}"
+    );
+    assert!(!text.contains("100"), "{text}");
+    let json: serde_json::Value = serde_json::from_str(&report.render_json()).expect("JSON");
+    assert!(json["server_stats"].is_null(), "{json}");
+    assert!(json["waiting_clients"].is_null(), "{json}");
 }
