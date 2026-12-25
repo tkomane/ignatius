@@ -467,6 +467,11 @@ mod steps {
                 .args(["-c", "tag.gpgsign=false"])
                 .args(args)
                 .current_dir(self.bench.path("source"))
+                // A git hook exports these, and they would name the real repository.
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .env_remove("GIT_COMMON_DIR")
                 .output()
                 .expect("run git");
             assert!(output.status.success(), "git {args:?}: {output:?}");

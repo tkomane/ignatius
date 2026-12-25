@@ -283,6 +283,11 @@ fn repository_with_one_commit() -> (std::path::PathBuf, impl Fn(&[&str])) {
             .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
             .args(args)
             .current_dir(&work)
+            // A git hook exports these, and they would name the real repository.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
             .stdout(std::process::Stdio::null())
             .status()
             .expect("run git");

@@ -936,6 +936,11 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
             .args(["-c", "user.email=fixture@example.invalid"])
             .args(args)
             .current_dir(dir.path())
+            // A git hook exports these, and they would name the real repository.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
             .stdout(std::process::Stdio::null())
             .status()
             .expect("run git");
