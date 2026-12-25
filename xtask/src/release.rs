@@ -1943,7 +1943,7 @@ fn source_identity(root: &Path, tagged: bool) -> Result<(String, String), String
     if !is_revision(&revision) {
         return Err("git returned an invalid HEAD revision".to_owned());
     }
-    let status = git_output(root, &["status", "--porcelain"])?;
+    let status = git_output(root, &["--no-optional-locks", "status", "--porcelain"])?;
     let attached = Command::new("git")
         .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
         .current_dir(root)

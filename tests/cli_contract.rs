@@ -1096,10 +1096,8 @@ fn version_verbose_separates_product_source_and_build_identity() {
         command_stdout("git", &["rev-parse", "HEAD"]).trim(),
         "source revision is not the checked-out revision"
     );
-    let expected_state = if command_stdout("git", &["status", "--porcelain"])
-        .trim()
-        .is_empty()
-    {
+    let porcelain = command_stdout("git", &["--no-optional-locks", "status", "--porcelain"]);
+    let expected_state = if porcelain.trim().is_empty() {
         "clean"
     } else {
         "modified"
@@ -1121,6 +1119,78 @@ fn version_verbose_separates_product_source_and_build_identity() {
         identity_field(&text, "  compiler:"),
         command_stdout(&rustc, &["--version"]).trim()
     );
+}
+
+/// Cargo runs `build.rs` again when the Git index is newer than its last run, and
+/// then compiles all of Ignatius again. `git status` writes the index when a file's
+/// time has changed, so the script has to ask for the state without that.
+#[test]
+fn the_build_script_reads_the_source_state_without_writing_the_git_index() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let script = dir
+        .path()
+        .join(format!("build-script{}", env::consts::EXE_SUFFIX));
+    let compiled = Command::new(env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned()))
+        .args(["--edition", "2024", "-o"])
+        .arg(&script)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/build.rs"))
+        .output()
+        .expect("compile build.rs");
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+
+    let repository = dir.path().join("repository");
+    std::fs::create_dir(&repository).expect("a repository directory");
+    let run = |program: &std::path::Path, args: &[&str]| {
+        let output = Command::new(program)
+            .args(args)
+            .current_dir(&repository)
+            .output()
+            .expect("run in the repository");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        stdout(&output)
+    };
+    let git = std::path::Path::new("git");
+    let tracked = repository.join("tracked");
+    std::fs::write(&tracked, "unchanged").expect("a tracked file");
+    run(git, &["init", "--quiet"]);
+    run(git, &["add", "tracked"]);
+    run(
+        git,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--message=fixture",
+        ],
+    );
+    // The content stays the same, so only the recorded time is out of date.
+    std::fs::File::options()
+        .write(true)
+        .open(&tracked)
+        .and_then(|file| {
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+        })
+        .expect("change the file time");
+
+    let index = || std::fs::read(repository.join(".git/index")).expect("the index");
+    let before = index();
+    let identity = run(&script, &[]);
+    assert!(
+        identity.contains("IGNATIUS_SOURCE_CLEAN=clean"),
+        "{identity}"
+    );
+    assert!(
+        index() == before,
+        "build.rs wrote the index that it asks cargo to watch"
+    );
+    // An ordinary status does write it here, so the check above can fail.
+    run(git, &["status", "--porcelain"]);
+    assert!(index() != before, "this repository cannot show the defect");
 }
 
 #[test]

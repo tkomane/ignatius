@@ -9,7 +9,9 @@ use std::{path::Path, process::Command};
 
 fn main() {
     let revision = git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
-    let clean = match git(&["status", "--porcelain"]) {
+    // Without the flag, `git status` may write the index, which is watched below.
+    // The next cargo command would then compile everything again.
+    let clean = match git(&["--no-optional-locks", "status", "--porcelain"]) {
         Some(out) if out.is_empty() => "clean",
         Some(_) => "modified",
         None => "unknown",
