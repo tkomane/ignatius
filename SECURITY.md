@@ -115,8 +115,9 @@ posture:
 
 ## Supported versions
 
-Nothing is released, so nothing is supported. This section will list supported
-versions and their end dates once there is a release. See
+There is no stable release yet, so no version is supported. A fault in a test
+version such as `0.1.0-rc.1` is fixed in a later version. This section will list
+supported versions and their end dates once there is a stable release. See
 [docs/support/compatibility.md](docs/support/compatibility.md) for the validated
 platform and PostgreSQL server matrix (PostgreSQL 14-18 across macOS, Linux, and
 Windows).

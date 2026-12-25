@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+## [0.1.0-rc.1]
+
+25 December 2026. A test version: read its [release notes](release-notes/0.1.0-rc.1.md) first.
+
+- New: Test version `0.1.0-rc.1`, the first with binaries to download, for Apple silicon Macs, Windows x64 and Linux x64. Each has a checksum, a Sigstore signature and GitHub build provenance ([notes](release-notes/0.1.0-rc.1.md)).
+- New: For the owner, `.github/workflows/release-publish.yml` publishes a signed candidate. It is started by hand, checks every file again and needs the approval that [ADR-0008](docs/architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25) records. It is the only workflow that can write to the repository, and only in its last job.
 - Changed: For contributors, every pull request now gets tests from a dedicated principal QA engineer. The owner's own are merged on that sign-off and green checks, and all others wait for the owner ([how it works](docs/operations/agent-playbook.md#quality-assurance-on-every-pull-request)).
 - New: For contributors, `IGNATIUS_DEV_PORT` gives a git worktree its own pair of disposable PostgreSQL servers, so `cargo xtask test` and `cargo xtask verify` can run in several worktrees at once. Unset, every checkout still shares the pair on ports 55432 and 55433 ([local development](docs/operations/local-development.md#servers-for-one-checkout)).
 - Improved: For contributors, the `Test on macOS` check no longer fails because GitHub had no Mac to run it on. It asks for another one and stays pending meanwhile ([verification](docs/operations/verification.md)).
@@ -121,7 +127,6 @@ source can generate user-facing notes.
 - Changed: **In those two tables a line break inside a value or a notice now shows as `\n`, and a tab as `\t`, so each record is always one line.** A table written with `--output` holds the same escaped text. `--format json` still gives every value exactly.
 - Security: Error messages wrote the server's own words to the terminal as they came, for every command. Whoever could raise an exception or name a table could clear the screen or add a line that read as advice from Ignatius. The `connect --check` report and the messages of `ignatius maintain` did the same. Control and text-direction characters in them are now escaped. The `--json` form of an error is unchanged.
 - Changed: **When an error or a maintenance message runs over several lines, each line after the first now starts with `|`**, so it cannot pass for a line of the report around it. A tab in it shows as `\t`.
-- Known limitations: Other reports still print names or text from the server unescaped: `activity`, `wal-stats`, `audit`, `index-advisor`, `sync`, `replication`, `cluster`, `diff`, `diagram`, `seed`, `mask-rules`, `growth`, `partition`, `profile-queries`, `pool-stats` and `maintain progress`.
 - Fixed: `ignatius growth` failed with exit `70` when any table had no TOAST table, such as one with only integer columns. Such a table now shows 0 TOAST bytes. A table rewritten during the audit shows `?`, and `null` in JSON, because its TOAST size is not known then.
 - Fixed: Dropping an object while a report read it could end the report. `index-advisor`, `docs`, `diff`, `ddl`, the object tree and the definition view crashed, and `growth` and `partition` failed with exit `70`. The dropped object is now left out. When PostgreSQL itself raises an error for it, the report still ends, with that error and exit `7`. Run it again. `snapshot` recorded such an index or constraint with an empty definition, which a later check would report as drift.
 - Fixed: `ignatius profile-queries` crashed for a role without `pg_read_all_stats` as soon as another role had run a statement, and `ignatius maintain progress` crashed while another role ran `VACUUM`, `CLUSTER` or `CREATE INDEX`. The two screens in the workbench had the same fault. The hidden identifier is now `null` in JSON, and the hidden phase shows as `unknown`.
@@ -1654,6 +1659,9 @@ source can generate user-facing notes.
   reach inherited rows. A quoted relation named `"only"` still works.
 
 ## [0.1.0]
+
+Not released. These are the notes of the first development candidates, which came
+before `0.1.0-rc.1`.
 
 - Improved: the non-publishing candidate workflow now re-verifies all three
   target bundles and aggregates their records, archives and checksums into one
