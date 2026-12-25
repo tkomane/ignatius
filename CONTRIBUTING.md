@@ -43,6 +43,8 @@ decision, once the QA engineer has signed them off and every check is green.
   production file: CodeQL excludes test paths from analysis, and the production
   file is what the scanner should read.
 - Documentation and release notes updated in the same commit as the behaviour.
+- A record of the work, when it needs one, in a file of its own in
+  `docs/status/entries/`. [How](docs/status.md#where-a-new-entry-goes)
 - Nothing that weakens a constitutional principle. If a principle is genuinely
   wrong, amend it explicitly rather than routing around it.
 

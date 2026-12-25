@@ -33,6 +33,7 @@ replace their completion evidence or authorize public releases or destructive ac
 | Why is it built this way? | `docs/architecture/decisions/` |
 | What does this release actually support? | `docs/support/compatibility.md` |
 | What is the state right now? | `docs/status.md` |
+| What was done, and how was it checked? | `docs/status/entries/`, and `docs/status/archive/` for older entries |
 | What is the product called? | `src/branding.rs`, nowhere else |
 | What do the exit codes mean? | `src/exit_code.rs`, mirrored in the compatibility doc |
 
@@ -68,6 +69,14 @@ shipped code.
   `diagnostics::redaction`. There is one redaction implementation; do not add a
   second.
 - A new credential route needs a threat-model update in the same change.
+
+## Recording status
+
+- Give each dated entry a file of its own, `docs/status/entries/YYYY-MM-DD-short-title.md`,
+  so that parallel pull requests do not collide.
+- Change `docs/status.md` only when something on it stops being true. It is a page, not
+  a log: a test fails when it reaches 200 lines or 16 KiB.
+- Search the archive with `git grep`. Do not read it whole, and do not add to it.
 
 ## Preserving other people's work
 

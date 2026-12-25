@@ -25,7 +25,8 @@ A pull request that the owner did not open also waits for the owner.
 ## Checks
 
 - [ ] Documentation and `CHANGELOG.md` updated in this change, if behaviour changed
-- [ ] `specs/` and `docs/status.md` updated, if this completes or opens a task
+- [ ] `specs/` updated, if this completes or opens a task
+- [ ] Dated entry in its own file in `docs/status/entries/`, and `docs/status.md` changed only if it is no longer true
 - [ ] No new colour-only or icon-only meaning
 - [ ] No secret in source, fixtures, logs or commit messages
 - [ ] No silent fallback added: no retry, downgrade, ignored parameter or implicit migration
