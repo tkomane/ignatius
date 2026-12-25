@@ -14,6 +14,8 @@ use std::process::{Command, Output};
 
 #[path = "support/live_tls.rs"]
 mod live_tls;
+#[path = "support/own_repository.rs"]
+mod own_repository;
 #[path = "support/pooler.rs"]
 mod pooler;
 
@@ -1140,8 +1142,9 @@ fn the_build_script_reads_the_source_state_without_writing_the_git_index() {
 
     let repository = dir.path().join("repository");
     std::fs::create_dir(&repository).expect("a repository directory");
-    let run = |program: &std::path::Path, args: &[&str]| {
-        let output = Command::new(program)
+    let run = |program: &str, args: &[&str]| {
+        // Below a git hook, git would otherwise act on the repository being pushed.
+        let output = own_repository::command(program)
             .args(args)
             .current_dir(&repository)
             .output()
@@ -1149,7 +1152,8 @@ fn the_build_script_reads_the_source_state_without_writing_the_git_index() {
         assert!(output.status.success(), "{args:?}: {}", stderr(&output));
         stdout(&output)
     };
-    let git = std::path::Path::new("git");
+    let script = script.to_str().expect("a UTF-8 path");
+    let git = "git";
     let tracked = repository.join("tracked");
     std::fs::write(&tracked, "unchanged").expect("a tracked file");
     run(git, &["init", "--quiet"]);
@@ -1179,7 +1183,7 @@ fn the_build_script_reads_the_source_state_without_writing_the_git_index() {
 
     let index = || std::fs::read(repository.join(".git/index")).expect("the index");
     let before = index();
-    let identity = run(&script, &[]);
+    let identity = run(script, &[]);
     assert!(
         identity.contains("IGNATIUS_SOURCE_CLEAN=clean"),
         "{identity}"

@@ -1944,9 +1944,8 @@ fn source_identity(root: &Path, tagged: bool) -> Result<(String, String), String
         return Err("git returned an invalid HEAD revision".to_owned());
     }
     let status = git_output(root, &["--no-optional-locks", "status", "--porcelain"])?;
-    let attached = Command::new("git")
+    let attached = git_in(root)
         .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .current_dir(root)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -1970,10 +1969,27 @@ fn is_tagged_for(root: &Path, version: &str) -> Result<bool, String> {
     Ok(tags.lines().any(|tag| tag == expected))
 }
 
+/// Git for the repository at `root`, also below a git hook, which exports the
+/// repository it serves to every program it starts.
+fn git_in(root: &Path) -> Command {
+    let mut command = Command::new("git");
+    command.current_dir(root);
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
 fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
+    let output = git_in(root)
         .args(args)
-        .current_dir(root)
         .output()
         .map_err(|error| format!("could not run git {}: {error}", args.join(" ")))?;
     if !output.status.success() {
