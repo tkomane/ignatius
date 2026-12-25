@@ -29,9 +29,9 @@ must pass before it can merge. The pre-push hook runs the same gates locally
 first, so a failure is found in seconds rather than after a push.
 
 Every pull request also gets tests from a dedicated principal QA engineer, who did
-not write the change. They are added to your pull request. It is merged once the QA
-engineer has signed it off and every check is green, with no further review by the
-owner.
+not write the change. They are added to your pull request. The owner then decides
+whether to merge it. Only the owner's own pull requests are merged without that
+decision, once the QA engineer has signed them off and every check is green.
 
 ## What a good change looks like
 

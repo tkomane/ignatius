@@ -310,8 +310,8 @@ milestones and external blockers named in Sequencing below.
    review on a different model family, serialized verification, evidence
    recorded before boxes are checked, quota stops as checkpoints.
 6. Land through the pull-request gate. The lead may branch, commit, push and
-   open the pull request, and merges it once the principal QA engineer has
-   signed it off and every check is green
+   open the pull request, from the owner's GitHub account, and merges it once the
+   principal QA engineer has signed it off and every check is green
    ([rule](../operations/agent-playbook.md#quality-assurance-on-every-pull-request)).
    Tags and releases stay owner-only.
 7. Update `docs/status.md`, this document's charter state, and the

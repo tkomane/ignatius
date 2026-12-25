@@ -15,6 +15,7 @@ Report these separately. A skipped test is a skip, not a pass.
 ## Separate QA pass
 
 Written by the principal QA engineer, not by the author. Without it, do not merge.
+A pull request that the owner did not open also waits for the owner.
 
 - [ ] Tests added by the QA engineer:
 - [ ] Signed off at commit:

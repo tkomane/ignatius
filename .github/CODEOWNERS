@@ -1,3 +1,4 @@
-# No review is requested from anyone, on purpose. A pull request is merged when the
-# principal QA engineer has signed it off and every check is green. The owner does
-# not review pull requests (AGENTS.md, "Getting a change merged").
+# GitHub asks the owner here for a review of pull requests that others opened. Those
+# wait for the owner. GitHub never asks an author, so the owner's own pull requests
+# go in on the QA sign-off and green checks (AGENTS.md, "Getting a change merged").
+* @tkomane

@@ -1,20 +1,20 @@
 <!--
 Sync Impact Report
-- Version change: 1.2.0 -> 1.3.0
+- Version change: 1.3.0 -> 1.3.1
 - Modified sections:
-  - Development Workflow: every pull request carries tests from a dedicated
-    principal QA engineer, and one that passes every QA check is merged without
-    an owner review
+  - Development Workflow: only the owner's own pull requests are merged on the
+    QA sign-off and green checks. Anyone else's, a bot's included, waits for the
+    owner
   - Governance footer metadata (Last Amended 2026-12-25)
-- Reason: the owner set this rule on 2026-12-24 and applied it to all of Ignatius
-  on 2026-12-25
+- Reason: the owner limited the rule of 1.3.0 to their own pull requests on
+  2026-12-25. The repository is public, so 1.3.0 also covered strangers
 - Updated affected docs and contracts:
   - AGENTS.md, CLAUDE.md, CONTRIBUTING.md
   - .github/pull_request_template.md, .github/CODEOWNERS
   - .opencode/agent/qa.md
   - docs/operations/agent-playbook.md, docs/operations/agent-orchestration.md
   - docs/operations/verification.md, docs/product/feature-train.md
-  - tests/documentation_matches_the_build.rs
+  - tests/documentation_matches_the_build.rs, tests/qa_merge_rule_contract.rs
 - Deferred TODOs: none
 -->
 
@@ -203,11 +203,14 @@ and tactile affordances, never visual noise or ungrounded decoration:
 - Every pull request carries tests from a dedicated principal QA engineer, who
   did not write the change. This includes documentation, workflow and dependency
   changes.
-- A pull request that passes every QA check is merged. The owner does not review
-  pull requests. One that lacks the tests, the sign-off or a green check stays
-  open, whoever wrote it.
+- The owner's own pull request is merged when it passes every QA check, without a
+  review by the owner. Own means opened from the owner's GitHub account, by the
+  owner or by an agent that works for the owner. One that lacks the tests, the
+  sign-off or a green check stays open.
+- A pull request from anyone else, a bot such as Dependabot included, waits for
+  the owner, whatever QA and the checks say.
 - Commits are small and imperative and explain why. Agents may push verified
-  branches, open pull requests, and merge them into main under the two rules
+  branches, open pull requests, and merge them into main under the rules
   above. Signing, tagging, and publishing public releases still require explicit
   owner authority.
 
@@ -223,4 +226,4 @@ must either be removed or justified in writing in the relevant plan, in a
 
 Operational guidance for working in this repository lives in `CLAUDE.md`.
 
-**Version**: 1.3.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25
+**Version**: 1.3.1 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25
