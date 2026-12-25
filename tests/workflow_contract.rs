@@ -729,6 +729,33 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn the_smoke_test_runs_the_binary_that_the_platform_job_tested() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let ci = workflow_text(&root.join("ci.yml"));
+    let macos = workflow_text(&root.join("macos.yml"));
+    let step = "Terminal refusal and startup smoke test";
+
+    let shared = step_script(&job_block(&ci, "test"), step);
+    assert_eq!(step_script(&job_block(&macos, "test"), step), shared);
+    for expected in [
+        "ignatius=target/debug/ignatius\n",
+        "\"$ignatius\" version --verbose\n",
+        "\"$ignatius\" doctor\n",
+        "\"$ignatius\" connect \"postgres://",
+        "\"$ignatius\" query \"postgres://",
+        "\"$connect_status\" -ne 2",
+        "\"$query_status\" -ne 4",
+    ] {
+        assert!(shared.contains(expected), "the smoke test lost: {expected}");
+    }
+    assert!(
+        !shared.lines().any(|line| line.trim().starts_with("cargo ")),
+        "a cargo command here can compile a binary that no other step tested"
+    );
+}
+
 /// Runs the real gate script against a fake `gh` that answers each request with
 /// the next line of a script, and repeats the last one.
 #[cfg(unix)]
