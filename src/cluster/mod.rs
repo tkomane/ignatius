@@ -1141,11 +1141,74 @@ pub fn mask_options(options: &[String]) -> Vec<String> {
 /// Generates a reviewed `ALTER SYSTEM SET` statement (never auto-executed).
 #[must_use]
 pub fn alter_system_sql(name: &str, value: &str) -> String {
-    format!(
-        "ALTER SYSTEM SET {} = {};",
-        quote_qualified_name(name),
+    let value = if is_quoted_list_setting(name) && !value.trim().is_empty() {
+        split_quoted_list(value)
+            .iter()
+            .map(|item| quote_literal(item))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
         quote_literal(value)
-    )
+    };
+    format!("ALTER SYSTEM SET {} = {value};", quote_qualified_name(name))
+}
+
+/// Settings that hold a list of names, each quoted by PostgreSQL on its own
+/// (`GUC_LIST_QUOTE`, the list that `pg_dump` keeps too). One literal with the
+/// whole list would be one name, and a server with such a
+/// `shared_preload_libraries` does not start.
+fn is_quoted_list_setting(name: &str) -> bool {
+    [
+        "local_preload_libraries",
+        "search_path",
+        "session_preload_libraries",
+        "shared_preload_libraries",
+        "temp_tablespaces",
+        "unix_socket_directories",
+    ]
+    .iter()
+    .any(|known| known.eq_ignore_ascii_case(name))
+}
+
+/// Splits a list as PostgreSQL shows it: commas between items, and double quotes
+/// around an item that needs them, doubled inside.
+fn split_quoted_list(value: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut item = String::new();
+    let mut quoted = false;
+    let mut was_quoted = false;
+    let mut chars = value.chars().peekable();
+    let mut finish = |item: &mut String, was_quoted: &mut bool| {
+        let text = if *was_quoted {
+            std::mem::take(item)
+        } else {
+            std::mem::take(item).trim().to_owned()
+        };
+        if *was_quoted || !text.is_empty() {
+            items.push(text);
+        }
+        *was_quoted = false;
+    };
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                item.push('"');
+            }
+            '"' if quoted => quoted = false,
+            '"' if item.trim().is_empty() && !was_quoted => {
+                item.clear();
+                quoted = true;
+                was_quoted = true;
+            }
+            ',' if !quoted => finish(&mut item, &mut was_quoted),
+            // Space after a closing quote belongs to no item.
+            c if !quoted && was_quoted && c.is_whitespace() => {}
+            c => item.push(c),
+        }
+    }
+    finish(&mut item, &mut was_quoted);
+    items
 }
 
 /// Generates the reviewed PostgreSQL configuration reload statement (never auto-executed).

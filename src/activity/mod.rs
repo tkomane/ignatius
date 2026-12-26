@@ -214,7 +214,9 @@ impl ServerActivitySnapshot {
     ///
     /// Root nodes (`depth = 0`) are backends that block at least one other backend
     /// and are not themselves blocked by any known backend. Waiters appear indented
-    /// underneath their blocker(s), with cycle detection to guarantee termination.
+    /// underneath their blocker. A backend that waits for several others is listed
+    /// once: PostgreSQL reports everyone ahead of it in the queue, and one line for
+    /// each way through that queue doubles with every waiter.
     #[must_use]
     pub fn lock_blocker_tree(&self) -> Vec<LockTreeNode> {
         let by_pid: BTreeMap<i32, &BackendProcess> =
@@ -250,19 +252,10 @@ impl ServerActivitySnapshot {
         roots.sort_unstable();
 
         let mut nodes = Vec::new();
-        let mut visited_path = BTreeSet::new();
         let mut emitted = BTreeSet::new();
 
         for root_pid in roots {
-            Self::append_lock_subtree(
-                root_pid,
-                0,
-                &by_pid,
-                &dependents,
-                &mut visited_path,
-                &mut emitted,
-                &mut nodes,
-            );
+            Self::append_lock_subtree(root_pid, 0, &by_pid, &dependents, &mut emitted, &mut nodes);
         }
 
         // Also include any blocked backend whose blocker was not in `roots`.
@@ -273,7 +266,6 @@ impl ServerActivitySnapshot {
                     0,
                     &by_pid,
                     &dependents,
-                    &mut visited_path,
                     &mut emitted,
                     &mut nodes,
                 );
@@ -288,14 +280,12 @@ impl ServerActivitySnapshot {
         depth: usize,
         by_pid: &BTreeMap<i32, &BackendProcess>,
         dependents: &BTreeMap<i32, BTreeSet<i32>>,
-        visited_path: &mut BTreeSet<i32>,
         emitted: &mut BTreeSet<i32>,
         out: &mut Vec<LockTreeNode>,
     ) {
-        if !visited_path.insert(pid) {
+        if !emitted.insert(pid) {
             return;
         }
-        emitted.insert(pid);
         let children: Vec<i32> = dependents
             .get(&pid)
             .map(|set| set.iter().copied().collect())
@@ -330,17 +320,8 @@ impl ServerActivitySnapshot {
         });
 
         for child_pid in children {
-            Self::append_lock_subtree(
-                child_pid,
-                depth + 1,
-                by_pid,
-                dependents,
-                visited_path,
-                emitted,
-                out,
-            );
+            Self::append_lock_subtree(child_pid, depth + 1, by_pid, dependents, emitted, out);
         }
-        visited_path.remove(&pid);
     }
 
     /// Generates a safe, reviewed SQL statement to cancel (`pg_cancel_backend`)
@@ -498,10 +479,14 @@ impl ServerActivitySnapshot {
                         } else {
                             "WAITING"
                         };
+                        let blocks = match node.blocking_pids.len() {
+                            0 => String::new(),
+                            count => format!(" blocks={count}"),
+                        };
                         let lock_note = node.backend.lock_summary.as_deref().unwrap_or("-");
                         let _ = writeln!(
                             out,
-                            "{prefix}[{role_tag}] PID {pid} ({user}) state={state} wait={wait} lock={lock_note} age={age} | {query}",
+                            "{prefix}[{role_tag}] PID {pid} ({user}) state={state} wait={wait} lock={lock_note} age={age}{blocks} | {query}",
                             pid = node.backend.pid,
                             user = node.backend.username,
                             state = node.backend.state,

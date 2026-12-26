@@ -437,6 +437,7 @@ fn threshold_parse_loose_and_exceeds_threshold() {
     let info_only = SnapshotDiffReport {
         expected_fingerprint: "a".to_owned(),
         actual_fingerprint: "b".to_owned(),
+        incomplete: false,
         fingerprints_match: false,
         findings: vec![DriftFinding {
             severity: DriftSeverity::Info,
@@ -588,4 +589,29 @@ fn renderers_emit_strictly_plain_ascii_and_escape_hostile_input() {
 
     let parsed: serde_json::Value = serde_json::from_str(&json_out).expect("valid JSON");
     assert_eq!(parsed["fingerprints_match"], serde_json::Value::Bool(false));
+}
+
+#[test]
+fn a_comparison_that_reached_a_limit_never_says_no_drift() {
+    let mut full = SchemaSnapshot::new(None);
+    for n in 0..=MAX_SNAPSHOT_TABLES {
+        full.tables.push(TableSnapshot {
+            schema: "public".to_owned(),
+            name: format!("t{n:04}"),
+            columns: Vec::new(),
+            constraints: Vec::new(),
+            indexes: Vec::new(),
+            rls_enabled: false,
+            rls_forced: false,
+            policies: Vec::new(),
+        });
+    }
+    let mut changed = full.clone();
+    changed.tables.last_mut().expect("a table").name = "t9999".to_owned();
+    let report = diff_snapshots(&full.finalize(), &changed.finalize());
+    assert!(report.incomplete && report.is_inconclusive());
+    assert!(report.render_table().contains("INCOMPLETE"));
+    assert!(!report.render_table().contains("NO DRIFT"));
+    assert!(report.render_plain().contains("status=incomplete"));
+    assert!(report.render_json().contains("\"incomplete\": true"));
 }

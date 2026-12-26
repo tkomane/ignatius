@@ -12651,6 +12651,8 @@ fn render_schema_snapshot_overview(
     if let Some(diff) = &state.diff {
         let (status_label, status_tok) = if diff.has_drift() {
             ("DRIFT DETECTED", Token::Warning)
+        } else if diff.incomplete {
+            ("INCOMPLETE", Token::Warning)
         } else {
             ("NO DRIFT", Token::Success)
         };
@@ -12678,12 +12680,19 @@ fn render_schema_snapshot_overview(
         ));
 
         if diff.findings.is_empty() {
+            let (text, token) = if diff.incomplete {
+                (
+                    "  Not every object was compared. Filter by one schema to compare all of it.",
+                    Token::Warning,
+                )
+            } else {
+                (
+                    "  No schema drift findings between pinned baseline and current snapshot.",
+                    Token::Success,
+                )
+            };
             lines.push(bounded_row(
-                vec![(
-                    "  No schema drift findings between pinned baseline and current snapshot."
-                        .to_owned(),
-                    theme.style(Token::Success),
-                )],
+                vec![(text.to_owned(), theme.style(token))],
                 body_width,
                 unicode,
                 None,

@@ -285,7 +285,14 @@ impl SecurityAuditSnapshot {
                 let roles = if p.roles.is_empty() {
                     "PUBLIC".to_owned()
                 } else {
-                    p.roles.join(", ")
+                    p.roles
+                        .iter()
+                        .map(|role| match role.as_str() {
+                            "PUBLIC" => role.clone(),
+                            _ => quote_identifier(role),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 };
                 let using_clause = p
                     .using_expr

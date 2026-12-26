@@ -8796,7 +8796,11 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
     use std::fmt::Write as _;
 
     let mut out = String::new();
-    let _ = writeln!(out, "EXTENDED EXPLAIN SNAPSHOT: {}", snapshot.label);
+    let _ = writeln!(
+        out,
+        "EXTENDED EXPLAIN SNAPSHOT: {}",
+        crate::query::sanitize_for_display(&snapshot.label)
+    );
     let _ = writeln!(
         out,
         "Mode: {}",
@@ -8896,7 +8900,12 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
     if !snapshot.settings.is_empty() {
         out.push_str("\nNON-DEFAULT PLANNER SETTINGS\n");
         for (k, v) in &snapshot.settings {
-            let _ = writeln!(out, "  {k} = {v}");
+            let _ = writeln!(
+                out,
+                "  {} = {}",
+                crate::query::sanitize_for_display(k),
+                crate::query::sanitize_for_display(v)
+            );
         }
     }
 
@@ -8921,8 +8930,8 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
                 out,
                 "{:<8}  {:<24}  {:<18}  {:>10.2}  {:>10}  {:>10}  {:>10}",
                 node.path,
-                node.node_type,
-                target,
+                crate::query::sanitize_for_display(&node.node_type),
+                crate::query::sanitize_for_display(target),
                 node.total_cost,
                 rows,
                 format_opt_ms(node.actual_total_time_ms),
@@ -8938,7 +8947,11 @@ fn render_plan_snapshot_plain(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
     use std::fmt::Write as _;
 
     let mut out = String::new();
-    let _ = writeln!(out, "label={}", snapshot.label);
+    let _ = writeln!(
+        out,
+        "label={}",
+        crate::query::sanitize_for_display(&snapshot.label)
+    );
     let _ = writeln!(out, "analyzed={}", snapshot.analyzed);
     let _ = writeln!(
         out,
@@ -8979,7 +8992,12 @@ fn render_plan_snapshot_plain(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
         snapshot.wal_records, snapshot.wal_fpi, snapshot.wal_bytes
     );
     for (k, v) in &snapshot.settings {
-        let _ = writeln!(out, "setting: {k}={v}");
+        let _ = writeln!(
+            out,
+            "setting: {}={}",
+            crate::query::sanitize_for_display(k),
+            crate::query::sanitize_for_display(v)
+        );
     }
     for node in &snapshot.nodes {
         let target = node
@@ -8991,8 +9009,8 @@ fn render_plan_snapshot_plain(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
             out,
             "node[{}]: type={} target={} cost={:.2} plan_rows={} actual_rows={} time_ms={} shared_hit={} shared_read={} temp_written={} wal_bytes={}",
             node.path,
-            node.node_type,
-            target,
+            crate::query::sanitize_for_display(&node.node_type),
+            crate::query::sanitize_for_display(target),
             node.total_cost,
             node.plan_rows,
             node.actual_rows
@@ -9066,9 +9084,7 @@ fn run_plan_diff(
         PlanDiffOutput::Single(snapshot) => match args.format {
             CliTelemetryFormat::Table => render_plan_snapshot_table(&snapshot),
             CliTelemetryFormat::Plain => render_plan_snapshot_plain(&snapshot),
-            CliTelemetryFormat::Json => {
-                serde_json::to_string_pretty(&snapshot).unwrap_or_else(|_| "{}".to_owned())
-            }
+            CliTelemetryFormat::Json => snapshot.render_json(),
         },
     };
 
@@ -9903,6 +9919,18 @@ fn run_snapshot_check(
         )
         .map_err(io_diagnostic)?;
         return Ok(ExitCode::Findings);
+    }
+    if report.incomplete {
+        writeln!(
+            err,
+            "Schema drift check is incomplete: {}, with --schema.",
+            crate::snapshot::INCOMPLETE_NOTE
+        )
+        .map_err(io_diagnostic)?;
+        // A guard that did not see everything must not pass.
+        if !matches!(threshold, crate::snapshot::DriftFailThreshold::Never) {
+            return Ok(ExitCode::Findings);
+        }
     }
 
     Ok(ExitCode::Success)

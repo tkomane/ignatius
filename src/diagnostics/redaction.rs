@@ -151,13 +151,37 @@ fn collect_keyword_value_spans(input: &str, spans: &mut Vec<(usize, usize)>) {
             }
             i.min(bytes.len())
         } else {
-            bytes[value_start..]
-                .iter()
-                .position(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'&' | b'"'))
-                .map_or(bytes.len(), |p| value_start + p)
+            // `&` ends a value only in a URI's query, and `"` only where one was
+            // open before the keyword. Elsewhere both belong to the password.
+            let key_start = input[..idx].trim_end_matches([' ', '\t']).len() - key.len();
+            let in_query = key_start > 0 && matches!(bytes[key_start - 1], b'?' | b'&');
+            let in_quotes = bytes[..key_start].iter().filter(|b| **b == b'"').count() % 2 == 1;
+            // A shell or an environment file may put double quotes around the value.
+            let wrapped = (!in_quotes && bytes.get(value_start) == Some(&b'"'))
+                .then(|| bytes[value_start + 1..].iter().position(|b| *b == b'"'))
+                .flatten()
+                .map_or(value_start, |closing| value_start + 1 + closing + 1);
+            unquoted_value_end(bytes, wrapped, in_query, in_quotes)
         };
         spans.push((value_start, value_end));
     }
+}
+
+/// The end of an unquoted value. As in libpq, a backslash takes the next
+/// character into the value, a space included.
+fn unquoted_value_end(bytes: &[u8], start: usize, in_query: bool, in_quotes: bool) -> usize {
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if !in_query => i += 1,
+            b' ' | b'\t' | b'\n' | b'\r' => return i,
+            b'&' if in_query => return i,
+            b'"' if in_quotes => return i,
+            _ => {}
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 /// Header names whose value carries or contains a credential.

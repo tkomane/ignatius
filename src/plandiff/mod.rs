@@ -453,6 +453,15 @@ pub fn diff_plans(baseline: PlanSnapshot, candidate: PlanSnapshot) -> PlanDiffRe
     }
 }
 
+impl PlanSnapshot {
+    /// Renders one plan as JSON, in ASCII, so no name in it reaches the terminal raw.
+    #[must_use]
+    pub fn render_json(&self) -> String {
+        let raw = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_owned());
+        escape_json_to_ascii(&raw)
+    }
+}
+
 impl PlanDiffReport {
     /// Renders an aligned, strictly plain-ASCII comparison table and findings report.
     #[must_use]

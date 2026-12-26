@@ -184,3 +184,34 @@ fn the_report_and_the_comments_of_reviewed_scripts_escape_every_server_text() {
         assert!(sql.contains("\"x\nDROP TABLE users; --\""), "{sql}");
     }
 }
+
+#[test]
+fn the_row_security_script_quotes_every_role() {
+    let policy = |roles: &[&str]| TableRlsAudit {
+        schema: "public".to_owned(),
+        table: "orders".to_owned(),
+        owner: "owner".to_owned(),
+        rls_enabled: true,
+        rls_forced: false,
+        policies: vec![RlsPolicyEntry {
+            schema: "public".to_owned(),
+            table: "orders".to_owned(),
+            policy_name: "p".to_owned(),
+            permissive: true,
+            roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+            command: "ALL".to_owned(),
+            using_expr: Some("true".to_owned()),
+            with_check_expr: None,
+        }],
+    };
+    let sql = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&policy(&[
+        "app; DROP TABLE orders; --",
+        "Mixed",
+    ]));
+    assert!(
+        sql.contains("TO \"app; DROP TABLE orders; --\", \"Mixed\""),
+        "{sql}"
+    );
+    let everyone = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&policy(&["PUBLIC"]));
+    assert!(everyone.contains("TO PUBLIC\n"), "{everyone}");
+}

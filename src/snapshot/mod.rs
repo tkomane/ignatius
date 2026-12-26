@@ -26,6 +26,9 @@ pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 /// Maximum number of tables retained in a single schema snapshot.
 pub const MAX_SNAPSHOT_TABLES: usize = 500;
 
+/// Why a comparison can be incomplete, for every place that has to say so.
+pub const INCOMPLETE_NOTE: &str = "a snapshot reached its limit (500 tables, 5000 columns or fewer of another kind). Compare one schema at a time";
+
 /// Maximum number of columns retained across all tables in a snapshot.
 pub const MAX_SNAPSHOT_COLUMNS: usize = 5000;
 
@@ -574,6 +577,9 @@ pub struct SnapshotDiffReport {
     pub actual_fingerprint: String,
     /// True when `expected_fingerprint == actual_fingerprint`.
     pub fingerprints_match: bool,
+    /// True when a snapshot reached its limit, so part of a schema was not compared.
+    #[serde(default)]
+    pub incomplete: bool,
     /// Deterministically ordered list of detected schema drift findings.
     pub findings: Vec<DriftFinding>,
     /// Number of `Breaking` findings.
@@ -602,12 +608,21 @@ impl SnapshotDiffReport {
         !self.fingerprints_match || !self.findings.is_empty()
     }
 
+    /// Returns `true` when nothing was found, but part of a schema was not compared.
+    /// Such a report must never be shown as "no drift".
+    #[must_use]
+    pub fn is_inconclusive(&self) -> bool {
+        self.incomplete && !self.has_drift()
+    }
+
     /// Renders a strictly plain-ASCII tabular drift report for terminal and CLI display.
     #[must_use]
     pub fn render_table(&self) -> String {
         let mut out = String::new();
         let status = if self.has_drift() {
             "DRIFT DETECTED"
+        } else if self.incomplete {
+            "INCOMPLETE"
         } else {
             "NO DRIFT"
         };
@@ -636,6 +651,9 @@ impl SnapshotDiffReport {
             self.info_count,
             self.findings.len()
         );
+        if self.incomplete {
+            let _ = writeln!(out, "Not compared:        {INCOMPLETE_NOTE}");
+        }
         out.push('\n');
         let _ = writeln!(out, "-- Findings ({}) --", self.findings.len());
         if self.findings.is_empty() {
@@ -685,8 +703,15 @@ impl SnapshotDiffReport {
         let _ = writeln!(
             out,
             "status={}",
-            if self.has_drift() { "drift" } else { "clean" }
+            if self.has_drift() {
+                "drift"
+            } else if self.incomplete {
+                "incomplete"
+            } else {
+                "clean"
+            }
         );
+        let _ = writeln!(out, "incomplete={}", self.incomplete);
         let _ = writeln!(out, "fingerprints_match={}", self.fingerprints_match);
         let _ = writeln!(
             out,
@@ -781,6 +806,7 @@ pub fn diff_snapshots(expected: &SchemaSnapshot, actual: &SchemaSnapshot) -> Sna
         expected_fingerprint,
         actual_fingerprint,
         fingerprints_match,
+        incomplete: expected_canon.truncated || actual_canon.truncated,
         findings,
         breaking_count,
         warning_count,

@@ -1822,6 +1822,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                                     "Captured {table_count} table(s); drift: {} breaking, {} warning, {} info",
                                     diff.breaking_count, diff.warning_count, diff.info_count
                                 )
+                            } else if diff.incomplete {
+                                format!(
+                                    "Captured {table_count} table(s); not every object was compared"
+                                )
                             } else {
                                 format!(
                                     "Captured {table_count} table(s); no drift vs pinned baseline"
