@@ -1021,7 +1021,7 @@ fn statement_outline_requires_editor_text_and_works_offline() {
     assert!(!action_is_available(&model, &Action::StatementOutline));
     assert_eq!(
         action_prerequisite(&model, &Action::StatementOutline),
-        Some("text in the editor".to_owned())
+        Some("write SQL in the editor first".to_owned())
     );
 
     model.editor.set_text("SELECT 1;");

@@ -9,6 +9,8 @@ source can generate user-facing notes.
 ## Unreleased
 
 - Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
+- Fixed: Every key after `Ctrl+K` now says why it did nothing. `Ctrl+K d` with no object selected, for example, says "Select an object in the tree first." Before, more than 40 of the 59 keys changed nothing on screen in some state, such as before connecting, with an empty editor or while a query ran. The keys that run SQL do the same.
+- Fixed: In a terminal too short for all its keys, the `Ctrl+K` guide says which rows it shows and scrolls to the rest. At 80x24 it showed 22 of 59 keys and did not say that there were more.
 - New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. The virtual machines can be on an external disk. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
 - Fixed: For contributors, the tests of the query plan view no longer fail when the test server cleaned its catalog a moment before.
 - Changed: The program for Apple silicon Macs is built on an Intel Mac at GitHub, and then run on Apple silicon before a release. A release needs one of GitHub's scarce Apple silicon Macs for a few minutes, not four for up to an hour ([why the bytes differ](docs/operations/release.md#where-the-apple-silicon-archive-is-built)).

@@ -2361,7 +2361,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::FormatBuffer => "SQL in the editor".to_owned(),
         Action::OpenConnectionPicker => {
             if model.connection_profiles.is_empty() {
-                "a named profile in config.toml".to_owned()
+                "add a named profile to config.toml first".to_owned()
             } else if model
                 .query_bench
                 .as_ref()
@@ -2635,15 +2635,9 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         Action::RefreshResult => retained_result_refresh_source(model)
             .err()
             .unwrap_or_else(|| "an eligible retained result".to_owned()),
-        Action::ToggleExpandedRow | Action::ToggleInspector => {
-            if ctx.focus != Focus::Results {
-                "focus the Results pane".to_owned()
-            } else {
-                "retained result rows".to_owned()
-            }
-        }
-        Action::SaveQuery => "SQL in the editor".to_owned(),
-        Action::ExportRows => "retained rows on screen".to_owned(),
+        Action::ToggleExpandedRow | Action::ToggleInspector => rows_prerequisite(model),
+        Action::SaveQuery => "write SQL in the editor first".to_owned(),
+        Action::ExportRows => rows_prerequisite(model),
         Action::OpenQuery => "a saved query to open".to_owned(),
         Action::RemoveSavedQuery => "a saved query to remove".to_owned(),
         Action::PreparePsqlCommand => "an available command picker".to_owned(),
@@ -2654,7 +2648,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             .unwrap_or(crate::app::palette::PSQL_REMOVAL_UNAVAILABLE)
             .to_owned(),
         Action::ShowDefinition | Action::ShowDependencies => {
-            "a selected object in the tree".to_owned()
+            "select an object in the tree first".to_owned()
         }
         Action::ObjectSelectPreview | Action::ObjectCountRows => {
             if ctx.focus != Focus::Objects {
@@ -2873,7 +2867,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             }
         }
         Action::OpenHistory | Action::ToggleHistoryRecording => {
-            "history enabled in configuration".to_owned()
+            "statement history is off in config.toml".to_owned()
         }
         Action::OpenPalette
         | Action::SwitchTheme
@@ -2913,7 +2907,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             "an unrecovered crash session journal".to_owned()
         }
         Action::LintBuffer | Action::StatementOutline | Action::ToggleStatementComment => {
-            "text in the editor".to_owned()
+            "write SQL in the editor first".to_owned()
         }
         Action::FormatStatement
         | Action::WrapStatementInCte
@@ -3195,7 +3189,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "run a query that produces an available retained result to compare".to_owned()
             }
         }
-        Action::StopWatch => "an active psql \\watch loop".to_owned(),
+        Action::StopWatch => "no psql \\watch loop is running".to_owned(),
         Action::BeginPrefix
         | Action::Insert(_)
         | Action::Backspace
@@ -3817,6 +3811,20 @@ fn cell_update_action_is_available(model: &Model) -> bool {
                     .and_then(|row| row.get(model.selected_column))
                     .is_some()
         })
+}
+
+/// What a command on the rows of the Results pane still needs.
+fn rows_prerequisite(model: &Model) -> String {
+    if model.plan.is_visible() {
+        "close the query plan first"
+    } else if model.visible_result().is_none_or(|set| set.rows.is_empty()) {
+        "run a query that returns rows first"
+    } else if model.filtered_rows().is_empty() {
+        "no row matches the filter"
+    } else {
+        "focus the Results pane"
+    }
+    .to_owned()
 }
 
 fn plan_action_prerequisite(

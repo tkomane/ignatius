@@ -1635,6 +1635,83 @@ fn allocate_column_widths(needed: &[usize], avail: usize) -> Vec<usize> {
     widths
 }
 
+/// How the chord guide divides its keys over the rows that a terminal has.
+///
+/// Drawing and scrolling both ask here, so neither can count other rows than the
+/// other.
+pub(crate) struct ChordGuideRows {
+    columns: usize,
+    total: usize,
+    visible: usize,
+}
+
+impl ChordGuideRows {
+    /// The first row to show, which never leaves a gap at the end.
+    fn offset(&self, scroll: usize) -> usize {
+        scroll.min(self.total.saturating_sub(self.visible))
+    }
+
+    /// Where a key scrolls the guide to, or `None` when it has nothing to scroll
+    /// or the key does not scroll.
+    pub(crate) fn navigate(&self, scroll: usize, action: &crate::app::Action) -> Option<usize> {
+        use crate::app::Action;
+        use crate::app::message::Direction;
+
+        if self.total <= self.visible {
+            return None;
+        }
+        let from = self.offset(scroll);
+        let to = match action {
+            Action::Move(Direction::Up) => from.saturating_sub(1),
+            Action::Move(Direction::Down) => from + 1,
+            Action::MovePage(Direction::Up) => from.saturating_sub(self.visible),
+            Action::MovePage(Direction::Down) => from + self.visible,
+            Action::MoveLineStart | Action::MoveBufferStart => 0,
+            Action::MoveLineEnd | Action::MoveBufferEnd => self.total,
+            _ => return None,
+        };
+        Some(self.offset(to))
+    }
+}
+
+/// Fits the keys of the chord guide into `area`.
+pub(crate) fn chord_guide_rows(
+    chords: usize,
+    presentation: &Presentation,
+    area: Rect,
+) -> ChordGuideRows {
+    let fits = |rows: usize| rows.saturating_add(2) <= usize::from(area.height);
+    let columns = if fits(chords) {
+        1
+    } else if fits(chords.div_ceil(2)) && area.width >= 90 {
+        2
+    } else if area.width >= 114 {
+        3
+    } else if area.width >= 90 {
+        2
+    } else {
+        1
+    };
+    let total = chords.div_ceil(columns);
+    let height = chord_guide_area(total, area.width, presentation, area).height;
+    ChordGuideRows {
+        columns,
+        total,
+        visible: total.min(usize::from(height.saturating_sub(2))),
+    }
+}
+
+fn chord_guide_area(rows: usize, width: u16, presentation: &Presentation, area: Rect) -> Rect {
+    let height = u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(2);
+    overlay_box(
+        area,
+        presentation,
+        (width, height),
+        height.min(area.height),
+        OverlayAnchor::Bottom,
+    )
+}
+
 /// The popup that appears while a chord is waiting for its second key.
 ///
 /// Nothing here is on a timer: the reducer reads no clock, and a popup that
@@ -1642,6 +1719,7 @@ fn allocate_column_widths(needed: &[usize], avail: usize) -> Vec<usize> {
 pub(crate) fn render_chords(
     keymap: &Keymap,
     presentation: &Presentation,
+    scroll: usize,
     area: Rect,
     buf: &mut Buffer,
 ) {
@@ -1654,13 +1732,6 @@ pub(crate) fn render_chords(
         .chords()
         .map(|(key, _, description)| (crate::ui::keymap::chord_key_label(*key), *description))
         .collect();
-    let single_col_height = u16::try_from(chords.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let two_col_height = u16::try_from(chords.len().div_ceil(2))
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-
     let title_line = Line::from(vec![
         Span::styled(
             presentation.icon(Icon::Key).to_owned(),
@@ -1688,23 +1759,9 @@ pub(crate) fn render_chords(
         }
     };
 
-    let cols = if single_col_height <= area.height {
-        1
-    } else if two_col_height <= area.height && area.width >= 90 {
-        2
-    } else if area.width >= 114 {
-        3
-    } else if area.width >= 90 {
-        2
-    } else {
-        1
-    };
-
+    let guide = chord_guide_rows(chords.len(), presentation, area);
+    let cols = guide.columns;
     let columns = split_chord_columns(&chords, cols);
-    let row_count = columns.iter().map(|col| col.len()).max().unwrap_or(0);
-    let height = u16::try_from(row_count)
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
     let divider_str = format!(" {} ", presentation.glyphs.column_rule());
     let divider_width = display_width(&divider_str);
     let col_needed: Vec<usize> = columns
@@ -1731,13 +1788,7 @@ pub(crate) fn render_chords(
         }
     };
 
-    let chord_area = overlay_box(
-        area,
-        presentation,
-        (max_width, height),
-        height.min(area.height),
-        OverlayAnchor::Bottom,
-    );
+    let chord_area = chord_guide_area(guide.total, max_width, presentation, area);
     if chord_area.width < 4 || chord_area.height < 3 {
         return;
     }
@@ -1746,10 +1797,10 @@ pub(crate) fn render_chords(
     let inner_width = usize::from(chord_area.width.saturating_sub(2));
     let avail_col_width = inner_width.saturating_sub(divider_width * cols.saturating_sub(1));
     let col_widths = allocate_column_widths(&col_needed, avail_col_width);
-    let visible_rows = row_count.min(usize::from(chord_area.height.saturating_sub(2)));
+    let offset = guide.offset(scroll);
 
-    let mut lines = Vec::with_capacity(visible_rows);
-    for i in 0..visible_rows {
+    let mut lines = Vec::with_capacity(guide.visible);
+    for i in offset..offset + guide.visible {
         let mut spans = Vec::new();
         for (col_idx, col) in columns.iter().enumerate() {
             if col_idx > 0 {
@@ -1778,9 +1829,30 @@ pub(crate) fn render_chords(
         lines.push(Line::from(spans));
     }
 
-    Paragraph::new(lines)
-        .block(overlay_block_line(title_line, presentation))
-        .render(chord_area, buf);
+    let mut block = overlay_block_line(title_line, presentation);
+    if guide.visible < guide.total {
+        let position = format!(
+            " Rows {}-{} of {}",
+            offset + 1,
+            offset + guide.visible,
+            guide.total
+        );
+        let dash = if unicode { "\u{00b7}" } else { "-" };
+        let keys = keymap.scroll_keys();
+        let wordings = [
+            format!("{position} {dash} {keys} for more keys "),
+            format!("{position} {dash} {keys} "),
+            format!("{position} "),
+        ];
+        // The rows are counted at every size. How to move is said where it fits.
+        let wording = wordings
+            .iter()
+            .find(|wording| display_width(wording) <= inner_width)
+            .unwrap_or(&wordings[2]);
+        block = block.title_bottom(Line::styled(wording.clone(), theme.style(Token::Focus)));
+    }
+
+    Paragraph::new(lines).block(block).render(chord_area, buf);
 }
 pub(crate) fn render_help(
     model: &crate::app::Model,

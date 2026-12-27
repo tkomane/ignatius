@@ -5881,3 +5881,206 @@ fn the_production_review_says_when_only_the_string_setting_makes_it_destructive(
     assert!(shown.contains("This statement destroys data."), "{shown}");
     assert!(shown.contains("standard_conforming_strings"), "{shown}");
 }
+
+/// A model for every state in which a command after `Ctrl+K` can lack what it needs.
+fn states_that_refuse_chords() -> Vec<(&'static str, Model)> {
+    use crate::app::model::QueryPhase;
+
+    let ready = || connected_model(Environment::Local);
+    let empty = || {
+        let mut model = ready();
+        model.editor.set_text("");
+        model
+    };
+    let mut disconnected = Model::new(100);
+    disconnected.editor.set_text("SELECT 1;");
+    let mut history_off = ready();
+    history_off.history_disabled = true;
+    let mut failed_transaction = ready();
+    failed_transaction.transaction = crate::query::result::TransactionState::Failed;
+    let mut explain = ready();
+    explain.editor.set_text("EXPLAIN SELECT 1;");
+    let mut rows_elsewhere = ready();
+    with_rows(
+        &mut rows_elsewhere,
+        &["value"],
+        &[&[Cell::Text("7".into())]],
+    );
+
+    let mut states = vec![
+        ("disconnected", disconnected),
+        ("history off", history_off),
+        ("failed transaction", failed_transaction),
+        ("an EXPLAIN in the editor", explain),
+        ("rows, but focus elsewhere", rows_elsewhere),
+    ];
+    for focus in [Focus::Editor, Focus::Objects, Focus::Results] {
+        let mut blank = empty();
+        blank.focus = focus;
+        states.push(("nothing to work on", blank));
+        let mut running = ready();
+        running.focus = focus;
+        running.phase = QueryPhase::Running {
+            job: JobId(1),
+            statements: 1,
+        };
+        states.push(("a query runs", running));
+    }
+    states
+}
+
+/// `Ctrl+K d` with nothing selected used to do nothing and say nothing, and so did
+/// more than 40 of the 59 keys in one state or another. This presses every one.
+#[test]
+fn no_chord_leaves_the_screen_as_it_was() {
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    let mut silent = Vec::new();
+    for (width, height) in [(80, 24), (120, 40)] {
+        for (name, mut state) in states_that_refuse_chords() {
+            state.size = (width, height);
+            state.sidebar_visible = true;
+            let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, width, height);
+            let before = screen(&state);
+            for (key, action, _) in crate::ui::keymap::CHORDS {
+                let mut model = state.clone();
+                update(&mut model, Message::Action(Action::BeginPrefix));
+                let effects = update(&mut model, Message::Action(Action::Insert(*key)));
+                if effects.is_empty() && screen(&model) == before {
+                    silent.push(format!(
+                        "Ctrl+K {key} ({action:?}), {name}, focus {:?}, {width}x{height}",
+                        state.focus
+                    ));
+                }
+            }
+        }
+    }
+    assert!(silent.is_empty(), "say nothing:\n{}", silent.join("\n"));
+}
+
+#[test]
+fn a_refused_chord_names_what_it_needs_at_80x24() {
+    use crate::app::message::Direction;
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    for (key, reason) in [
+        ('d', "Select an object in the tree first."),
+        ('y', "Select an object in the tree first."),
+        ('n', "Add a named profile to config.toml first."),
+        (':', "No psql \\watch loop is running."),
+    ] {
+        let mut model = connected_model(Environment::Local);
+        model.size = (80, 24);
+        update(&mut model, Message::Action(Action::BeginPrefix));
+        assert!(update(&mut model, Message::Action(Action::Insert(key))).is_empty());
+        let p = presentation(ThemeChoice::Dark, false, GlyphTier::Ascii);
+        let text = render_to_string(&model, &Keymap::new(), &p, 80, 24);
+        assert!(text.contains(reason), "Ctrl+K {key}\n{text}");
+
+        // The next key takes the words away again.
+        update(&mut model, Message::Action(Action::Move(Direction::Right)));
+        assert_eq!(model.buffer_notice, None, "Ctrl+K {key}");
+    }
+}
+
+#[test]
+fn the_chord_guide_counts_its_rows_and_scrolls_to_every_key() {
+    use crate::app::message::Direction;
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    for (width, height, tier) in [
+        (80, 24, GlyphTier::Unicode),
+        (80, 24, GlyphTier::Ascii),
+        (100, 24, GlyphTier::Unicode),
+        (42, 12, GlyphTier::Unicode),
+        (40, 8, GlyphTier::Ascii),
+    ] {
+        let p = presentation(ThemeChoice::Dark, false, tier);
+        let mut model = connected_model(Environment::Local);
+        model.presentation = p.clone();
+        model.size = (width, height);
+        let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, width, height);
+
+        update(&mut model, Message::Action(Action::BeginPrefix));
+        let top = screen(&model);
+        assert!(top.contains("Rows 1-"), "{width}x{height}\n{top}");
+        if width >= 80 {
+            assert!(top.contains("Up/Down for more keys"), "{top}");
+        }
+
+        let mut seen = top.clone();
+        let mut previous = String::new();
+        while screen(&model) != previous {
+            previous = screen(&model);
+            assert!(update(&mut model, Message::Action(Action::Move(Direction::Down))).is_empty());
+            assert!(model.prefix_pending, "scrolling keeps the guide open");
+            seen.push_str(&screen(&model));
+        }
+        for (_, _, description) in crate::ui::keymap::CHORDS {
+            // A narrow guide shortens a description at its end.
+            let start: String = description.chars().take(14).collect();
+            assert!(seen.contains(&start), "{width}x{height}: {description}");
+        }
+
+        update(&mut model, Message::Action(Action::MoveLineStart));
+        assert_eq!(screen(&model), top, "Home returns to the first row");
+        update(
+            &mut model,
+            Message::Action(Action::MovePage(Direction::Down)),
+        );
+        assert_ne!(screen(&model), top);
+
+        // A key works from anywhere in the guide, and the next guide starts at its top.
+        update(&mut model, Message::Action(Action::Insert('=')));
+        assert_eq!(model.buffers.count(), 2);
+        update(&mut model, Message::Action(Action::BeginPrefix));
+        assert!(screen(&model).contains("Rows 1-"));
+        update(&mut model, Message::Action(Action::Dismiss));
+        assert!(!model.prefix_pending);
+    }
+}
+
+#[test]
+fn a_chord_guide_that_fits_counts_nothing() {
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    let mut model = connected_model(Environment::Local);
+    model.size = (120, 70);
+    update(&mut model, Message::Action(Action::BeginPrefix));
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    let text = render_to_string(&model, &Keymap::new(), &p, 120, 70);
+    assert!(text.contains("Rename the active buffer"), "{text}");
+    assert!(!text.contains("Rows 1-"), "{text}");
+}
+
+/// The keys that run SQL refuse in the same states.
+#[test]
+fn a_key_that_does_not_run_sql_says_why() {
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    for (name, mut state) in states_that_refuse_chords() {
+        state.size = (80, 24);
+        let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, 80, 24);
+        let before = screen(&state);
+        for action in [
+            Action::RunBuffer,
+            Action::RunStatement,
+            Action::RefreshResult,
+        ] {
+            let mut model = state.clone();
+            let effects = update(&mut model, Message::Action(action.clone()));
+            assert!(
+                !effects.is_empty() || screen(&model) != before,
+                "{action:?}, {name}, focus {:?}",
+                state.focus
+            );
+        }
+    }
+}
