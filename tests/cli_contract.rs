@@ -1944,7 +1944,18 @@ mod with_server {
     #[test]
     fn a_catalogue_report_goes_on_without_read_only_on_a_shared_session() {
         let uri = uri_or_skip!();
-        let pooled = pooled(&uri, 1, pooler::Lends::Transaction);
+        // Some of these reports read every index of a database, and another test may
+        // drop one at that moment, so this has a database of its own.
+        let name = format!("cli_reports_{}", std::process::id());
+        let create = format!("CREATE DATABASE {name}");
+        succeeds_with_config("", "", &["query", &uri, "-c", &create]);
+        let _database = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let own = format!("{server}/{name}");
+        let pooled = pooled(&own, 1, pooler::Lends::Transaction);
         let run = |arguments: &[&str]| binary().args(arguments).output().expect("run");
         let look = ["query", &pooled, "--format", "csv", "-c", LEFT_BEHIND];
         let before = stdout(&run(&look));

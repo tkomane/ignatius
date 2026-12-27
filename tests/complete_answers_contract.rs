@@ -507,17 +507,10 @@ fn the_index_advisor_keeps_what_enforces_and_what_differs() {
          CREATE INDEX partly_p ON partly (p) WHERE q > 1; \
          CREATE TABLE not_null (p int REFERENCES t (id)); \
          CREATE INDEX not_null_p ON not_null (p) WHERE p IS NOT NULL; ANALYZE t";
-    in_schema(&uri, setup, |client, schema| {
-        let report = json(&succeed(&["index-advisor", &uri, "--format", "json"]));
-        let mine = |list: &str| -> Vec<Value> {
-            report[list]
-                .as_array()
-                .expect(list)
-                .iter()
-                .filter(|entry| entry["schema"] == schema)
-                .cloned()
-                .collect()
-        };
+    // A database of its own, because the report reads every index: see the next test.
+    in_scratch_database(&uri, setup, |client, scratch| {
+        let report = json(&succeed(&["index-advisor", scratch, "--format", "json"]));
+        let mine = |list: &str| -> Vec<Value> { report[list].as_array().expect(list).clone() };
         let covered: Vec<(String, String)> = mine("redundant_indexes")
             .iter()
             .filter_map(|index| {
@@ -535,11 +528,11 @@ fn the_index_advisor_keeps_what_enforces_and_what_differs() {
                 ("c_again".to_owned(), "c".to_owned())
             ]
         );
-        let enforcing = client.run(&format!(
+        let enforcing = client.run(
             "SELECT indexrelid::regclass::text FROM pg_index JOIN pg_class ON oid = indexrelid \
-             WHERE relnamespace = '{schema}'::regnamespace \
-               AND (indisunique OR indisexclusion OR indisreplident)"
-        ));
+             WHERE relnamespace = 'public'::regnamespace \
+               AND (indisunique OR indisexclusion OR indisreplident)",
+        );
         assert_eq!(enforcing.len(), 5);
         for index in mine("redundant_indexes") {
             let name = index["index_name"].as_str().expect("a name");

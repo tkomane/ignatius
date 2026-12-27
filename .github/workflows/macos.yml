@@ -20,8 +20,8 @@ permissions:
 
 concurrency:
   # One group for a pull request, and one for each commit of main, so that the next
-  # merge never cancels the tests of this one.
-  group: macos-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  # merge never cancels the tests of this one. A version tag has a group of its own too.
+  group: macos-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:

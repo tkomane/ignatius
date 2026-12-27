@@ -130,6 +130,33 @@ impl Drop for Schema {
     }
 }
 
+/// A database that goes away with the test, for a report that reads every index or
+/// table: in the shared one another test may drop one at that moment.
+struct Database {
+    server: String,
+    uri: String,
+    name: String,
+}
+
+impl Database {
+    fn new(server: String, setup: &str) -> Self {
+        let name = unique("db");
+        sql(&server, &format!("CREATE DATABASE {name}"));
+        let (address, _) = server.rsplit_once('/').expect("a database in the URI");
+        let uri = format!("{address}/{name}");
+        let database = Self { server, uri, name };
+        sql(&database.uri, setup);
+        database
+    }
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        let drop = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name);
+        run(&["query", &self.server, "-c", &drop]);
+    }
+}
+
 /// A login role that goes away with the test. Drop it after its schema.
 struct Role {
     uri: String,
@@ -420,12 +447,11 @@ fn the_index_advisor_never_suggests_dropping_what_a_rule_stands_on() {
          CREATE TABLE parts (id int, d int, v int, PRIMARY KEY (id, d)) PARTITION BY RANGE (d); \
          CREATE TABLE parts_one PARTITION OF parts FOR VALUES FROM (0) TO (9); \
          CREATE INDEX parts_v ON parts (v); CREATE INDEX parts_one_spare ON parts_one (v)";
-    let Some(schema) = Schema::new("advice", setup) else {
-        return;
-    };
+    let Some(uri) = uri_or_skip() else { return };
+    let database = Database::new(uri, setup);
     let report: Value = serde_json::from_str(&succeed(&[
         "index-advisor",
-        &schema.uri,
+        &database.uri,
         "--format",
         "json",
     ]))
@@ -433,9 +459,6 @@ fn the_index_advisor_never_suggests_dropping_what_a_rule_stands_on() {
     let mut redundant = Vec::new();
     let mut listed = Vec::new();
     for index in report["redundant_indexes"].as_array().expect("a list") {
-        if index["schema"] != schema.name.as_str() {
-            continue;
-        }
         let name = index["index_name"].as_str().expect("a name").to_owned();
         if let Some(cover) = index["covering_index"].as_str() {
             redundant.push(format!("{name} -> {cover}"));

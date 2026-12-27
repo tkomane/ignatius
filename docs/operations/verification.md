@@ -82,7 +82,21 @@ A pull request from a fork gets a token that cannot re-run jobs, so there the
 gate can only report. The weekly CI run no longer includes macOS.
 
 A newer push cancels the running checks of the same pull request. On `main` each
-commit keeps its own, so a merge never shows the one before it as cancelled.
+commit keeps its own, so a merge never shows the one before it as cancelled. A
+version tag on that commit has checks of its own too.
+
+What can still turn a check red while the code is fine:
+
+- The weekly fixture check fails when Docker Hub has a newer PostgreSQL image than the
+  reviewed one. That asks for a review.
+- `Dependency advisories and licences` fails when somebody publishes an advisory for a
+  crate that is in use. That asks for an update.
+- An update by Dependabot fails for the licence texts from the commit that starts a
+  version until that version is recorded as published. Run
+  `python3 scripts/third-party-licenses.py` on it.
+- A download from GitHub, crates.io or a container registry fails, a job takes longer
+  than its limit, or GitHub withdraws a runner label. Run the job again, or change the
+  label.
 
 `macos.yml` restores the compiled dependencies that `main` saved. On a version tag
 it restores and saves none, so it needs no `cache-poisoning` exception, and

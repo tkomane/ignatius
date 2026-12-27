@@ -918,8 +918,9 @@ fn release_sign_workflow_is_non_publishing_and_pinned() {
         "id-token: write",
         "persist-credentials: false",
         "digest-mismatch: error",
-        "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4",
-        "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2",
+        // Dependabot moves these pins, and another test requires a full commit.
+        "sigstore/cosign-installer@",
+        "actions/attest-build-provenance@",
         "\"path\": (run.get(\"path\"), \".github/workflows/release.yml\")",
         "\"head_branch\": (run.get(\"head_branch\"), ref_name)",
         "cargo --locked xtask release manifest verify",
@@ -1223,7 +1224,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
     for expected in [
         "workflow_dispatch:",
         "schedule:",
-        "group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}",
+        "group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}",
         "cancel-in-progress: true",
         "cargo test --locked --workspace --all-targets --all-features",
         "cargo test --locked --workspace --doc --all-features",

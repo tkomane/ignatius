@@ -125,19 +125,51 @@ fn signing_uses_no_switch_that_cosign_has_deprecated() {
     assert_eq!(switches.iter().collect::<Vec<_>>(), expected);
 }
 
-/// Whether the version in Cargo.toml is out already, so that the next one has not
-/// been started.
-fn version_is_published() -> bool {
-    let catalogue: serde_json::Value =
-        serde_json::from_str(&read("release-notes/catalog.json")).expect("the catalogue");
-    catalogue["records"]
-        .as_array()
-        .expect("records")
-        .iter()
-        .any(|record| {
-            record["product_version"] == env!("CARGO_PKG_VERSION")
-                && record["status"] == "published"
-        })
+/// Whether a version is out already, so that the next one has not been started. One
+/// that was withdrawn later was out too.
+fn is_published(catalogue: &serde_json::Value, version: &str) -> bool {
+    let records = catalogue["records"].as_array().expect("records");
+    records.iter().any(|record| {
+        let steps = record["state_history"].as_array();
+        record["product_version"] == version
+            && steps.is_some_and(|steps| steps.iter().any(|step| step["to"] == "published"))
+    })
+}
+
+#[test]
+fn a_version_counts_as_published_from_its_record_on() {
+    let catalogue = |version: &str, path: &[&str]| {
+        let steps: Vec<_> = path
+            .windows(2)
+            .map(|step| serde_json::json!({"from": step[0], "to": step[1]}))
+            .collect();
+        serde_json::json!({"records": [{
+            "product_version": version, "status": path.last(), "state_history": steps,
+        }]})
+    };
+    for (path, expected) in [
+        (&["draft"][..], false),
+        (&["draft", "blocked"], false),
+        (&["draft", "candidate", "ready"], false),
+        (&["draft", "candidate", "withdrawn"], false),
+        (&["draft", "candidate", "ready", "published"], true),
+        (
+            &["draft", "candidate", "ready", "published", "withdrawn"],
+            true,
+        ),
+    ] {
+        assert_eq!(
+            is_published(&catalogue("1.2.3", path), "1.2.3"),
+            expected,
+            "{path:?}"
+        );
+        // The next version has begun, and nothing says that it is out.
+        assert!(
+            !is_published(&catalogue("1.2.3", path), "1.2.4"),
+            "{path:?}"
+        );
+    }
+    assert!(!is_published(&serde_json::json!({"records": []}), "1.2.3"));
 }
 
 /// The release workflow compares the licence texts with `Cargo.lock` before it builds.
@@ -179,8 +211,9 @@ fn the_licence_texts_name_only_locked_crates() {
         .iter()
         .filter(|label| !locked.contains(**label))
         .collect();
+    let catalogue = serde_json::from_str(&read("release-notes/catalog.json")).expect("records");
     assert!(
-        stale.is_empty() || version_is_published(),
+        stale.is_empty() || is_published(&catalogue, env!("CARGO_PKG_VERSION")),
         "run scripts/third-party-licenses.py: {stale:?}"
     );
     // Every direct dependency that every platform links has to be there.

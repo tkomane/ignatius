@@ -7,14 +7,21 @@
   - **The next merge** cancelled the checks of the one before it on `main`.
   - **Dependabot**: each update of a crate failed on all platforms, because the licence
     texts still named the old version.
-  - **Chance**: one test read an index that another test dropped at that moment, and one
-    counted the server's own cleaning as a session.
+  - **Chance**: six tests read every index or table of the shared database, where another
+    test could drop one at that moment, and one counted the server's own cleaning as a
+    session. Two of the seven were seen to fail.
+  - **A pinned action**: a test repeated the commit of two actions, so an update of either
+    by Dependabot would have failed.
 - **What changed**: the macOS tests of every change run on an Intel Mac. Each commit of
   `main` keeps its own checks. The licence texts have to match only from the commit that
   starts a new version, and the release workflow still compares them before it builds.
-  Both tests are fixed.
+  All of these tests are fixed.
 - **Given up**: a fault that only Apple silicon shows is not found with the change. The
   release steps start those tests by hand before a tag.
 - **Still open**: a release build needs Apple silicon, so one can still wait or fail for
-  want of a Mac, and is then started again.
+  want of a Mac, and is then started again. The verification page lists what else can
+  turn a check red while the code is fine.
+- **Found on the way**: `index-advisor` and `snapshot capture` without `--schema` can end
+  with "could not open relation" when somebody drops a table or an index while they read.
+  Run them again. This change does not alter them.
 - **Verification**: recorded in the pull request.

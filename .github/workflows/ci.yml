@@ -34,10 +34,10 @@ permissions:
   contents: read
 
 # Supersede stale runs of the same pull request. Every commit of main keeps its own
-# run, so that the next merge never cancels it. Keep the weekly registry check and
-# manual rehearsals independent of ordinary pushes.
+# run, so that neither the next merge nor a version tag on it cancels it. Keep the
+# weekly registry check and manual rehearsals independent of ordinary pushes.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
