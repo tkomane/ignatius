@@ -59,10 +59,19 @@ list:
   actionlint 1.7.12 gate does not yet parse GitHub's `$/` syntax.
 
 The macOS tests run in `macos.yml`, and the required `Test on macOS` check comes
-from `macos-gate.yml`. GitHub cancels a macOS job that found no machine within
-15 minutes, which happened to 99 of 333 macOS jobs from 14 to 24 December 2026
-and was nearly always the only red check. The gate waits on a Linux machine and
-asks again, so the check has three meanings:
+from `macos-gate.yml`. Every pull request and every commit of `main` is tested on an
+Intel Mac (`macos-26-intel`), not on Apple silicon. GitHub is short of Apple silicon.
+It cancels a job that found no machine within 15 minutes and reports a failure, which
+happened to 99 of 333 jobs from 14 to 24 December 2026. In a trial on 27 December
+2026 the Intel jobs started within seconds, while six for Apple silicon still waited.
+
+What this gives up: a fault that only Apple silicon shows is not found with the
+change. So start `macos.yml` by hand on the commit that is to be tagged. A run started
+by hand uses Apple silicon. The release build and its runtime check use it too, and a
+local `cargo xtask verify` on an Apple silicon Mac runs the same tests.
+
+The gate waits on a Linux machine and asks again when GitHub had no Mac at all, so the
+check has three meanings:
 
 - **Passed**: the tests passed on a Mac.
 - **Failed**: they failed on a Mac, or a newer push replaced them.
@@ -70,8 +79,10 @@ asks again, so the check has three meanings:
   hours, or refused to try again. Re-run the macOS workflow by hand.
 
 A pull request from a fork gets a token that cannot re-run jobs, so there the
-gate can only report. The weekly CI run no longer includes macOS; start
-`macos.yml` by hand to repeat it on an unchanged commit.
+gate can only report. The weekly CI run no longer includes macOS.
+
+A newer push cancels the running checks of the same pull request. On `main` each
+commit keeps its own, so a merge never shows the one before it as cancelled.
 
 `macos.yml` restores the compiled dependencies that `main` saved. On a version tag
 it restores and saves none, so it needs no `cache-poisoning` exception, and

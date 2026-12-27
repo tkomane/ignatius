@@ -7283,11 +7283,13 @@ SELECT id, repeat('x', 1000000) FROM generate_series(1, {rows}) AS id;"
         }
 
         /// Sessions in either database that are doing anything, or have a
-        /// transaction open, apart from [`Self::hold`].
+        /// transaction open, apart from [`Self::hold`]. The server's own workers, such
+        /// as autovacuum, are not counted.
         fn working(&self) -> String {
             format!(
                 "SELECT count(*) AS n FROM pg_stat_activity WHERE datname LIKE '{}\\_%' \
                  AND state <> 'idle' AND pid <> pg_backend_pid() \
+                 AND backend_type = 'client backend' \
                  AND query NOT LIKE 'SELECT /* holder%'",
                 self.name
             )

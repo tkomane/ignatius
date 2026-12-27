@@ -125,8 +125,25 @@ fn signing_uses_no_switch_that_cosign_has_deprecated() {
     assert_eq!(switches.iter().collect::<Vec<_>>(), expected);
 }
 
-/// The release workflow compares the licence texts with `Cargo.lock`, which is late
-/// for a dependency that changed weeks before. This notices it with the change.
+/// Whether the version in Cargo.toml is out already, so that the next one has not
+/// been started.
+fn version_is_published() -> bool {
+    let catalogue: serde_json::Value =
+        serde_json::from_str(&read("release-notes/catalog.json")).expect("the catalogue");
+    catalogue["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .any(|record| {
+            record["product_version"] == env!("CARGO_PKG_VERSION")
+                && record["status"] == "published"
+        })
+}
+
+/// The release workflow compares the licence texts with `Cargo.lock` before it builds.
+/// This notices a difference with the change that starts a version. Between releases
+/// it does not: an update by Dependabot changes `Cargo.lock` alone, and would fail
+/// every time for a file that only a release uses.
 #[test]
 fn the_licence_texts_name_only_locked_crates() {
     let lock = read("Cargo.lock");
@@ -163,7 +180,7 @@ fn the_licence_texts_name_only_locked_crates() {
         .filter(|label| !locked.contains(**label))
         .collect();
     assert!(
-        stale.is_empty(),
+        stale.is_empty() || version_is_published(),
         "run scripts/third-party-licenses.py: {stale:?}"
     );
     // Every direct dependency that every platform links has to be there.

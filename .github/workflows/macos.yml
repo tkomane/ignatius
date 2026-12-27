@@ -1,9 +1,13 @@
 name: macOS
 
 # The macOS half of the platform tests in ci.yml, in a workflow of its own so that
-# it can be started again while the rest of CI is still running. GitHub cancels a
-# job that no Mac picked up, and macos-gate.yml then asks for another. The result
-# to read, and the one a merge needs, is "Test on macOS" from that workflow.
+# it can be started again while the rest of CI is still running. The result to
+# read, and the one a merge needs, is "Test on macOS" from macos-gate.yml.
+#
+# Every change is tested on an Intel Mac. GitHub is short of Apple silicon: one in
+# three of those jobs got no machine within 15 minutes, and GitHub reports that as a
+# failure. Before a release, start this workflow by hand: that runs the same tests on
+# Apple silicon, which is what the published binary is for.
 on:
   push:
     branches: [main]
@@ -15,7 +19,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # One group for a pull request, and one for each commit of main, so that the next
+  # merge never cancels the tests of this one.
+  group: macos-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -28,7 +34,7 @@ env:
 jobs:
   test:
     name: macOS tests
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

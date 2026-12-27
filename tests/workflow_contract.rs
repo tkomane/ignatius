@@ -722,7 +722,10 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
             .collect::<Vec<_>>()
     };
     assert_eq!(commands(&native), commands(&shared));
-    assert!(native.contains("runs-on: macos-latest"));
+    // Apple silicon is scarce at GitHub, so it is asked for by hand only.
+    assert!(native.contains(
+        "runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}"
+    ));
     assert!(native.contains("run: command -v script"));
     assert!(
         !shared.contains("macos"),
@@ -1220,7 +1223,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
     for expected in [
         "workflow_dispatch:",
         "schedule:",
-        "group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}",
+        "group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}",
         "cancel-in-progress: true",
         "cargo test --locked --workspace --all-targets --all-features",
         "cargo test --locked --workspace --doc --all-features",

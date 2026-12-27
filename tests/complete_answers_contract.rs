@@ -570,20 +570,21 @@ fn a_fresh_index_is_not_bloated_and_an_emptied_one_is() {
          CREATE INDEX e_k ON emptied (k); DELETE FROM emptied WHERE k % 10 <> 0; \
          CREATE TABLE unknown (note text) WITH (autovacuum_enabled = false); INSERT INTO unknown SELECT note FROM wide; \
          CREATE INDEX u_note ON unknown (note); ANALYZE wide";
-    in_schema(&uri, setup, |client, schema| {
+    // A database of its own: the report reads every index, and another test may drop
+    // one of those at that moment.
+    in_scratch_database(&uri, setup, |client, scratch| {
         client.run("VACUUM ANALYZE emptied");
-        let report = json(&succeed(&["index-advisor", &uri, "--format", "json"]));
+        let report = json(&succeed(&["index-advisor", scratch, "--format", "json"]));
         let bloated: Vec<&str> = report["bloated_indexes"]
             .as_array()
             .expect("a list")
             .iter()
-            .filter(|index| index["schema"] == schema)
             .filter_map(|index| index["index_name"].as_str())
             .collect();
         assert_eq!(bloated, ["e_k"], "{report}");
         // `unknown` was never analyzed, so its index has no estimate.
         assert!(report["bloat_not_estimated"].as_u64() >= Some(1));
-        let text = succeed(&["index-advisor", &uri]);
+        let text = succeed(&["index-advisor", scratch]);
         assert!(text.contains("could not be estimated"), "{text}");
     });
 }
