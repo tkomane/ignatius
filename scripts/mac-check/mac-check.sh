@@ -32,8 +32,8 @@ MEMORY_MB=8192
 FREE_GB=30
 ROUND_SECONDS=600
 BOOT_SECONDS="${MAC_CHECK_BOOT_SECONDS:-300}"
-# The tests stop themselves after an hour. This is for a machine that hangs.
-RUN_SECONDS="${MAC_CHECK_RUN_SECONDS:-6000}"
+# The tests stop themselves after two hours. This is for a machine that hangs.
+RUN_SECONDS="${MAC_CHECK_RUN_SECONDS:-9000}"
 POLL_SECONDS="${MAC_CHECK_POLL_SECONDS:-5}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,11 +56,13 @@ fail() {
 }
 
 # Trouble that needs the owner. A red commit would say that the code is broken. It stays
-# in the log each time, and is shown once a day.
+# in the log each time, and each kind is shown once a day.
 notify() {
+  local shown="$root/notified-$1"
+  shift
   say "$1"
-  [[ -z "$(find "$root/notified" -mmin -1440 2>/dev/null)" ]] || return 0
-  touch "$root/notified"
+  [[ -z "$(find "$shown" -mmin -1440 2>/dev/null)" ]] || return 0
+  touch "$shown"
   osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Ignatius Mac check"' \
     -e 'end run' "$1" >/dev/null 2>&1 || true
 }
@@ -169,12 +171,12 @@ send() {
   state="$(sed -n 1p "$answer_file")"
   words="$(sed -n 2p "$answer_file")"
   if ! token="$(security find-generic-password -s "$LABEL" -w 2>/dev/null)"; then
-    notify "There is no GitHub token in the keychain, so the result of ${commit:0:8} waits."
+    notify token "There is no GitHub token in the keychain, so the result of ${commit:0:8} waits."
     return 0
   fi
   # A fine-grained token can be limited to commit statuses of one repository.
   if [[ ! "$token" =~ ^github_pat_[A-Za-z0-9_]+$ ]]; then
-    notify "The token in the keychain is not a fine-grained one, so it was not used."
+    notify token "The token in the keychain is not a fine-grained one, so it was not used."
     return 0
   fi
   # `-q` leaves out the settings of the user, which could print the token to the log.
@@ -193,7 +195,7 @@ send() {
       say "reported $state for $commit: $words"
       ;;
     401 | 403 | 404)
-      notify "GitHub refused the token ($code), so the result of ${commit:0:8} waits. It may have expired."
+      notify token "GitHub refused the token ($code), so the result of ${commit:0:8} waits. It may have expired."
       ;;
     *) say "GitHub did not take the result of $commit (${code:-no answer}). The next round sends it again." ;;
   esac
@@ -271,7 +273,7 @@ check() {
   remove_leftovers
   free="$(df -g "$root" | awk 'NR == 2 { print $4 }')"
   if ((free < FREE_GB)); then
-    notify "Only $free GB is free, and a test needs $FREE_GB GB. ${commit:0:8} waits."
+    notify disk "Only $free GB is free, and a test needs $FREE_GB GB. ${commit:0:8} waits."
     return 0
   fi
 
@@ -279,6 +281,8 @@ check() {
   caffeinate -i -w "$$" >/dev/null 2>&1 &
   log="$root/logs/$commit.log"
   say "testing $commit"
+  # Counted before the test, so that a test that crashes the Mac is not repeated at once.
+  date >>"$root/tries/$commit"
   test_once "$commit" "$log"
   if [[ "$answer" == failed ]]; then
     first="$(failed_tests "$log")"
@@ -298,10 +302,9 @@ check() {
 
   find "$root/logs" -name '*.log' -mtime +30 -delete
   if [[ "$answer" == none ]]; then
-    date >>"$root/tries/$commit"
     say "no answer for $commit, so nothing is reported. See $log"
     if (($(wc -l <"$root/tries/$commit") == 3)); then
-      notify "${commit:0:8} could not be tested three times. The reason is in its log."
+      notify machine "${commit:0:8} could not be tested three times. The reason is in its log."
     fi
     return 0
   fi
@@ -320,7 +323,7 @@ install() {
   security find-generic-password -s "$LABEL" >/dev/null 2>&1 ||
     fail "there is no token yet. docs/operations/mac-check.md says how to make one"
   # Tart asks for the password once to let Softnet run. The schedule cannot answer.
-  [[ -u "$(readlink -f "$(command -v softnet)")" ]] ||
+  [[ -n "$(find "$(readlink -f "$(command -v softnet)")" -user root -perm -4000)" ]] ||
     fail "Softnet is not set up. docs/operations/mac-check.md has the command"
   mkdir -p "$root" "$HOME/Library/LaunchAgents"
   # Bash reads a script while it runs it, so a round that is running keeps its old file.
@@ -340,8 +343,7 @@ install() {
   <array><string>/bin/bash</string><string>$root/mac-check.sh</string><string>check</string></array>
   <key>StartInterval</key><integer>$ROUND_SECONDS</integer>
   <key>RunAtLoad</key><true/>
-  <key>ProcessType</key><string>Background</string>
-  <key>LowPriorityIO</key><true/>
+  <!-- Not "Background": that keeps the tests on the slow cores, and time is a limit. -->
   <key>Nice</key><integer>10</integer>
   <key>StandardOutPath</key><string>$root/mac-check.log</string>
   <key>StandardErrorPath</key><string>$root/mac-check.log</string>
@@ -349,7 +351,12 @@ install() {
 </plist>
 PLIST
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$agent"
+  # A round that is still ending keeps the old schedule for a moment.
+  for tool in 1 2 3 4 5 6; do
+    launchctl bootstrap "gui/$(id -u)" "$agent" 2>/dev/null && break
+    [[ "$tool" != 6 ]] || fail "launchd did not take the schedule. Run install again"
+    sleep "$POLL_SECONDS"
+  done
   say "the Mac now asks GitHub every $((ROUND_SECONDS / 60)) minutes. Log: $root/mac-check.log"
 }
 

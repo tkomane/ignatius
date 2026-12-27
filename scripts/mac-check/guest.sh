@@ -11,7 +11,7 @@ commit="$2"
 # rustup 1.29.4, and what https://static.rust-lang.org lists as its SHA-256.
 RUSTUP="https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-apple-darwin/rustup-init"
 RUSTUP_SHA256="217d1f3386b158fa54c14e234bf59b060abfb955d511e2603e94ace0467796f8"
-TEST_SECONDS=3600
+TEST_SECONDS=7200
 
 not_ready() {
   echo "mac-check: not ready, $1"

@@ -26,7 +26,7 @@ without a result.
 | --- | --- |
 | The tests passed | Green: how many tests passed |
 | They failed, and passed in a second new machine | Green: "Passed at the second try", with the names of the first failures |
-| They failed twice, each time in a new machine | Red, and an issue is opened |
+| They failed twice, each time in a new machine. Tests that run for more than two hours count as failed | Red, and an issue is opened |
 | The Mac sleeps, is off or is offline | Nothing. It goes on when it is back |
 | The machine did not start, a download failed, or the disk is full | Nothing. It tries again, and after three times every six hours |
 | GitHub refuses the token, for example because it expired | Nothing. The result is kept and sent later, and the Mac shows a notification |

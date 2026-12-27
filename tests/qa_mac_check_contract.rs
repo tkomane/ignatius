@@ -1005,7 +1005,7 @@ fn a_test_that_hangs_is_a_failure_and_ends_with_the_time_limit() {
     // A slow computer may need more than the first limit to reach the test that hangs.
     let mut hung = String::new();
     for limit in ["1", "10", "60"] {
-        let short = script.replace("TEST_SECONDS=3600", &format!("TEST_SECONDS={limit}"));
+        let short = script.replace("TEST_SECONDS=7200", &format!("TEST_SECONDS={limit}"));
         assert_ne!(short, script, "the limit has another form");
         let said = guest.run(&short, &guest.merged);
         assert_eq!(answer_in(&said), "failed", "{said}");
