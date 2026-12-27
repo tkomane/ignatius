@@ -5,7 +5,7 @@ or changes data that the user did not agree to change. Both are always Important
 
 ## Faults that keep coming back
 
-Each of these was fixed in several places between November and December 2026. When a
+Each of these was fixed in more than one place between 21 and 27 December 2026. When a
 change touches one, look for the same fault in the neighbouring commands and screens, and
 report every place, not the first.
 
