@@ -10,6 +10,9 @@
   - **Chance**: six tests read every index or table of the shared database, where another
     test could drop one at that moment, and one counted the server's own cleaning as a
     session. Two of the seven were seen to fail.
+  - **Speed**: two tests held an unoptimised test build to the 100 ms that the released
+    program has to meet, and a slow machine missed it. Another gave a cancellation 0.15
+    seconds.
   - **A pinned action**: a test repeated the commit of two actions, so an update of either
     by Dependabot would have failed.
 - **What changed**: the macOS tests of every change run on an Intel Mac. Each commit of

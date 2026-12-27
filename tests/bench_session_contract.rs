@@ -253,7 +253,7 @@ async fn cancelling_a_benchmark_waiting_on_the_gate_does_not_block_or_cancel_wor
     let wb_session = std::sync::Arc::clone(&session);
     let workbench = tokio::spawn(async move {
         wb_session
-            .execute("SELECT pg_sleep(0.4)", 10, JobId(9150))
+            .execute("SELECT pg_sleep(3)", 10, JobId(9150))
             .await
     });
 
@@ -279,7 +279,7 @@ async fn cancelling_a_benchmark_waiting_on_the_gate_does_not_block_or_cancel_wor
         .await
         .expect("cancelling while waiting on gate does not fail");
     assert!(
-        cancel_started.elapsed() < Duration::from_millis(150),
+        cancel_started.elapsed() < Duration::from_millis(1_500),
         "request_cancel must never block on user_sql_gate"
     );
 
