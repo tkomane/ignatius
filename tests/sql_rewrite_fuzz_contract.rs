@@ -185,3 +185,31 @@ fn a_commented_out_statement_leaves_nothing_to_run() {
         );
     }
 }
+
+#[test]
+fn a_rewrite_keeps_every_named_parameter() {
+    const BEFORE: &[&str] = &["=", "<>", "(", ",", "+", "-", " ", "\n", "/**/", "||"];
+    for seed in base_seed()..base_seed() + 1_000 {
+        let mut rng = Rng(seed);
+        let mut sql = String::from("SELECT a");
+        for name in [":a", ":_b2", ":Name"] {
+            sql.push_str(rng.pick(BEFORE));
+            sql.push_str(name);
+        }
+        let typed = discover_parameters(&sql).expect("few names");
+        for (name, rewrite) in REWRITES {
+            // A DO block quotes the statement, and nothing in quotes is a name.
+            if *name == "do block" {
+                continue;
+            }
+            let Ok(edit) = rewrite(&sql, 0) else { continue };
+            let after = applied(&sql, &edit);
+            let kept = discover_parameters(&after).expect("few names");
+            assert_eq!(
+                typed.names(),
+                kept.names(),
+                "{name}, seed {seed}: {sql:?} became {after:?}"
+            );
+        }
+    }
+}

@@ -25,7 +25,7 @@ pub(crate) enum Kind {
     /// `"name"` or `U&"name"`.
     QuotedIdentifier,
     DollarQuoted,
-    /// `$1`.
+    /// `$1`, or the client's own `:name`.
     Parameter,
     /// A number, with any letters run onto it, so that a rewrite never turns
     /// text the server rejects into a number and an alias.
@@ -127,6 +127,12 @@ pub(crate) fn lexeme(sql: &str, start: usize) -> Lexeme {
         }
         b'.' if next(1) == Some(b'.') => piece(Kind::Symbol, start + 2),
         b':' if matches!(next(1), Some(b':' | b'=')) => piece(Kind::Symbol, start + 2),
+        // As `parameters::discover` reads it: apart from its colon, a name is
+        // no parameter any more.
+        b':' if next(1).is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') => piece(
+            Kind::Parameter,
+            run(bytes, start, |b| b.is_ascii_alphanumeric() || b == b'_'),
+        ),
         byte if is_identifier_start(byte) => {
             piece(Kind::Word, unquoted_identifier_end(bytes, start))
         }

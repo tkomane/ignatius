@@ -28,6 +28,7 @@ fn what_the_server_reads_as_one_piece_is_one_piece() {
         "$12",
         "@-@",
         "!~~*",
+        ":name",
         "->>",
         "::",
         "é\u{a0}",
