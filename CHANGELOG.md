@@ -8,7 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: Formatting, compacting and removing comments in the editor no longer change what a statement means. Formatting read `0x1F` as `0 x1F`, which returns 0, and split `N'x'` and `U&'x'`. Compacting joined the two parts of a string written over two lines, which the server rejects. Removing comments could join two words, or delete part of a value after a name such as `x$$`. In a buffer with Windows line endings, formatting one statement changed the line breaks inside its values, and wrapping a statement, for example in a count, indented them.
+- Fixed: Formatting, compacting and removing comments in the editor no longer change what a statement means. Formatting read `0x1F` as `0 x1F`, which returns 0, split `N'x'` and `U&'x'`, and joined `- -1` into `--1`, which is a comment. Compacting joined the two parts of a string written over two lines, which the server rejects. Removing comments could join two words, or delete part of a value after a name such as `x$$`. In a buffer with Windows line endings, formatting one statement changed the line breaks inside its values, and wrapping a statement, for example in a count, indented them.
 
 ## [0.1.0-rc.2]
 

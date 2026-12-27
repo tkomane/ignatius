@@ -510,17 +510,24 @@ fn relined(text: &str, eol: &str, indent: &str, at: usize) -> (String, usize) {
     out.push_str(indent);
     let mut mapped = None;
     for piece in lexer::lexemes(text) {
-        if mapped.is_none() && at < piece.end {
-            mapped = Some(out.len() + at.saturating_sub(piece.start));
-        }
         let raw = &text[piece.start..piece.end];
         if piece.kind != lexer::Kind::Space {
+            if (piece.start..piece.end).contains(&at) {
+                mapped = Some(out.len() + (at - piece.start));
+            }
             out.push_str(raw);
             continue;
         }
-        for c in raw.chars() {
+        for (offset, c) in raw.char_indices() {
             if c == '\n' {
                 out.truncate(out.trim_end_matches([' ', '\t', '\r']).len());
+            }
+            // Taken before the break is written, so that a caret at the end of
+            // a line stays in front of the whole of `eol`, never inside it.
+            if piece.start + offset == at {
+                mapped = Some(out.len());
+            }
+            if c == '\n' {
                 out.push_str(eol);
                 out.push_str(indent);
             } else {

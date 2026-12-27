@@ -492,11 +492,19 @@ impl<'a> Renderer<'a> {
             self.previous.map(|previous| previous.text(self.source)),
         );
         let tight = is_tight_operator(text);
-        let space_before = (!tight
-            && !unary
-            && self.line_started
-            && !self.previous_is_open_paren()
-            && !self.previous_is_comma())
+        // Two operators typed apart stay apart: joined, `- -1` is a comment and
+        // `- ~1` is another operator.
+        let after_unary = self
+            .previous
+            .is_some_and(|previous| previous.unary_operator)
+            && self.tokens_are_apart(token)
+            && text.starts_with(|c| "~!@#^&|`?+-*/%<>=".contains(c));
+        let space_before = after_unary
+            || (!tight
+                && !unary
+                && self.line_started
+                && !self.previous_is_open_paren()
+                && !self.previous_is_comma())
             || (unary
                 && self.line_started
                 && self
@@ -513,6 +521,12 @@ impl<'a> Renderer<'a> {
             end: token.end,
             unary_operator: unary,
         });
+    }
+
+    /// Whether something was typed between the previous token and `token`.
+    fn tokens_are_apart(&self, token: Token) -> bool {
+        self.previous
+            .is_some_and(|previous| previous.end < token.start)
     }
 
     fn should_break_before_major(&self, word: &str) -> bool {
