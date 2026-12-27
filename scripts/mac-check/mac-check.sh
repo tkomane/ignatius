@@ -240,9 +240,10 @@ check() {
   mkdir -p "$root/answers" "$root/sent" "$root/tries" "$root/logs"
   # launchd never starts a second round, but somebody can by hand. The lock is a link
   # that names its round, so it never exists without a name. After a restart that number
-  # can belong to another program, so the name of the program counts too.
+  # can belong to another program, so the name of the program counts too. `-ww` because
+  # ps cuts a long line at the width of the window, and with it that name.
   if ! ln -s "$$" "$root/lock" 2>/dev/null; then
-    case "$(ps -p "$(readlink "$root/lock" || echo 0)" -o command= 2>/dev/null || true)" in
+    case "$(ps -ww -p "$(readlink "$root/lock" || echo 0)" -o command= 2>/dev/null || true)" in
       *mac-check.sh*)
         say "another round is running"
         return 0
@@ -303,7 +304,8 @@ check() {
   find "$root/logs" -name '*.log' -mtime +30 -delete
   if [[ "$answer" == none ]]; then
     say "no answer for $commit, so nothing is reported. See $log"
-    if (($(wc -l <"$root/tries/$commit") == 3)); then
+    # Or more: the third round may have been cut off before it came here.
+    if (($(wc -l <"$root/tries/$commit") >= 3)); then
       notify machine "${commit:0:8} could not be tested three times. The reason is in its log."
     fi
     return 0

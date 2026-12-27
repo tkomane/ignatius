@@ -41,10 +41,11 @@ case "$STATE" in
       echo "Nothing is open, so there is nothing to close."
       exit 0
     fi
+    # Both or nothing: with one of them missing, a commit that failed would be forgotten.
     failed="$({
-      gh api "repos/$REPOSITORY/issues/$issue" --jq .body
-      gh api --paginate "repos/$REPOSITORY/issues/$issue/comments?per_page=100" \
-        --jq '.[] | select(.user.login == "github-actions[bot]") | .body'
+      gh api "repos/$REPOSITORY/issues/$issue" --jq .body &&
+        gh api --paginate "repos/$REPOSITORY/issues/$issue/comments?per_page=100" \
+          --jq '.[] | select(.user.login == "github-actions[bot]") | .body'
     } | sed -n 's/^The tests of commit \([0-9a-f]\{40\}\) failed.*/\1/p' | sort -u)"
     [[ -n "$failed" ]] || {
       echo "The issue names no commit that failed, so it stays open."
