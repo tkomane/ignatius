@@ -153,7 +153,8 @@ case "$1" in
   exec)
     if [[ "$name" == true ]]; then
       if [[ -e "$QA/hangs-at-boot" ]]; then
-        while ! alive "$2"; do /bin/sleep 0.02; done
+        # Until it has started, not until it is up: it may be stopped again already.
+        while [[ ! -e "$vms/$2/started" ]]; do /bin/sleep 0.02; done
         until_gone "$2"
       fi
       alive "$2"
@@ -555,6 +556,93 @@ fn the_words_of_the_machine_stay_plain_and_short() {
     assert!(!mac.0.path("ran").exists(), "a test's name was run");
 }
 
+/// A round that is cut off, by a test that crashes the Mac or by somebody, is a try too.
+#[test]
+fn rounds_that_are_cut_off_count_as_tries_and_the_owner_hears_of_them() {
+    let mac = Mac::new();
+    mac.0
+        .tool("tart", r#"[[ "$1" != clone ]] || kill -9 $PPID"#);
+    for _ in 0..3 {
+        let (code, said) = finish(&mut mac.command(&["check"]));
+        assert_eq!(code, -1, "it was not cut off: {said}");
+    }
+    mac.0.tool("tart", TART);
+    mac.round();
+    assert_eq!(mac.tested(), 0, "it goes on at once, round after round");
+
+    // Hours later it tries again, and there is no answer either.
+    let long_ago = || {
+        let tries = mac.0.path(&format!("root/tries/{NEW}"));
+        let touched = Command::new("touch")
+            .args(["-t", "202601010000"])
+            .arg(tries)
+            .status();
+        assert!(touched.expect("touch").success());
+    };
+    long_ago();
+    mac.0.write("no-boot", "");
+    mac.round();
+    assert_eq!(mac.0.read("notifications").lines().count(), 1);
+
+    long_ago();
+    mac.0.remove("no-boot");
+    mac.round();
+    assert_eq!(mac.reported().len(), 1);
+}
+
+#[test]
+fn one_kind_of_trouble_does_not_hide_another_on_the_same_day() {
+    let mac = Mac::new();
+    let shown = || mac.0.read("notifications");
+    mac.0.write("free", "3");
+    mac.round();
+    mac.round();
+    assert_eq!(shown().lines().count(), 1, "{}", shown());
+
+    mac.0.write("free", "400");
+    mac.0.write("code", "401");
+    mac.round();
+    mac.round();
+    assert_eq!(shown().lines().count(), 2, "{}", shown());
+
+    mac.0.write("newest", THIRD);
+    mac.0.write("no-boot", "");
+    for _ in 0..4 {
+        mac.round();
+    }
+    assert_eq!(shown().lines().count(), 3, "{}", shown());
+    for (line, word) in shown().lines().zip(["GB", "token", "three times"]) {
+        assert!(line.contains(word), "{word}: {line}");
+    }
+}
+
+/// The tests have to reach their own limit first. A machine that is stopped from outside
+/// gives no answer, so a test that hangs would never be reported.
+#[test]
+fn the_limit_of_the_tests_comes_before_the_one_of_the_machine_and_is_documented() {
+    let seconds = |path: &str, before: &str| -> u32 {
+        let script = text(path);
+        let rest = script.lines().find_map(|line| line.strip_prefix(before));
+        let digits: String = rest
+            .expect(before)
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().expect(before)
+    };
+    let script = "scripts/mac-check/mac-check.sh";
+    let tests = seconds("scripts/mac-check/guest.sh", "TEST_SECONDS=");
+    let start = seconds(script, r#"BOOT_SECONDS="${MAC_CHECK_BOOT_SECONDS:-"#);
+    let machine = seconds(script, r#"RUN_SECONDS="${MAC_CHECK_RUN_SECONDS:-"#);
+    assert!(
+        machine >= tests + start + 1200,
+        "{machine} seconds leave too little time to get ready for {tests} seconds of tests"
+    );
+    assert_eq!(tests, 2 * 3600, "the document says two hours");
+    let document = text("docs/operations/mac-check.md");
+    assert!(document.contains("run for more than two hours count as failed"));
+}
+
 // ------------------------------------------------------------------ the token
 
 #[test]
@@ -698,6 +786,12 @@ fn a_lock_without_a_holder_does_not_stop_the_check_for_ever() {
 #[test]
 fn a_second_round_leaves_a_running_one_alone() {
     let mac = Mac::new();
+    // Without `-ww`, ps cuts its lines at the width of the window.
+    mac.0.tool(
+        "ps",
+        r#"if [[ " $* " == *" -ww "* ]]; then exec /bin/ps "$@"; fi
+/bin/ps -ww "$@" | cut -c 1-20"#,
+    );
     // The first round waits here until it is told to go on.
     mac.0.tool(
         "df",
@@ -784,17 +878,36 @@ fn what_is_not_a_commit_is_refused() {
 
 /// `install` on a stand-in for an Apple silicon Mac, from a copy of the scripts.
 fn install(mac: &Mac) {
+    let (code, said) = try_install(mac);
+    assert_eq!(code, 0, "{said}");
+}
+
+fn try_install(mac: &Mac) -> (i32, String) {
     mac.0
         .tool("uname", r#"[[ "$1" == -s ]] && echo Darwin || echo arm64"#);
     mac.0.tool("softnet", "exit 0");
-    let mode = fs::Permissions::from_mode(0o4755);
+    let setuid = !mac.0.path("no-setuid").exists();
+    let mode = fs::Permissions::from_mode(if setuid { 0o4755 } else { 0o755 });
     fs::set_permissions(mac.0.path("bin/softnet"), mode).expect("mode");
+    // Only root can give a file to root, and these tests run as an ordinary user. So a
+    // question about root is answered for that user, or for the one in `root-is`.
+    mac.0.tool(
+        "find",
+        r#"root="$(id -u)"
+[[ ! -e "$QA/root-is" ]] || root="$(cat "$QA/root-is")"
+arguments=()
+for argument in "$@"; do
+  [[ "$argument" != root ]] || argument="$root"
+  arguments+=("$argument")
+done
+exec /usr/bin/find "${arguments[@]}""#,
+    );
     let mut command = mac.0.command(&mac.0.path("source/mac-check.sh"));
     command
         .arg("install")
-        .env("MAC_CHECK_HOME", mac.0.path("root"));
-    let (code, said) = finish(&mut command);
-    assert_eq!(code, 0, "{said}");
+        .env("MAC_CHECK_HOME", mac.0.path("root"))
+        .env("MAC_CHECK_POLL_SECONDS", "0");
+    finish(&mut command)
 }
 
 fn copy_scripts(mac: &Mac) {
@@ -835,6 +948,53 @@ fn what_is_installed_changes_only_with_an_install_and_not_under_a_running_round(
     assert_eq!(seen, before, "the running script changed under its round");
     assert_eq!(mac.0.read("root/mac-check.sh"), later);
     assert_eq!(mac.0.read("root/guest.sh"), "exit 1\n");
+}
+
+/// Softnet needs both, or every test would wait for a password that nobody types.
+#[test]
+fn install_refuses_a_softnet_that_is_not_setuid_or_not_of_root() {
+    for (name, content) in [("root-is", "54321"), ("no-setuid", "")] {
+        let mac = Mac::new();
+        copy_scripts(&mac);
+        mac.0.write(name, content);
+        let (code, said) = try_install(&mac);
+        assert!(
+            code == 1 && said.contains("Softnet is not set up"),
+            "{said}"
+        );
+        assert!(!mac.0.path("root/mac-check.sh").exists(), "{name}");
+    }
+}
+
+/// launchd refuses a schedule while the last round of the old one is still ending.
+#[test]
+fn install_waits_for_a_round_that_ends_and_never_says_done_without_a_schedule() {
+    let mac = Mac::new();
+    copy_scripts(&mac);
+    mac.0.tool(
+        "launchctl",
+        r#"[[ "$1" == bootstrap ]] || exit 0
+echo x >>"$QA/bootstraps"
+(($(wc -l <"$QA/bootstraps") > $(cat "$QA/busy")))"#,
+    );
+    mac.0.write("busy", "3");
+    let (code, said) = try_install(&mac);
+    assert!(code == 0 && said.contains("the Mac now asks"), "{said}");
+    assert_eq!(mac.0.read("bootstraps").lines().count(), 4);
+
+    mac.0.write("busy", "1000");
+    let (code, said) = try_install(&mac);
+    assert!(code == 1 && !said.contains("the Mac now asks"), "{said}");
+    assert!(said.contains("Run install again"), "{said}");
+}
+
+/// macOS keeps background work on the slow cores, where the time limit can come first.
+#[test]
+fn the_schedule_does_not_keep_the_tests_on_the_slow_cores() {
+    let script = text("scripts/mac-check/mac-check.sh");
+    for wrong in ["<key>ProcessType</key>", "<key>LowPriorityIO</key>"] {
+        assert!(!script.contains(wrong), "{wrong}");
+    }
 }
 
 #[test]
@@ -1055,6 +1215,7 @@ while (($#)); do
   shift
 done
 db="$QA/issues.json"
+[[ "$method ${path#*/*/*/}" != "$(cat "$QA/fails" 2>/dev/null)" ]] || { echo "HTTP 502" >&2; exit 1; }
 save() { jq "$@" "$db" >"$db.new" && mv "$db.new" "$db"; }
 me='github-actions[bot]'
 part="${path#repos/synthetic/repository/}"
@@ -1154,6 +1315,24 @@ fn a_result_of_an_older_commit_does_not_close_the_issue_of_a_newer_one() {
     github.status(OLD, "failure", "1 failed: b");
     github.status(NEW, "success", "42 tests passed");
     assert_eq!(github.open(), "1", "{THIRD} still fails");
+}
+
+/// GitHub answers only half of the question which commits failed. The half that is missing
+/// can hold the newest one, so nothing is closed, and the run is red.
+#[test]
+fn an_issue_that_cannot_be_read_whole_stays_open() {
+    for (first, second, fails) in [
+        (THIRD, OLD, "GET issues/1"),
+        (OLD, THIRD, "GET issues/1/comments"),
+    ] {
+        let github = GitHub::new("[]");
+        github.status(first, "failure", "1 failed: a");
+        github.status(second, "failure", "1 failed: b");
+        github.0.write("fails", fails);
+        let (code, said) = finish(&mut github.command(NEW, "success", "42 tests passed"));
+        assert_eq!(github.open(), "1", "{fails}: {said}");
+        assert_ne!(code, 0, "{fails}: {said}");
+    }
 }
 
 #[test]
