@@ -272,3 +272,39 @@ async fn generated_operator_runs_answer_the_same_after_formatting() {
     }
     assert!(compared > 300, "the server accepted only {compared}");
 }
+
+/// A colon that is not a parameter: what follows is one piece to the server.
+#[tokio::test]
+async fn formatting_keeps_what_follows_the_colon_of_an_array_slice_whole() {
+    let slices = [
+        (
+            "né",
+            "SELECT (ARRAY[1,2,3])[1:né] AS a FROM (SELECT 2 AS né) t",
+        ),
+        (
+            "x$y",
+            "SELECT (ARRAY[1,2,3])[1:x$y] AS a FROM (SELECT 2 AS x$y) t",
+        ),
+        ("e'2'", "SELECT (ARRAY[1,2,3])[1:e'2'::int] AS a"),
+        ("E'\\062'", "SELECT (ARRAY[1,2,3])[1:E'\\062'::int] AS a"),
+    ];
+    for (piece, sql) in slices {
+        let whole = format_sql(sql, 0).expect("formats").text;
+        let one = applied(sql, &ops::format_statement_at(sql, 0).expect("formats"));
+        for after in [whole, one] {
+            assert!(after.contains(piece), "{sql:?} became {after:?}");
+        }
+    }
+    let Some(client) = server().await else {
+        return;
+    };
+    for (_, sql) in slices {
+        let expected = answer(&client, sql).await.expect("valid as typed");
+        let after = format_sql(sql, 0).expect("formats").text;
+        assert_eq!(
+            answer(&client, &after).await.as_ref(),
+            Ok(&expected),
+            "{sql:?} became {after:?}"
+        );
+    }
+}

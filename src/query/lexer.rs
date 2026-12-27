@@ -129,9 +129,9 @@ pub(crate) fn lexeme(sql: &str, start: usize) -> Lexeme {
         b':' if matches!(next(1), Some(b':' | b'=')) => piece(Kind::Symbol, start + 2),
         // As `parameters::discover` reads it: apart from its colon, a name is
         // no parameter any more.
-        b':' if next(1).is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') => piece(
+        b':' if named_parameter_end(bytes, start).is_some() => piece(
             Kind::Parameter,
-            run(bytes, start, |b| b.is_ascii_alphanumeric() || b == b'_'),
+            named_parameter_end(bytes, start).unwrap_or(start + 1),
         ),
         byte if is_identifier_start(byte) => {
             piece(Kind::Word, unquoted_identifier_end(bytes, start))
@@ -139,6 +139,26 @@ pub(crate) fn lexeme(sql: &str, start: usize) -> Lexeme {
         byte if is_operator_byte(byte) => piece(Kind::Operator, operator_end(bytes, start)),
         _ => piece(Kind::Symbol, start + 1),
     }
+}
+
+/// The end of the `:name` whose colon is at `start`. `None` when the letters
+/// after the colon are only the start of what the server reads as one piece,
+/// as in the slice `a[1:né]` or `a[1:E'2'::int]`: that colon stands alone.
+fn named_parameter_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let first = *bytes.get(start + 1)?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    let end = run(bytes, start, |b| b.is_ascii_alphanumeric() || b == b'_');
+    if end < unquoted_identifier_end(bytes, start + 1) {
+        return None;
+    }
+    let prefix = matches!(
+        (&bytes[start + 1..end], &bytes[end..]),
+        ([b'e' | b'E' | b'b' | b'B' | b'x' | b'X'], [b'\'', ..])
+            | ([b'u' | b'U'], [b'&', b'\'' | b'"', ..])
+    );
+    (!prefix).then_some(end)
 }
 
 /// The end of the run of bytes from `start + 1` that `keep` accepts.
