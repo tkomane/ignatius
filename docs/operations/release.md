@@ -21,9 +21,9 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
 **Current distribution is C (public source), and D for test versions only,**
-the first of them `0.1.0-rc.1` on 25 December 2026
-([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1),
-[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)).
+the newest `0.1.0-rc.2` since 27 December 2026
+([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
+[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27)).
 [Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
@@ -33,6 +33,28 @@ evidence, independently verified sidecars and owner authorization for the exact
 release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live-release-gates)
 
 ## Current candidate review
+
+**Published on 27 December 2026** at 23:57 SAST: the tag `v0.1.0-rc.2` on
+`e002ecac99e4e590500cd4e81b912f8b77e47af6` built `ci/52169787512-1`, which became the
+pre-release `0.1.0-rc.2` with 23 files. It replaces `0.1.0-rc.1`. The same commit was
+rehearsed on `main` first, build and signing.
+[Rehearsal](https://github.com/tkomane/ignatius/actions/runs/52157124258),
+[signing rehearsal](https://github.com/tkomane/ignatius/actions/runs/52163355237),
+[macOS tests](https://github.com/tkomane/ignatius/actions/runs/52157122079),
+[build](https://github.com/tkomane/ignatius/actions/runs/52169787512),
+[signing](https://github.com/tkomane/ignatius/actions/runs/52176593485),
+[check without publishing](https://github.com/tkomane/ignatius/actions/runs/52176729621),
+[publishing](https://github.com/tkomane/ignatius/actions/runs/52177363125),
+[release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2) and
+[retained evidence](../../release-evidence/runs/0.1.0-rc.2/52169787512-1/release-record.json).
+
+| Target | Published archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `f47990ffa09efd4b54bb143d71f107fb75e2f60af6dccd87b54a3c6c14724f83` |
+| `x86_64-pc-windows-msvc` | `a793ee23be5fc29ea676ceaeceeda84b646e108dabbaefdee450a6383533f0e7` |
+| `x86_64-unknown-linux-gnu` | `798c8102d8aee09ddf8f77deca57c31978050270267e86253a1e5ad76e9210e8` |
+
+### First test version - 25 December 2026
 
 **Rehearsed on 25 December 2026** from `main` at
 `5ad43661692a3b043777b6d41e8260274034bf13` as `ci/51708776655-1`. All three archives
@@ -438,7 +460,8 @@ reproducibility evidence remain part of the rehearsal.
 
 The source job names the candidate once, from its run ID and attempt, and every
 later job uses that name. GitHub cancels a macOS job that waited 15 minutes
-without a machine, about three in ten during December 2026. Such a job produced
+without a machine, about three in ten during December 2026. The runtime check on Apple
+silicon can still meet that. Such a job produced
 nothing, so **Re-run failed jobs** (`gh run rerun RUN_ID --failed`) completes the
 same candidate, as often as needed. Use it for a job that failed on its own
 runner too: that job retained nothing either.
@@ -446,6 +469,27 @@ runner too: that job retained nothing either.
 A target that already retained its bundle refuses to build again under the same
 name, so one candidate never has two sets of bytes for a target. For a new
 candidate use **Re-run all jobs** or a fresh dispatch.
+
+### Where the Apple silicon archive is built
+
+The archive for Apple silicon and both its repeat builds are made on an Intel Mac,
+`macos-26-intel`, because GitHub is short of Apple silicon ones. `rustc` and Apple's linker
+make the same kind of program there. Two things follow:
+
+- The build machine cannot start the program. The runtime job does that on Apple silicon:
+  it checks the version, source, build identity, target and compiler that the program
+  reports, and the installation and rollback. The aggregate accepts only the program whose
+  checksum the runtime job recorded. So a release needs one Apple silicon Mac for a few
+  minutes, where it needed four for up to an hour.
+- The bytes are not those that an Apple silicon Mac makes, because Cargo gives the crates
+  other names there. Compare repeat builds from the same kind of machine only. The
+  inventory records which one it was, as `ignatius:rust:host`.
+
+GitHub [ends Intel Macs](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)
+in autumn 2027. To leave them, set the three rows back to an Apple silicon label, and
+the tests and documents that name `macos-26-intel` with them.
+
+### Where the other archives are built
 
 The GNU/Linux archive and both repeat builds run on GitHub's `ubuntu-24.04`
 image. The archived binary also runs there for the install and rollback checks
@@ -1053,7 +1097,7 @@ the inventory diverges from the stored file.
 ### Candidate dependency inventories
 
 The release workflow builds with pinned Cargo and captures the compiler records
-for the archive's native target build and the `xtask` packaging build. It
+for the build of the archive's program and the `xtask` packaging build. It
 compares the emitted package identities against locked Cargo metadata and binds
 the sidecar to the exact archive manifest. Reproduction uses the same build
 flags, source, policy checks and build inputs. The two raw Cargo traces and
@@ -1255,6 +1299,8 @@ notes on it, and put the evidence files under
 `release-evidence-index.json` is `index.json`, and `runtime-<target>.json` is
 `runtime/<target>.json`. Add the record to `release-notes/catalog.json` as
 `published`, with its `publication_evidence`, and run `release-notes/validate.sh`.
+Copy the digests that GitHub shows for these files into `PUBLISHED` in
+`tests/qa_release_record_contract.rs`, which fails for a published version without them.
 
 ### Dependency vulnerability triage and emergency patch releases
 

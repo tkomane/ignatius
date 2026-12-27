@@ -2509,7 +2509,7 @@ read/write safety contract:
 | Platform | Status |
 | --- | --- |
 | macOS on Apple silicon | Hosted tests and the source-built Warp renderer passed. Two exact archived builds replaced one another and rolled back in an isolated install path. Since 27 December 2026 the hosted tests run here only when started by hand, before a release. Signed Warp hand use remains open. |
-| macOS on Intel, GitHub `macos-26-intel` runner | The tests of every pull request and every commit of `main` run here since 27 December 2026. No archive is built for it. |
+| macOS on Intel, GitHub `macos-26-intel` runner | The tests of every pull request and every commit of `main` run here since 27 December 2026. No archive is built for it, but the one for Apple silicon is built on it. |
 | Windows, GitHub `windows-latest` runner | Windows Server 2025 build/tests/startup/refusal passed. Native Windows Terminal and ConPTY restoration passed all 24 Guard cases. Windows 11 hand use remains open. |
 | Linux, GitHub-hosted runners | Platform tests use `ubuntu-24.04`. PostgreSQL 14-18 and the Unix-socket contract run on `ubuntu-latest`. The archived x64 client passed automated install and rollback. Desktop hand use remains open. |
 | Linux arm64, local containers | Clean `871db73` passed pinned Rust 1.97.1 library/socket/PTY checks and Rust 1.90 compilation; later CLI/export/help changes and native hand use remain open. |
@@ -2534,12 +2534,12 @@ The non-publishing release workflow defines the first archive targets. A target
 is not inferred from the host that verifies it, and a target outside this table
 has no release artefact claim.
 
-The published archives of `0.1.0-rc.1` are build `ci/51764200261-1`. On hosted
+The published archives of `0.1.0-rc.2` are build `ci/52169787512-1`. On hosted
 runners they passed the installation and rollback checks for all three targets,
 and their repeat builds matched byte for byte. The published Linux archive also
 passed 21 spot checks against PostgreSQL 18.7 and 14.25.
-[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1) and
-[evidence](../../release-evidence/runs/0.1.0-rc.1/51764200261-1/release-record.json).
+[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2) and
+[evidence](../../release-evidence/runs/0.1.0-rc.2/52169787512-1/release-record.json).
 Hand use on the three systems is still open, as the table says.
 
 The 20 November rehearsal bound source `5e5712a` and build `ci/44721590021-1`.
@@ -2552,7 +2552,7 @@ and [exact rehearsal](https://github.com/tkomane/ignatius/actions/runs/447215900
 
 | Target triple | Archive format | Workflow runner | Evidence class | Current state |
 | --- | --- | --- | --- | --- |
-| `aarch64-apple-darwin` | `tar.gz` | `macos-latest` | Hosted packaging and runtime, native archive checks | macOS 27.2.1 arm64 verified TLS, cancellation recovery, and installed Warp OSC 11/`--plain`/mode restoration against PostgreSQL 18.7. A separate hosted Warp source renderer displayed a live result and restored the shell. Human hand use in installed Warp and VoiceOver auditory review remain open |
+| `aarch64-apple-darwin` | `tar.gz` | Built on `macos-26-intel`, run on `macos-latest` | Hosted packaging and runtime, native archive checks | macOS 27.2.1 arm64 verified TLS, cancellation recovery, and installed Warp OSC 11/`--plain`/mode restoration against PostgreSQL 18.7. A separate hosted Warp source renderer displayed a live result and restored the shell. Human hand use in installed Warp and VoiceOver auditory review remain open |
 | `x86_64-pc-windows-msvc` | `zip` | `windows-latest` | Hosted packaging, runtime and live archive checks | Windows Server 2025 x64 verified TLS against PostgreSQL 17.12. Native Windows 11 Terminal restored its cursor and console modes after running the same x64 archive under emulation. Windows Terminal hand use remains open |
 | `x86_64-unknown-linux-gnu` | `tar.gz` | `ubuntu-24.04` | Hosted packaging and runtime, emulated live archive checks | Ubuntu 24.04.5 x86-64 under emulation verified TLS, consecutive cancellations and PTY restoration against PostgreSQL 18.7. The archive requires `GLIBC_2.39` symbols. Linux desktop hand use remains open |
 

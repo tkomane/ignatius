@@ -43,6 +43,14 @@ def fail(message: str) -> "NoReturn":
     raise RuntimeError(message)
 
 
+def pinned_rust() -> str:
+    toolchain = Path(__file__).resolve().parent.parent / "rust-toolchain.toml"
+    for line in toolchain.read_text(encoding="utf-8").splitlines():
+        if line.startswith("channel = "):
+            return line.split('"')[1]
+    fail("rust-toolchain.toml pins no compiler")
+
+
 def ordinary_file(path: Path, label: str) -> None:
     if path.is_symlink():
         fail(f"{label} must not be a symlink")
@@ -302,6 +310,10 @@ def main() -> int:
             expected_label = f"{expected} (clean)" if label == "source revision" else expected
             if identity.get(label) != expected_label:
                 fail(f"version --verbose did not report the expected {label}")
+        # An Intel Mac builds the program for Apple silicon and cannot run it, so this is
+        # the first place that reads which compiler made it.
+        if not identity.get("compiler", "").startswith(f"rustc {pinned_rust()} "):
+            fail("version --verbose did not report the pinned compiler")
 
         doctor = run(candidate_binary, ["doctor", "--json"], env, root)
         expect_ok(checks, "doctor --json", doctor)

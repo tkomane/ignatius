@@ -10,12 +10,10 @@ is in the [dated entries](#where-a-new-entry-goes).
 ## In short
 
 - The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.2`.
-- The owner approved `0.1.0-rc.1` as a public test version on
-  [25 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25),
-  and it was published that day as a pre-release:
-  [release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1).
-- It has seven faults that are fixed since. The owner approved `0.1.0-rc.2` to replace it on
-  [27 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27).
+- `0.1.0-rc.2` has been a public test version since 27 December 2026
+  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
+  [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27)).
+  It replaces `0.1.0-rc.1` of 25 December, which has seven faults that are fixed since.
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -30,7 +28,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release path | On 25 December 2026 `v0.1.0-rc.1` was built, signed, checked again and published by the three release workflows. The public Linux archive passed 21 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-25-first-test-version.md) |
+| Release path | On 27 December 2026 `v0.1.0-rc.2` was built, signed, checked again and published by the three release workflows, as `v0.1.0-rc.1` was two days before. The public Linux archive passed 21 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-27-second-test-version.md) |
 
 ## Not done
 

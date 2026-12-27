@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "product_version": "0.1.0-rc.2",
+  "source_revision": "e002ecac99e4e590500cd4e81b912f8b77e47af6",
+  "inventory_status": "verified",
+  "artefacts": [
+    {
+      "build_identity": "ci/52169787512-1",
+      "checksum": "f47990ffa09efd4b54bb143d71f107fb75e2f60af6dccd87b54a3c6c14724f83",
+      "checksum_algorithm": "sha256",
+      "checksum_status": "present",
+      "format": "tar.gz",
+      "name": "ignatius-0.1.0-rc.2-aarch64-apple-darwin.tar.gz",
+      "provenance_status": "verified",
+      "signature_status": "verified",
+      "size_bytes": 9855559,
+      "source_revision": "e002ecac99e4e590500cd4e81b912f8b77e47af6",
+      "target": "aarch64-apple-darwin"
+    },
+    {
+      "build_identity": "ci/52169787512-1",
+      "checksum": "a793ee23be5fc29ea676ceaeceeda84b646e108dabbaefdee450a6383533f0e7",
+      "checksum_algorithm": "sha256",
+      "checksum_status": "present",
+      "format": "zip",
+      "name": "ignatius-0.1.0-rc.2-x86_64-pc-windows-msvc.zip",
+      "provenance_status": "verified",
+      "signature_status": "verified",
+      "size_bytes": 10314299,
+      "source_revision": "e002ecac99e4e590500cd4e81b912f8b77e47af6",
+      "target": "x86_64-pc-windows-msvc"
+    },
+    {
+      "build_identity": "ci/52169787512-1",
+      "checksum": "798c8102d8aee09ddf8f77deca57c31978050270267e86253a1e5ad76e9210e8",
+      "checksum_algorithm": "sha256",
+      "checksum_status": "present",
+      "format": "tar.gz",
+      "name": "ignatius-0.1.0-rc.2-x86_64-unknown-linux-gnu.tar.gz",
+      "provenance_status": "verified",
+      "signature_status": "verified",
+      "size_bytes": 10469605,
+      "source_revision": "e002ecac99e4e590500cd4e81b912f8b77e47af6",
+      "target": "x86_64-unknown-linux-gnu"
+    }
+  ]
+}

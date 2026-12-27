@@ -17,76 +17,53 @@ mod own_repository;
 const RC1: &str = "0.1.0-rc.1";
 const RC1_EVIDENCE: &str = "release-evidence/runs/0.1.0-rc.1/51764200261-1";
 
-/// SHA-256 of the files that GitHub offers for 0.1.0-rc.1, under the names they
-/// have in the repository. GitHub reported the same digests on 25 December 2026.
-const RC1_PUBLISHED: [(&str, &str); 17] = [
+/// Each version that was published, with the SHA-256 of the files that GitHub offers
+/// for it, under the names they have in the repository. They were copied from GitHub,
+/// not from the repository. The archives and licence texts are not kept here.
+const PUBLISHED: [(&str, &str); 2] = [
     (
-        "SHA256SUMS",
-        "cb80dcfa2719e8393f4f701d71d6cadf0aeef8f467ddd7dec8016e569f899512",
+        RC1, // As GitHub reported them on 25 December 2026.
+        "\
+cb80dcfa2719e8393f4f701d71d6cadf0aeef8f467ddd7dec8016e569f899512  SHA256SUMS
+47668231f5a51b866c7668168c3fad2c4a27717b831f92463fe8bf79c6609e60  aarch64-apple-darwin.cdx.json
+f78bbc4e9f86a027fa835115dd54acb9d6b393937205219b86d1ab92072d8dc6  ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz.intoto.jsonl
+5c557ec0f0a0e90abfa7ee6279c07f6e4d589cdddf8d25a4049127dc01324ae2  ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz.sigstore.json
+3e89c1f55d248158626b5a4c19177d16235bc44388678ebdee9cca56e7ac44b6  ignatius-0.1.0-rc.1-x86_64-pc-windows-msvc.zip.intoto.jsonl
+1baa08055c1c14d552ec553fa4b3fb4a4a5bd071a28932fffb65c85d97a47d7f  ignatius-0.1.0-rc.1-x86_64-pc-windows-msvc.zip.sigstore.json
+fce02cfec38bf4e7ea09f428eabf31fc0d4b15263e0de7480b33fd1871ea52cc  ignatius-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl
+acddc8df2de077143f8923095a8e7d2310c8d39af4e6e7ddb84cc37acf315cc7  ignatius-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz.sigstore.json
+bbe2efffe77dd44cbdee71e15af35dba2187ff3aafc8e57c89d05662b49a76e7  index.json
+062f90fe2978d998df06dc03de7fd732ea575e302b1544a636729cb506f5a045  release-manifest.json
+4b5e0c65725c30fa8370ab0cb0fee17af8350685e629bcd33f56de5730228152  release-record.json
+39b5290db820da8f6dae9ccddce5253f5ef5a91203a0ec212913f38fb1648951  runtime/aarch64-apple-darwin.json
+35fec9379b40044d54eac4b41c8dced63ccacaa0befe1f8984c0a309b1eaddb1  runtime/x86_64-pc-windows-msvc.json
+f74b173f0e1574c2979d40d8fec4a7c9618459a9a8986feb236f3fd73ce48dc4  runtime/x86_64-unknown-linux-gnu.json
+70ed2786338f0aad23f409104a43acd85ba75fda96ab9fdca93e8d0c0f8bd66c  trust-verification-summary.json
+3ac3c247186f402a3bf5ff455219b97f5f231a4efada80b7ded1eb49ef133484  x86_64-pc-windows-msvc.cdx.json
+429330d0343ff151e70b7f0d77393cf707eee5cca7cfcabc9574f8a67a62740f  x86_64-unknown-linux-gnu.cdx.json
+",
     ),
     (
-        "aarch64-apple-darwin.cdx.json",
-        "47668231f5a51b866c7668168c3fad2c4a27717b831f92463fe8bf79c6609e60",
-    ),
-    (
-        "ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz.intoto.jsonl",
-        "f78bbc4e9f86a027fa835115dd54acb9d6b393937205219b86d1ab92072d8dc6",
-    ),
-    (
-        "ignatius-0.1.0-rc.1-aarch64-apple-darwin.tar.gz.sigstore.json",
-        "5c557ec0f0a0e90abfa7ee6279c07f6e4d589cdddf8d25a4049127dc01324ae2",
-    ),
-    (
-        "ignatius-0.1.0-rc.1-x86_64-pc-windows-msvc.zip.intoto.jsonl",
-        "3e89c1f55d248158626b5a4c19177d16235bc44388678ebdee9cca56e7ac44b6",
-    ),
-    (
-        "ignatius-0.1.0-rc.1-x86_64-pc-windows-msvc.zip.sigstore.json",
-        "1baa08055c1c14d552ec553fa4b3fb4a4a5bd071a28932fffb65c85d97a47d7f",
-    ),
-    (
-        "ignatius-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl",
-        "fce02cfec38bf4e7ea09f428eabf31fc0d4b15263e0de7480b33fd1871ea52cc",
-    ),
-    (
-        "ignatius-0.1.0-rc.1-x86_64-unknown-linux-gnu.tar.gz.sigstore.json",
-        "acddc8df2de077143f8923095a8e7d2310c8d39af4e6e7ddb84cc37acf315cc7",
-    ),
-    (
-        "index.json",
-        "bbe2efffe77dd44cbdee71e15af35dba2187ff3aafc8e57c89d05662b49a76e7",
-    ),
-    (
-        "release-manifest.json",
-        "062f90fe2978d998df06dc03de7fd732ea575e302b1544a636729cb506f5a045",
-    ),
-    (
-        "release-record.json",
-        "4b5e0c65725c30fa8370ab0cb0fee17af8350685e629bcd33f56de5730228152",
-    ),
-    (
-        "runtime/aarch64-apple-darwin.json",
-        "39b5290db820da8f6dae9ccddce5253f5ef5a91203a0ec212913f38fb1648951",
-    ),
-    (
-        "runtime/x86_64-pc-windows-msvc.json",
-        "35fec9379b40044d54eac4b41c8dced63ccacaa0befe1f8984c0a309b1eaddb1",
-    ),
-    (
-        "runtime/x86_64-unknown-linux-gnu.json",
-        "f74b173f0e1574c2979d40d8fec4a7c9618459a9a8986feb236f3fd73ce48dc4",
-    ),
-    (
-        "trust-verification-summary.json",
-        "70ed2786338f0aad23f409104a43acd85ba75fda96ab9fdca93e8d0c0f8bd66c",
-    ),
-    (
-        "x86_64-pc-windows-msvc.cdx.json",
-        "3ac3c247186f402a3bf5ff455219b97f5f231a4efada80b7ded1eb49ef133484",
-    ),
-    (
-        "x86_64-unknown-linux-gnu.cdx.json",
-        "429330d0343ff151e70b7f0d77393cf707eee5cca7cfcabc9574f8a67a62740f",
+        "0.1.0-rc.2", // As GitHub reported them on 27 December 2026.
+        "\
+89051ac552dab264ca994ac16cb13e1cfaa64315b2ce2ae1fc8abfba57067375  SHA256SUMS
+0c0f58b1cb22176fbb49550bee883dd5abb1f1bc51d6b8246ff675a330e1c212  aarch64-apple-darwin.cdx.json
+2ae380daeb4f92d6fbbcffcee6ffdabf153dddc46ddf85ef13a0f9a88364da57  ignatius-0.1.0-rc.2-aarch64-apple-darwin.tar.gz.intoto.jsonl
+944e8becefee0c30c7a704b9abd3df81dca3c5c243fd5f80492bd0303c493c3a  ignatius-0.1.0-rc.2-aarch64-apple-darwin.tar.gz.sigstore.json
+6a998006b1827d7a6961f6d25136d29a6d98203c635efb8e661ada777899735c  ignatius-0.1.0-rc.2-x86_64-pc-windows-msvc.zip.intoto.jsonl
+5e94c7415ea81efbb203fa70dcd3d14377a6479d866054ce07cd8e9596ac7aa9  ignatius-0.1.0-rc.2-x86_64-pc-windows-msvc.zip.sigstore.json
+ee1b20ced0dfb9aac73d6dbeb55bff17ad8c9ed10f23853b5ae68a8a6a8232e3  ignatius-0.1.0-rc.2-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl
+f8bf409c3c57c6a8b24d64169e80a2d12167bd8a89cea7e5dc89a11082604d4e  ignatius-0.1.0-rc.2-x86_64-unknown-linux-gnu.tar.gz.sigstore.json
+ab76df17de91af66326ca05d94dd36922bed9eac0dde5c47f959faab725350fe  index.json
+02988e785169f3ca59b941fc6dbd4626f553190be7a5b492e1e24f0f1ec6bc66  release-manifest.json
+ecaa331af8ddc3425ff9925a9430b99c137795a3353989dbf6823f7c527bf8c2  release-record.json
+717aeb859d5d98991ebe2705c28f44db74bb62391d6be228193faec5ea415525  runtime/aarch64-apple-darwin.json
+b33bf560fea759207f7195b6bb1d10ab719d96c058a0e4475d977843567f0630  runtime/x86_64-pc-windows-msvc.json
+87fca0bc681eb8d28540e3e0f3c3131f101b3087dc256b0ded7248529f40ba6e  runtime/x86_64-unknown-linux-gnu.json
+4c2e5f88647a44c17cf2eb659437984259c2a3ce3703ad0be58f85fa3f542370  trust-verification-summary.json
+44f5f1394e957f7b5c9f2425dfb6b1b105ba555df971cecbaa14a4dc77f7f051  x86_64-pc-windows-msvc.cdx.json
+40162a3483de1abb9da903627eee540117b3cad4130f49943d043f68a4712237  x86_64-unknown-linux-gnu.cdx.json
+",
     ),
 ];
 
@@ -121,6 +98,43 @@ fn files_below(root: &Path) -> BTreeSet<String> {
         }
     }
     found
+}
+
+fn digests_below(root: &Path) -> BTreeMap<String, String> {
+    files_below(root)
+        .into_iter()
+        .map(|name| {
+            let digest = Sha256::digest(std::fs::read(root.join(&name)).expect("evidence"));
+            let digest = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+            (name, digest)
+        })
+        .collect()
+}
+
+/// Names and sums from lines as `sha256sum` writes them.
+fn sums(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .map(|line| line.split_once("  ").expect("sum and name"))
+        .map(|(sum, name)| (name.to_owned(), sum.to_owned()))
+        .collect()
+}
+
+/// The folder of the evidence of each version in the catalogue that was published.
+/// One that is withdrawn later stays in this list.
+fn published_evidence(catalogue: &Value) -> BTreeMap<String, String> {
+    let records = catalogue["records"].as_array().expect("records");
+    records
+        .iter()
+        .filter(|record| record.get("publication_evidence").is_some())
+        .map(|record| {
+            let index = text(&record["evidence_reference"], "path");
+            let folder = index.strip_suffix("/index.json").expect("an index");
+            (
+                text(record, "product_version").to_owned(),
+                folder.to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// `cargo xtask` hands its own program to the tests. Without it, cargo builds one,
@@ -271,6 +285,10 @@ fn without(path: &'static str, key: &'static str) -> Change {
 fn a_record_that_says_published_and_is_not_is_refused() {
     let copy = Copy::new();
     let zeros = "0".repeat(64);
+    let rc2_index = format!(
+        "{}/index.json",
+        published_evidence(&copy.catalogue)["0.1.0-rc.2"]
+    );
     let cases: Vec<(&str, &str, Change)> = vec![
         (
             "without verified signature evidence",
@@ -304,6 +322,12 @@ fn a_record_that_says_published_and_is_not_is_refused() {
                 "/evidence_reference/path",
                 json!("release-evidence/runs/0.1.0-rc.1/1-1/index.json"),
             ),
+        ),
+        (
+            // Real and complete, and of the version that replaced this one.
+            "bundle.product_version does not match",
+            "the evidence of another published version",
+            set("/evidence_reference/path", json!(rc2_index)),
         ),
         (
             "requires owner authorization",
@@ -526,12 +550,7 @@ fn every_published_record_keeps_evidence_that_agrees_with_it() {
 
         // The index could be wrong together with the record. These were made before it.
         let artefacts = record["artefacts"].as_array().expect("artefacts");
-        let sums: BTreeMap<String, String> = std::fs::read_to_string(folder.join("SHA256SUMS"))
-            .expect("SHA256SUMS")
-            .lines()
-            .map(|line| line.split_once("  ").expect("sum and name"))
-            .map(|(sum, name)| (name.to_owned(), sum.to_owned()))
-            .collect();
+        let listed = std::fs::read_to_string(folder.join("SHA256SUMS")).expect("SHA256SUMS");
         let recorded: BTreeMap<String, String> = artefacts
             .iter()
             .map(|item| {
@@ -541,7 +560,7 @@ fn every_published_record_keeps_evidence_that_agrees_with_it() {
                 )
             })
             .collect();
-        assert_eq!(recorded, sums, "{version}");
+        assert_eq!(recorded, sums(&listed), "{version}");
         let output = release_task(&[
             "trust",
             "verify",
@@ -578,26 +597,53 @@ fn every_published_record_keeps_evidence_that_agrees_with_it() {
     }
 }
 
+/// Publishing a version means adding its digests here, in the pull request that
+/// records it. Without them this fails.
 #[test]
-fn the_evidence_of_the_first_test_version_is_what_was_published() {
-    let folder = repository().join(RC1_EVIDENCE);
-    let found: BTreeMap<String, String> = files_below(&folder)
-        .into_iter()
-        .map(|name| {
-            let bytes = std::fs::read(folder.join(&name)).expect("evidence");
-            let digest = Sha256::digest(&bytes);
-            let digest = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-            (name, digest)
-        })
-        .collect();
-    let published: BTreeMap<String, String> = RC1_PUBLISHED
-        .iter()
-        .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
-        .collect();
-    assert_eq!(found, published);
+fn the_evidence_of_every_published_version_is_what_was_published() {
+    let evidence = published_evidence(&parse(&repository().join("release-notes/catalog.json")));
+    let recorded: Vec<&str> = evidence.keys().map(String::as_str).collect();
+    let mut known = PUBLISHED.map(|(version, _)| version);
+    known.sort_unstable();
+    assert_eq!(
+        recorded, known,
+        "published versions, and those with digests"
+    );
+    for (version, published) in PUBLISHED {
+        let found = digests_below(&repository().join(&evidence[version]));
+        assert_eq!(found, sums(published), "{version}");
+    }
 }
 
-/// The test above reads the working tree. Git can store other bytes than it shows:
+/// The comparison above must see every single file, whatever is wrong with it.
+#[test]
+fn one_changed_missing_or_added_file_is_noticed_in_every_version() {
+    let copy = Copy::new();
+    let evidence = published_evidence(&copy.catalogue);
+    for (version, published) in PUBLISHED {
+        let published = sums(published);
+        let folder = copy.folder.path().join(&evidence[version]);
+        assert_eq!(digests_below(&folder), published, "{version}");
+        for name in published.keys() {
+            let path = folder.join(name);
+            let original = std::fs::read(&path).expect("evidence");
+            let mut changed = original.clone();
+            *changed.last_mut().expect("not empty") ^= 1;
+            std::fs::write(&path, changed).expect("write");
+            assert_ne!(digests_below(&folder), published, "{version}, {name}");
+            std::fs::remove_file(&path).expect("remove");
+            assert_ne!(digests_below(&folder), published, "{version}, {name}");
+            std::fs::write(&path, original).expect("write");
+        }
+        let added = folder.join("runtime/more.json");
+        std::fs::write(&added, "{}").expect("write");
+        assert_ne!(digests_below(&folder), published, "{version}, one more");
+        std::fs::remove_file(added).expect("remove");
+        assert_eq!(digests_below(&folder), published, "{version}, as it was");
+    }
+}
+
+/// The tests above read the working tree. Git can store other bytes than it shows:
 /// one published file was made on Windows, and a commit once dropped its CRLF.
 #[test]
 fn git_never_converts_retained_evidence() {
@@ -611,7 +657,7 @@ fn git_never_converts_retained_evidence() {
         .expect("git");
     assert!(output.status.success(), "{}", said(&output));
     let listing = said(&output);
-    let mut files = 0;
+    let mut tracked = BTreeSet::new();
     for line in listing.lines() {
         let (facts, name) = line.split_once('\t').expect("facts and a name");
         let facts: Vec<&str> = facts.split_whitespace().collect();
@@ -619,9 +665,16 @@ fn git_never_converts_retained_evidence() {
         let shown = facts[1].strip_prefix("w/").expect("shown");
         assert_eq!(stored, shown, "{name}");
         assert!(facts.contains(&"attr/-text"), "{line}");
-        files += 1;
+        tracked.insert(name.to_owned());
     }
-    assert!(files >= RC1_PUBLISHED.len(), "{listing}");
+    // A file that .gitignore hides is in this working tree and in no other.
+    let evidence = published_evidence(&parse(&repository().join("release-notes/catalog.json")));
+    for (version, published) in PUBLISHED {
+        for name in sums(published).keys() {
+            let path = format!("{}/{name}", evidence[version]);
+            assert!(tracked.contains(&path), "not in git: {path}");
+        }
+    }
 }
 
 /// `release.yml` asks `validate` first. What that lets through now and did not
