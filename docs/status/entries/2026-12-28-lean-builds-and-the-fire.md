@@ -8,6 +8,9 @@
   build takes 181 s instead of 306 s. The
   [numbers and the way back](../../operations/local-development.md#what-a-build-leaves-on-disk)
   are in local development.
+- **Found on the way and fixed**: the build identity tests compile a small crate of their
+  own and did not say where. With `CARGO_BUILD_BUILD_DIR` set two of them failed, and
+  with a shared build folder each run left three folders in it.
 - **Considered and not done**, each measured on the same day:
   - Line tables only, as the Cargo guide advises: 2.1 GB. On a Mac the object files stay
     on disk to hold them.

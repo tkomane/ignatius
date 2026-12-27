@@ -137,6 +137,8 @@ Three things are given up, and each comes back when you ask for it:
 Cargo never removes what it no longer needs. Run `cargo clean` in a worktree after such a
 session, after a new Rust version, and **before you delete the worktree**. When the build
 folder is outside the worktree, nothing else removes it.
+`cargo clean` also deletes `target/verify/`: copy the screens that you need, and run
+`.claude/skills/verify/tui.sh down` first if `tui.sh up` started a server.
 
 ## Trying schema completion
 
