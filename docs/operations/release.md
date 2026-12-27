@@ -438,7 +438,8 @@ reproducibility evidence remain part of the rehearsal.
 
 The source job names the candidate once, from its run ID and attempt, and every
 later job uses that name. GitHub cancels a macOS job that waited 15 minutes
-without a machine, about three in ten during December 2026. Such a job produced
+without a machine, about three in ten during December 2026. The runtime check on Apple
+silicon can still meet that. Such a job produced
 nothing, so **Re-run failed jobs** (`gh run rerun RUN_ID --failed`) completes the
 same candidate, as often as needed. Use it for a job that failed on its own
 runner too: that job retained nothing either.
@@ -446,6 +447,27 @@ runner too: that job retained nothing either.
 A target that already retained its bundle refuses to build again under the same
 name, so one candidate never has two sets of bytes for a target. For a new
 candidate use **Re-run all jobs** or a fresh dispatch.
+
+### Where the Apple silicon archive is built
+
+The archive for Apple silicon and both its repeat builds are made on an Intel Mac,
+`macos-26-intel`, because GitHub is short of Apple silicon ones. `rustc` and Apple's linker
+make the same kind of program there. Two things follow:
+
+- The build machine cannot start the program. The runtime job does that on Apple silicon:
+  it checks the version, source, build identity, target and compiler that the program
+  reports, and the installation and rollback. The aggregate accepts only the program whose
+  checksum the runtime job recorded. So a release needs one Apple silicon Mac for a few
+  minutes, where it needed four for up to an hour.
+- The bytes are not those that an Apple silicon Mac makes, because Cargo gives the crates
+  other names there. Compare repeat builds from the same kind of machine only. The
+  inventory records which one it was, as `ignatius:rust:host`.
+
+GitHub [ends Intel Macs](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)
+in autumn 2027. Setting the three rows back to an Apple silicon label is all it takes to
+leave them.
+
+### Where the other archives are built
 
 The GNU/Linux archive and both repeat builds run on GitHub's `ubuntu-24.04`
 image. The archived binary also runs there for the install and rollback checks

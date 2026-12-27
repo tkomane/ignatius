@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Changed: The program for Apple silicon Macs is built on an Intel Mac at GitHub, and then run on Apple silicon before a release. A release needs one of GitHub's scarce Apple silicon Macs for a few minutes, not four for up to an hour ([why the bytes differ](docs/operations/release.md#where-the-apple-silicon-archive-is-built)).
+
 ## [0.1.0-rc.2]
 
 27 December 2026. A test version that replaces 0.1.0-rc.1: read its [release notes](release-notes/0.1.0-rc.2.md) first.

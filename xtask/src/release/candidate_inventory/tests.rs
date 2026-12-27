@@ -128,9 +128,10 @@ fn cargo_fixture(inputs: &Inputs) -> (PathBuf, Metadata) {
     (root, metadata)
 }
 
-fn captured(inputs: &Inputs) -> BuildFacts {
+fn captured(inputs: &Inputs, host: &str) -> BuildFacts {
     let (root, metadata) = cargo_fixture(inputs);
     let mut facts = BuildFacts {
+        host: host.into(),
         binary_sha256: DIGEST.into(),
         packaging_sha256: DIGEST.into(),
         ..Default::default()
@@ -157,7 +158,7 @@ fn candidate_accounts_for_both_builds_and_excluded_locked_crates() {
         manifest: &manifest,
         archive: 0,
     };
-    let facts = captured(&inputs);
+    let facts = captured(&inputs, "x86_64-pc-windows-msvc");
     let bytes = render(&context, &facts).expect("CycloneDX data");
     verify_binding(&context, &bytes).expect("cross-host transport verification");
     let evidence = std::str::from_utf8(&bytes).expect("UTF-8 CycloneDX data");
@@ -197,7 +198,7 @@ fn binding_rejects_retargeted_archive_modified_inputs_and_noncanonical_json() {
         manifest: &win,
         archive: 0,
     };
-    let facts = captured(&inputs);
+    let facts = captured(&inputs, "x86_64-pc-windows-msvc");
     let bytes = render(&context, &facts).expect("CycloneDX data");
     assert!(
         verify_binding(
@@ -232,6 +233,36 @@ fn binding_rejects_retargeted_archive_modified_inputs_and_noncanonical_json() {
             .expect_err("byte verification")
             .contains("does not match")
     );
+}
+
+/// Only Apple silicon may be built on another kind of machine, and the inventory says so.
+#[test]
+fn an_inventory_names_the_machine_that_built_it_and_only_an_intel_mac_may_stand_in() {
+    let inputs = inputs();
+    let check = |target: &str, host: &str| {
+        let manifest = manifest(target);
+        let context = Context {
+            inputs: &inputs,
+            manifest: &manifest,
+            archive: 0,
+        };
+        let bytes = render(&context, &captured(&inputs, host)).expect("CycloneDX data");
+        let parsed = parse_unique_json_bytes(&bytes).expect("JSON inventory");
+        assert_eq!(
+            required_property(&parsed["metadata"], "ignatius:rust:host").expect("a host"),
+            host
+        );
+        verify_binding(&context, &bytes)
+    };
+    let (arm, intel) = ("aarch64-apple-darwin", "x86_64-apple-darwin");
+    let (linux, windows) = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc");
+    for (target, host) in [(arm, arm), (arm, intel), (linux, linux), (windows, windows)] {
+        check(target, host).expect("a machine that may build this target");
+    }
+    for (target, host) in [(arm, linux), (linux, intel), (windows, linux), (arm, "")] {
+        let refusal = check(target, host).expect_err("a machine that may not");
+        assert!(refusal.contains("may not build this target"), "{refusal}");
+    }
 }
 
 #[test]
@@ -269,7 +300,7 @@ fn metadata_identity_and_coverage_fail_closed() {
     let mut mismatch = metadata(&root);
     mismatch["packages"][2]["source"] = json!("registry+https://synthetic@bad.example/registry");
     assert!(Metadata::parse(&root, &inputs, mismatch.to_string().as_bytes()).is_err());
-    let mut facts = captured(&inputs);
+    let mut facts = captured(&inputs, "x86_64-unknown-linux-gnu");
     facts.relations.retain(|relation| relation.from != TOOL);
     assert!(
         facts
@@ -340,7 +371,7 @@ impl Drop for RepositoryPatchFixture {
 fn repository_patch_binding_uses_source_bytes_without_a_registry_checksum() {
     let fixture = RepositoryPatchFixture::new();
     let inputs = fixture.inputs();
-    let mut facts = captured(&self::inputs());
+    let mut facts = captured(&self::inputs(), "aarch64-apple-darwin");
     assert!(facts.validate(&inputs).is_err());
     facts.units.insert(
         PATCHED.into(),

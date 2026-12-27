@@ -2662,7 +2662,7 @@ fn release_workflow_generates_one_candidate_sbom_from_private_build_traces() {
         "cargo build --locked --release --target \"$TARGET\" --message-format=json",
         "> \"$build_inputs/product-build.jsonl\"",
         "cargo build --locked -p xtask --message-format=json > \"$packaging_build\"",
-        "cargo metadata --locked --format-version 1 --filter-platform \"$TARGET\" > \"$metadata\"",
+        "--filter-platform \"$TARGET\" --filter-platform \"$host\" > \"$metadata\"",
         "cygpath -am \"$1\"",
         "PRODUCT_RUSTFLAGS: ${{ matrix.rustflags }}",
         "\"--rustflags=$PRODUCT_RUSTFLAGS\"",
@@ -2741,7 +2741,7 @@ fn release_workflow_declares_the_exact_supported_target_matrix() {
     let workflow = include_str!("../.github/workflows/release.yml");
     for expected in [
         "runner: ubuntu-24.04\n            target: x86_64-unknown-linux-gnu\n            format: tar.gz\n            binary: ignatius",
-        "runner: macos-latest\n            target: aarch64-apple-darwin\n            format: tar.gz\n            binary: ignatius",
+        "runner: macos-26-intel\n            target: aarch64-apple-darwin\n            format: tar.gz\n            binary: ignatius",
         "runner: windows-latest\n            target: x86_64-pc-windows-msvc\n            format: zip\n            binary: ignatius.exe",
     ] {
         assert!(
@@ -2942,7 +2942,7 @@ fn windows_repeat_pair_uses_one_runner_with_independent_cold_compiler_outputs() 
     let (matrix, steps) = repeats
         .split_once("\n    steps:\n")
         .expect("reproducibility matrix and steps");
-    assert_eq!(matrix.matches("- runner: macos-latest").count(), 2);
+    assert_eq!(matrix.matches("- runner: macos-26-intel").count(), 2);
     assert_eq!(matrix.matches("- runner: windows-latest").count(), 1);
     let (_, windows) = matrix
         .split_once("- runner: windows-latest")
