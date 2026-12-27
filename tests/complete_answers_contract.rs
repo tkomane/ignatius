@@ -69,7 +69,7 @@ impl Client {
         .expect("target resolves");
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let session = runtime
-            .block_on(session::connect(&target, Duration::from_secs(30)))
+            .block_on(session::connect(&target, Duration::from_secs(90)))
             .expect("connect");
         Self { runtime, session }
     }
@@ -110,7 +110,7 @@ impl Client {
     }
 
     fn wait_for(&self, condition: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.text(&format!("SELECT ({condition})::text")) != "true" {
             assert!(Instant::now() < deadline, "never true: {condition}");
             std::thread::sleep(Duration::from_millis(20));
@@ -507,17 +507,10 @@ fn the_index_advisor_keeps_what_enforces_and_what_differs() {
          CREATE INDEX partly_p ON partly (p) WHERE q > 1; \
          CREATE TABLE not_null (p int REFERENCES t (id)); \
          CREATE INDEX not_null_p ON not_null (p) WHERE p IS NOT NULL; ANALYZE t";
-    in_schema(&uri, setup, |client, schema| {
-        let report = json(&succeed(&["index-advisor", &uri, "--format", "json"]));
-        let mine = |list: &str| -> Vec<Value> {
-            report[list]
-                .as_array()
-                .expect(list)
-                .iter()
-                .filter(|entry| entry["schema"] == schema)
-                .cloned()
-                .collect()
-        };
+    // A database of its own, because the report reads every index: see the next test.
+    in_scratch_database(&uri, setup, |client, scratch| {
+        let report = json(&succeed(&["index-advisor", scratch, "--format", "json"]));
+        let mine = |list: &str| -> Vec<Value> { report[list].as_array().expect(list).clone() };
         let covered: Vec<(String, String)> = mine("redundant_indexes")
             .iter()
             .filter_map(|index| {
@@ -535,11 +528,11 @@ fn the_index_advisor_keeps_what_enforces_and_what_differs() {
                 ("c_again".to_owned(), "c".to_owned())
             ]
         );
-        let enforcing = client.run(&format!(
+        let enforcing = client.run(
             "SELECT indexrelid::regclass::text FROM pg_index JOIN pg_class ON oid = indexrelid \
-             WHERE relnamespace = '{schema}'::regnamespace \
-               AND (indisunique OR indisexclusion OR indisreplident)"
-        ));
+             WHERE relnamespace = 'public'::regnamespace \
+               AND (indisunique OR indisexclusion OR indisreplident)",
+        );
         assert_eq!(enforcing.len(), 5);
         for index in mine("redundant_indexes") {
             let name = index["index_name"].as_str().expect("a name");
@@ -570,20 +563,21 @@ fn a_fresh_index_is_not_bloated_and_an_emptied_one_is() {
          CREATE INDEX e_k ON emptied (k); DELETE FROM emptied WHERE k % 10 <> 0; \
          CREATE TABLE unknown (note text) WITH (autovacuum_enabled = false); INSERT INTO unknown SELECT note FROM wide; \
          CREATE INDEX u_note ON unknown (note); ANALYZE wide";
-    in_schema(&uri, setup, |client, schema| {
+    // A database of its own: the report reads every index, and another test may drop
+    // one of those at that moment.
+    in_scratch_database(&uri, setup, |client, scratch| {
         client.run("VACUUM ANALYZE emptied");
-        let report = json(&succeed(&["index-advisor", &uri, "--format", "json"]));
+        let report = json(&succeed(&["index-advisor", scratch, "--format", "json"]));
         let bloated: Vec<&str> = report["bloated_indexes"]
             .as_array()
             .expect("a list")
             .iter()
-            .filter(|index| index["schema"] == schema)
             .filter_map(|index| index["index_name"].as_str())
             .collect();
         assert_eq!(bloated, ["e_k"], "{report}");
         // `unknown` was never analyzed, so its index has no estimate.
         assert!(report["bloat_not_estimated"].as_u64() >= Some(1));
-        let text = succeed(&["index-advisor", &uri]);
+        let text = succeed(&["index-advisor", scratch]);
         assert!(text.contains("could not be estimated"), "{text}");
     });
 }
@@ -759,8 +753,11 @@ fn a_drafted_signal_reaches_only_the_session_and_statement_it_was_drafted_for() 
     // In a zone and a date style that would read a local time wrongly.
     admin.run("SET TimeZone = 'Asia/Kolkata'; SET DateStyle = 'SQL, DMY'");
 
+    let lock = format!("(75700, {pid})");
+    let waits = format!("SELECT pg_advisory_lock{lock}");
+
     std::thread::scope(|scope| {
-        let first = scope.spawn(|| victim.execute("SELECT pg_sleep(30)"));
+        let first = scope.spawn(|| victim.execute("SELECT pg_sleep(120)"));
         admin.wait_for(&sleeps);
         let stale =
             ServerActivitySnapshot::reviewed_backend_signal_sql(&admin.backend(&pid), false);
@@ -769,9 +766,14 @@ fn a_drafted_signal_reaches_only_the_session_and_statement_it_was_drafted_for() 
         assert_eq!(ended.error.expect("cancelled").exit_code().code(), 8);
 
         // The same session runs something else now, which the old draft leaves alone.
-        let second = scope.spawn(|| victim.execute("SELECT pg_sleep(1)"));
-        admin.wait_for(&sleeps);
+        // It waits until the lock is let go, however long the next steps take.
+        admin.run(&waits);
+        let second = scope.spawn(|| victim.execute(&waits));
+        admin.wait_for(&format!(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = {pid} AND wait_event = 'advisory')"
+        ));
         assert_eq!(signalled(&stale), 0, "{stale}");
+        admin.run(&format!("SELECT pg_advisory_unlock{lock}"));
         let ended = second.join().expect("the second statement");
         assert!(ended.error.is_none(), "{:?}", ended.error);
     });

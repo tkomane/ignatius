@@ -1349,10 +1349,11 @@ ensure compromised identities cannot publish or validate releases:
    changelog is the source of the release notes, which are written by hand from
    it: no command generates them.
 2. Update the version in `Cargo.toml` and commit the lockfile change. Run
-   `python3 scripts/third-party-licenses.py` when `Cargo.lock` changed since the
-   last run.
+   `python3 scripts/third-party-licenses.py`: updates of dependencies since the last
+   release leave the licence texts behind, and from this commit on a test says so.
 3. Confirm every gate in `docs/operations/verification.md` passes on all three
-   platforms.
+   platforms. Start `macos.yml` by hand on this commit, because only that runs the
+   tests on Apple silicon. If GitHub has no such Mac, start it again.
 4. Confirm `docs/support/compatibility.md` matches reality, especially the tested
    server versions and the unsupported parameter list.
 5. Rehearse both release workflows on that commit of `main`, then tag it. One

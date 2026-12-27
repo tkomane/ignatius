@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const STEP: Duration = Duration::from_secs(12);
-const TOTAL: Duration = Duration::from_secs(45);
+// Only a step that never comes reaches these. The step in ci.yml may take four minutes.
+const STEP: Duration = Duration::from_secs(45);
+const TOTAL: Duration = Duration::from_secs(150);
 const POLL: Duration = Duration::from_millis(25);
 const MAX_TRANSCRIPT: usize = 4 * 1024 * 1024;
 // Refusal and timeout share the Results detail. The header can still show

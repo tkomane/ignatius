@@ -11,7 +11,7 @@ use std::fs;
 use std::time::Duration;
 use tempfile::TempDir;
 
-const LIMIT: Duration = Duration::from_secs(10);
+const LIMIT: Duration = Duration::from_secs(60);
 const COMPACT: (usize, usize) = (40, 8);
 const WIDE: (usize, usize) = (120, 56);
 
@@ -103,7 +103,7 @@ async fn compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss(
     let server_version: u32 = marker[1].display().parse().expect("server version number");
     assert!(nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit()));
     let name = format!("ignatius_034_{nonce}");
-    let sleep = format!("SELECT pg_catalog.pg_sleep(30) /* {name} */");
+    let sleep = format!("SELECT pg_catalog.pg_sleep(120) /* {name} */");
     let sql = format!("SELECT 270000 + 1828 AS batch_prefix;\n{sleep};\nSELECT 3;");
     let root = TempDir::new().unwrap();
     let draft = root.path().join("draft.sql");

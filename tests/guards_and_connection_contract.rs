@@ -425,7 +425,7 @@ fn a_backend_that_is_terminated_exits_with_the_connection_code() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("start the command");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
         let end = format!(
             "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity \
              WHERE application_name = '{marker}' AND wait_event = 'PgSleep'"

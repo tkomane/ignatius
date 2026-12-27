@@ -17,9 +17,11 @@
 #![allow(clippy::print_stderr)]
 #![cfg(unix)]
 
+use std::fs::File;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Splits the test URI into a target with no password, and the password.
 ///
@@ -38,8 +40,38 @@ fn target_and_password() -> Option<(String, String)> {
     ))
 }
 
-/// Runs plain mode under a pty, typing what is given, and returns the transcript.
-fn ask_and_answer(target: &str, typed: &[String]) -> Option<(String, bool)> {
+/// Only something that never happens reaches this, however slow the machine is.
+const LIMIT: Duration = Duration::from_secs(60);
+
+/// What is typed once the terminal shows `after`.
+struct Answer<'a> {
+    after: &'a str,
+    /// Typed only once the terminal no longer echoes.
+    hidden: bool,
+    typed: String,
+}
+
+/// Whether the terminal at `tty` has stopped echoing what is typed.
+fn echo_is_off(tty: &Path) -> bool {
+    let Ok(device) = std::fs::read_to_string(tty).and_then(|name| File::open(name.trim())) else {
+        return false;
+    };
+    let flags = Command::new("stty")
+        .arg("-a")
+        .stdin(device)
+        .output()
+        .expect("read the flags of the owned terminal");
+    String::from_utf8_lossy(&flags.stdout)
+        .split(|c: char| c.is_whitespace() || c == ';')
+        .any(|flag| flag == "-echo")
+}
+
+/// Runs plain mode under a pty, answers what it asks, and returns the transcript.
+fn converse(
+    target: &str,
+    password: Option<&str>,
+    answers: &[Answer<'_>],
+) -> Option<(String, bool)> {
     if Command::new("script").arg("--version").output().is_err()
         && Command::new("script").arg("-h").output().is_err()
     {
@@ -48,7 +80,7 @@ fn ask_and_answer(target: &str, typed: &[String]) -> Option<(String, bool)> {
     }
 
     let binary = env!("CARGO_BIN_EXE_ignatius");
-    let inner = format!("exec {binary} --plain connect '{target}'");
+    let inner = format!("tty > \"$IGNATIUS_TEST_TTY\" && exec {binary} --plain connect '{target}'");
 
     // BSD and util-linux disagree about where the command goes.
     let mut command = Command::new("script");
@@ -62,118 +94,65 @@ fn ask_and_answer(target: &str, typed: &[String]) -> Option<(String, bool)> {
         command.args(["-q", "/dev/null", "sh", "-c", &inner]);
     }
 
-    let temp = std::env::temp_dir().join("ignatius-password-pty");
+    let root = tempfile::tempdir().expect("private state");
+    let tty = root.path().join("tty");
+    let shown = tempfile::NamedTempFile::new_in(root.path()).expect("private transcript");
+    let errors = tempfile::NamedTempFile::new_in(root.path()).expect("private stderr");
+    let transcript = || {
+        [&shown, &errors]
+            .map(|file| std::fs::read(file.path()).expect("read the transcript"))
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .concat()
+    };
+    // The password must come from the prompt and from nowhere else, or the
+    // test would pass without ever exercising it.
+    command.env_remove("PGPASSWORD").env_remove("PGPASSFILE");
+    if let Some(password) = password {
+        command.env("PGPASSWORD", password);
+    }
     let mut child = command
-        .env("IGNATIUS_CONFIG_DIR", &temp)
-        .env("IGNATIUS_DATA_DIR", temp.join("data"))
-        // The password must come from the prompt and from nowhere else, or the
-        // test would pass without ever exercising it.
-        .env_remove("PGPASSWORD")
-        .env_remove("PGPASSFILE")
+        .env("IGNATIUS_TEST_TTY", &tty)
+        .env("IGNATIUS_CONFIG_DIR", root.path())
+        .env("IGNATIUS_DATA_DIR", root.path().join("data"))
         .env("TERM", "dumb")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(shown.reopen().expect("transcript writer"))
+        .stderr(errors.reopen().expect("stderr writer"))
         .spawn()
         .expect("spawn under a pty");
-
+    // Held open until the end, so only the client's own exit ends the session.
     let mut stdin = child.stdin.take().expect("stdin");
-    let lines: Vec<String> = typed.to_vec();
-    let writer = std::thread::spawn(move || {
-        for line in lines {
-            // Let the connection be attempted and refused before answering.
-            std::thread::sleep(Duration::from_secs(2));
-            let _ = stdin.write_all(line.as_bytes());
-            let _ = stdin.flush();
+
+    let mut wait = |ready: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            // Asked first: what an ended client wrote is all there then.
+            let ended = child.try_wait().expect("poll the owned pty");
+            if ended.is_some() || ready() {
+                return ended;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the client neither went on nor left: {}", transcript());
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_secs(1));
-    });
-
-    // A guard, so a build that never prompts fails rather than hanging the suite.
-    let id = child.id();
-    let guard = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(30));
-        let _ = Command::new("kill")
-            .args(["-KILL", &id.to_string()])
-            .status();
-    });
-
-    let output = child.wait_with_output().expect("wait");
-    let _ = writer.join();
-    drop(guard);
-
-    let transcript = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Some((transcript, output.status.success()))
-}
-
-/// Runs a plain parameterized query under a pty and returns its transcript.
-fn ask_parameter_and_run(target: &str, password: &str, value: &str) -> Option<(String, bool)> {
-    if Command::new("script").arg("--version").output().is_err()
-        && Command::new("script").arg("-h").output().is_err()
-    {
-        eprintln!("skipping: `script` is not available to allocate a pty");
-        return None;
+    };
+    let mut ended = None;
+    for answer in answers {
+        ended =
+            wait(&|| transcript().contains(answer.after) && (!answer.hidden || echo_is_off(&tty)));
+        if ended.is_some() {
+            break;
+        }
+        stdin.write_all(answer.typed.as_bytes()).expect("type");
+        stdin.flush().expect("type");
     }
-
-    let binary = env!("CARGO_BIN_EXE_ignatius");
-    let inner = format!("exec {binary} --plain connect '{target}'");
-    let mut command = Command::new("script");
-    if cfg!(target_os = "linux") {
-        command.args(["-e", "-q", "-c", &inner, "/dev/null"]);
-    } else {
-        command.args(["-q", "/dev/null", "sh", "-c", &inner]);
-    }
-
-    let temp = std::env::temp_dir().join("ignatius-parameter-pty");
-    let mut child = command
-        .env("IGNATIUS_CONFIG_DIR", &temp)
-        .env("IGNATIUS_DATA_DIR", temp.join("data"))
-        .env("PGPASSWORD", password)
-        .env_remove("PGPASSFILE")
-        .env("TERM", "dumb")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn under a pty");
-
-    let mut stdin = child.stdin.take().expect("stdin");
-    let value = value.to_owned();
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(2));
-        let _ = stdin.write_all(b"SELECT :value AS value;\n");
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_secs(1));
-        let _ = stdin.write_all(format!("{value}\r").as_bytes());
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_secs(1));
-        let _ = stdin.write_all(b"\\q\n");
-        let _ = stdin.flush();
-    });
-
-    let id = child.id();
-    let guard = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(30));
-        let _ = Command::new("kill")
-            .args(["-KILL", &id.to_string()])
-            .status();
-    });
-
-    let output = child.wait_with_output().expect("wait");
-    let _ = writer.join();
-    drop(guard);
-    Some((
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        ),
-        output.status.success(),
-    ))
+    let status = ended
+        .or_else(|| wait(&|| false))
+        .expect("the client has ended");
+    Some((transcript(), status.success()))
 }
 
 #[test]
@@ -188,9 +167,19 @@ fn typing_the_password_opens_the_session_and_the_password_is_never_echoed() {
 
     // Carriage return, not newline: in raw mode a terminal sends `\r` for Enter,
     // and that is exactly what the prompt is reading.
-    let Some((transcript, succeeded)) =
-        ask_and_answer(&target, &[format!("{password}\r"), "\\q\n".to_owned()])
-    else {
+    let answers = [
+        Answer {
+            after: "Password for",
+            hidden: true,
+            typed: format!("{password}\r"),
+        },
+        Answer {
+            after: "Connected to",
+            hidden: false,
+            typed: "\\q\n".to_owned(),
+        },
+    ];
+    let Some((transcript, succeeded)) = converse(&target, None, &answers) else {
         return;
     };
 
@@ -220,7 +209,12 @@ fn refusing_to_answer_leaves_the_servers_own_refusal() {
 
     // Enter on an empty prompt is a decision not to answer. What is left is the
     // server's refusal, not a new error about the prompt.
-    let Some((transcript, succeeded)) = ask_and_answer(&target, &["\r".to_owned()]) else {
+    let nothing = Answer {
+        after: "Password for",
+        hidden: true,
+        typed: "\r".to_owned(),
+    };
+    let Some((transcript, succeeded)) = converse(&target, None, &[nothing]) else {
         return;
     };
 
@@ -245,7 +239,25 @@ fn plain_parameter_prompt_hides_the_answer_and_keeps_csv_data_clean() {
         return;
     };
     let value = "synthetic-parameter-pty-marker";
-    let Some((transcript, succeeded)) = ask_parameter_and_run(&target, &password, value) else {
+    let answers = [
+        Answer {
+            after: "Connected to",
+            hidden: false,
+            typed: "SELECT :value AS value;\n".to_owned(),
+        },
+        Answer {
+            after: "Value for :value",
+            hidden: true,
+            typed: format!("{value}\r"),
+        },
+        // The result shows it, and nothing else may.
+        Answer {
+            after: value,
+            hidden: false,
+            typed: "\\q\n".to_owned(),
+        },
+    ];
+    let Some((transcript, succeeded)) = converse(&target, Some(&password), &answers) else {
         return;
     };
 

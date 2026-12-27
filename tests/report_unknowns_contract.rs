@@ -258,34 +258,29 @@ fn growth_says_when_the_toast_size_is_unknown() {
     admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
 }
 
+/// In a database of its own, because this report reads every index. Another test may
+/// drop one, or take the report that waits here for its own.
 #[test]
 fn index_advisor_leaves_out_an_index_dropped_during_the_report() {
     let Some(uri) = uri_or_skip() else { return };
-    let admin = Client::connect(&uri);
-    let schema = unique("i");
-    // More than five pages, so that the bloat query reads these as well.
-    admin.run(&format!(
-        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (a int, b int); \
-         INSERT INTO {schema}.t SELECT g, g FROM generate_series(1, 5000) g; \
-         CREATE INDEX stays ON {schema}.t (a); CREATE INDEX goes ON {schema}.t (b); \
-         ANALYZE {schema}.t;"
-    ));
-
-    let report = json(&report_during(
-        &admin,
-        &format!("DROP INDEX {schema}.goes"),
-        &["index-advisor", &uri, "--format", "json"],
-    ));
-    let here: Vec<_> = report["redundant_indexes"]
-        .as_array()
-        .expect("redundant_indexes")
-        .iter()
-        .filter(|index| index["schema"] == schema.as_str())
-        .filter_map(|index| index["index_name"].as_str())
-        .collect();
-    assert_eq!(here, ["stays"], "never scanned, so listed as unused");
-
-    admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
+    in_scratch_database(&uri, |client, scratch| {
+        // More than five pages, so that the bloat query reads these as well.
+        client.run(
+            "CREATE TABLE t (a int, b int); \
+             INSERT INTO t SELECT g, g FROM generate_series(1, 5000) g; \
+             CREATE INDEX stays ON t (a); CREATE INDEX goes ON t (b); ANALYZE t;",
+        );
+        let report = json(&report_during(
+            client,
+            "DROP INDEX goes",
+            &["index-advisor", scratch, "--format", "json"],
+        ));
+        assert_eq!(
+            names(&report, "redundant_indexes", "index_name"),
+            ["stays"],
+            "never scanned, so listed as unused"
+        );
+    });
 }
 
 /// Runs `test` on a session that lists the catalogue as it was before the objects

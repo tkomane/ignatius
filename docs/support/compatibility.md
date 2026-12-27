@@ -2508,7 +2508,8 @@ read/write safety contract:
 
 | Platform | Status |
 | --- | --- |
-| macOS on Apple silicon | Hosted tests and the source-built Warp renderer passed. Two exact archived builds replaced one another and rolled back in an isolated install path. Signed Warp hand use remains open. |
+| macOS on Apple silicon | Hosted tests and the source-built Warp renderer passed. Two exact archived builds replaced one another and rolled back in an isolated install path. Since 27 December 2026 the hosted tests run here only when started by hand, before a release. Signed Warp hand use remains open. |
+| macOS on Intel, GitHub `macos-26-intel` runner | The tests of every pull request and every commit of `main` run here since 27 December 2026. No archive is built for it. |
 | Windows, GitHub `windows-latest` runner | Windows Server 2025 build/tests/startup/refusal passed. Native Windows Terminal and ConPTY restoration passed all 24 Guard cases. Windows 11 hand use remains open. |
 | Linux, GitHub-hosted runners | Platform tests use `ubuntu-24.04`. PostgreSQL 14-18 and the Unix-socket contract run on `ubuntu-latest`. The archived x64 client passed automated install and rollback. Desktop hand use remains open. |
 | Linux arm64, local containers | Clean `871db73` passed pinned Rust 1.97.1 library/socket/PTY checks and Rust 1.90 compilation; later CLI/export/help changes and native hand use remain open. |

@@ -1944,7 +1944,18 @@ mod with_server {
     #[test]
     fn a_catalogue_report_goes_on_without_read_only_on_a_shared_session() {
         let uri = uri_or_skip!();
-        let pooled = pooled(&uri, 1, pooler::Lends::Transaction);
+        // Some of these reports read every index of a database, and another test may
+        // drop one at that moment, so this has a database of its own.
+        let name = format!("cli_reports_{}", std::process::id());
+        let create = format!("CREATE DATABASE {name}");
+        succeeds_with_config("", "", &["query", &uri, "-c", &create]);
+        let _database = SqlFixture {
+            uri: uri.clone(),
+            cleanup: format!("DROP DATABASE {name} WITH (FORCE)"),
+        };
+        let (server, _) = uri.rsplit_once('/').expect("fixture URI names a database");
+        let own = format!("{server}/{name}");
+        let pooled = pooled(&own, 1, pooler::Lends::Transaction);
         let run = |arguments: &[&str]| binary().args(arguments).output().expect("run");
         let look = ["query", &pooled, "--format", "csv", "-c", LEFT_BEHIND];
         let before = stdout(&run(&look));
@@ -3032,7 +3043,7 @@ mod with_server {
 
         let uri = uri_or_skip!();
         let marker = format!("ignatius-cli-cancel-{}", std::process::id());
-        let sql = format!("SELECT pg_sleep(30) /* {marker} */");
+        let sql = format!("SELECT pg_sleep(120) /* {marker} */");
         let mut child = binary()
             .args(["query", &uri, "-c", &sql])
             .stdout(Stdio::piped())
@@ -3094,7 +3105,7 @@ mod with_server {
                  AND wait_event = 'PgSleep' AND query LIKE '%{marker}%')"
             );
             runtime.block_on(async {
-                tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::time::timeout(Duration::from_secs(60), async {
                     let observer = session::connect(&target, Duration::ZERO)
                         .await
                         .map_err(|_| "could not connect the readiness monitor")?;
@@ -3257,7 +3268,7 @@ mod with_server {
                 &uri,
                 "-c",
                 "SELECT n, repeat('x', 200) AS pad FROM generate_series(1, 1000) AS n \
-                 UNION ALL SELECT 1001, repeat('x', 200) FROM pg_sleep(30)",
+                 UNION ALL SELECT 1001, repeat('x', 200) FROM pg_sleep(120)",
                 "--format",
                 "csv",
                 "-o",
@@ -3268,7 +3279,7 @@ mod with_server {
             .spawn()
             .expect("spawn");
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             if std::fs::metadata(&partial).is_ok_and(|metadata| metadata.len() > 8192) {
                 break;
@@ -4237,7 +4248,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
             .stdin
             .as_mut()
             .expect("stdin")
-            .write_all(format!("SELECT pg_sleep(30) /* {marker} */;\n\\q\n").as_bytes())
+            .write_all(format!("SELECT pg_sleep(120) /* {marker} */;\n\\q\n").as_bytes())
             .expect("write");
 
         wait_for_server_activity(&mut child, &uri, &marker);
@@ -5826,7 +5837,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         for format in ["table", "jsonl", "plain"] {
             for to_file in [false, true] {
                 let file = directory.path().join(format);
-                let mut options = vec!["--timeout", "5", "--format", format];
+                let mut options = vec!["--timeout", "15", "--format", format];
                 if to_file {
                     options.extend(["--output", file.to_str().expect("UTF-8 path")]);
                 }
@@ -5946,7 +5957,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
 
         // Closed, it has to end by itself long before the timeout. Silent, only
         // the question at the end can show it.
-        for (close, timeout) in [(true, "600"), (false, "3")] {
+        for (close, timeout) in [(true, "600"), (false, "10")] {
             let channel = format!("cli_listen_lost_{close}_{}", std::process::id());
             let relay = relay_until(server.to_owned(), payload, close);
             let relayed =
@@ -7169,7 +7180,7 @@ $$ BEGIN LOCK TABLE public.{name}; PERFORM pg_sleep(60); END $$;",
             );
             // PostgreSQL sends its error just before it lets go. A minute of
             // sleep was left, so nothing but the cancellation explains this.
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             while (running(), locks(mode)) != ("0".to_owned(), "0".to_owned()) {
                 assert!(Instant::now() < deadline, "{args:?} is still running");
             }
@@ -7283,11 +7294,13 @@ SELECT id, repeat('x', 1000000) FROM generate_series(1, {rows}) AS id;"
         }
 
         /// Sessions in either database that are doing anything, or have a
-        /// transaction open, apart from [`Self::hold`].
+        /// transaction open, apart from [`Self::hold`]. The server's own workers, such
+        /// as autovacuum, are not counted.
         fn working(&self) -> String {
             format!(
                 "SELECT count(*) AS n FROM pg_stat_activity WHERE datname LIKE '{}\\_%' \
                  AND state <> 'idle' AND pid <> pg_backend_pid() \
+                 AND backend_type = 'client backend' \
                  AND query NOT LIKE 'SELECT /* holder%'",
                 self.name
             )
@@ -7330,7 +7343,7 @@ SELECT id, repeat('x', 1000000) FROM generate_series(1, {rows}) AS id;"
     fn wait_for_count(uri: &str, sql: &str, expected: &str, what: &str) {
         use std::time::{Duration, Instant};
 
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let found = count(uri, sql);
             if found == expected {
@@ -7338,7 +7351,7 @@ SELECT id, repeat('x', 1000000) FROM generate_series(1, {rows}) AS id;"
             }
             assert!(
                 Instant::now() < deadline,
-                "{what}: {found}, not {expected}, after ten seconds"
+                "{what}: {found}, not {expected}, after half a minute"
             );
         }
     }

@@ -48,7 +48,7 @@ impl Fixture {
         // Only the explicitly named TEMP-table case admits session-local writes.
         target.read_only = !own_temp_write;
         let runtime = tokio::runtime::Runtime::new().expect("owned runtime");
-        let opened = runtime.block_on(session::connect_reported(&target, Duration::from_secs(5)));
+        let opened = runtime.block_on(session::connect_reported(&target, Duration::from_secs(60)));
         let session = opened.value.expect("synthetic fixture session");
         match target.sslmode {
             SslMode::Disable => assert_eq!(session.info().tls, TlsState::Disabled),

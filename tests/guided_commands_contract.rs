@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use tempfile::{NamedTempFile, TempDir};
 
-const STEP_LIMIT: Duration = Duration::from_secs(8);
+/// Only a step that never comes reaches this. A slow machine can take many seconds.
+const STEP_LIMIT: Duration = Duration::from_secs(60);
 const COMMANDS: &str = "Command palette  Type to search";
 const REMOVE_PREVIEW: &str = "Remove psql command";
 const DEFAULT_CONFIG: &str = "[ui]\ncompletion = false\n";
@@ -3158,7 +3159,7 @@ async fn with_catalogue_table(
     let schema = root.path().file_name().unwrap().to_str().unwrap();
     let quoted_schema = quote_identifier(schema);
     let qualified = format!("{quoted_schema}.{}", quote_identifier(relation));
-    target.statement_timeout = Some(Duration::from_secs(4));
+    target.statement_timeout = Some(Duration::from_secs(30));
     let fixture = tokio::time::timeout(STEP_LIMIT, session::connect(&target, Duration::ZERO))
         .await
         .expect("catalogue fixture connection timed out")
