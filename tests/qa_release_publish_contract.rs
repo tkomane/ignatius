@@ -214,6 +214,86 @@ fn the_tagged_source_can_be_released_under_its_version() {
     }
 }
 
+/// Everything between one heading of the changelog or a decision and the next.
+fn sections(text: &str) -> Vec<(&str, &str)> {
+    text.split("\n## ")
+        .skip(1)
+        .map(|section| section.split_once('\n').unwrap_or((section, "")))
+        .collect()
+}
+
+/// The workflows look for the heading only. A new version could take over the heading
+/// of an old one, as `[0.1.0]` is of the first candidates, or have a second one with a
+/// date, which `validate.sh` sees only after the version has been published.
+#[test]
+fn the_newest_entry_of_the_changelog_is_the_one_of_this_version() {
+    let changelog = read("CHANGELOG.md");
+    let sections = sections(&changelog);
+    let titles: Vec<&str> = sections.iter().map(|(title, _)| *title).collect();
+    let own = format!("[{VERSION}]");
+    assert_eq!(titles.first(), Some(&"Unreleased"));
+    assert_eq!(titles.get(1), Some(&own.as_str()), "{titles:?}");
+    let naming = titles.iter().filter(|title| title.contains(&own)).count();
+    assert_eq!(naming, 1, "{titles:?}");
+
+    let (_, entry) = sections[1];
+    assert!(entry.contains("\n- "), "no change is listed: {entry}");
+    let link = format!("](release-notes/{VERSION}.md)");
+    assert!(entry.contains(&link), "it does not lead to its notes");
+
+    // Notes made from those of the last version keep saying what was fixed before it.
+    let notes = read(&format!("release-notes/{VERSION}.md"));
+    if let Some((_, rest)) = notes.split_once("\n## Fixed since ") {
+        let (since, text) = rest.split_once('\n').expect("a text");
+        assert_eq!(titles.get(2), Some(&format!("[{since}]").as_str()));
+        let advice = text.trim_start().split("\n\n").next().unwrap_or_default();
+        assert!(advice.contains(since), "who should replace what? {advice}");
+    }
+}
+
+/// `release-publish.yml` refuses a version without this, but only when the tag exists
+/// and is signed. The approval belongs into the change that prepares the version.
+#[test]
+fn the_owner_approved_exactly_this_version() {
+    let decision = read("docs/architecture/decisions/0008-packaging-and-release.md");
+    let title = format!("Owner approval of {VERSION} - ");
+    let approvals: Vec<_> = sections(&decision)
+        .into_iter()
+        .filter_map(|(heading, text)| Some((heading.strip_prefix(&title)?, text)))
+        .collect();
+    let [(date, text)] = approvals[..] else {
+        panic!("ADR-0008 has {} sections '{title}DATE'", approvals.len());
+    };
+    let digits: Vec<usize> = date
+        .split('-')
+        .filter(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(str::len)
+        .collect();
+    assert_eq!(digits, [4, 2, 2], "{date}");
+    // One reference, so that nobody has to choose, and it holds the day of the approval.
+    let references: Vec<&str> = text
+        .split('`')
+        .filter(|word| word.starts_with("approval:"))
+        .collect();
+    assert_eq!(references, [format!("approval:owner-{date}-v{VERSION}")]);
+    let version = format!("`{VERSION}`");
+    assert!(text.contains(&version), "it does not name {version}");
+}
+
+/// PowerShell refuses to extract over the files of an older version without `-Force`.
+#[test]
+fn the_windows_commands_replace_an_older_version() {
+    let notes = read(&format!("release-notes/{VERSION}.md"));
+    let lines: Vec<&str> = notes
+        .lines()
+        .filter(|line| line.starts_with("Expand-Archive "))
+        .collect();
+    assert!(!lines.is_empty(), "the notes extract nothing");
+    for line in lines {
+        assert!(line.split(' ').any(|word| word == "-Force"), "{line}");
+    }
+}
+
 #[cfg(unix)]
 mod steps {
     use std::fs;
@@ -1229,8 +1309,8 @@ else:
             }
         }
 
-        /// Pasted as a whole, the commands of the notes must not install, let alone
-        /// run, a download whose checksum is wrong.
+        /// Pasted as a whole, the commands of the notes replace an older version, and
+        /// must not install, let alone run, a download whose checksum is wrong.
         #[test]
         fn the_install_commands_of_the_notes_stop_at_a_wrong_checksum() {
             let notes = read(&format!("release-notes/{VERSION}.md"));
@@ -1253,22 +1333,28 @@ else:
             // A shell that people type into does not stop at an error by itself.
             let typed = format!("set +e +o pipefail\n{block}");
             let download = bench.path("download");
+            let installed = home.join(".local/bin/ignatius");
+            let older = "mkdir -p \"$HOME/.local/bin\" && cd \"$HOME/.local/bin\" &&
+                rm -f ignatius && echo 'echo older' > ignatius && chmod 0555 ignatius";
+            assert!(bench.run(older, &download).0);
             let (passed, text) = bench.run(&typed, &download);
             assert!(
                 passed && text.ends_with("started version --verbose\n"),
                 "{text}"
             );
-            assert!(home.join(".local/bin/ignatius").is_file());
+            let new = fs::read(bench.path("bin/ignatius")).expect("the new version");
+            assert_eq!(fs::read(&installed).expect("installed"), new);
 
             for damage in [
                 format!("echo x >> '{name}'"),
                 "echo > SHA256SUMS".to_owned(),
             ] {
-                fs::remove_dir_all(home.join(".local")).ok();
+                assert!(bench.run(older, &download).0);
                 assert!(bench.run(&damage, &download).0);
                 let (passed, text) = bench.run(&typed, &download);
                 assert!(!passed && !text.contains("started"), "{text}");
-                assert!(!home.join(".local").exists());
+                let kept = fs::read_to_string(&installed).expect("the older version");
+                assert_eq!(kept, "echo older\n");
             }
         }
 

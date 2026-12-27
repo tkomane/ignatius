@@ -20,8 +20,8 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **F. Homebrew tap and Scoop** | Half a day each | A manifest update per release, forever | Yes: delete the tap | macOS and Windows users who expect a package manager | D, and a release cadence you can sustain |
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
-**Current distribution is C (public source), and D for one test version,**
-`0.1.0-rc.1`, since 25 December 2026
+**Current distribution is C (public source), and D for test versions only,**
+the first of them `0.1.0-rc.1` on 25 December 2026
 ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1),
 [approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)).
 [Current verification status](../status.md)
