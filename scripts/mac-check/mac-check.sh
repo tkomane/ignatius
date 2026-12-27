@@ -113,6 +113,12 @@ test_once() {
   # Softnet keeps the machine away from this Mac and from the home network.
   tart run --no-graphics --no-audio --no-clipboard --net-softnet "$machine" >>"$log" 2>&1 </dev/null &
   runner=$!
+  # From the start, because the question whether the machine is up can hang too.
+  (
+    sleep "$RUN_SECONDS"
+    tart stop --timeout 10 "$machine" >/dev/null 2>&1
+  ) >/dev/null 2>&1 &
+  watcher=$!
   deadline=$((SECONDS + BOOT_SECONDS))
   until tart exec "$machine" true >/dev/null 2>&1; do
     if ((SECONDS >= deadline)) || ! kill -0 "$runner" 2>/dev/null; then
@@ -122,11 +128,6 @@ test_once() {
     fi
     sleep "$POLL_SECONDS"
   done
-  (
-    sleep "$RUN_SECONDS"
-    tart stop --timeout 10 "$machine" >/dev/null 2>&1
-  ) >/dev/null 2>&1 &
-  watcher=$!
   tart exec -i "$machine" /bin/bash -s -- "https://github.com/$REPOSITORY" "$commit" \
     <"$here/guest.sh" >>"$log" 2>&1 || true
   last="$(tail -n 1 "$log")"
@@ -176,9 +177,10 @@ send() {
     notify "The token in the keychain is not a fine-grained one, so it was not used."
     return 0
   fi
+  # `-q` leaves out the settings of the user, which could print the token to the log.
   code="$(
     printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      curl --silent --show-error --max-time 60 --config - --output /dev/null --write-out '%{http_code}' \
+      curl -q --silent --show-error --max-time 60 --config - --output /dev/null --write-out '%{http_code}' \
         --header 'Accept: application/vnd.github+json' --header 'X-GitHub-Api-Version: 2022-11-28' \
         --data "$(jq -cn --arg state "$state" --arg context "$CONTEXT" --arg description "$words" \
           --arg url "https://github.com/$REPOSITORY/blob/main/docs/operations/mac-check.md" \
@@ -197,17 +199,21 @@ send() {
   esac
 }
 
+# In the order of the tests, so that a pass comes after the failure that it repairs.
 send_waiting() {
-  local file
-  for file in "$root"/answers/*; do
-    [[ -e "$file" ]] || continue
-    case "$file" in *.new) continue ;; esac
-    [[ -e "$root/sent/${file##*/}" ]] || send "${file##*/}"
+  local name
+  # shellcheck disable=SC2012,SC2045 # The names are commit ids.
+  for name in $(ls -tr "$root/answers"); do
+    is_commit "$name" && [[ -s "$root/answers/$name" ]] || continue
+    [[ -e "$root/sent/$name" ]] || send "$name"
   done
 }
 
 write_answer() {
   printf '%s\n%s\n' "$2" "$3" >"$root/answers/$1.new"
+  # A second test of the same commit replaces its status. First the mark goes, so that
+  # a round that ends here cannot leave the new answer unsent.
+  rm -f "$root/sent/$1"
   mv "$root/answers/$1.new" "$root/answers/$1"
 }
 
@@ -230,16 +236,19 @@ may_try() {
 check() {
   local wanted="${1:-}" commit free log first
   mkdir -p "$root/answers" "$root/sent" "$root/tries" "$root/logs"
-  # launchd never starts a second round, but somebody can by hand.
-  if ! mkdir "$root/lock" 2>/dev/null; then
-    if kill -0 "$(cat "$root/lock/pid" 2>/dev/null || echo 0)" 2>/dev/null; then
-      say "another round is running"
-      return 0
-    fi
+  # launchd never starts a second round, but somebody can by hand. The lock is a link
+  # that names its round, so it never exists without a name. After a restart that number
+  # can belong to another program, so the name of the program counts too.
+  if ! ln -s "$$" "$root/lock" 2>/dev/null; then
+    case "$(ps -p "$(readlink "$root/lock" || echo 0)" -o command= 2>/dev/null || true)" in
+      *mac-check.sh*)
+        say "another round is running"
+        return 0
+        ;;
+    esac
     rm -rf "$root/lock"
-    mkdir "$root/lock"
+    ln -s "$$" "$root/lock"
   fi
-  echo "$$" >"$root/lock/pid"
   trap 'remove_machine; rm -rf "$root/lock"' EXIT
   trap 'exit 1' HUP INT TERM
 
@@ -252,11 +261,14 @@ check() {
       say "GitHub cannot be reached. The next round asks again."
       return 0
     }
-    [[ -e "$root/answers/$commit" ]] && return 0
+    # A lost round can leave an empty file, which is not an answer.
+    [[ -s "$root/answers/$commit" ]] && return 0
     may_try "$commit" || return 0
   fi
   is_commit "$commit" || fail "'$commit' is not a full commit id"
 
+  # First, because what a lost round left behind can be what fills the disk.
+  remove_leftovers
   free="$(df -g "$root" | awk 'NR == 2 { print $4 }')"
   if ((free < FREE_GB)); then
     notify "Only $free GB is free, and a test needs $FREE_GB GB. ${commit:0:8} waits."
@@ -265,7 +277,6 @@ check() {
 
   # Without this the Mac could fall asleep in the middle of the tests.
   caffeinate -i -w "$$" >/dev/null 2>&1 &
-  remove_leftovers
   log="$root/logs/$commit.log"
   say "testing $commit"
   test_once "$commit" "$log"
@@ -295,8 +306,6 @@ check() {
     return 0
   fi
   rm -f "$root/tries/$commit"
-  # A second test of the same commit replaces its status.
-  rm -f "$root/sent/$commit"
   send "$commit"
 }
 
@@ -314,8 +323,12 @@ install() {
   [[ -u "$(readlink -f "$(command -v softnet)")" ]] ||
     fail "Softnet is not set up. docs/operations/mac-check.md has the command"
   mkdir -p "$root" "$HOME/Library/LaunchAgents"
-  cp "$here/mac-check.sh" "$here/guest.sh" "$root/"
-  chmod 755 "$root/mac-check.sh"
+  # Bash reads a script while it runs it, so a round that is running keeps its old file.
+  for tool in mac-check.sh guest.sh; do
+    cp "$here/$tool" "$root/$tool.new"
+    chmod 755 "$root/$tool.new"
+    mv "$root/$tool.new" "$root/$tool"
+  done
   tart pull "$IMAGE"
   cat >"$agent" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

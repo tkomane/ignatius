@@ -3,7 +3,7 @@
 #
 # The Mac tests a commit after it was merged, so no pull request shows the result. A
 # failure opens one issue, and later failures are added to it. A pass closes it, if the
-# commit that passed contains the one that failed last.
+# commit that passed contains every one that failed.
 #
 # Needs gh, with GH_TOKEN able to write issues, and:
 #   REPOSITORY   owner/name
@@ -43,14 +43,21 @@ case "$STATE" in
     fi
     failed="$({
       gh api "repos/$REPOSITORY/issues/$issue" --jq .body
-      gh api "repos/$REPOSITORY/issues/$issue/comments?per_page=100" \
+      gh api --paginate "repos/$REPOSITORY/issues/$issue/comments?per_page=100" \
         --jq '.[] | select(.user.login == "github-actions[bot]") | .body'
-    } | sed -n 's/^The tests of commit \([0-9a-f]\{40\}\) failed.*/\1/p' | tail -n 1)"
-    order="$(gh api "repos/$REPOSITORY/compare/$failed...$SHA" --jq .status)"
-    if [[ "$order" != ahead && "$order" != identical ]]; then
-      echo "$SHA passed, but it does not contain $failed, which failed. The issue stays open."
+    } | sed -n 's/^The tests of commit \([0-9a-f]\{40\}\) failed.*/\1/p' | sort -u)"
+    [[ -n "$failed" ]] || {
+      echo "The issue names no commit that failed, so it stays open."
       exit 0
-    fi
+    }
+    # Every one: the owner also tests older commits, after a newer one has failed.
+    for commit in $failed; do
+      order="$(gh api "repos/$REPOSITORY/compare/$commit...$SHA" --jq .status)"
+      if [[ "$order" != ahead && "$order" != identical ]]; then
+        echo "$SHA passed, but it does not contain $commit, which failed. The issue stays open."
+        exit 0
+      fi
+    done
     gh api --method POST "repos/$REPOSITORY/issues/$issue/comments" \
       -f body="Commit $SHA passed on Apple silicon." --jq .html_url
     gh api --method PATCH "repos/$REPOSITORY/issues/$issue" -f state=closed --jq .state

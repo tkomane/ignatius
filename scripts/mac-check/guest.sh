@@ -43,7 +43,14 @@ cargo fetch --locked || not_ready "the crates did not arrive"
 
 # From here on nothing is downloaded, so a failure is about the code.
 export CARGO_NET_OFFLINE=true
-if perl -e 'alarm shift; exec @ARGV or exit 127' "$TEST_SECONDS" bash scripts/mac-check/tests.sh; then
+# At the time limit everything that the tests started ends. One program left behind would
+# hold the output open, and the answer would never arrive.
+# shellcheck disable=SC2016 # The variables are Perl's.
+limit='my $seconds = shift; my $tests = fork // exit 1;
+  if (!$tests) { setpgrp; exec @ARGV or exit 127 }
+  $SIG{ALRM} = sub { kill "KILL", -$tests }; alarm $seconds;
+  waitpid $tests, 0; my $failed = $?; kill "KILL", -$tests; exit($failed ? 1 : 0)'
+if perl -e "$limit" "$TEST_SECONDS" bash scripts/mac-check/tests.sh; then
   echo "mac-check answer: passed"
 else
   echo "mac-check answer: failed"
