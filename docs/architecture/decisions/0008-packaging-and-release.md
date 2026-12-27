@@ -176,6 +176,14 @@ the checked ones.
 could merge a change to it could publish. The [merge rule](../../operations/agent-playbook.md#quality-assurance-on-every-pull-request)
 and `tests/workflow_contract.rs` guard it.
 
+## Owner approval of 0.1.0-rc.2 - 2026-12-27
+
+On 27 December 2026 the owner approved publishing `0.1.0-rc.2` as a public test
+version that replaces `0.1.0-rc.1`, because that one has seven faults that are fixed
+on `main`. The recorded reference is `approval:owner-2026-12-27-v0.1.0-rc.2`. It covers
+the commit on `main` that the tag `v0.1.0-rc.2` names, and the same files, destination
+and conditions as the approval of `0.1.0-rc.1`. `0.1.0` still needs its own approval.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,

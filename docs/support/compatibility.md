@@ -2523,8 +2523,8 @@ assertion remains in the explicit-dispatch ConPTY diagnostic workflow; product
 CI passing does not close native restoration acceptance.
 
 Claims are stated by runner rather than by target triple, because the runner is
-what was actually exercised. Cross-architecture builds are release work, and the
-test version `0.1.0-rc.1` is the only one published. The target matrix below is
+what was actually exercised. Cross-architecture builds are release work, and only
+test versions are published so far. The target matrix below is
 the separate packaging contract; its rows are not runtime or installation
 evidence until a workflow run and the relevant platform checks are retained.
 
