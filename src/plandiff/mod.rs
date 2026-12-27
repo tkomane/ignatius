@@ -453,6 +453,15 @@ pub fn diff_plans(baseline: PlanSnapshot, candidate: PlanSnapshot) -> PlanDiffRe
     }
 }
 
+impl PlanSnapshot {
+    /// Renders one plan as JSON, in ASCII, so no name in it reaches the terminal raw.
+    #[must_use]
+    pub fn render_json(&self) -> String {
+        let raw = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_owned());
+        escape_json_to_ascii(&raw)
+    }
+}
+
 impl PlanDiffReport {
     /// Renders an aligned, strictly plain-ASCII comparison table and findings report.
     #[must_use]
@@ -1643,7 +1652,8 @@ fn truncate_ascii(input: &str, max_len: usize) -> String {
 fn escape_json_to_ascii(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
-        if ch.is_ascii() {
+        // JSON allows DEL as it is, a terminal does not need it.
+        if ch.is_ascii() && ch != '\x7f' {
             out.push(ch);
         } else {
             let code = ch as u32;

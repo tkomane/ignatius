@@ -86,7 +86,7 @@ Against a production-classified target, `ignatius query`, `export`, `analytics`,
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | A check found a policy threshold violation (`lint --fail-on`, `snapshot check --fail-on`, `growth --fail-on`, `bench`, or `fleet` drift) |
+| `1` | A check found a policy threshold violation (`lint --fail-on`, `snapshot check --fail-on`, `growth --fail-on`, `bench`, or `fleet` drift), or `snapshot check` could not compare everything because a snapshot reached its limit |
 | `2` | Usage error or guard refusal |
 | `3` | Configuration error |
 | `4` | Could not reach the server |
