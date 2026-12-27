@@ -644,6 +644,8 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             ],
             // Asks for another Mac when GitHub had none. It builds nothing.
             Some("macos-gate.yml") => &["actions: write", "checks: read", "contents: read"],
+            // Opens an issue when the owner's Mac reports a failure after a merge.
+            Some("apple-silicon.yml") => &["contents: read", "issues: write"],
             Some("release-publish.yml" | "windows-archive-runtime-diagnostic.yml") => {
                 &["actions: read", "contents: read"]
             }
