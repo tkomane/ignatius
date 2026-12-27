@@ -7,7 +7,9 @@
 # never starts anything here, and code from a pull request never reaches it.
 # docs/operations/mac-check.md says what that protects and what it does not.
 #
-#   mac-check.sh install         copy these files, fetch the image, start the schedule
+#   mac-check.sh install [folder]
+#                                copy these files, fetch the image, start the schedule. The
+#                                virtual machines go to the folder, which can be on another disk
 #   mac-check.sh check [commit]  one round: test the newest commit, or the one named
 #   mac-check.sh status          what was tested last, and what is waiting
 #   mac-check.sh uninstall       stop the schedule and delete everything it made
@@ -41,9 +43,16 @@ root="${MAC_CHECK_HOME:-$HOME/.ignatius-mac-check}"
 agent="$HOME/Library/LaunchAgents/$LABEL.plist"
 machine="ignatius-$$"
 export PATH="$PATH:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-# Its own place for images and machines, so that `uninstall` can delete it whole and
-# Tart never prunes somebody else's.
-export TART_HOME="$root/tart"
+# Images and machines are large, so `install` can put them on another disk. The scripts,
+# answers and logs stay here, where they are when that disk is not.
+storage="$root"
+if [[ -s "$root/storage" ]]; then
+  storage="$(cat "$root/storage")"
+fi
+# In a folder that `install` made or was given. While it is not there, neither is the disk.
+MARK=".ignatius-mac-check"
+# Its own place, so that `uninstall` can delete it whole and Tart never prunes somebody else's.
+export TART_HOME="$storage/tart"
 export TART_NO_AUTO_PRUNE=1
 
 say() {
@@ -65,6 +74,10 @@ notify() {
   touch "$shown"
   osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Ignatius Mac check"' \
     -e 'end run' "$1" >/dev/null 2>&1 || true
+}
+
+connected() {
+  [[ "$storage" == "$root" || -e "$storage/$MARK" ]]
 }
 
 is_commit() {
@@ -283,9 +296,19 @@ check() {
   fi
   is_commit "$commit" || fail "'$commit' is not a full commit id"
 
+  # Like a Mac that is asleep: not a result, and not a try.
+  if ! connected; then
+    say "$storage is not connected. ${commit:0:8} waits."
+    return 0
+  fi
+  if [[ "$storage" != "$root" ]] && ! cat "$storage/$MARK" >/dev/null 2>&1; then
+    notify access "macOS does not let the schedule read $storage, so ${commit:0:8} waits. Allow it in System Settings, Privacy & Security, Files & Folders."
+    return 0
+  fi
+
   # First, because what a lost round left behind can be what fills the disk.
   remove_leftovers
-  free="$(df -g "$root" | awk 'NR == 2 { print $4 }')"
+  free="$(df -g "$storage" | awk 'NR == 2 { print $4 }')"
   if ((free < FREE_GB)); then
     notify disk "Only $free GB is free, and a test needs $FREE_GB GB. ${commit:0:8} waits."
     return 0
@@ -330,6 +353,24 @@ check() {
 
 # ---------------------------------------------------------------- the schedule
 
+# Takes the folder for the virtual machines. It must be new, empty or ours already.
+use_folder() {
+  local folder="$1" kind
+  [[ "$folder" == /* && "$folder" != *$'\n'* ]] || fail "the folder needs its full path"
+  [[ "$storage" == "$root" || "$storage" == "$folder" ]] ||
+    fail "the machines are in $storage now. Run uninstall first"
+  # Without -p: a disk that is not connected must not become a folder on this one.
+  [[ -d "$folder" ]] || mkdir "$folder" || fail "is the disk of $folder connected?"
+  [[ -e "$folder/$MARK" || -z "$(ls -A "$folder")" ]] || fail "$folder holds something else"
+  # A new machine is a copy that shares its data with the image. Only APFS can do that.
+  kind="$(diskutil info "$(df "$folder" | awk 'NR == 2 { print $1 }')" | sed -n 's/^ *Type (Bundle): *//p')"
+  [[ "$kind" == apfs ]] || fail "$folder is not on an APFS disk"
+  echo "The virtual machines of the Ignatius Mac check. mac-check.sh uninstall removes them." >"$folder/$MARK"
+  printf '%s\n' "$folder" >"$root/storage"
+  storage="$folder"
+  export TART_HOME="$storage/tart"
+}
+
 install() {
   [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || fail "this needs an Apple silicon Mac"
   local tool
@@ -342,6 +383,8 @@ install() {
   [[ -n "$(find "$(readlink -f "$(command -v softnet)")" -user root -perm -4000)" ]] ||
     fail "Softnet is not set up. docs/operations/mac-check.md has the command"
   mkdir -p "$root" "$HOME/Library/LaunchAgents"
+  [[ -z "${1:-}" ]] || use_folder "$1"
+  connected || fail "$storage is not connected"
   # Bash reads a script while it runs it, so a round that is running keeps its old file.
   for tool in mac-check.sh guest.sh; do
     cp "$here/$tool" "$root/$tool.new"
@@ -381,6 +424,12 @@ uninstall() {
   remove_leftovers
   rm -f "$agent"
   security delete-generic-password -s "$LABEL" >/dev/null 2>&1 || true
+  if ! connected; then
+    echo "Still there: $storage, because its disk is not connected. Delete that folder later."
+  elif [[ "$storage" != "$root" ]]; then
+    rm -rf "$storage/tart" "${storage:?}/$MARK"
+    rmdir "$storage" 2>/dev/null || true
+  fi
   # Only a folder that this script made.
   if [[ -e "$root/mac-check.sh" ]]; then
     rm -rf "$root"
@@ -396,6 +445,7 @@ status() {
   else
     echo "schedule: off"
   fi
+  echo "virtual machines: $storage$(connected || echo ', not connected')"
   commit="$(newest_commit || true)"
   if ! is_commit "$commit"; then
     echo "newest commit of main: GitHub cannot be reached"
@@ -412,9 +462,9 @@ status() {
 }
 
 case "${1:-}" in
-  install) install ;;
+  install) install "${2:-}" ;;
   check) check "${2:-}" ;;
   status) status ;;
   uninstall) uninstall ;;
-  *) fail "usage: mac-check.sh install | check [commit] | status | uninstall" ;;
+  *) fail "usage: mac-check.sh install [folder] | check [commit] | status | uninstall" ;;
 esac
