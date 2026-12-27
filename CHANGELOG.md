@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
 - New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. The virtual machines can be on an external disk. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
 - Fixed: For contributors, the tests of the query plan view no longer fail when the test server cleaned its catalog a moment before.
 

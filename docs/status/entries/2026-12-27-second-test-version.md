@@ -1,4 +1,4 @@
-# The second test version is prepared - 27 December 2026
+# The second test version is published - 27 December 2026
 
 - **Why**: `0.1.0-rc.1` has seven faults that are fixed on `main`: six from
   [a code audit](2026-12-27-six-audit-fixes.md) and
@@ -6,6 +6,14 @@
   a public `0.1.0-rc.2` to replace it.
 - **What changed**: the version, its notes and the recorded approval. Nothing in the
   program changed after those fixes.
-- **Next**: tests on Apple silicon and a rehearsal of the release workflows on this
-  commit, then the tag, the signatures and the pre-release. The release record follows
-  after it is published.
+- **Before the tag**: the tests passed on Apple silicon, and both release workflows were
+  rehearsed on the same commit. Two macOS jobs of the rehearsal and one of the tag's own
+  build found no machine at first. **Re-run failed jobs** completed each candidate.
+- **Published** on 27 December 2026 at 23:57 SAST as a pre-release with 23 files
+  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
+  [runs and checksums](../../operations/release.md#current-candidate-review)).
+- **Tried from the public page**: all 23 files have the digests that GitHub gives. The Linux
+  archive passed 21 spot checks on PostgreSQL 18.7 and 14.25, and `snapshot check` says
+  "INCOMPLETE" there for 501 tables. The macOS and Windows archives passed the hosted
+  installation checks only. The attestation command of the notes was not run from outside
+  GitHub, because this environment cannot reach the Sigstore root of trust.

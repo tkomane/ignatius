@@ -21,9 +21,9 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
 **Current distribution is C (public source), and D for test versions only,**
-the first of them `0.1.0-rc.1` on 25 December 2026
-([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1),
-[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)).
+the newest `0.1.0-rc.2` since 27 December 2026
+([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
+[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27)).
 [Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
@@ -33,6 +33,26 @@ evidence, independently verified sidecars and owner authorization for the exact
 release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live-release-gates)
 
 ## Current candidate review
+
+**Published on 27 December 2026** at 23:57 SAST: the tag `v0.1.0-rc.2` on
+`e002ecac99e4e590500cd4e81b912f8b77e47af6` built `ci/52169787512-1`, which became the
+pre-release `0.1.0-rc.2` with 23 files. It replaces `0.1.0-rc.1`. The same commit was
+rehearsed on `main` first, build and signing.
+[Rehearsal](https://github.com/tkomane/ignatius/actions/runs/52157124258),
+[build](https://github.com/tkomane/ignatius/actions/runs/52169787512),
+[signing](https://github.com/tkomane/ignatius/actions/runs/52176593485),
+[check without publishing](https://github.com/tkomane/ignatius/actions/runs/52176729621),
+[publishing](https://github.com/tkomane/ignatius/actions/runs/52177363125),
+[release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2) and
+[retained evidence](../../release-evidence/runs/0.1.0-rc.2/52169787512-1/release-record.json).
+
+| Target | Published archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `f47990ffa09efd4b54bb143d71f107fb75e2f60af6dccd87b54a3c6c14724f83` |
+| `x86_64-pc-windows-msvc` | `a793ee23be5fc29ea676ceaeceeda84b646e108dabbaefdee450a6383533f0e7` |
+| `x86_64-unknown-linux-gnu` | `798c8102d8aee09ddf8f77deca57c31978050270267e86253a1e5ad76e9210e8` |
+
+### First test version - 25 December 2026
 
 **Rehearsed on 25 December 2026** from `main` at
 `5ad43661692a3b043777b6d41e8260274034bf13` as `ci/51708776655-1`. All three archives
