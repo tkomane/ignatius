@@ -76,6 +76,8 @@ notify() {
     -e 'end run' "$1" >/dev/null 2>&1 || true
 }
 
+# Tart makes a TART_HOME that is missing, on whichever disk is there. So it is asked nothing
+# while this says no.
 connected() {
   [[ "$storage" == "$root" || -e "$storage/$MARK" ]]
 }
@@ -92,18 +94,23 @@ remove_machine() {
     kill "$watcher" 2>/dev/null || true
     watcher=""
   fi
-  tart stop --timeout 10 "$machine" >/dev/null 2>&1 || true
+  if connected; then
+    tart stop --timeout 10 "$machine" >/dev/null 2>&1 || true
+  fi
   if [[ -n "${runner:-}" ]]; then
     kill "$runner" 2>/dev/null || true
     wait "$runner" 2>/dev/null || true
     runner=""
   fi
-  tart delete "$machine" >/dev/null 2>&1 || true
+  if connected; then
+    tart delete "$machine" >/dev/null 2>&1 || true
+  fi
 }
 
 # A round that lost power or was killed leaves its machine behind.
 remove_leftovers() {
   local name
+  connected || return 0
   for name in $(tart list --source local --quiet 2>/dev/null || true); do
     case "$name" in
       ignatius-*)
@@ -120,7 +127,8 @@ test_once() {
   local commit="$1" log="$2" deadline last
   answer="none"
   : >"$log"
-  if ! tart clone "$IMAGE" "$machine" >>"$log" 2>&1 ||
+  # The disk can be pulled out between the first test and the second.
+  if ! connected || ! tart clone "$IMAGE" "$machine" >>"$log" 2>&1 ||
     ! tart set --cpu "$PROCESSORS" --memory "$MEMORY_MB" "$machine" >>"$log" 2>&1; then
     remove_machine
     return 0
@@ -355,7 +363,8 @@ check() {
 
 # Takes the folder for the virtual machines. It must be new, empty or ours already.
 use_folder() {
-  local folder="$1" kind
+  # The shell adds a slash when it completes the name.
+  local folder="${1%/}" kind
   [[ "$folder" == /* && "$folder" != *$'\n'* ]] || fail "the folder needs its full path"
   [[ "$storage" == "$root" || "$storage" == "$folder" ]] ||
     fail "the machines are in $storage now. Run uninstall first"
@@ -363,7 +372,7 @@ use_folder() {
   [[ -d "$folder" ]] || mkdir "$folder" || fail "is the disk of $folder connected?"
   [[ -e "$folder/$MARK" || -z "$(ls -A "$folder")" ]] || fail "$folder holds something else"
   # A new machine is a copy that shares its data with the image. Only APFS can do that.
-  kind="$(diskutil info "$(df "$folder" | awk 'NR == 2 { print $1 }')" | sed -n 's/^ *Type (Bundle): *//p')"
+  kind="$(diskutil info "$(df "$folder" | awk 'NR == 2 { print $1 }')" | sed -n 's/^ *Type (Bundle): *//p')" || true
   [[ "$kind" == apfs ]] || fail "$folder is not on an APFS disk"
   echo "The virtual machines of the Ignatius Mac check. mac-check.sh uninstall removes them." >"$folder/$MARK"
   printf '%s\n' "$folder" >"$root/storage"
@@ -416,6 +425,10 @@ PLIST
     [[ "$tool" != 6 ]] || fail "launchd did not take the schedule. Run install again"
     sleep "$POLL_SECONDS"
   done
+  # What an earlier install kept here, before the machines went to another disk.
+  if [[ "$storage" != "$root"* ]]; then
+    rm -rf "$root/tart"
+  fi
   say "the Mac now asks GitHub every $((ROUND_SECONDS / 60)) minutes. Log: $root/mac-check.log"
 }
 
@@ -430,6 +443,8 @@ uninstall() {
     rm -rf "$storage/tart" "${storage:?}/$MARK"
     rmdir "$storage" 2>/dev/null || true
   fi
+  # Also after an install that was cut off, or the next one could not choose another folder.
+  rm -f "$root/storage"
   # Only a folder that this script made.
   if [[ -e "$root/mac-check.sh" ]]; then
     rm -rf "$root"
