@@ -69,7 +69,7 @@ What this gives up: a fault that only Apple silicon shows is not found with the
 change. So start `macos.yml` by hand on the commit that is to be tagged. A run started
 by hand uses Apple silicon. The release build and its runtime check use it too, and a
 local `cargo xtask verify` on an Apple silicon Mac runs the same tests. The
-[check on the owner's Mac](mac-check.md) is to run them for each merge, once it is set up.
+[check on the owner's Mac](mac-check.md) is to run them after merges, once it is set up.
 
 The gate waits on a Linux machine and asks again when GitHub had no Mac at all, so the
 check has three meanings:

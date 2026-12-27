@@ -11,12 +11,8 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  # One result at a time, so that two cannot both open an issue. Every status starts this
-  # workflow, and GitHub cancels a waiting run when another one joins its group. So other
-  # statuses stay out of the group, or they could cancel a failure that waits here.
-  group: ${{ github.event.context == 'Tests on Apple silicon' && 'apple-silicon-result' || github.run_id }}
-  cancel-in-progress: false
+# No concurrency group: GitHub cancels a run that waits in one when the next joins, and a
+# failure would be lost. The Mac sends its results minutes apart, so two never meet.
 
 jobs:
   report:

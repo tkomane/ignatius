@@ -29,7 +29,7 @@ without a result.
 | They failed twice, each time in a new machine. Tests that run for more than two hours count as failed | Red, and an issue is opened |
 | The Mac sleeps, is off or is offline | Nothing. It goes on when it is back |
 | The machine did not start, a download failed, or the disk is full | Nothing. It tries again, and after three times every six hours |
-| GitHub refuses the token, for example because it expired | Nothing. The result is kept and sent later, and the Mac shows a notification |
+| GitHub refuses the token, for example because it expired | Nothing. The result is kept and sent later, one every ten minutes, and the Mac shows a notification |
 
 It is not a required check and must not become one: a sleeping Mac would then hold every
 merge. No result means "not tested", never "passed". `mac-check.sh status` on the Mac says

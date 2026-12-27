@@ -201,13 +201,18 @@ send() {
   esac
 }
 
-# In the order of the tests, so that a pass comes after the failure that it repairs.
+# Sends the oldest result that still waits, and no more than one in a round. Two at the
+# same moment could each open an issue, and a pass has to come after the failure that it
+# repairs.
 send_waiting() {
   local name
   # shellcheck disable=SC2012,SC2045 # The names are commit ids.
   for name in $(ls -tr "$root/answers"); do
     is_commit "$name" && [[ -s "$root/answers/$name" ]] || continue
-    [[ -e "$root/sent/$name" ]] || send "$name"
+    if [[ ! -e "$root/sent/$name" ]]; then
+      send "$name"
+      return 0
+    fi
   done
 }
 
@@ -311,7 +316,8 @@ check() {
     return 0
   fi
   rm -f "$root/tries/$commit"
-  send "$commit"
+  # Usually this one. After a time without a connection, an older one goes first.
+  send_waiting
 }
 
 # ---------------------------------------------------------------- the schedule
