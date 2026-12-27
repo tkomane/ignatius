@@ -8925,7 +8925,8 @@ fn interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_agai
     .expect("reset seqscan");
 
     let par_setup = fx.block_on(fx.session.execute(
-        "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0;",
+        "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; \
+         SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off;",
         100,
         JobId(9911),
     ));
@@ -8958,7 +8959,8 @@ fn interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_agai
     assert!(par_md.contains("parallel"), "{par_md}");
 
     let par_reset = fx.block_on(fx.session.execute(
-        "RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size;",
+        "RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size; \
+         RESET enable_indexscan; RESET enable_indexonlyscan; RESET enable_bitmapscan;",
         100,
         JobId(9912),
     ));
@@ -14396,6 +14398,9 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_li
         (SessionPlannerGuc::ParallelSetupCost, Some("0")),
         (SessionPlannerGuc::ParallelTupleCost, Some("0")),
         (SessionPlannerGuc::MinParallelTableScanSize, Some("0")),
+        (SessionPlannerGuc::EnableIndexscan, Some("off")),
+        (SessionPlannerGuc::EnableIndexonlyscan, Some("off")),
+        (SessionPlannerGuc::EnableBitmapscan, Some("off")),
     ] {
         fx.block_on(fx.session.set_planner_guc(guc, val))
             .expect("configure gather GUCs");
@@ -14406,6 +14411,9 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_li
         JobId(10141),
     ));
     for guc in [
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableIndexscan,
         SessionPlannerGuc::MinParallelTableScanSize,
         SessionPlannerGuc::ParallelTupleCost,
         SessionPlannerGuc::ParallelSetupCost,
@@ -15609,6 +15617,12 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work
     run(10274, "SET min_parallel_table_scan_size = 0;");
     run(10275, "SET max_parallel_workers_per_gather = 2;");
     run(10276, "SET max_parallel_workers = 0;");
+    // Other tests create and drop many tables. After the server cleans up behind them, its
+    // planner prefers an index for this catalog, and then there is no Gather to look at.
+    run(
+        10276,
+        "SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off;",
+    );
     let node = assert_plan_diagnostic_jump(
         &fx,
         10277,
