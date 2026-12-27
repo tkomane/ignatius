@@ -8,7 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
+- New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. The virtual machines can be on an external disk. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
 - Fixed: For contributors, the tests of the query plan view no longer fail when the test server cleaned its catalog a moment before.
 - Changed: The program for Apple silicon Macs is built on an Intel Mac at GitHub, and then run on Apple silicon before a release. A release needs one of GitHub's scarce Apple silicon Macs for a few minutes, not four for up to an hour ([why the bytes differ](docs/operations/release.md#where-the-apple-silicon-archive-is-built)).
 
