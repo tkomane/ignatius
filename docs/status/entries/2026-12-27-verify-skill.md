@@ -12,8 +12,9 @@ December 2026, with their pull requests, for whoever reviews a change.
 
 **Found by QA.** The first version cut the shell history of whoever ran it to 500 lines,
 could remove servers that another checkout had started again, pressed keys before the
-client was connected, and mixed up the terminals of two checkouts on one server. Those and
-seven smaller faults are fixed, and `tests/qa_verify_skill_contract.rs` holds each of them.
+client was connected, and mixed up the terminals of two checkouts on one server. The second
+lost track of a server when two starts met, and called one ready that had no fixtures. Those
+and eight smaller faults are fixed, and `tests/qa_verify_skill_contract.rs` holds them.
 
 **Checked.** In a cloud Linux container without Docker images, on PostgreSQL 16.16, built
 with Rust 1.100.1: the example of the skill 40 times in a row, a misspelled column at

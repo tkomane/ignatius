@@ -28,8 +28,8 @@ already runs on the port, `up` uses it as it is and says that it does not know i
 Put the SQL in a file, open it, act, wait for the result, and save the screen:
 
 ```bash
-printf 'SELECT label, value FROM rendering_cases ORDER BY label;' > /tmp/check.sql
-$v open 100x30 -f /tmp/check.sql
+printf 'SELECT label, value FROM rendering_cases ORDER BY label;' > target/verify/check.sql
+$v open 100x30 -f target/verify/check.sql
 $v wait 'No query has run yet'
 $v key C-r
 $v wait '7 rows'
@@ -57,7 +57,9 @@ the screen is right.
 4. **Hostile server text**, if the change shows a name, value, notice or error from the
    server. `rendering_cases` holds an escape sequence that must stay printable.
 5. **Cancel**, if the change waits for the server: `SELECT pg_sleep(30)`, then `C-c`.
-6. **`--ascii` and `--plain`**, if the change adds a mark, colour or icon.
+6. **`--ascii` and `--plain`**, if the change adds a mark, colour or icon. Plain mode has
+   a prompt instead of the workbench, and `C-q` does nothing there. Leave it with
+   `$v type '\q'` and `$v key Enter`, and then `$v close`.
 
 ## 4. Run the full gate, then clean up
 

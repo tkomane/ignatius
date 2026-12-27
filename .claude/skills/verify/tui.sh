@@ -74,38 +74,48 @@ remove_data() {
   esac
 }
 
-abandon() {
-  [[ ! -f "$1/log" ]] || tail -n 20 "$1/log" >&2
-  remove_data "$1"
-  rm -f "$state"
-  fail "$2"
+# A start that did not get to its end, for whatever reason, leaves nothing behind. It must
+# not touch the note of another start that did.
+unfinished="" bin=""
+discard_unfinished() {
+  [[ -n "$unfinished" ]] || return 0
+  [[ ! -s "$unfinished/log" ]] || tail -n 20 "$unfinished/log" >&2
+  (cd / && as_postgres "$bin/pg_ctl" -D "$unfinished/db" -m immediate -w stop) >/dev/null 2>&1 || true
+  remove_data "$unfinished"
 }
+trap discard_unfinished EXIT
+trap 'exit 130' INT TERM HUP
 
 local_postgres() {
-  local bin="" found data
+  local found data
   for found in /usr/lib/postgresql/*/bin; do
     [[ ! -x "$found/initdb" ]] || bin="$found"
   done
   [[ -n "$bin" ]] || fail "no Docker, and no PostgreSQL in /usr/lib/postgresql. \
 Every check that needs a database is a SKIP, not a pass."
   data="$(mktemp -d /tmp/ignatius-verify-pg.XXXXXX)"
+  unfinished="$data"
   mkdir "$data/socket"
   printf '%s' "$POSTGRES_PASSWORD" > "$data/password"
   [[ "$(id -u)" != 0 ]] || chown -R postgres "$data"
   (cd "$data" && as_postgres "$bin/initdb" -D "$data/db" -U "$POSTGRES_USER" \
     --pwfile="$data/password" --auth=scram-sha-256 -E UTF8 --locale=C.UTF-8 >/dev/null) ||
-    abandon "$data" "initdb failed"
+    fail "initdb failed"
   # UTC, like the Docker fixtures. initdb would take the time zone of the machine.
   (cd "$data" && as_postgres "$bin/pg_ctl" -D "$data/db" -w -l "$data/log" -o "-p $port \
 -c listen_addresses=127.0.0.1 -c unix_socket_directories=$data/socket \
 -c timezone=UTC -c log_timezone=UTC" start >/dev/null) ||
-    abandon "$data" "the local PostgreSQL did not start"
-  printf 'local\n%s\n%s\n' "$bin" "$data" > "$state"
+    fail "the local PostgreSQL did not start. If another \`up\` took port $port, run \`up\` again."
   local psql=("$bin/psql" -qX -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$port" -U "$POSTGRES_USER")
-  PGPASSWORD="$POSTGRES_PASSWORD" "${psql[@]}" -d postgres -c "CREATE DATABASE $POSTGRES_DB"
+  export PGPASSWORD="$POSTGRES_PASSWORD"
+  "${psql[@]}" -d postgres -c "CREATE DATABASE $POSTGRES_DB" || fail "the database was not created"
   for found in docker/init/*.sql; do
-    PGPASSWORD="$POSTGRES_PASSWORD" "${psql[@]}" -d "$POSTGRES_DB" -f "$found"
+    "${psql[@]}" -d "$POSTGRES_DB" -f "$found" || fail "$found did not load, so the server is stopped again"
   done
+  unset PGPASSWORD
+  # Last, because it says that the server is ready and whose it is.
+  printf 'local\n%s\n%s\n' "$bin" "$data" > "$state"
+  unfinished=""
   echo "Started a local $("$bin/postgres" --version) on port $port. No TLS server: report TLS as a SKIP."
 }
 
@@ -120,10 +130,14 @@ up() {
     echo "The $kind server that this checkout started already runs on port $port. \`down\` stops it."
     return
   fi
-  [[ "$kind" != local ]] || remove_data "$data"
-  rm -f "$state"
+  if [[ -n "$kind" ]]; then
+    # What it names is gone or was replaced.
+    [[ "$kind" != local ]] || remove_data "$data"
+    rm -f "$state"
+  fi
   if listening; then
-    echo shared > "$state"
+    # Another `up` in this checkout may have finished since, and then its note stands.
+    (set -o noclobber; echo shared > "$state") 2>/dev/null || true
     echo "A server that this checkout did not start listens on port $port. Using it as it is:"
     echo "its version and TLS are unknown here, and \`down\` leaves it running."
     echo "For one of your own, set IGNATIUS_DEV_PORT for every command."
@@ -177,7 +191,7 @@ need_screen() {
 
 need_client() {
   need_screen
-  [[ ! -f "$exited" ]] || { screen >&2; fail "the client has quit with exit code $(< "$exited")"; }
+  [[ ! -s "$exited" ]] || { screen >&2; fail "the client has quit with exit code $(< "$exited")"; }
 }
 
 screen() { tm capture-pane -p -t "$session"; }
@@ -244,9 +258,9 @@ type_text() {
 wait_for() {
   local pattern="$1" seconds="${2:-10}"
   [[ "$seconds" =~ ^[0-9]+$ ]] || fail "not a number of seconds: $seconds"
-  for _ in $(seq 0 $(( seconds * 5 ))); do
+  for _ in $(seq 0 $(( 10#$seconds * 5 ))); do
     if shows "$pattern"; then return; fi
-    if [[ -f "$exited" ]]; then
+    if [[ -s "$exited" ]]; then
       # What it drew last may have arrived since.
       sleep 0.2
       if shows "$pattern"; then return; fi
@@ -273,10 +287,10 @@ left_behind() {
 close_client() {
   local code fault=""
   need_screen
-  [[ -f "$exited" ]] || tm send-keys -t "$session" C-q
-  for _ in $(seq 1 100); do [[ ! -f "$exited" ]] || break; sleep 0.1; done
-  if [[ ! -f "$exited" ]]; then
-    fault="the client did not quit within 10 seconds"
+  [[ -s "$exited" ]] || tm send-keys -t "$session" C-q
+  for _ in $(seq 1 100); do [[ ! -s "$exited" ]] || break; sleep 0.1; done
+  if [[ ! -s "$exited" ]]; then
+    fault="the client did not quit on Ctrl+Q within 10 seconds. With --plain, type '\\q' and Enter first."
   else
     code="$(< "$exited")"
     [[ "$code" == 0 ]] || fault="the client quit with exit code $code"
@@ -307,6 +321,11 @@ case "${1:-}" in
     needs "${2:-}" "press which key?"
     need_client
     shift
+    for key in "$@"; do
+      # tmux types a name that it does not know as text.
+      [[ "$key" =~ ^([CMS]-)*(.|Enter|Escape|Tab|BTab|Space|BSpace|Up|Down|Left|Right|Home|End|PageUp|PageDown|IC|DC|F[0-9]+)$ ]] ||
+        fail "not a key name of tmux: $key"
+    done
     for key in "$@"; do
       [[ "$key" != ';' ]] || key='\;'
       tm send-keys -t "$session" "$key"
