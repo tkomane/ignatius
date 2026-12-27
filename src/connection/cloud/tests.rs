@@ -771,7 +771,7 @@ async fn w06_cross_platform_test_binary_invocation_rejects_multiline_output_clea
         name: "test-multiline-exe".into(),
         command: vec![current_exe.display().to_string(), "--list".into()],
         extract: Extract::Raw,
-        timeout: Duration::from_secs(10),
+        timeout: Duration::from_secs(60),
         remedy: "provide a single-line bearer token".into(),
     };
 

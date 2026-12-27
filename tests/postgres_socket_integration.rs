@@ -131,7 +131,7 @@ async fn cancel_observed_sleep(
     let cancel = opened.cancel_handle();
     let running = opened.execute(sleep_sql, 1, JobId(5));
     let stop = async {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(25), async {
             loop {
                 let observed = observer.execute(&activity_sql, 1, JobId(6)).await;
                 if !query_result(&observed).rows.is_empty() {
@@ -169,9 +169,9 @@ async fn unix_socket_cancellation_is_confirmed_and_the_same_backend_runs_again()
     let Some(target) = socket_target() else {
         return;
     };
-    const SLEEP_SQL: &str = "SELECT pg_catalog.pg_sleep(30) /* ignatius_socket_cancel_probe */";
+    const SLEEP_SQL: &str = "SELECT pg_catalog.pg_sleep(120) /* ignatius_socket_cancel_probe */";
 
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         let (opened, observer, pid) = cancellation_sessions(&target).await;
         let execution = cancel_observed_sleep(&opened, &observer, pid, SLEEP_SQL).await;
         assert_eq!(
@@ -193,9 +193,9 @@ async fn unix_socket_cancellation_inside_a_transaction_requires_explicit_rollbac
     let Some(target) = socket_target() else {
         return;
     };
-    const SLEEP_SQL: &str = "SELECT pg_catalog.pg_sleep(30) /* ignatius_socket_cancel_in_tx */";
+    const SLEEP_SQL: &str = "SELECT pg_catalog.pg_sleep(120) /* ignatius_socket_cancel_in_tx */";
 
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         let (opened, observer, pid) = cancellation_sessions(&target).await;
         let begin = opened.execute("BEGIN", 1, JobId(4)).await;
         assert_eq!(

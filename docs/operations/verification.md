@@ -94,6 +94,8 @@ What can still turn a check red while the code is fine:
 - An update by Dependabot fails for the licence texts from the commit that starts a
   version until that version is recorded as published. Run
   `python3 scripts/third-party-licenses.py` on it.
+- The machine stands still: for half a minute in the middle of a test, or for 0.4
+  seconds between two clicks that a test sends as a double click. Run the job again.
 - A download from GitHub, crates.io or a container registry fails, a job takes longer
   than its limit, or GitHub withdraws a runner label. Run the job again, or change the
   label.

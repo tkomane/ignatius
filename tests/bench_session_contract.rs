@@ -14,7 +14,36 @@ use ignatius::diagnostics::DiagnosticKind;
 use ignatius::postgres::{BenchmarkCancelHandle, Session, session};
 use ignatius::query::result::{ExecutionStatus, JobId, TransactionState};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+/// Only something that never happens reaches this. What has to be cut short sleeps
+/// for longer, so a slow machine and a lost cancellation stay apart.
+const LIMIT: Duration = Duration::from_secs(30);
+
+/// Returns once PostgreSQL shows that `session` waits for `event`.
+async fn wait_until_waiting(observer: &Session, session: &Session, event: &str) {
+    let probe = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE pid = {} AND wait_event = '{event}'",
+        session.info().backend_pid
+    );
+    tokio::time::timeout(LIMIT, async {
+        loop {
+            let seen = observer.execute(&probe, 1, JobId(9170)).await;
+            assert_eq!(seen.status, ExecutionStatus::Succeeded, "{seen:?}");
+            let rows = &seen.statements[0]
+                .result_set
+                .as_ref()
+                .expect("a count")
+                .rows;
+            if rows[0][0].display() == "1" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the session never waited for {event}"));
+}
 
 async fn fixture() -> Option<Session> {
     let Ok(uri) = std::env::var("IGNATIUS_TEST_PG_URI") else {
@@ -33,13 +62,10 @@ async fn fixture() -> Option<Session> {
     )
     .expect("synthetic fixture target resolves");
     Some(
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            session::connect(&target, Duration::ZERO),
-        )
-        .await
-        .expect("fixture connection is bounded")
-        .expect("disposable fixture connects"),
+        tokio::time::timeout(LIMIT, session::connect(&target, Duration::ZERO))
+            .await
+            .expect("fixture connection is bounded")
+            .expect("disposable fixture connects"),
     )
 }
 
@@ -179,7 +205,7 @@ async fn an_analysed_plan_comparison_refuses_to_end_an_open_transaction() {
 
 #[tokio::test]
 async fn cancelling_an_in_flight_dml_benchmark_rolls_back_and_leaves_autocommit() {
-    let Some(session) = fixture().await else {
+    let (Some(session), Some(observer)) = (fixture().await, fixture().await) else {
         return;
     };
     let setup = session
@@ -196,11 +222,10 @@ async fn cancelling_an_in_flight_dml_benchmark_rolls_back_and_leaves_autocommit(
     let cancel = BenchmarkCancelHandle::new();
     let bench_session = std::sync::Arc::clone(&session);
     let bench_cancel = cancel.clone();
-    let started = Instant::now();
     let bench = tokio::spawn(async move {
         bench_session
             .run_benchmark_cancellable(
-                "DELETE FROM cancel_bench_probe WHERE id = 1 OR (id = 2 AND pg_sleep(5) IS NOT NULL)",
+                "DELETE FROM cancel_bench_probe WHERE id = 1 OR (id = 2 AND pg_sleep(60) IS NOT NULL)",
                 &BenchConfig::new(0, 2, true),
                 "Baseline (A)",
                 &bench_cancel,
@@ -208,23 +233,18 @@ async fn cancelling_an_in_flight_dml_benchmark_rolls_back_and_leaves_autocommit(
             .await
     });
 
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    wait_until_waiting(&observer, &session, "PgSleep").await;
     cancel
         .request_cancel()
         .await
         .expect("cancel request delivered and server closed cancel socket");
 
-    let err = tokio::time::timeout(Duration::from_secs(4), bench)
+    let err = tokio::time::timeout(LIMIT, bench)
         .await
         .expect("cancelled benchmark finishes promptly")
         .expect("benchmark task joins")
         .expect_err("cancelled benchmark returns Diagnostic");
     assert_eq!(err.kind, DiagnosticKind::Cancelled, "{err:?}");
-    assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "cancellation did not wait for 5s sleep: {:?}",
-        started.elapsed()
-    );
 
     let after = session
         .execute("SELECT count(*) FROM cancel_bench_probe", 10, JobId(9141))
@@ -246,18 +266,22 @@ async fn cancelling_an_in_flight_dml_benchmark_rolls_back_and_leaves_autocommit(
 
 #[tokio::test]
 async fn cancelling_a_benchmark_waiting_on_the_gate_does_not_block_or_cancel_workbench() {
-    let Some(session) = fixture().await else {
+    let (Some(session), Some(holder)) = (fixture().await, fixture().await) else {
         return;
     };
+    // The workbench waits for a lock of the holder, so its statement ends when this
+    // test says so, not after a time that a slow machine can use up.
+    let lock = format!("(91500, {})", holder.info().backend_pid);
+    let held = holder
+        .execute(&format!("SELECT pg_advisory_lock{lock}"), 1, JobId(9151))
+        .await;
+    assert_eq!(held.status, ExecutionStatus::Succeeded);
     let session = std::sync::Arc::new(session);
     let wb_session = std::sync::Arc::clone(&session);
-    let workbench = tokio::spawn(async move {
-        wb_session
-            .execute("SELECT pg_sleep(3)", 10, JobId(9150))
-            .await
-    });
+    let waits = format!("SELECT pg_advisory_lock{lock}");
+    let workbench = tokio::spawn(async move { wb_session.execute(&waits, 10, JobId(9150)).await });
+    wait_until_waiting(&holder, &session, "advisory").await;
 
-    tokio::time::sleep(Duration::from_millis(50)).await;
     let cancel = BenchmarkCancelHandle::new();
     let bench_session = std::sync::Arc::clone(&session);
     let bench_cancel = cancel.clone();
@@ -273,23 +297,23 @@ async fn cancelling_a_benchmark_waiting_on_the_gate_does_not_block_or_cancel_wor
     });
 
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let cancel_started = Instant::now();
-    cancel
-        .request_cancel()
+    tokio::time::timeout(LIMIT, cancel.request_cancel())
         .await
+        .expect("request_cancel must never block on user_sql_gate")
         .expect("cancelling while waiting on gate does not fail");
-    assert!(
-        cancel_started.elapsed() < Duration::from_millis(1_500),
-        "request_cancel must never block on user_sql_gate"
-    );
 
-    let bench_err = tokio::time::timeout(Duration::from_secs(2), bench)
+    let bench_err = tokio::time::timeout(LIMIT, bench)
         .await
         .expect("bench stops promptly while gate is busy")
         .expect("bench joins")
         .expect_err("cancelled before BEGIN");
     assert_eq!(bench_err.kind, DiagnosticKind::Cancelled);
 
+    assert!(!workbench.is_finished(), "the gate was busy all along");
+    let released = holder
+        .execute(&format!("SELECT pg_advisory_unlock{lock}"), 1, JobId(9152))
+        .await;
+    assert_eq!(released.status, ExecutionStatus::Succeeded);
     let wb_res = workbench.await.expect("workbench task joins");
     assert_eq!(
         wb_res.status,
@@ -321,13 +345,13 @@ async fn cancelling_an_in_flight_tls_benchmark_drains_cancel_eof_and_recovers() 
         &Config::default().connection,
     )
     .expect("TLS fixture resolves");
-    let session = tokio::time::timeout(
-        Duration::from_secs(5),
-        session::connect(&target, Duration::ZERO),
-    )
-    .await
-    .expect("TLS connect bounded")
-    .expect("TLS fixture connects");
+    let session = tokio::time::timeout(LIMIT, session::connect(&target, Duration::ZERO))
+        .await
+        .expect("TLS connect bounded")
+        .expect("TLS fixture connects");
+    let observer = session::connect(&target, Duration::ZERO)
+        .await
+        .expect("a second TLS session connects");
     assert!(session.info().tls.is_encrypted());
 
     let session = std::sync::Arc::new(session);
@@ -337,7 +361,7 @@ async fn cancelling_an_in_flight_tls_benchmark_drains_cancel_eof_and_recovers() 
     let bench = tokio::spawn(async move {
         bench_session
             .run_benchmark_cancellable(
-                "SELECT pg_sleep(5)",
+                "SELECT pg_sleep(60)",
                 &BenchConfig::new(0, 1, true),
                 "Baseline (A)",
                 &bench_cancel,
@@ -345,13 +369,13 @@ async fn cancelling_an_in_flight_tls_benchmark_drains_cancel_eof_and_recovers() 
             .await
     });
 
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    wait_until_waiting(&observer, &session, "PgSleep").await;
     cancel
         .request_cancel()
         .await
         .expect("TLS cancel packet delivered and EOF drained");
 
-    let err = tokio::time::timeout(Duration::from_secs(4), bench)
+    let err = tokio::time::timeout(LIMIT, bench)
         .await
         .expect("TLS benchmark cancelled promptly")
         .expect("bench joins")

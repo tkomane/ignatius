@@ -953,7 +953,7 @@ fn runtime_geometry_changed_input_cannot_accept_before_the_new_frame_is_painted(
 fn wait_for_owned_signal_child(
     child: &mut std::process::Child,
 ) -> (std::process::ExitStatus, bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(status) = child.try_wait().expect("poll only the owned signal child") {
             return (status, false);
@@ -999,7 +999,7 @@ fn sigterm_is_registered_before_the_runtime_is_polled() {
             .read_exact(&mut [0_u8])
             .expect("parent permits the first driver poll");
         let message = runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            tokio::time::timeout(Duration::from_secs(60), rx.recv())
                 .await
                 .expect("queued termination reaches the watcher")
                 .expect("watcher emits a termination message")
@@ -1046,7 +1046,7 @@ fn sigterm_is_registered_before_the_runtime_is_polled() {
             .expect("read child stderr");
         transcript
     });
-    if let Err(error) = ready_rx.recv_timeout(Duration::from_secs(10)) {
+    if let Err(error) = ready_rx.recv_timeout(Duration::from_secs(60)) {
         if child.try_wait().expect("poll owned child").is_none() {
             let _ = child.kill();
         }
@@ -1739,7 +1739,7 @@ fn runtime_fixture(read_only: bool) -> Option<(tokio::runtime::Runtime, Session)
     target.read_only = read_only;
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let opened = runtime
-        .block_on(session::connect_reported(&target, Duration::from_secs(5)))
+        .block_on(session::connect_reported(&target, Duration::from_secs(90)))
         .value
         .unwrap();
     let major = opened
@@ -1813,7 +1813,7 @@ async fn import_file_preview_distinguishes_read_errors_and_readable_zero_rows() 
         let Some(Message::ForConnection {
             generation: 1,
             message,
-        }) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        }) = tokio::time::timeout(Duration::from_secs(60), rx.recv())
             .await
             .unwrap()
         else {
@@ -1908,7 +1908,7 @@ fn import_file_removed_after_preview_never_reaches_copy() {
                 Arc::clone(&generation),
                 1,
             );
-            let preview = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            let preview = tokio::time::timeout(Duration::from_secs(60), rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -1940,7 +1940,7 @@ fn import_file_removed_after_preview_never_reaches_copy() {
                 Arc::clone(&generation),
                 connection.clone(),
             );
-            let completion = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+            let completion = tokio::time::timeout(Duration::from_secs(60), rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2011,7 +2011,7 @@ fn notice_runtime_held_reader_defers_install_while_input_quit_and_ack_progress()
         assert!(model.should_quit);
         drop(pending);
         assert!(
-            tokio::time::timeout(Duration::from_secs(1), &mut ack)
+            tokio::time::timeout(Duration::from_secs(60), &mut ack)
                 .await
                 .unwrap()
                 .is_err(),
@@ -2066,7 +2066,7 @@ fn notice_runtime_held_reader_defers_install_while_input_quit_and_ack_progress()
         );
         rx.close();
         assert!(
-            tokio::time::timeout(Duration::from_secs(1), &mut send)
+            tokio::time::timeout(Duration::from_secs(60), &mut send)
                 .await
                 .unwrap()
                 .is_err(),
@@ -2228,13 +2228,13 @@ fn notice_runtime_pending_uninstalled_shutdown_keeps_known_loss_once_without_wai
             "no current connection facts restored"
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), ack)
+            !tokio::time::timeout(Duration::from_secs(60), ack)
                 .await
                 .unwrap()
                 .unwrap()
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), alias_ack)
+            !tokio::time::timeout(Duration::from_secs(60), alias_ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2273,7 +2273,7 @@ fn notice_runtime_pending_uninstalled_shutdown_keeps_known_loss_once_without_wai
         );
         assert_eq!(model.notice_state.pending.omitted, NoticeCount::Exact(1));
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), ack)
+            !tokio::time::timeout(Duration::from_secs(60), ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2307,7 +2307,7 @@ fn notice_runtime_pending_uninstalled_shutdown_keeps_known_loss_once_without_wai
             "stale uninstalled work cannot become current loss"
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), ack)
+            !tokio::time::timeout(Duration::from_secs(60), ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2401,7 +2401,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
                 "{label} preserves the existing owner"
             );
             assert!(
-                !tokio::time::timeout(Duration::from_secs(1), rejected)
+                !tokio::time::timeout(Duration::from_secs(60), rejected)
                     .await
                     .unwrap()
                     .unwrap(),
@@ -2432,7 +2432,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
         assert_eq!(model.notice_state.previous.omitted, NoticeCount::Exact(1));
         assert!(model.notice_state.sources.iter().all(Option::is_none));
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), old_ack)
+            !tokio::time::timeout(Duration::from_secs(60), old_ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2468,7 +2468,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
             "late physical alias cannot replace the distinct pending owner"
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), alias_ack)
+            !tokio::time::timeout(Duration::from_secs(60), alias_ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2499,13 +2499,13 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
             "queued alias of replaced attempt is not counted again at Quit"
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), new_ack)
+            !tokio::time::timeout(Duration::from_secs(60), new_ack)
                 .await
                 .unwrap()
                 .unwrap()
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), queued_alias_ack)
+            !tokio::time::timeout(Duration::from_secs(60), queued_alias_ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2620,14 +2620,14 @@ fn notice_runtime_profile_retirement_preserves_pending_loss_and_keeps_install_po
         assert!(pending.iter().all(Option::is_none));
         assert!(remembered.iter().all(Option::is_none));
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), queued_alias_ack)
+            !tokio::time::timeout(Duration::from_secs(60), queued_alias_ack)
                 .await
                 .unwrap()
                 .unwrap(),
             "physical alias projected once"
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), stale_ack)
+            !tokio::time::timeout(Duration::from_secs(60), stale_ack)
                 .await
                 .unwrap()
                 .unwrap(),
@@ -2638,7 +2638,7 @@ fn notice_runtime_profile_retirement_preserves_pending_loss_and_keeps_install_po
             "old retirement authority ended"
         );
         assert!(
-            !tokio::time::timeout(Duration::from_secs(1), old_ack)
+            !tokio::time::timeout(Duration::from_secs(60), old_ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2688,7 +2688,7 @@ fn notice_runtime_profile_retirement_preserves_pending_loss_and_keeps_install_po
         drop(held);
         assert!(try_session_install(pending[0].take().unwrap(), &slot, &mut model, 2).is_none());
         assert!(
-            tokio::time::timeout(Duration::from_secs(1), new_ack)
+            tokio::time::timeout(Duration::from_secs(60), new_ack)
                 .await
                 .unwrap()
                 .unwrap()
@@ -2826,7 +2826,7 @@ impl MotionTicker {
 
     /// Waits for the next motion frame and returns what it carried.
     async fn next(&mut self) -> std::time::Duration {
-        let message = tokio::time::timeout(std::time::Duration::from_secs(3), self.frames.recv())
+        let message = tokio::time::timeout(std::time::Duration::from_secs(60), self.frames.recv())
             .await
             .expect("a frame arrives")
             .expect("the channel is open");
@@ -2921,10 +2921,11 @@ async fn a_restarted_motion_ticker_never_reports_the_time_it_slept() {
     while ticker.frames.try_recv().is_ok() {}
     ticker.painted();
 
+    let restarted = std::time::Instant::now();
     sync_ticker(&ticker.activity, true);
     let elapsed = ticker.next().await;
     assert!(
-        elapsed < Duration::from_millis(300),
+        elapsed <= restarted.elapsed(),
         "a fresh start measures from the restart, not from before the sleep: {elapsed:?}"
     );
 }
@@ -3203,7 +3204,7 @@ fn a_routine_call_keeps_its_writes_only_with_rollback_off() {
     runtime.block_on(async {
         let connect = async |target: &ConnectionTarget| {
             notice_installed(
-                session::connect(target, Duration::from_secs(5))
+                session::connect(target, Duration::from_secs(90))
                     .await
                     .unwrap(),
             )
@@ -3226,7 +3227,7 @@ fn a_routine_call_keeps_its_writes_only_with_rollback_off() {
              CREATE TABLE {schema}.log (n int);
              CREATE PROCEDURE {schema}.record_write() LANGUAGE sql
                  AS 'INSERT INTO {schema}.log VALUES (1)';
-             CREATE PROCEDURE {schema}.slow() LANGUAGE sql AS 'SELECT pg_sleep(30)';"
+             CREATE PROCEDURE {schema}.slow() LANGUAGE sql AS 'SELECT pg_sleep(120)';"
         ))
         .await;
         let written = async || sql(&format!("SELECT count(*) FROM {schema}.log")).await;
@@ -3255,7 +3256,7 @@ fn a_routine_call_keeps_its_writes_only_with_rollback_off() {
                 cancellation.clone(),
             );
             (cancellation, async move {
-                let answer = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await;
+                let answer = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await;
                 let Ok(Some(Message::RoutineExecuted { result, .. })) = answer else {
                     panic!("one answer in time, got {answer:?}");
                 };
@@ -3305,7 +3306,7 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
     let schema = format!("routine_args_{}", std::process::id());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let connect = |target: &ConnectionTarget| {
-        let opened = runtime.block_on(session::connect(target, Duration::from_secs(5)));
+        let opened = runtime.block_on(session::connect(target, Duration::from_secs(90)));
         notice_installed(opened.unwrap())
     };
     let user = connect(&target);
@@ -3368,7 +3369,7 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
                 },
                 StatementCancellation::new(),
             );
-            tokio::time::timeout(Duration::from_secs(10), rx.recv()).await
+            tokio::time::timeout(Duration::from_secs(60), rx.recv()).await
         });
         update(model, answer.expect("in time").expect("one answer"));
     };

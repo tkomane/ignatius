@@ -69,7 +69,7 @@ impl Client {
         .expect("target resolves");
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let session = runtime
-            .block_on(session::connect(&target, Duration::from_secs(30)))
+            .block_on(session::connect(&target, Duration::from_secs(90)))
             .expect("connect");
         Self { runtime, session }
     }
@@ -110,7 +110,7 @@ impl Client {
     }
 
     fn wait_for(&self, condition: &str) {
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.text(&format!("SELECT ({condition})::text")) != "true" {
             assert!(Instant::now() < deadline, "never true: {condition}");
             std::thread::sleep(Duration::from_millis(20));
@@ -753,8 +753,11 @@ fn a_drafted_signal_reaches_only_the_session_and_statement_it_was_drafted_for() 
     // In a zone and a date style that would read a local time wrongly.
     admin.run("SET TimeZone = 'Asia/Kolkata'; SET DateStyle = 'SQL, DMY'");
 
+    let lock = format!("(75700, {pid})");
+    let waits = format!("SELECT pg_advisory_lock{lock}");
+
     std::thread::scope(|scope| {
-        let first = scope.spawn(|| victim.execute("SELECT pg_sleep(30)"));
+        let first = scope.spawn(|| victim.execute("SELECT pg_sleep(120)"));
         admin.wait_for(&sleeps);
         let stale =
             ServerActivitySnapshot::reviewed_backend_signal_sql(&admin.backend(&pid), false);
@@ -763,9 +766,14 @@ fn a_drafted_signal_reaches_only_the_session_and_statement_it_was_drafted_for() 
         assert_eq!(ended.error.expect("cancelled").exit_code().code(), 8);
 
         // The same session runs something else now, which the old draft leaves alone.
-        let second = scope.spawn(|| victim.execute("SELECT pg_sleep(1)"));
-        admin.wait_for(&sleeps);
+        // It waits until the lock is let go, however long the next steps take.
+        admin.run(&waits);
+        let second = scope.spawn(|| victim.execute(&waits));
+        admin.wait_for(&format!(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = {pid} AND wait_event = 'advisory')"
+        ));
         assert_eq!(signalled(&stale), 0, "{stale}");
+        admin.run(&format!("SELECT pg_advisory_unlock{lock}"));
         let ended = second.join().expect("the second statement");
         assert!(ended.error.is_none(), "{:?}", ended.error);
     });

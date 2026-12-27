@@ -35,7 +35,7 @@ impl Fixture {
         .expect("synthetic target");
         target.read_only = true;
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
-        let opened = runtime.block_on(session::connect_reported(&target, Duration::from_secs(5)));
+        let opened = runtime.block_on(session::connect_reported(&target, Duration::from_secs(90)));
         let session = opened.value.expect("synthetic fixture session");
         let fixture = Self {
             runtime,
@@ -452,12 +452,12 @@ fn notice_dropped_owned_operation_reports_prefix_loss_and_releases_gate_without_
         return;
     };
     fx.runtime.block_on(async {
-        let monitor=session::connect_reported(&fx.target.for_object_tree(),Duration::from_secs(5)).await.value.unwrap();
+        let monitor=session::connect_reported(&fx.target.for_object_tree(),Duration::from_secs(60)).await.value.unwrap();
         let pid=fx.session.info().backend_pid.parse::<u32>().unwrap();
-        let sql="DO $$ BEGIN FOR i IN 1..257 LOOP RAISE NOTICE 'synthetic owned prefix %',i; END LOOP; END $$; SELECT pg_sleep(5)";
+        let sql="DO $$ BEGIN FOR i IN 1..257 LOOP RAISE NOTICE 'synthetic owned prefix %',i; END LOOP; END $$; SELECT pg_sleep(120)";
         let cancel=fx.session.cancel_handle();
         let mut running=Box::pin(fx.session.execute(sql,1,JobId(9_250)));
-        let barrier=tokio::time::timeout(Duration::from_secs(3),async {
+        let barrier=tokio::time::timeout(Duration::from_secs(60),async {
             loop {
                 tokio::select! {
                     _=&mut running=>panic!("owned sleeper finished before positive wait barrier"),
@@ -471,12 +471,12 @@ fn notice_dropped_owned_operation_reports_prefix_loss_and_releases_gate_without_
         drop(running);
         // This handle belongs only to the test's own session. No backend is
         // terminated and no controller is detached or left awaiting forever.
-        let delivered=tokio::time::timeout(Duration::from_secs(2),cancel.cancel()).await;
+        let delivered=tokio::time::timeout(Duration::from_secs(30),cancel.cancel()).await;
         assert!(delivered.is_ok_and(|result|result.is_ok()),"owned cancellation request delivered");
         assert!(barrier.is_ok(),"actual second statement reached PgSleep");
         let report=fx.session.take_connection_notice_report().expect("abandoned prefix accounting");
         assert_eq!(report.counts.omitted,NoticeCount::Exact(1));assert_eq!(report.counts.abandoned,NoticeCount::Exact(256));
-        let recovered=tokio::time::timeout(Duration::from_secs(3),fx.session.execute("SELECT 42",1,JobId(9_252))).await.unwrap();assert_eq!(recovered.status,ExecutionStatus::Succeeded);assert_eq!(recovered.statements[0].result_set.as_ref().unwrap().rows[0],vec![Cell::Text("42".into())]);assert!(!recovered.notice_report.counts.needs_report());assert_eq!(recovered.notice_report.checkpoint.totals.abandoned,NoticeCount::Exact(256));
+        let recovered=tokio::time::timeout(Duration::from_secs(30),fx.session.execute("SELECT 42",1,JobId(9_252))).await.unwrap();assert_eq!(recovered.status,ExecutionStatus::Succeeded);assert_eq!(recovered.statements[0].result_set.as_ref().unwrap().rows[0],vec![Cell::Text("42".into())]);assert!(!recovered.notice_report.counts.needs_report());assert_eq!(recovered.notice_report.checkpoint.totals.abandoned,NoticeCount::Exact(256));
     });
 }
 
