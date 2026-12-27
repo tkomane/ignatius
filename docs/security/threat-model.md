@@ -138,9 +138,9 @@ authorization and live publication evidence.
 Three workflows share the work. `release.yml` builds the archives and signs
 nothing. `release-sign.yml` signs them and attests their provenance.
 `release-publish.yml` checks both again and is the only one that can publish. The
-test version `0.1.0-rc.1` went through all three on 25 December 2026. What
-remains: whoever can merge a change to these workflows can publish, and the
-release files are not immutable on GitHub.
+test versions `0.1.0-rc.1` and `0.1.0-rc.2` went through all three, on 25 and
+27 December 2026. What remains: whoever can merge a change to these workflows can
+publish, and the release files are not immutable on GitHub.
 [Publishing workflow](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)
 
 ## The owner's Mac as a test machine

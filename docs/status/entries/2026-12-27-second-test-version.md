@@ -7,8 +7,9 @@
 - **What changed**: the version, its notes and the recorded approval. Nothing in the
   program changed after those fixes.
 - **Before the tag**: the tests passed on Apple silicon, and both release workflows were
-  rehearsed on the same commit. Two macOS jobs of the rehearsal and one of the tag's own
-  build found no machine at first. **Re-run failed jobs** completed each candidate.
+  rehearsed on the same commit. GitHub had no Mac for that test at first, for two jobs of
+  the rehearsal and, one after the other, for two of the tag's own build. **Re-run failed
+  jobs** completed each: once for the test and the rehearsal, twice for the build.
 - **Published** on 27 December 2026 at 23:57 SAST as a pre-release with 23 files
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
   [runs and checksums](../../operations/release.md#current-candidate-review)).

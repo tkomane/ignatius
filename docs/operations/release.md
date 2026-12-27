@@ -39,6 +39,8 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 pre-release `0.1.0-rc.2` with 23 files. It replaces `0.1.0-rc.1`. The same commit was
 rehearsed on `main` first, build and signing.
 [Rehearsal](https://github.com/tkomane/ignatius/actions/runs/52157124258),
+[signing rehearsal](https://github.com/tkomane/ignatius/actions/runs/52163355237),
+[macOS tests](https://github.com/tkomane/ignatius/actions/runs/52157122079),
 [build](https://github.com/tkomane/ignatius/actions/runs/52169787512),
 [signing](https://github.com/tkomane/ignatius/actions/runs/52176593485),
 [check without publishing](https://github.com/tkomane/ignatius/actions/runs/52176729621),
@@ -1275,6 +1277,8 @@ notes on it, and put the evidence files under
 `release-evidence-index.json` is `index.json`, and `runtime-<target>.json` is
 `runtime/<target>.json`. Add the record to `release-notes/catalog.json` as
 `published`, with its `publication_evidence`, and run `release-notes/validate.sh`.
+Copy the digests that GitHub shows for these files into `PUBLISHED` in
+`tests/qa_release_record_contract.rs`, which fails for a published version without them.
 
 ### Dependency vulnerability triage and emergency patch releases
 
