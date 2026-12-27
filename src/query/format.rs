@@ -1,15 +1,12 @@
 //! Conservative, local SQL formatting.
 //!
 //! Formatting is a presentation aid, not a parser and not a query rewrite. The
-//! scanner knows the PostgreSQL lexical boundaries already owned by
-//! [`crate::query::statements`], copies protected regions exactly, and changes
+//! pieces come from `query::lexer`, which reads as PostgreSQL does. The formatter
+//! copies protected regions exactly, and changes
 //! only whitespace and layout outside them. Ambiguous input is refused rather
 //! than guessed.
 
-use crate::query::identifiers::{
-    is_identifier_part_without_dollar, is_identifier_start, unquoted_identifier_end,
-};
-use crate::query::statements::{self, DollarQuote};
+use crate::query::lexer;
 use std::fmt;
 
 /// The largest source buffer the formatter will derive a second string from.
@@ -691,282 +688,48 @@ impl<'a> Renderer<'a> {
 }
 
 fn scan(source: &str) -> Result<Vec<Token>, FormatError> {
-    let bytes = source.as_bytes();
     let mut tokens = Vec::new();
-    let mut index = 0usize;
     let mut line_break_before = false;
 
-    while index < bytes.len() {
-        if bytes[index].is_ascii_whitespace() {
-            if matches!(bytes[index], b'\n' | b'\r') {
-                line_break_before = true;
+    for piece in lexer::lexemes(source) {
+        let text = &source[piece.start..piece.end];
+        let kind = match piece.kind {
+            lexer::Kind::Space => {
+                line_break_before |= text.contains(['\n', '\r']);
+                continue;
             }
-            index += 1;
-            continue;
+            lexer::Kind::LineComment => TokenKind::LineComment,
+            lexer::Kind::BlockComment => TokenKind::BlockComment,
+            lexer::Kind::String => TokenKind::StringLiteral,
+            lexer::Kind::QuotedIdentifier => TokenKind::QuotedIdentifier,
+            lexer::Kind::DollarQuoted => TokenKind::DollarQuoted,
+            lexer::Kind::Parameter => TokenKind::Parameter,
+            lexer::Kind::Number => TokenKind::Number,
+            lexer::Kind::Word => TokenKind::Word,
+            lexer::Kind::Operator | lexer::Kind::Symbol => TokenKind::Symbol,
+        };
+        if !piece.closed {
+            let kind = match piece.kind {
+                lexer::Kind::QuotedIdentifier => ProtectedRegion::QuotedIdentifier,
+                lexer::Kind::DollarQuoted => ProtectedRegion::DollarQuotedBody,
+                lexer::Kind::BlockComment => ProtectedRegion::BlockComment,
+                _ => ProtectedRegion::StringLiteral,
+            };
+            return Err(FormatError::Unterminated {
+                kind,
+                position: piece.start,
+            });
         }
-
-        let start = index;
-        match bytes[index] {
-            b'\'' => {
-                let end = statements::skip_single_quoted(source, index);
-                if !is_closed_single(source, end) {
-                    return Err(FormatError::Unterminated {
-                        kind: ProtectedRegion::StringLiteral,
-                        position: start,
-                    });
-                }
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::StringLiteral,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            b'"' => {
-                let end = statements::skip_double_quoted(source, index);
-                if !is_closed_double(source, end) {
-                    return Err(FormatError::Unterminated {
-                        kind: ProtectedRegion::QuotedIdentifier,
-                        position: start,
-                    });
-                }
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::QuotedIdentifier,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            b'$' => {
-                let (end, kind) = match statements::dollar_quote(source, index) {
-                    DollarQuote::Closed(end) => (end, TokenKind::DollarQuoted),
-                    DollarQuote::Unterminated => {
-                        return Err(FormatError::Unterminated {
-                            kind: ProtectedRegion::DollarQuotedBody,
-                            position: start,
-                        });
-                    }
-                    DollarQuote::NotQuote => {
-                        let end = symbol_end(source, index);
-                        let kind = if end > index + 1 && bytes[index + 1].is_ascii_digit() {
-                            TokenKind::Parameter
-                        } else {
-                            TokenKind::Symbol
-                        };
-                        (end, kind)
-                    }
-                };
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            b'-' if bytes.get(index + 1) == Some(&b'-') => {
-                let raw_end = statements::skip_line_comment(source, index);
-                let mut end = raw_end;
-                while end > index && matches!(bytes[end - 1], b'\n' | b'\r') {
-                    end -= 1;
-                }
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::LineComment,
-                    line_break_before,
-                });
-                index = raw_end;
-                line_break_before = true;
-            }
-            b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                let end = statements::skip_block_comment(source, index);
-                if closed_block_comment_end(source, index).is_none() {
-                    return Err(FormatError::Unterminated {
-                        kind: ProtectedRegion::BlockComment,
-                        position: start,
-                    });
-                }
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::BlockComment,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            byte if is_prefixed_string(source, index, byte) => {
-                let end = statements::skip_single_quoted(source, index + 1);
-                if !is_closed_single(source, end) {
-                    return Err(FormatError::Unterminated {
-                        kind: ProtectedRegion::StringLiteral,
-                        position: start,
-                    });
-                }
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::StringLiteral,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            byte if is_identifier_start(byte) => {
-                let end = unquoted_identifier_end(bytes, index);
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::Word,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            b'0'..=b'9' => {
-                let end = number_end(source, index);
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::Number,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-            _ => {
-                let end = symbol_end(source, index);
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::Symbol,
-                    line_break_before,
-                });
-                index = end;
-                line_break_before = false;
-            }
-        }
+        tokens.push(Token {
+            start: piece.start,
+            end: piece.end,
+            kind,
+            line_break_before,
+        });
+        // A `--` comment always ends its line.
+        line_break_before = kind == TokenKind::LineComment;
     }
     Ok(tokens)
-}
-
-fn is_closed_single(source: &str, end: usize) -> bool {
-    end > 0 && source.as_bytes().get(end - 1) == Some(&b'\'')
-}
-
-fn is_closed_double(source: &str, end: usize) -> bool {
-    end > 0 && source.as_bytes().get(end - 1) == Some(&b'"')
-}
-
-fn is_prefixed_string(source: &str, index: usize, byte: u8) -> bool {
-    matches!(byte, b'e' | b'E' | b'b' | b'B' | b'x' | b'X')
-        && source.as_bytes().get(index + 1) == Some(&b'\'')
-        && (index == 0 || !is_identifier_part_without_dollar(source.as_bytes()[index - 1]))
-}
-
-fn closed_block_comment_end(source: &str, start: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut depth = 0usize;
-    let mut index = start;
-    while index + 1 < bytes.len() {
-        if bytes[index] == b'/' && bytes[index + 1] == b'*' {
-            depth += 1;
-            index += 2;
-        } else if bytes[index] == b'*' && bytes[index + 1] == b'/' {
-            depth = depth.saturating_sub(1);
-            index += 2;
-            if depth == 0 {
-                return Some(index);
-            }
-        } else {
-            index += 1;
-        }
-    }
-    None
-}
-
-fn number_end(source: &str, start: usize) -> usize {
-    let bytes = source.as_bytes();
-    let mut end = start;
-    while end < bytes.len() && (bytes[end].is_ascii_digit() || matches!(bytes[end], b'.' | b'_')) {
-        end += 1;
-    }
-    let exponent = end;
-    if bytes
-        .get(end)
-        .is_some_and(|byte| matches!(byte, b'e' | b'E'))
-    {
-        end += 1;
-        if bytes
-            .get(end)
-            .is_some_and(|byte| matches!(byte, b'+' | b'-'))
-        {
-            end += 1;
-        }
-        let exponent_digits = end;
-        while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'_') {
-            end += 1;
-        }
-        if end == exponent_digits {
-            end = exponent;
-        }
-    }
-    end
-}
-
-fn symbol_end(source: &str, start: usize) -> usize {
-    let bytes = source.as_bytes();
-    if bytes[start] == b'$' && bytes.get(start + 1).is_some_and(u8::is_ascii_digit) {
-        let mut end = start + 2;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
-        }
-        return end;
-    }
-    const OPERATORS: &[&str] = &[
-        "!~~*", "!~~", "~~*", "!~*", "->>", "#>>", "?&", "?|", "@>", "<@", "#-", "#>", "->", "::",
-        ":=", "=>", "||", "&&", "<=", ">=", "<>", "!=", "!~", "~*", "<<", ">>", "..", "^@",
-    ];
-    for operator in OPERATORS {
-        if source[start..].starts_with(operator) {
-            return start + operator.len();
-        }
-    }
-    if is_operator_byte(bytes[start]) {
-        let mut end = start + 1;
-        while end < bytes.len() && is_operator_byte(bytes[end]) {
-            end += 1;
-        }
-        return end;
-    }
-    // A following non-ASCII byte starts a separate identifier.
-    start + 1
-}
-
-fn is_operator_byte(byte: u8) -> bool {
-    matches!(
-        byte,
-        b'!' | b'%'
-            | b'&'
-            | b'*'
-            | b'+'
-            | b'-'
-            | b'/'
-            | b'<'
-            | b'='
-            | b'>'
-            | b'?'
-            | b'@'
-            | b'^'
-            | b'|'
-            | b'~'
-    )
 }
 
 fn major_clause(word: &str) -> Option<Clause> {
