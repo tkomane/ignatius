@@ -116,7 +116,8 @@ pub struct RlsPolicyEntry {
     pub permissive: bool,
     /// Applicable command (`ALL`, `SELECT`, `INSERT`, `UPDATE`, `DELETE`).
     pub command: String,
-    /// Target roles (`PUBLIC` or role names).
+    /// Target roles. None means everyone (`PUBLIC`), because a role can be named
+    /// "PUBLIC" too.
     pub roles: Vec<String>,
     /// `USING (...)` read visibility expression, if present.
     pub using_expr: Option<String>,
@@ -287,10 +288,7 @@ impl SecurityAuditSnapshot {
                 } else {
                     p.roles
                         .iter()
-                        .map(|role| match role.as_str() {
-                            "PUBLIC" => role.clone(),
-                            _ => quote_identifier(role),
-                        })
+                        .map(|role| quote_identifier(role))
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
@@ -582,12 +580,15 @@ impl SecurityAuditSnapshot {
                 .policies
                 .iter()
                 .map(|p| {
-                    let roles = p
-                        .roles
-                        .iter()
-                        .map(|r| json_string(r))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let roles = if p.roles.is_empty() {
+                        json_string("PUBLIC")
+                    } else {
+                        p.roles
+                            .iter()
+                            .map(|r| json_string(r))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
                     format!(
                         "{{\"policy_name\": {}, \"permissive\": {}, \"command\": {}, \"roles\": [{}], \"using_expr\": {}, \"with_check_expr\": {}}}",
                         json_string(&p.policy_name),

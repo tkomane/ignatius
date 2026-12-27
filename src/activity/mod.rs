@@ -495,6 +495,12 @@ impl ServerActivitySnapshot {
                             query = node.backend.query_snippet(),
                         );
                     }
+                    if tree.iter().any(|node| node.backend.blocked_by.len() > 1) {
+                        let _ = writeln!(
+                            out,
+                            "-- Note: a session that waits for several others is listed once, under one of them. blocks= counts every session that waits for this one."
+                        );
+                    }
                 }
             }
         }

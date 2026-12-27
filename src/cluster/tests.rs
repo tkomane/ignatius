@@ -680,7 +680,7 @@ fn a_setting_that_is_a_list_keeps_its_items_apart() {
             "\"a, b\",\"it\"\"s\" , c",
             "'a, b', 'it\"s', 'c'",
         ),
-        ("shared_preload_libraries", "", "''"),
+        ("search_path", "Sales, \"Sales\"", "'sales', 'Sales'"),
         // Not a list for PostgreSQL's quoting: one literal, as before.
         ("listen_addresses", "a, b", "'a, b'"),
     ] {
@@ -689,4 +689,8 @@ fn a_setting_that_is_a_list_keeps_its_items_apart() {
             format!("ALTER SYSTEM SET \"{name}\" = {expected};")
         );
     }
+    assert!(
+        alter_system_sql("shared_preload_libraries", "")
+            .ends_with("\nALTER SYSTEM RESET \"shared_preload_libraries\";")
+    );
 }

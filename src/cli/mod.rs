@@ -9606,7 +9606,7 @@ pub struct SnapshotCheckArgs {
     /// Restrict the live capture to a single schema (defaults to baseline filter or all user schemas).
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
-    /// Exit 1 when drift findings reach this severity threshold.
+    /// Exit 1 when drift findings reach this severity threshold, or when a limit left part of a schema out.
     #[arg(long = "fail-on", value_enum, default_value_t = CliDriftFailOn::Breaking)]
     pub fail_on: CliDriftFailOn,
     /// Output representation format: table (default), plain, or json.
@@ -9907,6 +9907,14 @@ fn run_snapshot_check(
         err,
     )?;
 
+    if report.incomplete {
+        writeln!(
+            err,
+            "Schema drift check is incomplete: {}. To compare everything, make a baseline for one schema with `snapshot capture --schema` and check against that.",
+            crate::snapshot::INCOMPLETE_NOTE
+        )
+        .map_err(io_diagnostic)?;
+    }
     let threshold = args.fail_on.into_domain();
     if report.exceeds_threshold(threshold) {
         writeln!(
@@ -9920,17 +9928,9 @@ fn run_snapshot_check(
         .map_err(io_diagnostic)?;
         return Ok(ExitCode::Findings);
     }
-    if report.incomplete {
-        writeln!(
-            err,
-            "Schema drift check is incomplete: {}, with --schema.",
-            crate::snapshot::INCOMPLETE_NOTE
-        )
-        .map_err(io_diagnostic)?;
-        // A guard that did not see everything must not pass.
-        if !matches!(threshold, crate::snapshot::DriftFailThreshold::Never) {
-            return Ok(ExitCode::Findings);
-        }
+    // A guard that did not see everything must not pass.
+    if report.incomplete && !matches!(threshold, crate::snapshot::DriftFailThreshold::Never) {
+        return Ok(ExitCode::Findings);
     }
 
     Ok(ExitCode::Success)

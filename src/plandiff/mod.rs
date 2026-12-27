@@ -1652,7 +1652,8 @@ fn truncate_ascii(input: &str, max_len: usize) -> String {
 fn escape_json_to_ascii(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
-        if ch.is_ascii() {
+        // JSON allows DEL as it is, a terminal does not need it.
+        if ch.is_ascii() && ch != '\x7f' {
             out.push(ch);
         } else {
             let code = ch as u32;

@@ -2478,6 +2478,14 @@ read/write safety contract:
   `snapshot check --fail-on <breaking|warning|any|never>`, `runbook` write-guard
   refusal or `@expect-rows` mismatch) return exit code `1` (`ExitCode::Findings`)
   alongside structured `table`, `plain`, `json`, or `markdown` output.
+- **Snapshot limits.** A snapshot keeps at most 500 tables, views, sequences and
+  enum types each, 5000 columns, 5000 constraints, 2000 indexes and 1000 policies.
+  A comparison with a snapshot that reached a limit is incomplete: the report says
+  so (`incomplete` in `plain` and `json`), and `snapshot check` exits with `1`
+  unless `--fail-on never` is given. An object beyond the limit is not compared and
+  can look dropped or added. For a larger database, make a baseline for each schema
+  with `snapshot capture --schema` and check against that. The workbench overlay has
+  no schema filter.
 
 ## Structured values, plan history and fleet health
 

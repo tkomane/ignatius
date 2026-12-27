@@ -119,10 +119,18 @@ fn is_postgres_scheme(before: &str) -> bool {
     before[start..].to_ascii_lowercase().starts_with("postgres")
 }
 
-/// Finds values of secret-bearing `key=value` pairs, honouring libpq single-quoting.
+/// Finds values of secret-bearing `key=value` pairs.
 fn collect_keyword_value_spans(input: &str, spans: &mut Vec<(usize, usize)>) {
     let bytes = input.as_bytes();
+    // Whether a double quote was opened earlier on this line, as around a JSON
+    // string. A quote inside a password that is already hidden does not count.
+    let (mut in_quotes, mut escaped, mut hidden_to) = (false, false, 0);
+    let mut short_end = 0;
     for (idx, byte) in bytes.iter().enumerate() {
+        if idx >= hidden_to {
+            in_quotes = *byte != b'\n' && in_quotes ^ (*byte == b'"' && !escaped);
+            escaped = *byte == b'\\' && !escaped;
+        }
         if *byte != b'=' {
             continue;
         }
@@ -136,49 +144,100 @@ fn collect_keyword_value_spans(input: &str, spans: &mut Vec<(usize, usize)>) {
         while value_start < bytes.len() && matches!(bytes[value_start], b' ' | b'\t') {
             value_start += 1;
         }
-        let value_end = if bytes.get(value_start) == Some(&b'\'') {
-            // Single-quoted libpq value: a backslash escapes the next character.
-            let mut i = value_start + 1;
-            while i < bytes.len() {
-                match bytes[i] {
-                    b'\\' => i += 2,
-                    b'\'' => {
-                        i += 1;
-                        break;
-                    }
-                    _ => i += 1,
+        let key_start = input[..idx].trim_end_matches([' ', '\t']).len() - key.len();
+        let in_query = key_start > 0 && matches!(bytes[key_start - 1], b'?' | b'&');
+        let single_quoted = bytes.get(value_start) == Some(&b'\'');
+        let value_end = if idx < hidden_to {
+            // A keyword inside a hidden value is most likely part of it. The short
+            // reading is enough there, and keeps the work linear.
+            if single_quoted {
+                single_quoted_end(bytes, value_start)
+            } else {
+                if short_end < value_start {
+                    short_end = query_value_end(bytes, value_start, true);
                 }
+                short_end
             }
-            i.min(bytes.len())
+        } else if in_query && !single_quoted {
+            query_value_end(bytes, value_start, in_quotes)
         } else {
-            // `&` ends a value only in a URI's query, and `"` only where one was
-            // open before the keyword. Elsewhere both belong to the password.
-            let key_start = input[..idx].trim_end_matches([' ', '\t']).len() - key.len();
-            let in_query = key_start > 0 && matches!(bytes[key_start - 1], b'?' | b'&');
-            let in_quotes = bytes[..key_start].iter().filter(|b| **b == b'"').count() % 2 == 1;
-            // A shell or an environment file may put double quotes around the value.
-            let wrapped = (!in_quotes && bytes.get(value_start) == Some(&b'"'))
-                .then(|| bytes[value_start + 1..].iter().position(|b| *b == b'"'))
-                .flatten()
-                .map_or(value_start, |closing| value_start + 1 + closing + 1);
-            unquoted_value_end(bytes, wrapped, in_query, in_quotes)
+            secret_value_end(bytes, value_start, in_quotes)
         };
+        hidden_to = hidden_to.max(value_end);
         spans.push((value_start, value_end));
     }
 }
 
-/// The end of an unquoted value. As in libpq, a backslash takes the next
-/// character into the value, a space included.
-fn unquoted_value_end(bytes: &[u8], start: usize, in_query: bool, in_quotes: bool) -> usize {
-    let mut i = start;
+/// The end of a single-quoted libpq value: a backslash escapes the next character.
+fn single_quoted_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
     while i < bytes.len() {
         match bytes[i] {
-            b'\\' if !in_query => i += 1,
-            b' ' | b'\t' | b'\n' | b'\r' => return i,
-            b'&' if in_query => return i,
-            b'"' if in_quotes => return i,
+            b'\\' => i += 2,
+            b'\'' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// The end of a value in a URI's query, where `&` starts the next one.
+fn query_value_end(bytes: &[u8], start: usize, in_quotes: bool) -> usize {
+    bytes[start..]
+        .iter()
+        .position(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'&') || (in_quotes && *b == b'"'))
+        .map_or(bytes.len(), |p| start + p)
+}
+
+/// The end of a value as libpq, a shell or an environment file writes it.
+///
+/// A backslash takes the next character into the value, a space included. JSON
+/// doubles that backslash. Quotes group only when the value begins with one, and
+/// then a shell may join several quoted parts. Elsewhere `&`, `'` and `"` are
+/// part of the password, but for the `"` that closes a string around the value.
+fn secret_value_end(bytes: &[u8], start: usize, in_quotes: bool) -> usize {
+    let groups = match bytes.get(start) {
+        Some(b'\'') => true,
+        Some(b'"') => !in_quotes,
+        _ => false,
+    };
+    let mut open = None;
+    let mut escaped_quote = false;
+    let mut slashes = 0usize;
+    let mut i = start;
+    while let Some(&byte) = bytes.get(i) {
+        let escaped = slashes % 2 == 1 || (in_quotes && slashes / 2 % 2 == 1);
+        match (open, byte) {
+            (Some(quote), _) if byte == quote && !escaped => {
+                open = None;
+                // Behind `'...'` the punctuation of a list or a call is text
+                // again, unless an escaped quote leaves open where it ended.
+                let ends = match bytes.get(i + 1) {
+                    Some(b',' | b';' | b')' | b']' | b'}') => quote == b'\'' && !escaped_quote,
+                    next => next.is_none(),
+                };
+                if ends {
+                    return i + 1;
+                }
+            }
+            (Some(b'\''), b'\'') => escaped_quote = true,
+            (Some(_), _) => {}
+            (None, b' ' | b'\t' | b'\n' | b'\r') if !escaped => return i,
+            (None, b'"') if in_quotes && slashes.is_multiple_of(2) => return i,
+            (None, b'\'' | b'"')
+                if groups
+                    && !escaped
+                    && ((i == start && byte == b'\'')
+                        || bytes[i + 1..]
+                            .iter()
+                            .take_while(|b| **b != b'\n')
+                            .any(|b| *b == byte)) =>
+            {
+                open = Some(byte);
+            }
             _ => {}
         }
+        slashes = if byte == b'\\' { slashes + 1 } else { 0 };
         i += 1;
     }
     bytes.len()

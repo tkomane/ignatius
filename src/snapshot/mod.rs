@@ -27,7 +27,7 @@ pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SNAPSHOT_TABLES: usize = 500;
 
 /// Why a comparison can be incomplete, for every place that has to say so.
-pub const INCOMPLETE_NOTE: &str = "a snapshot reached its limit (500 tables, 5000 columns or fewer of another kind). Compare one schema at a time";
+pub const INCOMPLETE_NOTE: &str = "a snapshot reached its limit (500 tables, 5000 columns or fewer of another kind). What lies beyond it was not compared, and can look dropped or added";
 
 /// Maximum number of columns retained across all tables in a snapshot.
 pub const MAX_SNAPSHOT_COLUMNS: usize = 5000;
@@ -652,7 +652,7 @@ impl SnapshotDiffReport {
             self.findings.len()
         );
         if self.incomplete {
-            let _ = writeln!(out, "Not compared:        {INCOMPLETE_NOTE}");
+            let _ = writeln!(out, "Incomplete:          {INCOMPLETE_NOTE}.");
         }
         out.push('\n');
         let _ = writeln!(out, "-- Findings ({}) --", self.findings.len());
@@ -1484,7 +1484,8 @@ fn truncate_ascii(input: &str, max_len: usize) -> String {
 fn escape_json_to_ascii(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
-        if ch.is_ascii() {
+        // JSON allows DEL as it is, a terminal does not need it.
+        if ch.is_ascii() && ch != '\x7f' {
             out.push(ch);
         } else {
             let code = ch as u32;

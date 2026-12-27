@@ -1581,7 +1581,7 @@ pub async fn security_audit(
              ELSE p.polcmd::text \
          END AS command, \
          CASE \
-             WHEN p.polroles = ARRAY[0::oid] THEN ARRAY['PUBLIC'::text] \
+             WHEN p.polroles = ARRAY[0::oid] THEN ARRAY[]::text[] \
              ELSE ARRAY( \
                  SELECT r.rolname::text \
                  FROM unnest(p.polroles) AS roid \

@@ -212,6 +212,8 @@ fn the_row_security_script_quotes_every_role() {
         sql.contains("TO \"app; DROP TABLE orders; --\", \"Mixed\""),
         "{sql}"
     );
-    let everyone = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&policy(&["PUBLIC"]));
+    let everyone = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&policy(&[]));
     assert!(everyone.contains("TO PUBLIC\n"), "{everyone}");
+    let role = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&policy(&["PUBLIC"]));
+    assert!(role.contains("TO \"PUBLIC\"\n"), "{role}");
 }

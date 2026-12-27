@@ -1818,8 +1818,13 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         snap.recompute_diff();
                         snap.status_message = Some(if let Some(diff) = &snap.diff {
                             if diff.has_drift() {
+                                let partial = if diff.incomplete {
+                                    "; not every object was compared"
+                                } else {
+                                    ""
+                                };
                                 format!(
-                                    "Captured {table_count} table(s); drift: {} breaking, {} warning, {} info",
+                                    "Captured {table_count} table(s); drift: {} breaking, {} warning, {} info{partial}",
                                     diff.breaking_count, diff.warning_count, diff.info_count
                                 )
                             } else if diff.incomplete {

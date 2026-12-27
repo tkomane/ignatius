@@ -12682,7 +12682,7 @@ fn render_schema_snapshot_overview(
         if diff.findings.is_empty() {
             let (text, token) = if diff.incomplete {
                 (
-                    "  Not every object was compared. Filter by one schema to compare all of it.",
+                    "  Not everything was compared. The `snapshot` command takes one --schema.",
                     Token::Warning,
                 )
             } else {

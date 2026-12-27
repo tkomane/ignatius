@@ -1141,8 +1141,21 @@ pub fn mask_options(options: &[String]) -> Vec<String> {
 /// Generates a reviewed `ALTER SYSTEM SET` statement (never auto-executed).
 #[must_use]
 pub fn alter_system_sql(name: &str, value: &str) -> String {
-    let value = if is_quoted_list_setting(name) && !value.trim().is_empty() {
-        split_quoted_list(value)
+    let value = if is_quoted_list_setting(name) {
+        // ALTER SYSTEM writes '' as a list of one empty name, and a server with
+        // such a shared_preload_libraries does not start either.
+        if value.trim().is_empty() {
+            return format!(
+                "-- ALTER SYSTEM SET cannot write an empty list. This removes its entry, so the\n\
+                 -- configuration file or the default applies.\n\
+                 ALTER SYSTEM RESET {};",
+                quote_qualified_name(name)
+            );
+        }
+        let folds_case = ["search_path", "temp_tablespaces"]
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name));
+        split_quoted_list(value, folds_case)
             .iter()
             .map(|item| quote_literal(item))
             .collect::<Vec<_>>()
@@ -1154,12 +1167,15 @@ pub fn alter_system_sql(name: &str, value: &str) -> String {
 }
 
 /// Settings that hold a list of names, each quoted by PostgreSQL on its own
-/// (`GUC_LIST_QUOTE`, the list that `pg_dump` keeps too). One literal with the
-/// whole list would be one name, and a server with such a
-/// `shared_preload_libraries` does not start.
+/// (`GUC_LIST_QUOTE`). One literal with the whole list would be one name, and a
+/// server with such a `shared_preload_libraries` does not start. An extension
+/// cannot define such a setting. A contract test compares this list with the
+/// server.
 fn is_quoted_list_setting(name: &str) -> bool {
     [
         "local_preload_libraries",
+        "oauth_validator_libraries",
+        "output_plugin_libraries",
         "search_path",
         "session_preload_libraries",
         "shared_preload_libraries",
@@ -1171,8 +1187,9 @@ fn is_quoted_list_setting(name: &str) -> bool {
 }
 
 /// Splits a list as PostgreSQL shows it: commas between items, and double quotes
-/// around an item that needs them, doubled inside.
-fn split_quoted_list(value: &str) -> Vec<String> {
+/// around an item that needs them, doubled inside. Where the items are SQL names,
+/// PostgreSQL reads one without quotes in lower case, so `folds_case` does too.
+fn split_quoted_list(value: &str, folds_case: bool) -> Vec<String> {
     let mut items = Vec::new();
     let mut item = String::new();
     let mut quoted = false;
@@ -1181,6 +1198,8 @@ fn split_quoted_list(value: &str) -> Vec<String> {
     let mut finish = |item: &mut String, was_quoted: &mut bool| {
         let text = if *was_quoted {
             std::mem::take(item)
+        } else if folds_case {
+            std::mem::take(item).trim().to_ascii_lowercase()
         } else {
             std::mem::take(item).trim().to_owned()
         };
