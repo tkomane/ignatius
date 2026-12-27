@@ -92,12 +92,13 @@ fn read_hidden_with_context(
     attempted: &str,
     next_action: &str,
 ) -> Result<Option<String>, Diagnostic> {
-    write!(err, "{question}").ok();
-    err.flush().ok();
-
     let mut typed = String::new();
     let outcome = {
+        // The echo goes off before the question shows. The other way round, what is
+        // typed as soon as the question shows could still appear on the screen.
         let _raw = RawMode::enter(attempted, next_action)?;
+        write!(err, "{question}").ok();
+        err.flush().ok();
         loop {
             let event = crossterm::event::read().map_err(|error| {
                 Diagnostic::new(

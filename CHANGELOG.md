@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Security: The plain password prompt and the prompt for a hidden parameter turn the terminal echo off before they show the question. Before, a key typed in the moment between the two could appear on the screen.
 - Fixed: `snapshot check` no longer says "NO DRIFT" when a snapshot reached its limit, such as 500 tables. It says "INCOMPLETE" and exits with 1, unless `--fail-on never` is given. For a larger database, make a baseline for each schema with `snapshot capture --schema` and check against that.
 - Fixed: The generated `ALTER SYSTEM` keeps the items of a list apart, for example in `shared_preload_libraries`. It wrote them as one name, and a server with such a setting does not start. The same was true for an empty list: there the statement is now `ALTER SYSTEM RESET`.
 - Fixed: The lock tree of `activity` lists each session once. A long queue on one lock could use all memory. A line also says how many sessions it blocks.
