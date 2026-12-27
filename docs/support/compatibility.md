@@ -1350,22 +1350,30 @@ cancel the command, then waits for its answer:
 - `runbook` still writes its report, with the remaining cells as skipped. What
   earlier cells changed stays.
 - `export --output` leaves the rows it received in the `.partial` file.
-- After `export` starts to print, `Ctrl+C` ends the printing, also with exit `8`.
+- `export` to standard output prints nothing more. When some of the result is
+  printed already, the message says so.
 
-`Ctrl+C` during `restore-drill` ends the client, and PostgreSQL finishes the
-statement that is running. The scratch database can stay behind.
+`Ctrl+C` during `restore-drill` ends `pg_restore` and drops the scratch database,
+then exits `8`. It drops only the database that this run created, which it knows
+by its identity and not only by its name. With `--keep` it stays, half restored.
+A second `Ctrl+C` stops waiting for the drop. When the drop is not confirmed, the
+message names the database and the statement that drops it. A client that is
+killed, or that loses its terminal, can still leave the database behind.
 
-`ignatius listen` waits for `--timeout` seconds, 10 by default, and then writes
-what arrived. It does that however the wait ended, and the exit code says how:
+`ignatius listen` waits for `--timeout` seconds, 10 by default, and writes each
+notification as it arrives, to standard output or to the `--output` file. The exit
+code says how the wait ended:
 
 - **Exit `0`**: it listened for the whole time.
 - **Exit `8`**: `Ctrl+C` ended the wait early.
 - **Exit `4`**: the server closed the connection, or did not answer within the
   connect timeout when the wait ended. Notifications may be missing, and
   PostgreSQL does not repeat them.
+- **Exit `9`**: some are missing, because the program that reads the output was
+  slower than the sender. Up to 10000 wait for it. Beyond that the oldest are
+  dropped, and a warning says how many and where.
 
-It keeps only the newest 500 notifications and does not say when it dropped older
-ones. The table escapes control characters in a payload. `jsonl` and `plain` give
+A path that cannot be written is refused with exit `2` before it connects. The table escapes control characters in a payload. `jsonl` and `plain` give
 the payload exactly, so read them with a program rather than in a terminal.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
@@ -1568,10 +1576,13 @@ preview.
 `ignatius import` reads a file as it sends it, so the size of the file is not
 limited by memory. Two reads do hold everything in memory: an import from a pipe,
 and the preview of the import wizard. `ignatius export --output` writes as it
-receives. An export to standard output holds the whole result first, so that a
-script never reads half of one as if it were complete: use `--output` for a
-large one. When the program reading an export stops early, as `head` does, the
-exit code is `0`.
+receives, and so does an export to standard output. **A script that reads one from
+a pipe must check the exit code**: an export that fails after it began to print
+leaves a part of the result there, and says so. A result under 64 KiB is printed
+whole or not at all, and `--output` gives its file the final name only when it is
+complete. A slow reader keeps the query open on the server, where
+`statement_timeout` counts that time too. When the program reading an export stops
+early, as `head` does, the query still runs to its end and the exit code is `0`.
 
 `ignatius export` takes one query or one table. Text that opens with `SELECT`,
 `WITH`, `VALUES (` or `TABLE name`, in any case and behind comments or
@@ -1869,10 +1880,10 @@ exclusively owned partial as they arrive. A zero-byte result reserves the
 file on confirmed success. The final name is published after PostgreSQL
 confirms the same request's command completion and readiness, and the
 file is flushed and synced. Individual COPY frames and buffers use memory.
-The stdout route buffers the payload until the same confirmation.
+The stdout route prints as it receives and holds back the last part, up
+to 64 KiB, until the same confirmation.
 
-A server failure keeps stdout empty and preserves any existing final
-file. After data has arrived, the named route retains the partial and
+A server failure preserves any existing final file. After data has arrived, the named route retains the partial and
 reports its path for inspection. The diagnostic retains SQLSTATE when
 available and omits server-controlled text that could contain result
 values or query inputs.

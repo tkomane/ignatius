@@ -97,6 +97,35 @@ impl SessionInfo {
     }
 }
 
+/// How many notifications wait to be taken before the oldest is dropped.
+pub const KEPT_NOTIFICATIONS: usize = 500;
+
+/// How much an export hands to its sink before it lets another task run.
+const EXPORT_YIELD_BYTES: usize = 64 * 1024;
+
+/// Where the connection task leaves notifications for whoever reads them.
+#[derive(Debug)]
+pub(super) struct NotificationInbox {
+    queue: std::sync::Mutex<crate::ops::NotificationQueue>,
+    /// Something arrived, or nothing more will.
+    changed: tokio::sync::Notify,
+}
+
+impl NotificationInbox {
+    fn new() -> Self {
+        Self {
+            queue: std::sync::Mutex::new(crate::ops::NotificationQueue::new(KEPT_NOTIFICATIONS)),
+            changed: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn queue(&self) -> std::sync::MutexGuard<'_, crate::ops::NotificationQueue> {
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A live connection to PostgreSQL.
 #[derive(Debug)]
 pub struct Session {
@@ -107,7 +136,7 @@ pub struct Session {
     connected_endpoint: Endpoint,
     tls: crate::postgres::tls::TlsOptions,
     notices: Arc<Notices>,
-    notifications: Arc<tokio::sync::Mutex<Vec<crate::ops::PubSubNotification>>>,
+    notifications: Arc<NotificationInbox>,
     notice_privacy: Arc<AtomicBool>,
     connection_lost: Arc<AtomicBool>,
     /// What was not sent, because a proxy lends the server session to others.
@@ -1650,9 +1679,15 @@ impl Session {
         crate::postgres::drill::create_database(&self.client, name).await
     }
 
-    /// Terminates connections to a scratch database and drops it.
-    pub async fn drill_drop_database(&self, name: &str) -> Result<(), Diagnostic> {
-        crate::postgres::drill::drop_database(&self.client, name).await
+    /// The identity of a database, which its name alone does not prove.
+    pub async fn drill_database_oid(&self, name: &str) -> Result<Option<u32>, Diagnostic> {
+        crate::postgres::drill::database_oid(&self.client, name).await
+    }
+
+    /// Terminates connections to a scratch database and drops it, if the name
+    /// still belongs to the database with this identity.
+    pub async fn drill_drop_database(&self, name: &str, oid: u32) -> Result<(), Diagnostic> {
+        crate::postgres::drill::drop_database(&self.client, name, oid).await
     }
 
     /// Counts user relations in the connected database.
@@ -2725,15 +2760,28 @@ impl Session {
     }
 
     /// Returns the captured asynchronous notifications received since the connection opened (`033-listen-notify-and-maintenance-ops`).
+    ///
+    /// Only the newest [`KEPT_NOTIFICATIONS`] are kept until they are taken.
     pub async fn notifications(&self) -> Vec<crate::ops::PubSubNotification> {
-        let lock = self.notifications.lock().await;
-        lock.clone()
+        self.notifications.queue().waiting()
     }
 
-    /// Clears the captured notifications log (`033-listen-notify-and-maintenance-ops`).
-    pub async fn clear_notifications(&self) {
-        let mut lock = self.notifications.lock().await;
-        lock.clear();
+    /// Takes the notifications that arrived since the last call, with a count of
+    /// those that were dropped because too many were waiting.
+    pub fn take_notifications(&self) -> crate::ops::TakenNotifications {
+        self.notifications.queue().take()
+    }
+
+    /// Changes how many notifications wait to be taken before the oldest is
+    /// dropped.
+    pub fn keep_notifications(&self, limit: usize) {
+        self.notifications.queue().set_limit(limit);
+    }
+
+    /// Returns once a notification arrived or the connection ended, also when
+    /// that happened after the last call.
+    pub async fn notification_arrived(&self) {
+        self.notifications.changed.notified().await;
     }
 
     /// Executes a database maintenance operation (VACUUM, ANALYZE, REINDEX, CLUSTER) with notice and duration telemetry (`033-listen-notify-and-maintenance-ops`).
@@ -3136,6 +3184,7 @@ impl Session {
 
         let mut stream = std::pin::pin!(stream.with_completion());
         let mut bytes_written = 0;
+        let mut unyielded = 0;
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res.map_err(|e| {
@@ -3144,6 +3193,14 @@ impl Session {
             if !chunk.is_empty() {
                 write(&chunk)?;
                 bytes_written += chunk.len() as u64;
+                // A server that is never slower than the sink would otherwise
+                // keep whoever polls this from seeing anything else, such as
+                // Ctrl+C.
+                unyielded += chunk.len();
+                if unyielded >= EXPORT_YIELD_BYTES {
+                    unyielded = 0;
+                    tokio::task::yield_now().await;
+                }
             }
         }
 
@@ -4876,7 +4933,7 @@ fn multi_host_failure_diagnostic(
 type Established = (
     Client,
     Arc<Notices>,
-    Arc<tokio::sync::Mutex<Vec<crate::ops::PubSubNotification>>>,
+    Arc<NotificationInbox>,
     Arc<AtomicBool>,
 );
 
@@ -4993,7 +5050,7 @@ where
     };
 
     let notices = Arc::new(Notices::default());
-    let notifications = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let notifications = Arc::new(NotificationInbox::new());
     let connection_lost = Arc::new(AtomicBool::new(false));
     let task_notices = Arc::clone(&notices);
     let task_notifications = Arc::clone(&notifications);
@@ -5029,17 +5086,15 @@ where
                         sender_pid: n.process_id() as u32,
                         payload: n.payload().to_string(),
                     };
-                    let mut lock = task_notifications.lock().await;
-                    if lock.len() >= 500 {
-                        lock.remove(0);
-                    }
-                    lock.push(event);
+                    task_notifications.queue().push(event);
+                    task_notifications.changed.notify_one();
                 }
                 Ok(_) => {}
                 Err(_) => break,
             }
         }
         task_lost.store(true, Ordering::SeqCst);
+        task_notifications.changed.notify_one();
     });
 
     Ok((client, notices, notifications, connection_lost))

@@ -16593,3 +16593,46 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
          fixture problem and not a client one"
     );
 }
+
+/// A name can be given to another database while a drill runs.
+#[test]
+fn a_drill_drops_the_database_it_created_and_not_one_with_the_same_name() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let name = format!("ignatius_drill_identity_{}", fx.session.info().backend_pid);
+    let session = &fx.session;
+    fx.block_on(async {
+        session.drill_create_database(&name).await.expect("create");
+        let first = session.drill_database_oid(&name).await.expect("oid");
+        let first = first.expect("the database exists");
+        session
+            .drill_drop_database(&name, first)
+            .await
+            .expect("drop");
+        assert_eq!(session.drill_database_oid(&name).await.expect("oid"), None);
+        // Gone already, which is what a cleanup wants.
+        session
+            .drill_drop_database(&name, first)
+            .await
+            .expect("nothing to do");
+
+        session
+            .drill_create_database(&name)
+            .await
+            .expect("create again");
+        let second = session.drill_database_oid(&name).await.expect("oid");
+        let refused = session.drill_drop_database(&name, first).await;
+        let kept = session.drill_database_oid(&name).await.expect("oid");
+        session
+            .drill_drop_database(&name, second.expect("the database exists"))
+            .await
+            .expect("clean up");
+        assert!(
+            refused
+                .expect_err("refused")
+                .headline
+                .contains("another database")
+        );
+        assert_eq!(kept, second);
+    });
+}

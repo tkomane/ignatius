@@ -499,6 +499,34 @@ fn an_import_reads_a_large_file_as_it_goes() {
     );
 }
 
+/// PostgreSQL fails at row 150000, long after the first rows were printed.
+#[test]
+fn an_export_that_fails_while_it_prints_says_that_the_output_is_a_part() {
+    let Some(uri) = live("IGNATIUS_TEST_PG_URI") else {
+        return;
+    };
+    let root = tempfile::tempdir().expect("temp dir");
+    let run = |sql: &str| {
+        let output = binary(root.path())
+            .args(["export", &uri, sql, "--no-header"])
+            .output()
+            .expect("run export");
+        assert_eq!(code(&output), 7, "{}", stderr(&output));
+        output
+    };
+    let late = run("SELECT 1 / (150000 - g) FROM generate_series(1, 200000) AS g");
+    assert!(!late.stdout.is_empty());
+    assert!(
+        stderr(&late).contains("do not use the output: only part of the result"),
+        "{}",
+        stderr(&late)
+    );
+    // A small one is printed whole or not at all.
+    let early = run("SELECT 1 / (150 - g) FROM generate_series(1, 200) AS g");
+    assert_eq!(stdout(&early), "");
+    assert!(!stderr(&early).contains("only part"), "{}", stderr(&early));
+}
+
 #[test]
 fn an_export_ends_quietly_when_its_reader_has_enough() {
     let Some(uri) = live("IGNATIUS_TEST_PG_URI") else {

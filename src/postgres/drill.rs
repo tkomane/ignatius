@@ -8,6 +8,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::error::from_query_error;
 use crate::query::identifiers::quote_identifier;
 use tokio_postgres::Client;
+use tokio_postgres::error::SqlState;
 
 /// Whether a database with this exact name already exists.
 pub async fn database_exists(client: &Client, name: &str) -> Result<bool, Diagnostic> {
@@ -53,6 +54,10 @@ pub async fn create_database(client: &Client, name: &str) -> Result<(), Diagnost
         quote_identifier(name)
     );
     client.batch_execute(&sql).await.map_err(|error| {
+        // Cancelled, or without an answer: neither is a wrong name or role.
+        if error.code() == Some(&SqlState::QUERY_CANCELED) || error.as_db_error().is_none() {
+            return from_query_error(&error, 1);
+        }
         Diagnostic::new(
             DiagnosticKind::Usage,
             format!("could not create the scratch database: {error}"),
@@ -65,14 +70,50 @@ pub async fn create_database(client: &Client, name: &str) -> Result<(), Diagnost
     })
 }
 
+/// The `oid` of the database that has this exact name now.
+pub async fn database_oid(client: &Client, name: &str) -> Result<Option<u32>, Diagnostic> {
+    let row = client
+        .query_opt(
+            "SELECT oid FROM pg_catalog.pg_database WHERE datname = $1",
+            &[&name],
+        )
+        .await
+        .map_err(|error| from_query_error(&error, 1))?;
+    row.map(|row| row.try_get("oid"))
+        .transpose()
+        .map_err(|error| {
+            Diagnostic::new(
+                DiagnosticKind::Internal,
+                format!("database identity probe returned an unexpected type: {error}"),
+                "identifying the scratch database",
+            )
+        })
+}
+
 /// Terminates connections to a scratch database and drops it.
-pub async fn drop_database(client: &Client, name: &str) -> Result<(), Diagnostic> {
+///
+/// `oid` is the database that the drill created. Another one that has the name
+/// by now is left alone, and one that is gone needs nothing.
+pub async fn drop_database(client: &Client, name: &str, oid: u32) -> Result<(), Diagnostic> {
+    match database_oid(client, name).await? {
+        None => return Ok(()),
+        Some(found) if found == oid => {}
+        Some(_) => {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "another database has the name of the scratch database now, so nothing was dropped",
+                "dropping the restore drill scratch database",
+            )
+            .likely_cause("somebody dropped or renamed it during the drill and reused its name")
+            .next_action("look at that database before you drop it yourself"));
+        }
+    }
     client
         .query(
             "SELECT pg_catalog.pg_terminate_backend(pid) \
              FROM pg_catalog.pg_stat_activity \
-             WHERE datname = $1 AND pid <> pg_catalog.pg_backend_pid()",
-            &[&name],
+             WHERE datid = $1 AND pid <> pg_catalog.pg_backend_pid()",
+            &[&oid],
         )
         .await
         .map_err(|error| from_query_error(&error, 1))?;

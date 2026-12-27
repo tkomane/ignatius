@@ -107,6 +107,12 @@ impl Export {
         )
     }
 
+    /// Proves that the export can be written, before CLI work whose result a bad
+    /// path would lose. It makes the partial file and removes it again.
+    pub(crate) fn check_writable(destination: &Path, force: bool) -> Result<(), Diagnostic> {
+        Self::create(destination, force)?.discard_empty()
+    }
+
     /// Opens an export, saying what the reader can actually do about a refusal.
     pub fn create_with_advice(
         destination: &Path,

@@ -8,6 +8,11 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved: `ignatius listen` writes each notification when it arrives, to the terminal, a pipe or the `--output` file. Before, it showed nothing until the wait ended.
+- Fixed: `ignatius listen` kept only the newest 500 notifications and did not say that it dropped older ones. It now writes all of them. When the program that reads the output is too slow and more than 10000 are waiting, it says how many are missing and exits `9`.
+- Fixed: `listen`, `profile-routine`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `maintain`, `restore-drill`, `bench` and the other commands that write a report noticed an `--output` path that cannot be written only at the end, and lost the result. They now refuse it with exit `2` before they connect.
+- Changed: `ignatius export` to standard output prints as it receives and no longer holds the result in memory: 200 MB of rows took 220 MB and now take 30 MB. **A script that reads an export from a pipe must check the exit code**, because an export that fails late leaves a part of the result there. It says so. A result under 64 KiB is still printed whole or not at all.
+- Fixed: `Ctrl+C` during `ignatius restore-drill` left the scratch database behind. It now ends `pg_restore`, drops the database and exits `8`. It drops only the database that this run created, also when another one has taken its name. `--keep` still keeps it.
 - Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
 - New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. The virtual machines can be on an external disk. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
 - Fixed: For contributors, the tests of the query plan view no longer fail when the test server cleaned its catalog a moment before.
