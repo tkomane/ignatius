@@ -1,0 +1,36 @@
+name: Apple silicon result
+
+# The owner's Mac tests each commit of main on Apple silicon and reports a commit
+# status (docs/operations/mac-check.md). This makes a failure visible as an issue,
+# because it arrives after the merge. It runs no code of the tested commit: a status
+# starts the workflow and the script as they are on main.
+on:
+  status:
+
+permissions:
+  contents: read
+  issues: write
+
+# No concurrency group: GitHub cancels a run that waits in one when the next joins, and a
+# failure would be lost. The Mac sends its results minutes apart, so two never meet.
+
+jobs:
+  report:
+    name: Report the Apple silicon result
+    if: >-
+      github.event.context == 'Tests on Apple silicon' &&
+      github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Open, extend or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.event.sha }}
+          STATE: ${{ github.event.state }}
+          DESCRIPTION: ${{ github.event.description }}
+        run: ./scripts/report-apple-silicon.sh

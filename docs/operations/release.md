@@ -1374,8 +1374,9 @@ ensure compromised identities cannot publish or validate releases:
    `python3 scripts/third-party-licenses.py`: updates of dependencies since the last
    release leave the licence texts behind, and from this commit on a test says so.
 3. Confirm every gate in `docs/operations/verification.md` passes on all three
-   platforms. Start `macos.yml` by hand on this commit, because only that runs the
-   tests on Apple silicon. If GitHub has no such Mac, start it again.
+   platforms, and that this commit passed on Apple silicon: either the status `Tests on
+   Apple silicon` from the [owner's Mac](mac-check.md) is green on it, or a run of
+   `macos.yml` started by hand on it passed. If GitHub has no such Mac, start it again.
 4. Confirm `docs/support/compatibility.md` matches reality, especially the tested
    server versions and the unsupported parameter list.
 5. Rehearse both release workflows on that commit of `main`, then tag it. One
