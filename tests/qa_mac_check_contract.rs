@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[path = "support/own_repository.rs"]
+mod own_repository;
+
 const TOKEN: &str = "github_pat_SYNTHETIC0000qaqaqa";
 const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEW: &str = "1111111111111111111111111111111111111111";
@@ -250,8 +253,26 @@ echo "/dev/disk3s5 926 500 $free 60% 1 2 3% /System/Volumes/Data""#,
         command
     }
 
-    /// One round, as the schedule starts it. It never ends as an error, whatever happened.
+    /// Gives a file another date, as `touch -t` reads it.
+    fn date(&self, name: &str, date: &str) {
+        let touched = Command::new("touch")
+            .args(["-t", date])
+            .arg(self.0.path(name))
+            .status();
+        assert!(touched.expect("touch").success());
+    }
+
+    /// One round, as the schedule starts it: minutes after anything the last one did. It
+    /// never ends as an error, whatever happened.
     fn round(&self) -> String {
+        if self.0.path("root/last-send").exists() {
+            self.date("root/last-send", "202601010000");
+        }
+        self.round_at_once()
+    }
+
+    /// A round straight after another one, by hand or because the last one took long.
+    fn round_at_once(&self) -> String {
         let (code, said) = finish(&mut self.command(&["check"]));
         assert_eq!(code, 0, "{said}");
         self.is_tidy();
@@ -571,14 +592,7 @@ fn rounds_that_are_cut_off_count_as_tries_and_the_owner_hears_of_them() {
     assert_eq!(mac.tested(), 0, "it goes on at once, round after round");
 
     // Hours later it tries again, and there is no answer either.
-    let long_ago = || {
-        let tries = mac.0.path(&format!("root/tries/{NEW}"));
-        let touched = Command::new("touch")
-            .args(["-t", "202601010000"])
-            .arg(tries)
-            .status();
-        assert!(touched.expect("touch").success());
-    };
+    let long_ago = || mac.date(&format!("root/tries/{NEW}"), "202601010000");
     long_ago();
     mac.0.write("no-boot", "");
     mac.round();
@@ -707,8 +721,10 @@ fn a_result_that_cannot_be_sent_waits_and_is_not_tested_again() {
     }
 }
 
-/// The issue is opened by a failure and closed by a later pass. In the other order the
-/// pass closes nothing, and the issue of a fault that is repaired stays open.
+/// Every result starts a run of the workflow, and nothing keeps those runs apart. The
+/// issue is opened by a failure and closed by a later pass. Two at once could open two
+/// issues. In the other order the pass closes nothing, and the issue of a fault that is
+/// repaired stays open.
 #[test]
 fn results_that_waited_are_sent_in_the_order_of_the_tests() {
     let mac = Mac::new();
@@ -717,22 +733,63 @@ fn results_that_waited_are_sent_in_the_order_of_the_tests() {
         mac.0.write("newest", commit);
         mac.0.write("says", says);
         mac.round();
-        let touched = Command::new("touch")
-            .args(["-t", day])
-            .arg(mac.0.path(&format!("root/answers/{commit}")))
-            .status();
-        assert!(touched.expect("touch").success());
+        mac.date(&format!("root/answers/{commit}"), day);
+    }
+
+    // The token works again, and the next round has a third commit to test.
+    mac.0.remove("code");
+    mac.forget_reports();
+    mac.0.write("newest", THIRD);
+    let sent = || -> Vec<String> { mac.reported().into_iter().map(|it| it.0).collect() };
+    for expected in [&[OLD][..], &[OLD, NEW], &[OLD, NEW, THIRD]] {
+        mac.round();
+        assert_eq!(sent(), expected);
+        // Rounds can follow each other at once. Their results still may not.
+        mac.round_at_once();
+        assert_eq!(sent(), expected, "two results at the same time");
+    }
+    mac.round();
+    assert_eq!(sent().len(), 3, "a result was sent twice");
+    assert_eq!(mac.tested(), 4, "one failed commit and two others");
+}
+
+/// GitHub took the result, but its answer did not arrive. It is sent again, though not
+/// while the first one may still be on its way into the issue.
+#[test]
+fn a_result_whose_answer_got_lost_is_not_sent_again_at_once() {
+    let mac = Mac::new();
+    mac.0.write("code", "000");
+    mac.round();
+    mac.0.remove("code");
+    mac.round_at_once();
+    assert_eq!(mac.reported().len(), 1);
+    mac.round();
+    assert_eq!(mac.reported().len(), 2);
+}
+
+/// One result that GitHub never takes must not hold back all that come after it, and the
+/// owner has to hear what it was.
+#[test]
+fn a_result_that_is_refused_for_good_does_not_block_the_later_ones() {
+    let mac = Mac::new();
+    mac.0.write("newest", OLD);
+    mac.0.write("says", FAILED);
+    mac.0.write("code", "422");
+    mac.round();
+    let shown = mac.0.read("notifications");
+    assert_eq!(shown.lines().count(), 1, "{shown}");
+    for word in [&OLD[..8], "failure", "screen::resizes"] {
+        assert!(shown.contains(word), "{word}: {shown}");
     }
 
     mac.0.remove("code");
     mac.forget_reports();
+    mac.0.write("newest", NEW);
+    mac.0.write("says", PASSED);
     mac.round();
-    let commits: Vec<String> = mac
-        .reported()
-        .into_iter()
-        .map(|(commit, ..)| commit)
-        .collect();
-    assert_eq!(commits, [OLD, NEW]);
+    mac.round();
+    let sent: Vec<String> = mac.reported().into_iter().map(|it| it.0).collect();
+    assert_eq!(sent, [NEW]);
 }
 
 // ------------------------------------------------------ what a lost round leaves
@@ -1017,7 +1074,7 @@ fn uninstall_deletes_its_own_things_and_no_folder_of_somebody_else() {
 // ---------------------------------------------------------------- in the machine
 
 fn git(folder: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = own_repository::command("git")
         .current_dir(folder)
         .args(["-c", "user.name=QA", "-c", "user.email=qa@example.invalid"])
         .args(["-c", "commit.gpgsign=false"])
@@ -1404,16 +1461,9 @@ fn the_workflow_listens_to_the_owner_only_and_loses_no_result_to_other_statuses(
         assert!(!line.contains("${{"), "{line}");
     }
 
-    // GitHub keeps one waiting run in a group and cancels the others. A status of another
-    // kind starts this workflow too, so it must not stand in the same queue.
-    assert!(code.contains("cancel-in-progress: false"));
-    let group = code
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("group: "))
-        .expect("a group");
-    let ours = format!("github.event.context == '{}'", context());
-    assert!(
-        group.contains(&ours) && group.contains("|| github.run_id"),
-        "any status can cancel a waiting result: {group}"
-    );
+    // GitHub keeps one waiting run in a group and cancels the others, whatever
+    // `cancel-in-progress` says. So there is no group, and the Mac spaces its results.
+    for word in ["concurrency", "cancel-in-progress"] {
+        assert!(!code.contains(word), "a result that waits can be cancelled");
+    }
 }
