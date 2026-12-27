@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: For contributors, a test of the query plan view no longer fails when the test server cleaned its catalog a moment before.
+
 ## [0.1.0-rc.2]
 
 27 December 2026. A test version that replaces 0.1.0-rc.1: read its [release notes](release-notes/0.1.0-rc.2.md) first.

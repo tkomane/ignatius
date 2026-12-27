@@ -15609,6 +15609,12 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work
     run(10274, "SET min_parallel_table_scan_size = 0;");
     run(10275, "SET max_parallel_workers_per_gather = 2;");
     run(10276, "SET max_parallel_workers = 0;");
+    // Other tests create and drop many tables. After the server cleans up behind them, its
+    // planner prefers an index for this catalog, and then there is no Gather to look at.
+    run(
+        10276,
+        "SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off;",
+    );
     let node = assert_plan_diagnostic_jump(
         &fx,
         10277,
