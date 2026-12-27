@@ -129,12 +129,15 @@ fn jq(input: &str, arguments: &[&str]) -> String {
 
 /// Tart as its source describes it where it matters: a name is not used twice, `exec`
 /// needs a running machine and lasts until the output closes, and a machine that is
-/// stopped under it ends with a message of Tart's own.
+/// stopped under it ends with a message of Tart's own. Whatever it is asked, it first makes
+/// each missing part of TART_HOME. On another disk the machines are there.
 const TART: &str = r#"
 printf '%s\n' "$*" >>"$QA/tart.calls"
 env >>"$QA/tart.env"
 name="${!#}"
+mkdir -p "$TART_HOME/cache" "$TART_HOME/tmp" || exit 1
 vms="$QA/vms"
+[[ "$TART_HOME" == "$QA/root/tart" ]] || vms="$TART_HOME/vms"
 mkdir -p "$vms"
 alive() { kill -0 "$(cat "$vms/$1/pid" 2>/dev/null)" 2>/dev/null; }
 until_gone() {
@@ -166,6 +169,7 @@ case "$1" in
     cat >"$QA/guest.stdin"
     echo x >>"$QA/execs"
     round=$(($(wc -l <"$QA/execs")))
+    [[ ! -e "$QA/pull-out.$round" ]] || mv "$QA/Volumes/My Disk" "$QA/drawer"
     if [[ -e "$QA/says.$round" ]]; then cat "$QA/says.$round"; else cat "$QA/says"; fi
     [[ ! -e "$QA/hangs" ]] || until_gone "$3" ;;
   stop)
@@ -940,6 +944,10 @@ fn install(mac: &Mac) {
 }
 
 fn try_install(mac: &Mac) -> (i32, String) {
+    try_install_to(mac, &[])
+}
+
+fn try_install_to(mac: &Mac, folder: &[&str]) -> (i32, String) {
     mac.0
         .tool("uname", r#"[[ "$1" == -s ]] && echo Darwin || echo arm64"#);
     mac.0.tool("softnet", "exit 0");
@@ -962,6 +970,7 @@ exec /usr/bin/find "${arguments[@]}""#,
     let mut command = mac.0.command(&mac.0.path("source/mac-check.sh"));
     command
         .arg("install")
+        .args(folder)
         .env("MAC_CHECK_HOME", mac.0.path("root"))
         .env("MAC_CHECK_POLL_SECONDS", "0");
     finish(&mut command)
@@ -1069,6 +1078,301 @@ fn uninstall_deletes_its_own_things_and_no_folder_of_somebody_else() {
     mac.0.write("root/photo", "mine");
     finish(&mut mac.command(&["uninstall"]));
     assert_eq!(mac.0.read("root/photo"), "mine");
+}
+
+// ------------------------------------------------------------- on another disk
+
+const FOLDER: &str = "Volumes/My Disk/mac check";
+
+/// A Mac with an external disk, whose folder can go away and come back. In the words of
+/// `df` and `diskutil` on macOS. The internal disk is full, so its space must not count.
+fn mac_with_disk() -> Mac {
+    let mac = Mac::new();
+    copy_scripts(&mac);
+    mac.0.tool(
+        "df",
+        r#"free="$(cat "$QA/free")" device=/dev/disk5s1
+case "${!#}" in *Volumes*) ;; *) free=3 device=/dev/disk3s5 ;; esac
+[[ -e "${!#}" ]] || { echo "df: ${!#}: No such file or directory" >&2; exit 1; }
+echo "Filesystem 1G-blocks Used Available Capacity iused ifree %iused Mounted on"
+echo "$device 926 500 $free 60% 1 2 3% /Volumes/My Disk""#,
+    );
+    mac.0.tool(
+        "diskutil",
+        r#"[[ "$1 $2" == "info /dev/disk5s1" && ! -e "$QA/no-info" ]] || { echo "Could not find disk: $2"; exit 1; }
+kind="$(cat "$QA/kind")"
+printf '   %-26s %s\n' "Device Identifier:" disk5s1 "Device Node:" /dev/disk5s1 "Volume Name:" "My Disk" \
+  "File System Personality:" "Case-sensitive APFS" "Type (Bundle):" "$kind" "Name (User Visible):" APFS"#,
+    );
+    mac.0.write("kind", "apfs");
+    fs::create_dir_all(mac.0.path("Volumes/My Disk")).expect("the disk");
+    mac
+}
+
+fn folder(mac: &Mac) -> String {
+    mac.0.path(FOLDER).display().to_string()
+}
+
+fn install_on_disk(mac: &Mac) {
+    let (code, said) = try_install_to(mac, &[&folder(mac)]);
+    assert_eq!(code, 0, "{said}");
+}
+
+fn pull_out(mac: &Mac) {
+    fs::rename(mac.0.path("Volumes/My Disk"), mac.0.path("drawer")).expect("pull out");
+}
+
+fn put_back(mac: &Mac) {
+    fs::rename(mac.0.path("drawer"), mac.0.path("Volumes/My Disk")).expect("put back");
+}
+
+fn machines_on_disk(mac: &Mac) -> usize {
+    fs::read_dir(mac.0.path(&format!("{FOLDER}/tart/vms"))).map_or(0, Iterator::count)
+}
+
+/// Its name has spaces, and the shell completes it with a slash. The images of an earlier
+/// install go, so that the internal disk gets its space back.
+#[test]
+fn the_machines_go_to_the_disk_and_leave_nothing_large_on_the_mac() {
+    let mac = mac_with_disk();
+    install(&mac);
+    mac.0.write("root/tart/cache/image", "27 GB");
+    mac.0.write("tart.env", "");
+    let (code, said) = try_install_to(&mac, &[&format!("{}/", folder(&mac))]);
+    assert_eq!(code, 0, "{said}");
+    install_on_disk(&mac);
+    install(&mac);
+    let said = mac.round();
+    assert_eq!(mac.reported().len(), 1, "{said}");
+
+    let home = format!("TART_HOME={}/tart", folder(&mac));
+    let homes = mac.0.read("tart.env");
+    let mut homes = homes.lines().filter(|line| line.starts_with("TART_HOME="));
+    assert!(homes.all(|line| line == home), "{}", mac.0.read("tart.env"));
+    assert!(!mac.0.path("root/tart").exists(), "it stayed on the Mac");
+    assert_eq!(machines_on_disk(&mac), 0);
+
+    let (code, said) = finish(&mut mac.command(&["status"]));
+    assert_eq!(code, 0, "{said}");
+    let line = format!("virtual machines: {}\n", folder(&mac));
+    assert!(said.contains(&line), "{said}");
+
+    // The space that counts is the one on the disk.
+    mac.0.write("free", "3");
+    mac.0.write("newest", OLD);
+    assert!(mac.round().contains("Only 3 GB is free"));
+    assert_eq!(mac.tested(), 1);
+}
+
+/// A disk in the drawer is like a sleeping Mac. An empty folder with its name, which macOS
+/// can leave behind, is not the disk.
+#[test]
+fn a_disk_that_is_away_is_waited_for_in_silence() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    pull_out(&mac);
+    for stale in [false, true] {
+        if stale {
+            fs::create_dir_all(mac.0.path(FOLDER)).expect("a stale folder");
+        }
+        for _ in 0..4 {
+            let said = mac.round();
+            assert!(said.contains("is not connected. 11111111 waits"), "{said}");
+        }
+        let made = mac.0.path(&format!("{FOLDER}/tart")).exists();
+        assert!(!made, "a folder was made in place of the disk");
+        assert_eq!(mac.0.path("Volumes/My Disk").exists(), stale);
+    }
+    let tries = fs::read_dir(mac.0.path("root/tries")).expect("tries");
+    assert_eq!((tries.count(), mac.tested()), (0, 0), "it counted as a try");
+    assert_eq!(mac.0.read("notifications"), "");
+    assert!(mac.reported().is_empty());
+    let (code, said) = finish(&mut mac.command(&["status"]));
+    assert!(code == 0 && said.contains(", not connected"), "{said}");
+
+    fs::remove_dir_all(mac.0.path("Volumes/My Disk")).expect("the stale folder");
+    put_back(&mac);
+    mac.round();
+    assert_eq!(mac.reported().len(), 1);
+}
+
+/// One failure is not a result, and the machine that lost its disk goes when it is back.
+#[test]
+fn a_disk_that_is_pulled_out_during_a_test_is_not_a_result() {
+    for pulled in [1, 2] {
+        let mac = mac_with_disk();
+        install_on_disk(&mac);
+        mac.0.write("says", FAILED);
+        mac.0.write("says.2", "Error: the connection was closed\n");
+        mac.0.write(&format!("pull-out.{pulled}"), "");
+        let said = mac.round();
+        assert!(said.contains("nothing is reported"), "{said}");
+        assert!(mac.reported().is_empty(), "{said}");
+        let made = mac.0.path("Volumes/My Disk").exists();
+        assert!(!made, "a folder was made in place of the disk");
+        mac.round();
+
+        put_back(&mac);
+        assert_eq!(machines_on_disk(&mac), 1, "the machine that was cut off");
+        mac.0.write("says", PASSED);
+        mac.0.write("says.2", PASSED);
+        mac.round();
+        assert_eq!(machines_on_disk(&mac), 0);
+        let reported = mac.reported();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].1, "success");
+    }
+}
+
+/// macOS can show the disk to the schedule and refuse to open it. Only the owner can
+/// change that, so the owner hears of it, once a day.
+#[test]
+fn a_disk_that_macos_does_not_let_it_read_is_told_and_is_not_a_result() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    mac.0.tool(
+        "cat",
+        r#"case "${1:-}" in *Volumes*.ignatius-mac-check) echo "cat: $1: Operation not permitted" >&2; exit 1 ;; esac
+exec /bin/cat "$@""#,
+    );
+    for _ in 0..3 {
+        let said = mac.round();
+        assert!(said.contains("Files & Folders"), "{said}");
+    }
+    assert_eq!(mac.0.read("notifications").lines().count(), 1);
+    let tries = fs::read_dir(mac.0.path("root/tries")).expect("tries");
+    assert_eq!((tries.count(), mac.tested()), (0, 0));
+    mac.0.remove("bin/cat");
+    mac.round();
+    assert_eq!(mac.reported().len(), 1);
+}
+
+#[test]
+fn install_refuses_a_folder_that_cannot_hold_the_machines() {
+    let mac = mac_with_disk();
+    mac.0.write("Volumes/My Disk/photos/one", "mine");
+    let at = |name: &str| mac.0.path(name).display().to_string();
+    let refused = |folder: &str, reason: &str| {
+        let (code, said) = try_install_to(&mac, &[folder]);
+        assert!(code == 1 && said.contains(reason), "{folder}: {said}");
+        assert!(!mac.0.path("root/storage").exists(), "{folder}");
+        assert!(!mac.0.path("root/mac-check.sh").exists(), "{folder}");
+    };
+    refused("Volumes/My Disk/checks", "full path");
+    refused("/", "full path");
+    refused(&at("Volumes/My Disk/photos"), "holds something else");
+    refused(&at("Volumes/My Disk"), "holds something else");
+    refused(&at("Volumes/Other/checks"), "connected?");
+    assert!(!mac.0.path("Volumes/Other").exists());
+    mac.0.write("kind", "exfat");
+    refused(&folder(&mac), "not on an APFS disk");
+    mac.0.write("no-info", "");
+    refused(&folder(&mac), "not on an APFS disk");
+    assert_eq!(mac.0.read("Volumes/My Disk/photos/one"), "mine");
+    assert_eq!(mac.0.read("tart.calls"), "");
+}
+
+/// A second place would leave the first one full and forgotten.
+#[test]
+fn a_later_install_keeps_the_disk_and_does_not_go_elsewhere() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    let other = mac.0.path("Volumes/My Disk/other").display().to_string();
+    let (code, said) = try_install_to(&mac, &[&other]);
+    assert!(code == 1 && said.contains("Run uninstall first"), "{said}");
+    pull_out(&mac);
+    let (code, said) = try_install(&mac);
+    assert!(code == 1 && said.contains("is not connected"), "{said}");
+    assert!(!mac.0.path("root/tart").exists() && !mac.0.path(FOLDER).exists());
+    put_back(&mac);
+    assert_eq!(mac.0.read("root/storage"), format!("{}\n", folder(&mac)));
+}
+
+#[test]
+fn uninstall_clears_the_disk_but_not_the_files_of_somebody_else() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    mac.round();
+    mac.0.write(&format!("{FOLDER}/photo"), "mine");
+    let (code, said) = finish(&mut mac.command(&["uninstall"]));
+    assert_eq!(code, 0, "{said}");
+    let left = fs::read_dir(mac.0.path(FOLDER)).expect("the folder");
+    let left: Vec<_> = left
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert_eq!(left, ["photo"]);
+    assert!(!mac.0.path("root").exists());
+
+    mac.0.remove(&format!("{FOLDER}/photo"));
+    mac.0.write("token", TOKEN);
+    install_on_disk(&mac);
+    finish(&mut mac.command(&["uninstall"]));
+    assert!(!mac.0.path(FOLDER).exists() && mac.0.path("Volumes/My Disk").exists());
+}
+
+/// It says what it could not delete, and a later install can take that folder again.
+#[test]
+fn uninstall_without_the_disk_names_what_stays() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    pull_out(&mac);
+    let (code, said) = finish(&mut mac.command(&["uninstall"]));
+    assert_eq!(code, 0, "{said}");
+    let line = format!("Still there: {}, because", folder(&mac));
+    assert!(said.contains(&line), "{said}");
+    assert!(!mac.0.path("root").exists() && !mac.0.path("Volumes/My Disk").exists());
+    put_back(&mac);
+    mac.0.write("token", TOKEN);
+    install_on_disk(&mac);
+    mac.round();
+    assert_eq!(mac.reported().len(), 1);
+}
+
+/// The power goes at each program that `install` starts. The same command must then work,
+/// and after `uninstall` a command with another folder too.
+#[test]
+fn an_install_that_was_cut_off_can_be_repeated_or_taken_back() {
+    for cut in [
+        "mkdir",
+        "diskutil",
+        "cp",
+        "chmod",
+        "mv",
+        "tart",
+        "launchctl",
+    ] {
+        for elsewhere in [false, true] {
+            let mac = mac_with_disk();
+            let kept = mac.0.path("bin").join(cut);
+            let saved = mac.0.path("saved");
+            if kept.exists() {
+                fs::rename(&kept, &saved).expect("save");
+            }
+            // For mkdir the one on the disk, which comes after the folder on the Mac.
+            mac.0.tool(
+                cut,
+                r#"if [[ "$0" == */mkdir && "$1" == -p ]]; then exec /bin/mkdir "$@"; fi
+kill -9 $PPID"#,
+            );
+            let (code, _) = try_install_to(&mac, &[&folder(&mac)]);
+            assert_ne!(code, 0, "{cut} did not cut it off");
+            mac.0.remove(&format!("bin/{cut}"));
+            if saved.exists() {
+                fs::rename(&saved, &kept).expect("bring back");
+            }
+            let mut place = folder(&mac);
+            if elsewhere {
+                let (code, said) = finish(&mut mac.command(&["uninstall"]));
+                assert_eq!(code, 0, "{cut}: {said}");
+                mac.0.write("token", TOKEN);
+                place = mac.0.path("Volumes/My Disk/other").display().to_string();
+            }
+            let (code, said) = try_install_to(&mac, &[&place]);
+            assert_eq!(code, 0, "{cut}: {said}");
+            mac.round();
+            assert_eq!(mac.reported().len(), 1, "{cut}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------- in the machine
