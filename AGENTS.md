@@ -4,6 +4,10 @@ Operational guidance only. The rules live in `.specify/memory/constitution.md`
 and the current state lives in `docs/status.md`. Read both before changing
 anything.
 
+Ignatius is meant to be beautiful all the way down, from the screen to the build
+folder. [The fire](.specify/memory/constitution.md#the-fire) says why, in eight lines
+written to you. Read it first.
+
 ## Orient first
 
 ```bash
