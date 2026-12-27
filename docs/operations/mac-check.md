@@ -30,6 +30,7 @@ without a result.
 | The Mac sleeps, is off or is offline | Nothing. It goes on when it is back |
 | The machine did not start, a download failed, or the disk is full | Nothing. It tries again, and after three times every six hours |
 | GitHub refuses the token, for example because it expired | Nothing. The result is kept and sent later, one every ten minutes, and the Mac shows a notification |
+| GitHub refuses one result for good (422), for example because it no longer knows the commit | Nothing. The Mac shows a notification with the result and goes on with the next one |
 
 It is not a required check and must not become one: a sleeping Mac would then hold every
 merge. No result means "not tested", never "passed". `mac-check.sh status` on the Mac says

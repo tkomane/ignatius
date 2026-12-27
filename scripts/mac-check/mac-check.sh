@@ -179,6 +179,8 @@ send() {
     notify token "The token in the keychain is not a fine-grained one, so it was not used."
     return 0
   fi
+  # Before it is sent: GitHub can take a result although its answer gets lost.
+  touch "$root/last-send"
   # `-q` leaves out the settings of the user, which could print the token to the log.
   code="$(
     printf 'header = "Authorization: Bearer %s"\n' "$token" |
@@ -194,6 +196,11 @@ send() {
       touch "$root/sent/$commit"
       say "reported $state for $commit: $words"
       ;;
+    422)
+      # For good, for example because it no longer knows the commit. Later ones must not wait.
+      touch "$root/sent/$commit"
+      notify "$commit" "GitHub does not take the result of ${commit:0:8} (422), so only this Mac has it: $state, $words"
+      ;;
     401 | 403 | 404)
       notify token "GitHub refused the token ($code), so the result of ${commit:0:8} waits. It may have expired."
       ;;
@@ -201,11 +208,12 @@ send() {
   esac
 }
 
-# Sends the oldest result that still waits, and no more than one in a round. Two at the
-# same moment could each open an issue, and a pass has to come after the failure that it
-# repairs.
+# Sends the oldest result that still waits, and never two within five minutes, whichever
+# round they come from. Two at the same moment could each open an issue, and a pass has to
+# come after the failure that it repairs.
 send_waiting() {
   local name
+  [[ -z "$(find "$root/last-send" -mmin -5 2>/dev/null)" ]] || return 0
   # shellcheck disable=SC2012,SC2045 # The names are commit ids.
   for name in $(ls -tr "$root/answers"); do
     is_commit "$name" && [[ -s "$root/answers/$name" ]] || continue
@@ -316,7 +324,7 @@ check() {
     return 0
   fi
   rm -f "$root/tries/$commit"
-  # Usually this one. After a time without a connection, an older one goes first.
+  # Usually this one, at once. After a time without a connection, older ones go first.
   send_waiting
 }
 
