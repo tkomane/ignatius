@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
+
 ## [0.1.0-rc.2]
 
 27 December 2026. A test version that replaces 0.1.0-rc.1: read its [release notes](release-notes/0.1.0-rc.2.md) first.
