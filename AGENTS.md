@@ -48,6 +48,10 @@ cargo xtask verify     # every gate, collecting failures, with a summary
 tests, continuing past a failure so one run shows every problem. It exits
 non-zero if any gate failed.
 
+When a change alters what the terminal shows or does, also follow
+`.claude/skills/verify/SKILL.md`. It opens the real workbench without a screen, presses
+keys and saves what was shown.
+
 Without a running database the integration tests skip and both xtask and the
 tests say so. A skip is not a pass: report it as a skip.
 
