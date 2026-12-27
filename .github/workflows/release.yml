@@ -216,7 +216,8 @@ jobs:
     name: Archive ${{ matrix.target }}
     needs: [source, preflight]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # An Intel Mac needs 15 to 20 minutes for the program alone.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -227,7 +228,9 @@ jobs:
             format: tar.gz
             binary: ignatius
             rustflags: "-D warnings"
-          - runner: macos-latest
+          # Built on an Intel Mac, because GitHub is short of Apple silicon ones.
+          # The runtime job below runs the result on Apple silicon.
+          - runner: macos-26-intel
             target: aarch64-apple-darwin
             format: tar.gz
             binary: ignatius
@@ -395,7 +398,10 @@ jobs:
           fi
           (
             umask 077
-            cargo metadata --locked --format-version 1 --filter-platform "$TARGET" > "$metadata"
+            # The packaging tool is built for this machine, which can differ from the target.
+            host="$(rustc -vV | sed -n 's/^host: //p')"
+            cargo metadata --locked --format-version 1 \
+              --filter-platform "$TARGET" --filter-platform "$host" > "$metadata"
             # Match the profile and inherited flags of the cargo xtask calls below.
             cargo build --locked -p xtask --message-format=json > "$packaging_build"
           )
@@ -923,7 +929,8 @@ jobs:
     name: Reproducibility ${{ matrix.target }} repeat ${{ matrix.target == 'x86_64-pc-windows-msvc' && 'one and two' || matrix.repeat }}
     needs: [source, preflight]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # An Intel Mac needs 15 to 20 minutes for the program alone.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -941,13 +948,17 @@ jobs:
             binary: ignatius
             rustflags: "-D warnings"
             repeat: two
-          - runner: macos-latest
+          # Built on an Intel Mac, because GitHub is short of Apple silicon ones.
+          # The runtime job below runs the result on Apple silicon.
+          - runner: macos-26-intel
             target: aarch64-apple-darwin
             format: tar.gz
             binary: ignatius
             rustflags: "-D warnings"
             repeat: one
-          - runner: macos-latest
+          # Built on an Intel Mac, because GitHub is short of Apple silicon ones.
+          # The runtime job below runs the result on Apple silicon.
+          - runner: macos-26-intel
             target: aarch64-apple-darwin
             format: tar.gz
             binary: ignatius
@@ -1196,7 +1207,7 @@ jobs:
               digest="${hashes[$index]#*:}"
               printf '{"target":"%s","checksum":"%s"}' "$target" "$digest"
             done
-            printf '],\n  "scope": "two fixed-identity hosted builds per target; separate Linux and macOS jobs; clean Windows builds on one runner; Windows cross-image reproducibility unverified; no publication action"\n}\n'
+            printf '],\n  "scope": "two fixed-identity hosted builds per target; separate Linux and macOS jobs; macOS builds for Apple silicon on Intel; clean Windows builds on one runner; Windows cross-image reproducibility unverified; no publication action"\n}\n'
           } > "$evidence_root/reproducibility-evidence.json"
 
       - name: Store reproducibility comparison

@@ -24,6 +24,7 @@ const UNIT: &str = "ignatius:cargo:compilation";
 const RELATION: &str = "ignatius:cargo:locked-dependency";
 const BINARY: &str = "ignatius:release:binary-sha256";
 const PACKAGING_BINARY: &str = "ignatius:release:packaging-binary-sha256";
+const HOST: &str = "ignatius:rust:host";
 const INPUT_FILES: [&str; 5] = [
     ".cargo/config.toml",
     "Cargo.toml",
@@ -165,6 +166,12 @@ fn product_flags(target: &str) -> &'static str {
     } else {
         "-D warnings"
     }
+}
+
+/// The machines that may build a target: its own kind, and for Apple silicon also an
+/// Intel Mac, because GitHub is short of the others.
+fn builds_on(target: &str, host: &str) -> bool {
+    host == target || (target == "aarch64-apple-darwin" && host == "x86_64-apple-darwin")
 }
 
 fn load_manifest(path: &str, target: &str) -> Result<(super::ParsedManifest, usize), String> {
@@ -614,6 +621,8 @@ fn string_set(value: &Value, field: &str) -> Result<BTreeSet<String>, String> {
 struct BuildFacts {
     units: BTreeMap<String, BTreeSet<Unit>>,
     relations: BTreeSet<Relation>,
+    /// What kind of machine ran the compiler.
+    host: String,
     binary_sha256: String,
     packaging_sha256: String,
 }
@@ -625,14 +634,17 @@ impl BuildFacts {
         flags: &BTreeMap<&str, &str>,
     ) -> Result<Self, String> {
         let target = &context.archive().target;
-        check_toolchain(root, target, &context.inputs.version)?;
+        let host = check_toolchain(root, target, &context.inputs.version)?;
         let bytes = read_bounded(
             Path::new(flags["--metadata"]),
             MAX_CARGO_INPUT,
             "Cargo metadata",
         )?;
         let metadata = Metadata::parse(root, context.inputs, &bytes)?;
-        let mut facts = Self::default();
+        let mut facts = Self {
+            host,
+            ..Self::default()
+        };
         for (role, flag) in [
             (Role::Product, "--product-build"),
             (Role::Packaging, "--packaging-build"),
@@ -661,7 +673,16 @@ impl BuildFacts {
                             "packaged binary differs from the captured Cargo executable".into()
                         );
                     }
-                    check_binary_identity(root, &executable, context)?;
+                    if facts.host == *target {
+                        check_binary_identity(root, &executable, context)?;
+                    } else {
+                        // The runtime job reads it on the target, and the aggregate
+                        // accepts only the binary that this inventory names.
+                        println!(
+                            "Candidate SBOM: {} cannot run a {target} program, so the runtime job checks its identity",
+                            facts.host
+                        );
+                    }
                     facts.binary_sha256 = digest;
                 }
                 Role::Packaging => facts.packaging_sha256 = digest,
@@ -870,13 +891,16 @@ fn check_binary_identity(
     Ok(())
 }
 
-fn check_toolchain(root: &Path, target: &str, expected: &str) -> Result<(), String> {
+/// Requires the pinned compiler on a machine that may build the target, and names it.
+fn check_toolchain(root: &Path, target: &str, expected: &str) -> Result<String, String> {
     let rustc = command_output(root, "rustc", &["-vV"])?;
     let cargo = command_output(root, "cargo", &["--version"])?;
     let mut cargo = cargo.split_whitespace();
-    if !rustc
+    let host = rustc
         .lines()
-        .any(|line| line.strip_prefix("host: ") == Some(target))
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap_or_default();
+    if !builds_on(target, host)
         || !rustc
             .lines()
             .any(|line| line.strip_prefix("release: ") == Some(expected))
@@ -884,10 +908,11 @@ fn check_toolchain(root: &Path, target: &str, expected: &str) -> Result<(), Stri
         || cargo.next() != Some(expected)
     {
         return Err(
-            "candidate inventory requires the pinned native Cargo and rustc toolchain".into(),
+            "candidate inventory requires the pinned Cargo and rustc on a machine for this target"
+                .into(),
         );
     }
-    Ok(())
+    Ok(host.to_owned())
 }
 
 fn property(name: &str, value: impl ToString) -> Value {
@@ -966,7 +991,7 @@ fn render(context: &Context<'_>, facts: &BuildFacts) -> Result<Vec<u8>, String> 
         property("ignatius:release:target", &archive.target),
         property(BINARY, &facts.binary_sha256),
         property(PACKAGING_BINARY, &facts.packaging_sha256),
-        property("ignatius:rust:host", &archive.target),
+        property(HOST, &facts.host),
         property("ignatius:rust:rustc-version", &inputs.version),
         property("ignatius:rust:cargo-version", &inputs.version),
         property("ignatius:cargo:metadata-format", "1"),
@@ -1050,10 +1075,14 @@ fn verify_binding(context: &Context<'_>, stored: &[u8]) -> Result<(), String> {
     let value = parse_unique_json_bytes(stored).map_err(|_| "invalid candidate SBOM JSON")?;
     let metadata = &value["metadata"];
     let mut facts = BuildFacts {
+        host: required_property(metadata, HOST)?,
         binary_sha256: required_property(metadata, BINARY)?,
         packaging_sha256: required_property(metadata, PACKAGING_BINARY)?,
         ..BuildFacts::default()
     };
+    if !builds_on(&context.archive().target, &facts.host) {
+        return Err("candidate SBOM names a machine that may not build this target".into());
+    }
     for component in array(&value, "components")?
         .iter()
         .chain(std::iter::once(&metadata["component"]))
