@@ -8,7 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: For contributors, a test of the query plan view no longer fails when the test server cleaned its catalog a moment before.
+- Fixed: For contributors, the tests of the query plan view no longer fail when the test server cleaned its catalog a moment before.
 
 ## [0.1.0-rc.2]
 
