@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-25.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-27.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -9,11 +9,13 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 ## In short
 
-- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.1`.
+- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.2`.
 - The owner approved `0.1.0-rc.1` as a public test version on
   [25 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25),
   and it was published that day as a pre-release:
   [release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1).
+- It has seven faults that are fixed since. The owner approved `0.1.0-rc.2` to replace it on
+  [27 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27).
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -104,7 +106,7 @@ that found it.
 
 ## Waiting for the owner
 
-1. The approval of `0.1.0` itself. The one for `0.1.0-rc.1` does not cover it.
+1. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
 2. A trademark search, and whether to register a domain.
    [What was checked](product/landscape.md)
@@ -122,7 +124,7 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Use `0.1.0-rc.1` by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
+1. Use `0.1.0-rc.2` by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
    with a screen reader. Record each in `docs/support/compatibility.md`.
 2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
