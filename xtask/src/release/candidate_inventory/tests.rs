@@ -259,7 +259,12 @@ fn an_inventory_names_the_machine_that_built_it_and_only_an_intel_mac_may_stand_
     for (target, host) in [(arm, arm), (arm, intel), (linux, linux), (windows, windows)] {
         check(target, host).expect("a machine that may build this target");
     }
-    for (target, host) in [(arm, linux), (linux, intel), (windows, linux), (arm, "")] {
+    for (target, host) in [
+        (arm, linux),
+        (linux, intel),
+        (windows, linux),
+        (arm, "x86_64-apple-ios"),
+    ] {
         let refusal = check(target, host).expect_err("a machine that may not");
         assert!(refusal.contains("may not build this target"), "{refusal}");
     }

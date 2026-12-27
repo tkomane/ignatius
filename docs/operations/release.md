@@ -464,8 +464,8 @@ make the same kind of program there. Two things follow:
   inventory records which one it was, as `ignatius:rust:host`.
 
 GitHub [ends Intel Macs](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)
-in autumn 2027. Setting the three rows back to an Apple silicon label is all it takes to
-leave them.
+in autumn 2027. To leave them, set the three rows back to an Apple silicon label, and
+the tests and documents that name `macos-26-intel` with them.
 
 ### Where the other archives are built
 
@@ -1075,7 +1075,7 @@ the inventory diverges from the stored file.
 ### Candidate dependency inventories
 
 The release workflow builds with pinned Cargo and captures the compiler records
-for the archive's native target build and the `xtask` packaging build. It
+for the build of the archive's program and the `xtask` packaging build. It
 compares the emitted package identities against locked Cargo metadata and binds
 the sidecar to the exact archive manifest. Reproduction uses the same build
 flags, source, policy checks and build inputs. The two raw Cargo traces and
