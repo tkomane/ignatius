@@ -28,6 +28,7 @@ without a result.
 | They failed, and passed in a second new machine | Green: "Passed at the second try", with the names of the first failures |
 | They failed twice, each time in a new machine. Tests that run for more than two hours count as failed | Red, and an issue is opened |
 | The Mac sleeps, is off or is offline | Nothing. It goes on when it is back |
+| The disk with the virtual machines is not connected | Nothing. It goes on when the disk is back |
 | The machine did not start, a download failed, or the disk is full | Nothing. It tries again, and after three times every six hours |
 | GitHub refuses the token, for example because it expired | Nothing. The result is kept and sent later, one every ten minutes, and the Mac shows a notification |
 | GitHub refuses one result for good (422), for example because it no longer knows the commit | Nothing. The Mac shows a notification with the result and goes on with the next one |
@@ -115,6 +116,16 @@ priority.
    ```bash
    scripts/mac-check/mac-check.sh install
    ```
+
+   To keep the large part on another disk, name a new folder on it. The disk has to be
+   APFS. The scripts, answers and logs stay in `~/.ignatius-mac-check`.
+
+   ```bash
+   scripts/mac-check/mac-check.sh install /Volumes/DISK/ignatius-mac-check
+   ```
+
+   macOS can ask whether the schedule may use a removable disk, or refuse it without a
+   question. Then allow it in System Settings, Privacy & Security, Files & Folders.
 
 The Mac's owner has to be signed in, because the keychain and the virtual machine need it. A
 locked screen is fine.
