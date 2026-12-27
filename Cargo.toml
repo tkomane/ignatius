@@ -111,6 +111,18 @@ serde_json = { version = "1.0.145", features = ["unbounded_depth"] }
 # Keep simple-query RowDescription identity and expose ReadyForQuery transaction state.
 tokio-postgres = { path = "vendor/tokio-postgres" }
 
+# About ninety test programs are linked one by one, and a third of them contain Ignatius,
+# so whatever a build carries is paid for many times. It carries nothing that a passing
+# test does not need. For quick rebuilds, line numbers in a backtrace or a debugger, see
+# "What a build leaves on disk" in docs/operations/local-development.md.
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
+
 [profile.release]
 strip = "debuginfo"
 lto = "thin"
