@@ -182,7 +182,7 @@ pub fn prompt(
     if continuing {
         return "... > ".to_owned();
     }
-    let mut prompt = database.to_owned();
+    let mut prompt = crate::query::sanitize_for_display(database);
     if environment.is_production() {
         // Never abbreviated, never a colour, and never left off.
         let _ = write!(prompt, " [{}]", environment.label());
@@ -220,7 +220,7 @@ pub fn confirmation_question(pending: &PendingRun) -> String {
             "This statement {}, and this database is classified as production.\n{note}\
              Type the database name ({}) to run it, or press enter to cancel: ",
             pending.impact.label(),
-            pending.required
+            crate::query::sanitize_for_display(&pending.required)
         )
     } else {
         format!(
@@ -557,7 +557,8 @@ pub fn run(
             Input::Command(Command::Unknown(name)) => {
                 writeln!(
                     err,
-                    "There is no \\{name} command. \\? lists the ones there are."
+                    "There is no \\{} command. \\? lists the ones there are.",
+                    crate::query::sanitize_for_display(&name)
                 )
                 .ok();
                 continue;
@@ -998,9 +999,9 @@ fn plain_ascii(value: &str) -> String {
 fn connection_summary(info: &crate::postgres::SessionInfo) -> String {
     format!(
         "Connected to {} as {} on PostgreSQL {}. [{}] [{}]. {}",
-        info.database,
-        info.user,
-        info.server_version,
+        crate::query::sanitize_for_display(&info.database),
+        crate::query::sanitize_for_display(&info.user),
+        crate::query::sanitize_for_display(&info.server_version),
         info.environment.label(),
         info.posture(),
         info.tls.description()
