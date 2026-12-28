@@ -10,6 +10,7 @@ use ignatius::config::schema::KeySpec;
 use ignatius::config::{Density, ThemeChoice};
 use ignatius::connection::Environment;
 use ignatius::diagnostics::{Diagnostic, DiagnosticKind};
+use ignatius::postgres::metadata::{ObjectKind, UpdateRelation};
 use ignatius::postgres::session::SessionInfo;
 use ignatius::postgres::tls::TlsState;
 use ignatius::query::plan::PlanDocument;
@@ -712,6 +713,46 @@ fn a_confirmed_copy_is_answered_where_the_user_can_see_it() {
     ] {
         assert!(asked.contains(&name), "{name}: no copy was offered");
     }
+}
+
+/// `Ctrl+K u` asks PostgreSQL about the table first, so a refusal comes after the key.
+/// It has to reach the screen, and "Checking" must not stand there when the check is over.
+#[test]
+fn a_refused_cell_update_is_said_when_the_check_is_over() {
+    let mut wrong = Vec::new();
+    let mut checked = Vec::new();
+    for (name, mut model) in states() {
+        model.focus = Focus::Results;
+        model.last_sql = Some("SELECT value FROM report;".into());
+        let effects = chord(&mut model, 'u');
+        let [Effect::LoadUpdateTarget { request, .. }] = effects[..] else {
+            continue;
+        };
+        checked.push(name);
+        let view = UpdateRelation {
+            schema: "public".into(),
+            relation: "report".into(),
+            kind: ObjectKind::View,
+            readable: true,
+            writable: true,
+            columns: Vec::new(),
+        };
+        let answer = Message::UpdateTargetLoaded {
+            request,
+            result: Box::new(Ok(view)),
+            transaction: None,
+        };
+        update(&mut model, answer);
+        let shown = screen(&model);
+        if !shown.contains("Cell updates are supported") || shown.contains("Checking read-only") {
+            let footer = shown.lines().last().expect("a footer");
+            wrong.push(format!("{name}: {footer}"));
+        }
+    }
+    for name in ["rows", "expanded rows"] {
+        assert!(checked.contains(&name), "{name}: nothing was checked");
+    }
+    assert!(wrong.is_empty(), "no refusal:\n{}", wrong.join("\n"));
 }
 
 /// The keys that ask for the table first really have nothing to show beside expanded
