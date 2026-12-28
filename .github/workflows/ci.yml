@@ -523,9 +523,9 @@ jobs:
             ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9 \
             git --no-banner --redact --log-opts=--all
 
-  # Validate and scan exactly the files the release workflow is allowed to
-  # retain. This runs independently from release contract tests, which are in
-  # the auto-discovered platform suite, so either failure remains visible.
+  # Run the release contract tests, then build an upload scope of made-up files and
+  # put it through the two checks that guard the real one in release.yml: the list of
+  # allowed files and the secret scan.
   release-evidence:
     name: Release evidence scope and secret scan
     runs-on: ubuntu-latest
@@ -572,8 +572,8 @@ jobs:
             ghcr.io/gitleaks/gitleaks:v8.30.0@sha256:691af3c7c5a48b16f187ce3446d5f194838f91238f27270ed36eef6359a574d9 \
             dir --no-banner --redact /scan
 
-  # Generated outputs must remain reproducible and the dependency graph must
-  # be exactly the one committed to Cargo.lock.
+  # Completions must come out for every shell, and the dependency graph must be exactly
+  # the one committed to Cargo.lock. That the scripts are right is tested elsewhere.
   drift:
     name: Generated output and lockfile drift
     runs-on: ubuntu-latest
