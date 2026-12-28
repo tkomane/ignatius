@@ -3597,6 +3597,43 @@ fn routine_result_row(
     Line::from(spans)
 }
 
+/// A notice of a routine, with its detail and hint under it. Each part takes at
+/// most `width` cells, and an ellipsis marks one that is longer.
+fn routine_notice_lines(
+    notice: &crate::routine::RoutineNotice,
+    label: String,
+    width: usize,
+    presentation: &Presentation,
+) -> Vec<Line<'static>> {
+    let theme = &presentation.theme;
+    let shown = |text: &str, before: usize| {
+        let room = width.saturating_sub(before);
+        // Escaping all of a long text on every frame is slow.
+        let start: String = text.chars().take(room + 1).collect();
+        truncate_to_width(
+            &sanitize_for_display(&start),
+            room,
+            !presentation.glyphs.is_ascii(),
+        )
+    };
+    let message = shown(&notice.message, display_width(&label));
+    let mut lines = vec![Line::from(vec![
+        Span::styled(label, theme.style(Token::Warning)),
+        Span::styled(message, theme.style(Token::Text)),
+    ])];
+    for (name, text) in
+        crate::query::result::notice_remarks(notice.detail.as_deref(), notice.hint.as_deref())
+    {
+        let name = format!("     {name}: ");
+        let text = shown(text, name.len());
+        lines.push(Line::from(Span::styled(
+            format!("{name}{text}"),
+            theme.style(Token::Muted),
+        )));
+    }
+    lines
+}
+
 /// What the routine runner shows for one argument, in at most `room` cells.
 ///
 /// Set text is quoted, so it cannot be mistaken for `NULL`, for a default or
@@ -4013,8 +4050,13 @@ pub(crate) fn render_routine_runner(
                 // be typed unseen. The SQL and the outcome keep their rows.
                 let outcome_rows = if state.executing {
                     1
-                } else if state.last_result.is_some() {
-                    3
+                } else if let Some(res) = &state.last_result {
+                    // Room for a returned row, a notice and the count of the rest.
+                    let notices = res.notices.iter().map(|notice| {
+                        1 + usize::from(notice.detail.is_some())
+                            + usize::from(notice.hint.is_some())
+                    });
+                    2 + (res.rows.len() + notices.sum::<usize>()).clamp(1, 3)
                 } else {
                     0
                 };
@@ -4108,29 +4150,16 @@ pub(crate) fn render_routine_runner(
                     } else {
                         format!(" {number} of {total}")
                     };
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            format!("  [{}{place}] ", sanitize_for_display(&notice.severity)),
-                            theme.style(Token::Warning),
-                        ),
-                        Span::styled(
-                            sanitize_for_display(&notice.message),
-                            theme.style(Token::Text),
-                        ),
-                    ]));
-                    lines.extend(notice.remarks().into_iter().map(|remark| {
-                        Line::from(Span::styled(
-                            format!("     {remark}"),
-                            theme.style(Token::Muted),
-                        ))
-                    }));
+                    let width = usize::from(body_area.width);
+                    let label = format!("  [{}{place}] ", sanitize_for_display(&notice.severity));
+                    lines.extend(routine_notice_lines(notice, label, width, presentation));
                 }
                 // What does not fit is counted, so nothing is cut unseen.
                 if let Some(cut @ 1..) = lines.len().checked_sub(visible_rows) {
                     lines.truncate(outcome_ends.max(visible_rows.saturating_sub(1)));
                     lines.push(Line::from(Span::styled(
                         format!(
-                            "  ... {} more lines. ignatius run-routine shows all.",
+                            "  ... {} more lines. See them with ignatius run-routine.",
                             cut + 1
                         ),
                         theme.style(Token::Muted),
@@ -4267,22 +4296,10 @@ pub(crate) fn render_routine_runner(
                     }
                 }
                 for notice in &prof.notices {
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            format!("[{}] ", sanitize_for_display(&notice.severity)),
-                            theme.style(Token::Warning),
-                        ),
-                        Span::styled(
-                            sanitize_for_display(&notice.message),
-                            theme.style(Token::Text),
-                        ),
-                    ]));
-                    lines.extend(notice.remarks().into_iter().map(|remark| {
-                        Line::from(Span::styled(
-                            format!("     {remark}"),
-                            theme.style(Token::Muted),
-                        ))
-                    }));
+                    // Wrapped below, but only so far: a notice can be 64 KiB.
+                    let width = usize::from(body_area.width) * 4;
+                    let label = format!("[{}] ", sanitize_for_display(&notice.severity));
+                    lines.extend(routine_notice_lines(notice, label, width, presentation));
                 }
                 if !prof.routine.source.is_empty() {
                     let dash = hairline_rule(presentation);

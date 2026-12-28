@@ -122,3 +122,29 @@ fn maintenance_shows_the_detail_and_hint() {
     assert!(said.err.contains(shown), "{}", said.err);
     sql("DROP SCHEMA notice_remarks_maintain CASCADE");
 }
+
+#[test]
+fn a_deep_call_stack_loses_no_notice_and_a_flood_is_counted() {
+    let made = sql("DROP SCHEMA IF EXISTS notice_remarks_deep CASCADE; \
+         CREATE SCHEMA notice_remarks_deep; \
+         CREATE FUNCTION notice_remarks_deep.f(n int) RETURNS void LANGUAGE plpgsql AS $$ BEGIN \
+         RAISE NOTICE 'level %', n; \
+         IF n > 1 THEN PERFORM notice_remarks_deep.f(n - 1); END IF; END $$; \
+         CREATE FUNCTION notice_remarks_deep.g() RETURNS void LANGUAGE plpgsql AS $$ BEGIN \
+         FOR i IN 1..300 LOOP RAISE NOTICE 'number %', i; END LOOP; END $$;");
+    if made.is_none() {
+        return;
+    }
+    let deep = ["run-routine", "URI", "notice_remarks_deep.f", "-a", "n=200"];
+    let said = ignatius(&deep, "").expect("a server");
+    assert_eq!(said.out.matches("[NOTICE] level ").count(), 200);
+    assert!(!said.err.contains("Client"), "{}", said.err);
+
+    for command in ["run-routine", "profile-routine"] {
+        let said = ignatius(&[command, "URI", "notice_remarks_deep.g"], "").expect("a server");
+        assert_eq!(said.out.matches("[NOTICE] number ").count(), 256);
+        let counted = "Client omitted 44 observed server notices";
+        assert!(said.err.contains(counted), "{command}: {}", said.err);
+    }
+    sql("DROP SCHEMA notice_remarks_deep CASCADE");
+}

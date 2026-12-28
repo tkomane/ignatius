@@ -111,7 +111,14 @@ fn field_bytes_utf8_shortening_and_ordered_prefix_are_independent_bounds() {
             .all(|n| n.message.ends_with("[notice truncated]")
                 && n.message.len() <= MAX_NOTICE_MESSAGE_BYTES)
     );
-    assert!(report.unattributed.iter().map(Bucket::bytes).sum::<usize>() <= MAX_NOTICE_TEXT_BYTES);
+    assert!(
+        report
+            .unattributed
+            .iter()
+            .map(Bucket::message_bytes)
+            .sum::<usize>()
+            <= MAX_NOTICE_TEXT_BYTES
+    );
 }
 
 #[test]
@@ -385,7 +392,7 @@ fn notice_peer_zero_loss_windows_have_distinct_order_without_empty_idle_churn() 
 }
 
 #[test]
-fn detail_hint_and_context_are_kept_and_spend_the_allowance() {
+fn remarks_have_an_allowance_of_their_own_and_never_push_out_a_message() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
     let long = "d".repeat(MAX_NOTICE_MESSAGE_BYTES + 1);
@@ -395,22 +402,37 @@ fn detail_hint_and_context_are_kept_and_spend_the_allowance() {
         code: "00000",
         detail: Some(&long),
         hint: Some("a hint"),
-        context: Some("a place"),
+        context: Some(&long),
     };
-    for _ in 0..17 {
+    for _ in 0..MAX_NOTICE_COUNT {
         notices.retain(&privacy, raised);
     }
     let report = notices.take_idle().unwrap();
-    // 1 MiB holds 15 of them: with the other fields, 16 would be too much.
-    assert_eq!(report.retained, Some(15));
-    assert_eq!(report.counts.omitted, NoticeCount::Exact(2));
-    assert_eq!(report.counts.shortened, NoticeCount::Exact(15));
-    let kept = &report.unattributed[0];
-    let detail = kept.detail.as_deref().unwrap();
+    assert_eq!(report.retained, Some(256));
+    assert!(report.counts.omitted.is_zero());
+    assert_eq!(report.counts.shortened, NoticeCount::Exact(256));
+    let kept = &report.unattributed;
+    let detail = kept[0].detail.as_deref().unwrap();
     assert!(detail.ends_with("[notice truncated]") && detail.len() <= MAX_NOTICE_MESSAGE_BYTES);
-    assert_eq!(kept.hint.as_deref(), Some("a hint"));
-    assert_eq!(kept.context.as_deref(), Some("a place"));
-    assert_eq!(raised.kept_bytes(), Some(Bucket::bytes(kept)));
+    let context = kept[0].context.as_deref().unwrap();
+    assert!(context.ends_with("[notice truncated]") && context.len() <= MAX_NOTICE_CONTEXT_BYTES);
+    assert_eq!(kept.iter().filter(|n| n.detail.is_some()).count(), 15);
+    assert_eq!(kept[200].message, "short");
+    assert!(kept.iter().map(Bucket::remark_bytes).sum::<usize>() <= MAX_NOTICE_REMARK_BYTES);
+}
+
+#[test]
+fn a_shortened_context_alone_is_not_counted_as_a_shortened_message() {
+    let notices = Notices::default();
+    let privacy = AtomicBool::new(false);
+    let deep = "PL/pgSQL function f() line 1\n".repeat(200);
+    let raised = Raised {
+        message: "short",
+        context: Some(&deep),
+        ..Raised::default()
+    };
+    notices.retain(&privacy, raised);
+    assert!(!notices.take_idle().unwrap().counts.needs_report());
 }
 
 #[test]

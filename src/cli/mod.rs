@@ -5144,6 +5144,7 @@ fn run_routine_command(
         "the server",
         session.call_routine(&call, &cancellation),
     ))?;
+    write_missing_notices(err, &session)?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_result_table(&result),
@@ -5240,6 +5241,7 @@ fn profile_routine_command(
 
     let routine = rt.block_on(session.find_routine(&readings))?;
     let report = rt.block_on(session.profile_routine(&routine))?;
+    write_missing_notices(err, &session)?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_profile_table(&report),
@@ -5697,7 +5699,20 @@ async fn maintain_until_answered(
 ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
     let cancellation = crate::postgres::session::StatementCancellation::new();
     let work = session.execute_maintenance_cancellable(options, &cancellation);
-    cancel_on_ctrl_c(err, &cancellation, "the server", work).await
+    let result = cancel_on_ctrl_c(err, &cancellation, "the server", work).await?;
+    write_missing_notices(err, session)?;
+    Ok(result)
+}
+
+/// Says how many notices of the call that just ended its result does not hold.
+fn write_missing_notices(
+    err: &mut impl Write,
+    session: &crate::postgres::Session,
+) -> Result<(), Diagnostic> {
+    match session.take_connection_notice_report() {
+        Some(report) => write_notice_counts(err, report.counts).map_err(io_diagnostic),
+        None => Ok(()),
+    }
 }
 
 /// Refuses to show generated SQL that would control the terminal.

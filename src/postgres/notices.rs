@@ -1,9 +1,9 @@
 //! Bounded post-connect notice admission and operation ownership.
 
 use crate::query::result::{
-    MAX_NOTICE_COUNT, MAX_NOTICE_MESSAGE_BYTES, MAX_NOTICE_TEXT_BYTES, Notice, NoticeCheckpoint,
-    NoticeCount, NoticeCounts, NoticeReport, NoticeScope, bounded_notice_message,
-    bounded_notice_message_len,
+    MAX_NOTICE_CONTEXT_BYTES, MAX_NOTICE_COUNT, MAX_NOTICE_MESSAGE_BYTES, MAX_NOTICE_REMARK_BYTES,
+    MAX_NOTICE_TEXT_BYTES, Notice, NoticeCheckpoint, NoticeCount, NoticeCounts, NoticeReport,
+    NoticeScope, bounded_notice_message, bounded_notice_text, bounded_notice_text_len,
 };
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,36 +32,13 @@ impl<'a> From<&'a tokio_postgres::error::DbError> for Raised<'a> {
     }
 }
 
-impl<'a> Raised<'a> {
-    /// The parts that the limit for one message holds for, each by itself.
-    fn long_parts(self) -> impl Iterator<Item = &'a str> {
-        [Some(self.message), self.detail, self.hint, self.context]
-            .into_iter()
-            .flatten()
-    }
-
-    /// The bytes that [`Self::keep`] would hold, without copying anything.
-    fn kept_bytes(self) -> Option<usize> {
-        self.long_parts()
-            .map(bounded_notice_message_len)
-            .try_fold(self.severity.len(), usize::checked_add)?
+impl Raised<'_> {
+    /// The bytes that the message and what names it would hold, without copying
+    /// anything.
+    fn message_bytes(self) -> Option<usize> {
+        bounded_notice_text_len(self.message, MAX_NOTICE_MESSAGE_BYTES)
+            .checked_add(self.severity.len())?
             .checked_add(self.code.len())
-    }
-
-    fn is_shortened(self) -> bool {
-        self.long_parts()
-            .any(|part| part.len() > MAX_NOTICE_MESSAGE_BYTES)
-    }
-
-    fn keep(self) -> Notice {
-        Notice {
-            severity: self.severity.to_owned(),
-            message: bounded_notice_message(self.message),
-            code: Some(self.code.to_owned()),
-            detail: self.detail.map(bounded_notice_message),
-            hint: self.hint.map(bounded_notice_message),
-            context: self.context.map(bounded_notice_message),
-        }
     }
 }
 
@@ -75,20 +52,31 @@ struct Bucket {
     entries: Vec<Entry>,
     spent_count: u16,
     spent_bytes: usize,
+    spent_remarks: usize,
     counts: NoticeCounts,
     exhausted: bool,
 }
 
 impl Bucket {
-    fn bytes(notice: &Notice) -> usize {
-        let optional = [&notice.code, &notice.detail, &notice.hint, &notice.context];
-        notice.severity.len()
-            + notice.message.len()
-            + optional
-                .into_iter()
-                .flatten()
-                .map(String::len)
-                .sum::<usize>()
+    fn message_bytes(notice: &Notice) -> usize {
+        notice.severity.len() + notice.message.len() + notice.code.as_deref().map_or(0, str::len)
+    }
+
+    fn remark_bytes(notice: &Notice) -> usize {
+        [&notice.detail, &notice.hint, &notice.context]
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum()
+    }
+
+    /// Keeps `text` within `limit` when the allowance for remarks has room.
+    fn keep_remark(&mut self, text: &str, limit: usize) -> Option<String> {
+        let spent = self.spent_remarks + bounded_notice_text_len(text, limit);
+        (spent <= MAX_NOTICE_REMARK_BYTES).then(|| {
+            self.spent_remarks = spent;
+            bounded_notice_text(text, limit)
+        })
     }
 
     fn privatize(&mut self) {
@@ -100,17 +88,19 @@ impl Bucket {
         self.spent_bytes = self
             .entries
             .iter()
-            .map(|entry| Self::bytes(&entry.notice))
+            .map(|entry| Self::message_bytes(&entry.notice))
             .sum();
+        self.spent_remarks = 0;
         self.counts.shortened = NoticeCount::Exact(0);
     }
 
     fn retain(&mut self, private: bool, raised: Raised<'_>) {
         // The private form is short and holds nothing that the server wrote.
         let private = private.then(|| super::session::private_notice(Some(raised.code)));
-        let bytes = private
-            .as_ref()
-            .map_or_else(|| raised.kept_bytes(), |notice| Some(Self::bytes(notice)));
+        let bytes = private.as_ref().map_or_else(
+            || raised.message_bytes(),
+            |notice| Some(Self::message_bytes(notice)),
+        );
         if self.exhausted
             || usize::from(self.spent_count) >= MAX_NOTICE_COUNT
             || bytes
@@ -121,16 +111,43 @@ impl Bucket {
             self.counts.omitted = self.counts.omitted.plus(NoticeCount::Exact(1));
             return;
         }
-        let shortened = private.is_none() && raised.is_shortened();
+        self.spent_bytes += bytes.expect("admission checked fields");
+        self.spent_count += 1;
+        let (notice, shortened) = match private {
+            Some(notice) => (notice, false),
+            None => self.keep(raised),
+        };
         if shortened {
             self.counts.shortened = self.counts.shortened.plus(NoticeCount::Exact(1));
         }
-        self.spent_bytes += bytes.expect("admission checked fields");
-        self.spent_count += 1;
-        self.entries.push(Entry {
-            notice: private.unwrap_or_else(|| raised.keep()),
-            shortened,
-        });
+        self.entries.push(Entry { notice, shortened });
+    }
+
+    /// Copies an admitted notice, and says whether a part that people are shown
+    /// was shortened or left out. The context is not: a cut one says so itself.
+    fn keep(&mut self, raised: Raised<'_>) -> (Notice, bool) {
+        let remark = |bucket: &mut Self, text: Option<&str>| {
+            text.and_then(|text| bucket.keep_remark(text, MAX_NOTICE_MESSAGE_BYTES))
+        };
+        let detail = remark(self, raised.detail);
+        let hint = remark(self, raised.hint);
+        let whole = |kept: &Option<String>, text: Option<&str>| {
+            text.is_none_or(|text| kept.is_some() && text.len() <= MAX_NOTICE_MESSAGE_BYTES)
+        };
+        let shortened = raised.message.len() > MAX_NOTICE_MESSAGE_BYTES
+            || !whole(&detail, raised.detail)
+            || !whole(&hint, raised.hint);
+        let notice = Notice {
+            severity: raised.severity.to_owned(),
+            message: bounded_notice_message(raised.message),
+            code: Some(raised.code.to_owned()),
+            detail,
+            hint,
+            context: raised
+                .context
+                .and_then(|text| self.keep_remark(text, MAX_NOTICE_CONTEXT_BYTES)),
+        };
+        (notice, shortened)
     }
 }
 
@@ -200,9 +217,11 @@ impl Notices {
                     entry.shortened = false;
                 }
                 let spent = active.bucket.spent_bytes;
+                let spent_remarks = active.bucket.spent_remarks;
                 active.bucket.privatize();
                 // Defensive late activation must not replenish active spending.
                 active.bucket.spent_bytes = spent.max(active.bucket.spent_bytes);
+                active.bucket.spent_remarks = spent_remarks;
             }
         } else {
             privacy.store(true, Ordering::SeqCst);
@@ -424,7 +443,12 @@ impl Drop for Operation<'_> {
         let spent_bytes = active
             .prelude
             .iter()
-            .map(|entry| Bucket::bytes(&entry.notice))
+            .map(|entry| Bucket::message_bytes(&entry.notice))
+            .sum();
+        let spent_remarks = active
+            .prelude
+            .iter()
+            .map(|entry| Bucket::remark_bytes(&entry.notice))
             .sum();
         let shortened = u64::try_from(
             active
@@ -437,6 +461,7 @@ impl Drop for Operation<'_> {
         state.idle = Bucket {
             spent_count: u16::try_from(active.prelude.len()).expect("bounded pending notices"),
             spent_bytes,
+            spent_remarks,
             entries: active.prelude,
             counts: NoticeCounts {
                 shortened: NoticeCount::Exact(shortened),

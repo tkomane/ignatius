@@ -235,7 +235,10 @@ fn notice_admission_length_matches_actual_bytes_at_utf8_cutoffs() {
         ] {
             let message = character.repeat(length);
             let retained = bounded_notice_message(&message);
-            assert_eq!(bounded_notice_message_len(&message), retained.len());
+            assert_eq!(
+                bounded_notice_text_len(&message, MAX_NOTICE_MESSAGE_BYTES),
+                retained.len()
+            );
             assert!(retained.len() <= MAX_NOTICE_MESSAGE_BYTES);
             if message.len() <= MAX_NOTICE_MESSAGE_BYTES {
                 assert_eq!(retained, message);
