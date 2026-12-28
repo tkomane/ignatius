@@ -69,6 +69,8 @@ source can generate user-facing notes.
 - Fixed: `listen --format plain` escapes control characters on a terminal. Files and pipes get each payload as it was sent. Names of migrations are escaped wherever `migrate` prints them.
 - Fixed: A filter in `browse` and the data browser takes column names in double quotes that hold an apostrophe or a parenthesis.
 - Fixed: When `IGNATIUS_LOG` has an unknown value or the log file cannot be opened, Ignatius says so on stderr. An error in `config.toml` names its own line.
+- Improved: The README and the install guide say that another tool has the command `ignatius` too, and how to tell them apart.
+- Security: The files and the tag of every version after `0.1.0-rc.2` are locked on GitHub once published.
 - Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
 - Fixed: Every key after `Ctrl+K` now says why it did nothing. `Ctrl+K d` with no object selected, for example, says "Select an object in the tree first." Before, more than 40 of the 59 keys changed nothing on screen in some state, such as before connecting, with an empty editor or while a query ran. The keys that run SQL do the same.
 - Fixed: In a terminal too short for all its keys, the `Ctrl+K` guide says which rows it shows and scrolls to the rest. At 80x24 it showed 22 of 59 keys and did not say that there were more.
