@@ -172,8 +172,22 @@ DNS queries (`dig +short`) for `ignatius.dev` and `ignatius.sh` returned no
 A/AAAA records. Registrar availability, domain purchase, and formal legal
 trademark clearance in relevant jurisdictions remain owner-only actions.
 
+**Second look on 2026-12-28:** the search of 15 August missed a tool with the same
+command. It asked GitHub for `ignatius postgres`, which still finds nothing. The tool has
+the topic `postgresql`, and a search for `ignatius postgresql` does find it.
+
+| Found | What it is |
+| --- | --- |
+| [noormdev/ignatius](https://github.com/noormdev/ignatius) | Open-source tool that draws data models from Markdown files. Its command is `ignatius`, one of its topics is `postgresql`, and it can install to `~/.local/bin`. On GitHub since 31 May 2026, version 0.27.1 of 1 December, 5 stars. Its page does not say that it connects to a database |
+| Ignatius, `ignatius.io` | A US platform for public-sector forms and workflows, bought by OpenGov in February 2025. Whether the name is still used was not confirmed |
+| Ignatius Press | Trademark directories list US marks of its owner for IGNATIUS PRESS and IGNATIUS BOOK FAIRS |
+
+`ignatius` is still free on crates.io, npm and PyPI. No trademark register was searched,
+because they are interactive pages. The owner decided on 28 December 2026 to keep the
+name and to warn about the shared command in the install guide.
+
 Against the rejection criteria: it does not collide with an existing PostgreSQL
-project, it is easy to type and to say, and it names nothing temporary about the
+client, it is easy to type and to say, and it names nothing temporary about the
 product. It is a person's name, which carries no functional claim to outgrow.
 
 Residual work before publishing: confirm a domain, and run a trademark search in

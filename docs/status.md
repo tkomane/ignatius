@@ -67,19 +67,18 @@ that found it.
 **Project**
 
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
-  does not require them for a merge.
+  does not require them for a merge. The owner has decided to add them to the ruleset.
   [Checks](operations/verification.md#required-gates-before-merging)
 
 ## Waiting for the owner
 
 1. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
-2. A trademark search, and whether to register a domain.
+2. A trademark search, and whether to register a domain. The name stays, although another
+   tool has the same command.
    [What was checked](product/landscape.md)
 3. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
-4. Whether to switch on immutable releases on GitHub, which ADR-0008 expects.
-   [Before a release](operations/release.md#before-any-public-release)
-5. Whether the workbench may try out a routine that writes, with rollback on. Today
+4. Whether the workbench may try out a routine that writes, with rollback on. Today
    PostgreSQL refuses it there.
    [Entry](status/archive/2026-12.md#the-routine-runner-works-with-procedures-and-writes---22-december-2026)
 
