@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The maintenance runner says that the session is read-only and starts nothing there.
+- Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.
+- Improved: Saving the history, recovery copies, exports, saved queries and snippets no longer holds up typing. On quit, Ignatius waits up to two seconds for the history to be written.
+
 ## [0.1.0-rc.3]
 
 28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.
