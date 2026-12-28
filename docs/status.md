@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-27.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-28.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -60,14 +60,6 @@ that found it.
 
 **Commands**
 
-- `listen` shows nothing until the wait ends, and keeps only the newest 500
-  notifications without saying that it dropped older ones. A wrong `--output` path is
-  noticed only at the end, and what arrived is then lost.
-  [Entry](status/archive/2026-12.md#ignatius-listen-works---22-december-2026)
-- `export` to standard output holds the whole result in memory. With `--output` it does
-  not. [Entry](status/archive/2026-12.md#backup-restore-import-and-export-say-and-do-what-was-asked---24-december-2026)
-- `Ctrl+C` during `restore-drill` can leave the scratch database behind.
-  [Entry](status/archive/2026-12.md#the-connect-timeout-no-longer-limits-statements---22-december-2026)
 - A `CREATE RULE` with several actions in parentheses is split at their semicolons and
   fails. Paging through an inheritance parent can miss a row that shares its key with
   another. [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
