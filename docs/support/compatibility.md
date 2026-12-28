@@ -117,7 +117,8 @@ then, and `null` in JSON, never zero.
   of their own, rows with the same key can still be missed.
 - **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a
   view, with only a warning. If you named it, the exit code is `7`. For the whole
-  database it is `0`, and the message says that tables were skipped.
+  database it is `0`, and the message says that tables were skipped. `--output` and
+  `--format json` work only with `progress` and are refused with exit `2` elsewhere.
 
 ## Authentication
 
