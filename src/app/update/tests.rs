@@ -20744,6 +20744,77 @@ fn the_data_browser_sorts_by_the_selected_column_and_keeps_selection_on_reload()
 }
 
 #[test]
+fn qa_data_browser_sort_handles_no_pk_and_clamps_selected_col_on_shrink() {
+    let make_page = |columns: Vec<String>| crate::postgres::crud::BrowsePageResult {
+        page: crate::crud::BrowsePage {
+            schema: "public".into(),
+            table: "events".into(),
+            columns: columns.clone(),
+            pk_columns: Vec::new(),
+            rows: vec![columns.iter().map(|_| Some("v".into())).collect()],
+            page_size: 50,
+            has_more: false,
+            has_prev: false,
+            next_cursor: None,
+            prev_cursor: None,
+            key_reach: crate::crud::KeyReach::OneRow,
+        },
+        result_set: crate::query::result::ResultSet::new(columns, 50),
+        sql: String::new(),
+        has_more: false,
+        next_cursor: None,
+        prev_cursor: None,
+    };
+    let press = |model: &mut Model, action: Action| {
+        update(model, Message::Action(action))
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::LoadBrowsePage { request, browse } => Some((request, browse)),
+                _ => None,
+            })
+    };
+    let answer = |model: &mut Model, request, cols: Vec<String>| {
+        update(
+            model,
+            Message::BrowsePageLoaded {
+                request,
+                result: Box::new(Ok(make_page(cols))),
+            },
+        );
+    };
+
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "events");
+    update(&mut model, Message::Action(Action::DataBrowser));
+    let init_req = model.data_browser_request;
+    answer(
+        &mut model,
+        init_req,
+        vec!["a".into(), "b".into(), "c".into()],
+    );
+
+    // No PK: moving to column 2 ("c") and pressing S sorts by "c" ASC, then DESC.
+    press(&mut model, Action::Move(Direction::Right));
+    press(&mut model, Action::Move(Direction::Right));
+    let (req1, browse1) = press(&mut model, Action::Insert('S')).expect("sort c asc");
+    assert_eq!(browse1.sort_column.as_deref(), Some("c"));
+    assert_eq!(browse1.sort_order, crate::crud::SortOrder::Asc);
+    answer(&mut model, req1, vec!["a".into(), "b".into(), "c".into()]);
+    assert_eq!(model.data_browser.as_ref().unwrap().selected_col, 2);
+
+    let (req2, browse2) = press(&mut model, Action::Insert('s')).expect("sort c desc");
+    assert_eq!(browse2.sort_column.as_deref(), Some("c"));
+    assert_eq!(browse2.sort_order, crate::crud::SortOrder::Desc);
+    // Schema shrank to 2 columns on reload: selected_col clamps from 2 to 1.
+    answer(&mut model, req2, vec!["a".into(), "b".into()]);
+    assert_eq!(model.data_browser.as_ref().unwrap().selected_col, 1);
+
+    // Pressing s now sorts by the new selected column ("b") starting ASC.
+    let (_req3, browse3) = press(&mut model, Action::Insert('s')).expect("sort b asc");
+    assert_eq!(browse3.sort_column.as_deref(), Some("b"));
+    assert_eq!(browse3.sort_order, crate::crud::SortOrder::Asc);
+}
+
+#[test]
 fn a_report_screen_says_which_part_could_not_be_read() {
     let missing =
         |part: &str| crate::telemetry::missing::MissingPart::new(part, "permission denied");
