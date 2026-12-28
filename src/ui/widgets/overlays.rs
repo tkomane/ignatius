@@ -4177,6 +4177,14 @@ pub(crate) fn render_routine_runner(
                 )));
                 Paragraph::new(lines).render(body_area, buf);
             } else if let Some(res) = &state.last_result {
+                // Keep the divider pinned above the scrollable outcome so it
+                // remains visible when scrolled and is never counted as Row 1.
+                if lines.len() + 1 < visible_rows {
+                    lines.push(Line::from(Span::styled(
+                        rule_line(usize::from(body_area.width).min(65)),
+                        theme.style(Token::Border),
+                    )));
+                }
                 let pinned_height = u16::try_from(lines.len())
                     .unwrap_or(body_area.height)
                     .min(body_area.height);
@@ -4189,26 +4197,20 @@ pub(crate) fn render_routine_runner(
                 );
                 Paragraph::new(lines).render(top_area, buf);
 
-                let mut outcome_lines = vec![
-                    Line::from(Span::styled(
-                        rule_line(usize::from(outcome_area.width).min(65)),
-                        theme.style(Token::Border),
-                    )),
-                    Line::from(vec![
-                        Span::styled(
-                            format!("Execution Succeeded ({:.2} ms)", res.elapsed_ms),
-                            theme.style(Token::Success).add_modifier(Modifier::BOLD),
-                        ),
-                        Span::styled(
-                            if res.rolled_back {
-                                " [Rolled Back Cleanly]"
-                            } else {
-                                " [Committed]"
-                            },
-                            theme.style(Token::Muted),
-                        ),
-                    ]),
-                ];
+                let mut outcome_lines = vec![Line::from(vec![
+                    Span::styled(
+                        format!("Execution Succeeded ({:.2} ms)", res.elapsed_ms),
+                        theme.style(Token::Success).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        if res.rolled_back {
+                            " [Rolled Back Cleanly]"
+                        } else {
+                            " [Committed]"
+                        },
+                        theme.style(Token::Muted),
+                    ),
+                ])];
                 let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
                     outcome_lines.push(routine_result_row(row, &joiner, presentation));
