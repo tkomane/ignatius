@@ -112,8 +112,7 @@ meet in use. None is known to change data in your database by itself.
 - The routine runner does not scroll to all notices of a call. It counts the others.
 - The preview of the test data generator starts at the first table, not at the selected one.
 - "Go to row" reads `1,2,3` as 123.
-- A click in the empty space after the last column of the results selects nothing. A click
-  in a scrolled editor puts the caret on the right line, but the text moves.
+- A click in the empty space after the last column of the results selects nothing.
 
 **Looks**
 

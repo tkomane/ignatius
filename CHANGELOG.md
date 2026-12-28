@@ -52,6 +52,7 @@ source can generate user-facing notes.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 - Fixed: The table copies of the results line up when a column holds wide characters, such as Japanese.
 - Improved: Completion in a large SQL buffer takes less work.
+- Fixed: A click in a scrolled editor moved the text under the pointer.
 - Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 
 ## [0.1.0-rc.3]
