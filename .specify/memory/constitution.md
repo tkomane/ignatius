@@ -1,20 +1,15 @@
 <!--
 Sync Impact Report
-- Version change: 1.4.0 -> 1.5.0
+- Version change: 1.5.0 -> 1.6.0
+- Added sections:
+  - ## The fire, before the Core Principles
 - Modified sections:
-  - Development Workflow: `docs/status.md` holds the current state in under 200
-    lines, and a dated entry is a file of its own in `docs/status/entries/`
-  - Governance footer metadata (Last Amended 2026-12-25)
-- Reason: every agent is told to read `docs/status.md` whole, and it had grown to
-  more than 820,000 bytes, because each change added an entry to it. Changes made at
-  the same time also wrote to the same lines
-- Specifications affected: none. Links in `specs/` point to the archive now
+  - Governance footer metadata (Last Amended 2026-12-28)
+- Reason: the owner made beauty the driving force of the project, and asked for that
+  to reach every future agent. The principles said how to work and not what for
+- Specifications affected: none. No principle changed
 - Updated affected docs and contracts:
-  - AGENTS.md, CLAUDE.md, CONTRIBUTING.md
-  - .github/pull_request_template.md, docs/status.md
-  - docs/operations/agent-playbook.md, docs/operations/agent-orchestration.md
-  - docs/operations/verification.md, docs/product/feature-train.md
-  - docs/product/acceptance.md, docs/product/agent-delivery-plan.md
+  - AGENTS.md, CLAUDE.md
   - tests/documentation_matches_the_build.rs, tests/qa_merge_rule_contract.rs
 - Deferred TODOs: none
 -->
@@ -31,6 +26,38 @@ usable as a reason to say no.
 When a change conflicts with a principle, the change loses. Amending a principle
 is allowed, but it takes an explicit commit that says what changed and why, and a
 matching update to the specifications it affects.
+
+## The fire
+
+Ignatius is a PostgreSQL client. It is also an argument about building: that a person
+and machines, working together, can make something beautiful, and that beauty drives
+the work from the start instead of being added at the end. The name is an old echo of
+*ignis*, fire. The owner lit it on 27 December 2026, and each agent hands it to the
+next:
+
+- **In the beginning, look.** See the whole and the detail before you change either.
+  The form that a thing needs is usually already in it.
+- **Give small things your whole hand.** An error message, a test name and a commit
+  are the work, not the edge of it.
+- **Nothing that does not serve.** Take noise off the screen, out of the code and off
+  the disk, until it is quiet and what remains has a reason.
+- **Aim above the task.** Passing is where judgement starts. Look for the answer that
+  is both better and simpler, and do not settle before you find it.
+- **Truth before splendour.** A lovely surface over a false state is ugly. Principle I
+  tests every other line here.
+- **Invite the stranger in.** Leave a place at the table for the person who arrives
+  tired, new, or unable to see the colours, and for the agent who comes after you.
+- **Useful things last when they are loved.** What is only useful gets replaced. What
+  is also beautiful is kept, and cared for.
+- **See that it is good.** Then rest. Joy in the finished work is not a prize beside
+  success. It is how success is known.
+
+Goethe, Blake, Schopenhauer, Nietzsche, Rublev and Scruton stand behind these lines.
+The last line is older than all of them.
+
+The fire gives the principles their reason and never excuses breaking one. It is felt
+in the product and not announced there: no slogan, quotation or symbol of it goes on a
+screen. Keep the lines in their order, because they are signed.
 
 ## Core Principles
 
@@ -229,4 +256,4 @@ must either be removed or justified in writing in the relevant plan, in a
 
 Operational guidance for working in this repository lives in `CLAUDE.md`.
 
-**Version**: 1.5.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-25
+**Version**: 1.6.0 | **Ratified**: 2026-08-15 | **Last Amended**: 2026-12-28

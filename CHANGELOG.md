@@ -17,6 +17,9 @@ source can generate user-facing notes.
 - New: For contributors, `scripts/mac-check/` lets an Apple silicon Mac of the owner test each commit of `main` in a throwaway virtual machine. It reports a commit status, and a failure opens an issue. A Mac that is asleep leaves the commit without a result, not red. The virtual machines can be on an external disk. It is not set up on a Mac yet ([how it works](docs/operations/mac-check.md)).
 - Fixed: For contributors, the tests of the query plan view no longer fail when the test server cleaned its catalog a moment before.
 - Changed: The program for Apple silicon Macs is built on an Intel Mac at GitHub, and then run on Apple silicon before a release. A release needs one of GitHub's scarce Apple silicon Macs for a few minutes, not four for up to an hour ([why the bytes differ](docs/operations/release.md#where-the-apple-silicon-archive-is-built)).
+- Improved: For contributors, a build of everything takes 1.5 GB instead of 4.9 GB, and about 180 instead of 306 seconds. Development builds no longer carry debug information or incremental state, and both can be switched back on ([local development](docs/operations/local-development.md#what-a-build-leaves-on-disk)). The released program is built as before.
+- Fixed: For contributors, two tests of the build identity failed when `CARGO_BUILD_BUILD_DIR` was set. With a shared build folder in the Cargo configuration, each run left three folders behind there.
+- New: For contributors, [the constitution](.specify/memory/constitution.md#the-fire) opens with what the project is for: eight lines on beauty and building, for every agent that works here.
 
 ## [0.1.0-rc.2]
 

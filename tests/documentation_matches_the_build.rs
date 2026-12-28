@@ -1508,11 +1508,41 @@ fn restore_drills_document_formats_flags_and_exit_codes() {
     );
 }
 
+/// "The fire" is the message of this project to whoever builds it next, and it is
+/// signed: the first letters of its lines spell the name of the product. Rewrite a line
+/// when you can make it better. A line that is lost, added or moved breaks the name.
+#[test]
+fn the_fire_is_signed_and_every_agent_is_led_to_it() {
+    let (_, fire) = CONSTITUTION
+        .split_once("\n## The fire\n")
+        .expect("the fire");
+    let (fire, _) = fire.split_once("\n## ").expect("the principles after it");
+    let signature: String = fire
+        .lines()
+        .filter_map(|line| line.strip_prefix("- **")?.chars().next())
+        .collect();
+    assert_eq!(
+        signature,
+        ignatius::branding::PRODUCT_NAME.to_uppercase(),
+        "the first letters of the lines in The fire"
+    );
+
+    for (guide, text) in [
+        ("AGENTS.md", include_str!("../AGENTS.md")),
+        ("CLAUDE.md", include_str!("../CLAUDE.md")),
+    ] {
+        assert!(
+            text.contains(".specify/memory/constitution.md#the-fire"),
+            "{guide} must lead to The fire"
+        );
+    }
+}
+
 #[test]
 fn constitution_editorial_craft_principle_and_widget_token_discipline() {
     for required in [
         "### XI. Editorial craft and tactile restraint",
-        "**Version**: 1.5.0",
+        "**Version**: 1.6.0",
         "Theme::keycap",
         "Theme::recessed_pill",
         "Theme::capsule",
