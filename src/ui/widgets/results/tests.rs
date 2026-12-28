@@ -1448,6 +1448,104 @@ fn the_error_detail_key_comes_from_the_keymap_and_offers_the_collapse() {
     assert!(!rows.contains("to expand"), "{rows}");
 }
 
+#[test]
+fn render_error_uses_consistent_left_margin_and_keycap_hint_degrading_cleanly() {
+    let area = Rect::new(0, 0, 90, 20);
+    let mut model = Model::new(10);
+    model.error_expanded = true;
+
+    for (tier, depth, painted_keycap) in [
+        (GlyphTier::Unicode, ColorDepth::TrueColor, true),
+        (GlyphTier::Ascii, ColorDepth::Basic16, false),
+        (GlyphTier::Ascii, ColorDepth::None, false),
+    ] {
+        let presentation = Presentation::new(
+            Theme::new(ThemeChoice::Dark, depth != ColorDepth::None).with_depth(depth),
+            Glyphs::new(tier),
+            false,
+        );
+        let mut buf = Buffer::empty(area);
+        super::render_error(&model, &labelled_error(), &presentation, area, &mut buf);
+
+        let lines: Vec<String> = buffer_to_string(&buf).lines().map(str::to_owned).collect();
+        let headline = lines
+            .iter()
+            .find(|line| line.contains("syntax error"))
+            .expect("headline line");
+        assert!(
+            headline.starts_with("\u{2502} syntax error") || headline.starts_with("| syntax error"),
+            "{tier:?}/{depth:?}: headline must have 1-cell left margin: {headline:?}"
+        );
+        let sqlstate = lines
+            .iter()
+            .find(|line| line.contains("SQLSTATE"))
+            .expect("SQLSTATE line");
+        let while_line = lines
+            .iter()
+            .find(|line| line.contains("While:"))
+            .expect("While line");
+        let col_of = |line: &str, needle: &str| line[..line.find(needle).unwrap()].chars().count();
+        assert_eq!(
+            col_of(sqlstate, "SQLSTATE"),
+            col_of(while_line, "While:"),
+            "{tier:?}/{depth:?}: SQLSTATE must align with While:"
+        );
+
+        let (key_x, key_y) = (0..area.height)
+            .find_map(|y| {
+                let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row.find("Ctrl+D")
+                    .map(|pos| (row[..pos].chars().count() as u16, y))
+            })
+            .expect("Ctrl+D key hint");
+        let expected = presentation.theme.keycap(Token::Info);
+        assert_eq!(buf[(key_x, key_y)].fg, expected.fg.unwrap_or(Color::Reset));
+        assert_eq!(buf[(key_x, key_y)].modifier, expected.add_modifier);
+        if painted_keycap {
+            assert_eq!(buf[(key_x, key_y)].bg, expected.bg.unwrap());
+        } else {
+            assert_eq!(buf[(key_x, key_y)].bg, Color::Reset);
+        }
+    }
+}
+
+#[test]
+fn multi_digit_row_gutter_keeps_left_breathing_room_synced_with_hit_testing() {
+    let rows: Vec<Vec<Cell>> = (1..=14)
+        .map(|i| vec![Cell::Text(i.to_string()), Cell::Text(format!("row_{i}"))])
+        .collect();
+    let model = model_with(&["id", "name"], &rows);
+    let area = Rect::new(0, 0, 60, 20);
+    let pres = presentation_at(ColorDepth::TrueColor);
+    let buf = render(&model, &pres, area);
+
+    let header_y = (1..area.height)
+        .find(|&y| {
+            let line: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            line.contains('#') && line.contains("name")
+        })
+        .expect("header row");
+    let header_line: String = (0..area.width)
+        .map(|x| buf[(x, header_y)].symbol())
+        .collect();
+    // 14 rows => 2 digits => gutter = 3 => leading space right after border!
+    assert_eq!(buf[(1, header_y)].symbol(), " ", "{header_line:?}");
+    let id_col = header_line[..header_line.find("id").expect("id header")]
+        .chars()
+        .count() as u16;
+    assert_eq!(
+        crate::ui::widgets::results_region(&model, area, id_col, header_y),
+        Some(crate::ui::widgets::Region::ResultsHeaderCell { column: 0 })
+    );
+    let name_col = header_line[..header_line.find("name").expect("name header")]
+        .chars()
+        .count() as u16;
+    assert_eq!(
+        crate::ui::widgets::results_region(&model, area, name_col, header_y),
+        Some(crate::ui::widgets::Region::ResultsHeaderCell { column: 1 })
+    );
+}
+
 // ------------------------------------------------------ result settle (063)
 
 /// A completed result of job 1, settling as the interactive runtime would
@@ -2206,6 +2304,31 @@ fn quick_stats_bar_renders_numeric_and_text_summaries_with_ascii_and_unicode_par
             "{glyphs:?}: non-numeric column must not invent numeric stats: {text_col}"
         );
     }
+
+    // Narrower bars drop whole trailing segments instead of slicing a number mid-digit.
+    let mut big_model = model_with(
+        &["amount_cents"],
+        &(1..=14)
+            .map(|i| vec![Cell::Text((i * 10_000).to_string())])
+            .collect::<Vec<_>>(),
+    );
+    big_model.selected_column = 0;
+    let medium_text = buffer_to_string(&render(
+        &big_model,
+        &presentation_at(ColorDepth::TrueColor),
+        Rect::new(0, 0, 88, 14),
+    ));
+    let stats_line = medium_text
+        .lines()
+        .find(|line| line.contains("amount_cents:"))
+        .expect("quick stats bar");
+    assert!(stats_line.contains("min 10000 .. 140000"), "{stats_line}");
+    assert!(
+        !stats_line.contains("sum "),
+        "sum must be dropped whole rather than sliced mid-digit: {stats_line}"
+    );
+    assert!(!stats_line.contains("..."), "{stats_line}");
+    assert!(!stats_line.contains('\u{2026}'), "{stats_line}");
 
     // Toggling show_quick_stats hides the bar cleanly.
     model.result_grid.show_quick_stats = false;
