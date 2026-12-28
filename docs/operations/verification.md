@@ -69,8 +69,9 @@ job that found no machine within 15 minutes and reports a failure, which happene
 move, 27 to 28 December 2026, got a machine. A run started by hand uses Apple silicon. It
 is called `macOS tests on Apple silicon`, so it never answers for the required check.
 
-If GitHub has no Intel Mac either, `Test on macOS` turns red after 15 minutes and nothing
-was tested. The job then has no steps, and its page says that no runner took it. Nothing
+If GitHub has no Intel Mac either, nothing was tested. After 15 minutes or more GitHub
+ends the run as failed and shows `Test on macOS` as cancelled, which holds the merge. The
+job then has no steps, and its page says "The job was not acquired by Runner". Nothing
 asks again by itself: press **Re-run failed jobs** on that run. On a pull request from a
 fork, someone who may write to this repository has to do it. If this happens often, choose
 another runner label in `macos.yml`.
