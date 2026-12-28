@@ -719,18 +719,22 @@ Duplicate line also needs that protocol; without it use the command palette or b
 `duplicate-line` to another key. Plain mode exposes the same operation as
 `\format` before the pending statement is terminated. The formatter is
 PostgreSQL-aware but intentionally lexical and conservative: major clauses,
-boolean predicates and eligible top-level lists receive deterministic,
-idempotent layout, while string literals, quoted identifiers, dollar-quoted
-bodies and comments retain their exact source bytes.
+boolean predicates, joins and eligible top-level lists receive deterministic,
+idempotent layout, while keyword case, string literals, quoted identifiers,
+dollar-quoted bodies, comments and SQL values retain their exact source bytes.
 
-A changed buffer is one undoable edit and the cursor is mapped to a UTF-8-safe
-logical position. Empty, comment-only, already formatted, malformed and
-over-limit input receives a value-free outcome; ambiguous or over-limit input
-is left untouched and names the next action. The source bound is 1 MiB of
-UTF-8 bytes. Formatting does not contact PostgreSQL, load metadata, write
-history or files, read the clipboard, or emit telemetry. In plain mode, the
-formatted buffer remains pending and interaction text goes to stderr, while
-stdout remains reserved for result data.
+A changed buffer is one undoable edit (one Undo restores the complete prior
+buffer) and the cursor is mapped to a UTF-8-safe logical position that follows
+its token when layout changes. Empty, comment-only, already formatted,
+malformed and over-limit input receives a value-free outcome and is left
+untouched. An unterminated protected region or an over-limit buffer is refused
+with its kind, location or size, and a next action; raw SQL is not included in
+the message. The source bound is 1 MiB of UTF-8 bytes. Formatting does not
+execute SQL, contact PostgreSQL, load metadata, write history or files, read the
+clipboard, alter JSON, NDJSON, CSV, TSV, Markdown, table, or streaming export
+output, or emit telemetry. In plain mode, a successful `\format` preview is
+written to stderr while stdout remains reserved for result data; the pending
+buffer is replaced only after formatting succeeds.
 
 ## SQL editor power tools
 
@@ -2328,30 +2332,6 @@ ASCII separators when colour or Unicode styling is unavailable.
 - **TUI History palette (`open-history`)**: `Palette::from_history_entries` adds
   `@db:<name>`, `@env:<name>`, and `@status:<outcome>` inline filter tokens plus
   a sanitized, bounded SQL + metadata Spotlight preview pane.
-
-## SQL buffer formatting
-
-The interactive editor supports local formatting through `Ctrl+K q`,
-`Ctrl+Shift+F`, and the command palette. Plain mode exposes the same operation as
-`\\format` while a statement is pending. The formatter is lexical and
-conservative: it lays out major clauses, predicates, joins, and eligible lists,
-but never changes keyword case, literal bytes, quoted identifiers, dollar-body
-contents, comment contents, or SQL values. The output is deterministic and
-idempotent, and one Undo restores the complete prior buffer.
-
-Formatting is bounded to 1 MiB of UTF-8 source bytes. Empty, comment-only,
-already-formatted, malformed, and over-limit input is left untouched. An
-unterminated protected region or an over-limit buffer is refused with its kind,
-location or size, and a next action; raw SQL is not included in the message.
-The returned caret remains on a valid UTF-8 boundary and follows its token when
-layout changes.
-
-This operation is local-only. It does not execute SQL, contact PostgreSQL,
-write files, record history, transfer clipboard data, alter JSON, NDJSON, CSV,
-TSV, Markdown, table, or streaming export output, or add telemetry. In plain
-mode, a successful `\\format` preview is written to the message stream while
-stdout remains reserved for result data; the pending buffer is replaced only
-after formatting succeeds.
 
 ## Guided discovery
 
