@@ -73,10 +73,10 @@ marketing:
   `.github/workflows/release-sign.yml`. The release notes give the command that
   checks them. Apple has not notarised the macOS binary, and the Windows one has
   no Authenticode signature, so either system may warn about it or block it.
-- **A published file could still be replaced.** GitHub's immutable releases are
-  off for this repository, and `SHA256SUMS` could be replaced with it. The check of
-  the signature or the provenance would fail for a file that the release workflows
-  did not sign.
+- **A file of `0.1.0-rc.1` or `0.1.0-rc.2` could still be replaced**, and `SHA256SUMS`
+  with it. GitHub's immutable releases are on since 28 December 2026 and lock the files
+  of every later release only. The check of the signature or the provenance would fail
+  for a file that the release workflows did not sign.
 
 ## Severity triage and response targets
 
