@@ -193,11 +193,62 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     if settles_motion(&message) {
         model.motion.settle();
     }
+    let said = footer_words(model);
+    let answers = result_answers(model);
     let effects = reduce(model, message);
+    say_new_answers(model, &answers);
+    // The footer has room for one message, and draws a paste or a format result
+    // before the words of a later key. The newest one is the one to read.
+    let says = footer_words(model);
+    if says.iter().any(Option::is_some) && says != said {
+        model.paste_notice = None;
+        model.format_notice = None;
+    }
     if !model.allows_motion() || model.holds_motion_still() {
         model.motion.settle();
     }
     effects
+}
+
+/// The answers that have a place in the Results pane: cell update, copy, refresh, comparison.
+fn result_answers(model: &Model) -> [Option<String>; 4] {
+    let clipboard = model.clipboard_notice.as_ref();
+    [
+        model.cell_update_notice.clone(),
+        clipboard.map(|notice| notice.message()),
+        model.refresh_notice.clone(),
+        model.result_diff_notice.clone(),
+    ]
+}
+
+/// Says each new answer in the footer when the Results pane does not draw it, and takes
+/// away the one that it replaces. An answer can arrive long after the key.
+fn say_new_answers(model: &mut Model, before: &[Option<String>; 4]) {
+    let answers = result_answers(model);
+    for (old, new) in before.iter().zip(&answers) {
+        if old != new && old.is_some() && model.buffer_notice == old.as_deref().and_then(sentence) {
+            model.buffer_notice = None;
+        }
+    }
+    for (index, (old, new)) in before.iter().zip(answers).enumerate() {
+        if old == &new || new.is_none() || model.buffer_notice.is_some() {
+            continue;
+        }
+        if index == 1 {
+            say_unseen_copy_notice(model);
+        } else {
+            say_unseen(model, new);
+        }
+    }
+}
+
+/// The words that a key can leave in the footer.
+fn footer_words(model: &Model) -> [Option<String>; 3] {
+    [
+        model.insert_template_notice.clone(),
+        model.find_notice.clone(),
+        model.buffer_notice.clone(),
+    ]
 }
 
 /// Whether a message is input that must win over any transition.
@@ -3277,7 +3328,7 @@ fn help_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::BeginPrefix => {
             // Retain help until the continuation identifies the command.
             // Pane chords must still respect their existing modal no-op rule.
-            model.prefix_pending = true;
+            begin_prefix(model);
             Vec::new()
         }
         Action::Insert(_)
@@ -3491,7 +3542,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     // Keep the owner until the continuation identifies the command. Layout
     // actions then remain no-ops; other commands retain their normal handler.
     if matches!(action, Action::BeginPrefix) && pane_input_owned(model) {
-        model.prefix_pending = true;
+        begin_prefix(model);
         return Vec::new();
     }
     if model.completion.menu.is_some() {
@@ -3647,9 +3698,21 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleSidebar => {
             let previous = model.focus;
+            let shown = objects_pane_drawn(model);
             model.sidebar_visible = !model.sidebar_visible;
             if !model.sidebar_visible && model.focus == Focus::Objects {
                 model.focus = Focus::Editor;
+            }
+            // A zoomed pane or a narrow terminal shows one pane at a time.
+            if objects_pane_drawn(model) == shown {
+                model.buffer_notice = Some(
+                    if model.sidebar_visible {
+                        "The object tree is on, but out of sight."
+                    } else {
+                        "The object tree is off."
+                    }
+                    .to_owned(),
+                );
             }
             if model.focus != previous && model.allows_motion() {
                 model.motion.begin_focus_pulse();
@@ -3678,40 +3741,40 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 model.palette = Some(crate::app::palette::Palette::over_connections(
                     connection_entries(model),
                 ));
+                Vec::new()
+            } else {
+                refuse(model, &Action::OpenConnectionPicker)
             }
-            Vec::new()
         }
-        Action::OpenResultControls if model.plan.is_visible() => Vec::new(),
+        // What the command changes is out of sight, so the change could not be seen.
+        ref grid if crate::app::discovery::grid_command_waits_for(model, grid).is_some() => {
+            let reason =
+                crate::app::discovery::grid_command_waits_for(model, grid).unwrap_or_default();
+            say(model, reason)
+        }
         Action::OpenResultControls => open_result_controls(model),
-        Action::JumpToResultColumn if model.plan.is_visible() => Vec::new(),
         Action::JumpToResultColumn => apply_grid_command(model, GridCommand::JumpToColumn),
-        Action::JumpToResultRow if model.plan.is_visible() => Vec::new(),
         Action::JumpToResultRow => apply_grid_command(model, GridCommand::JumpToRow),
-        Action::SortResultColumn if model.plan.is_visible() => Vec::new(),
         Action::SortResultColumn => apply_grid_command(model, GridCommand::SortSelected),
-        Action::ToggleFreezeFirstColumn if model.plan.is_visible() => Vec::new(),
         Action::ToggleFreezeFirstColumn => {
             apply_grid_command(model, GridCommand::ToggleFreezeFirst)
         }
-        Action::ResetResultView if model.plan.is_visible() => Vec::new(),
         Action::ResetResultView => apply_grid_command(model, GridCommand::Reset),
-        Action::HideResultColumn if model.plan.is_visible() => Vec::new(),
         Action::HideResultColumn => apply_grid_command(model, GridCommand::HideSelected),
-        Action::ShowAllResultColumns if model.plan.is_visible() => Vec::new(),
         Action::ShowAllResultColumns => apply_grid_command(model, GridCommand::ShowAllColumns),
-        Action::ToggleColumnStats if model.plan.is_visible() => Vec::new(),
         Action::ToggleColumnStats => apply_grid_command(model, GridCommand::ToggleColumnStats),
-        Action::NarrowColumn if model.plan.is_visible() => Vec::new(),
         Action::NarrowColumn => apply_grid_command(model, GridCommand::NarrowSelected),
-        Action::WidenColumn if model.plan.is_visible() => Vec::new(),
         Action::WidenColumn => apply_grid_command(model, GridCommand::WidenSelected),
         Action::BeginPrefix => {
-            model.prefix_pending = true;
+            begin_prefix(model);
             Vec::new()
         }
         // The filter key belongs to whatever is being looked at. In the results
         // that means the rows; anywhere else it means the object tree.
-        Action::StartFilter if model.plan.is_visible() => Vec::new(),
+        Action::StartFilter if model.plan.is_visible() => {
+            let reason = crate::app::discovery::hides_result_grid(model).unwrap_or_default();
+            say(model, reason)
+        }
         Action::StartFilter if model.focus == Focus::Results => {
             if model.phase.is_busy() {
                 model.buffer_notice =
@@ -3743,7 +3806,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ReloadObjects => {
             if !model.connection.is_usable() {
-                return Vec::new();
+                return refuse(model, &Action::ReloadObjects);
             }
             reload_effects(model)
         }
@@ -3751,7 +3814,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             open_completion(model, true);
             Vec::new()
         }
-        Action::Complete => Vec::new(),
+        Action::Complete => refuse(model, &Action::Complete),
         // Enter in the editor is a line break that keeps the indentation of the
         // line it left. It must go through `insert_newline` rather than
         // `insert('\n')`: the indentation rule lives there, and this is the only
@@ -3773,7 +3836,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Activate => Vec::new(),
         Action::SaveQuery => {
             if model.editor.text().trim().is_empty() {
-                return Vec::new();
+                return refuse(model, &Action::SaveQuery);
             }
             model.name_prompt = Some(crate::app::model::NamePrompt::for_query(
                 model
@@ -3791,16 +3854,16 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 return Vec::new();
             }
             if model.plan.is_visible() {
-                return Vec::new();
+                return refuse(model, &Action::ExportRows);
             }
             // Only what is on screen can be written, so there has to be
             // something on screen.
             let Some(set) = model.visible_result() else {
-                return Vec::new();
+                return refuse(model, &Action::ExportRows);
             };
             let matching = model.filtered_rows().len();
             if matching == 0 {
-                return Vec::new();
+                return refuse(model, &Action::ExportRows);
             }
             model.palette = Some(crate::app::palette::Palette::over_export_formats(
                 export_format_entries(),
@@ -3861,7 +3924,13 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             clear_find_replace(model);
             let previous_count = model.buffers.count();
             let previous_buffer_id = model.buffers.active_buffer().id;
+            let nothing_to_close = previous_count == 1 && model.editor.text().is_empty();
             if model.buffers.close_active() {
+                if nothing_to_close {
+                    only_buffer_notice(model);
+                } else {
+                    unseen_editor_notice(model, "Closed the editor buffer.".to_owned());
+                }
                 sync_editor_after_buffer_change(model, previous_buffer_id);
                 if previous_count > 1 && model.allows_motion() {
                     model.motion.begin_tab_glide();
@@ -3877,6 +3946,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let previous_buffer_id = model.buffers.active_buffer().id;
             model.sync_active_buffer_from_editor();
             model.buffers.next_buffer();
+            let title = model.buffers.active_buffer().title.clone();
+            unseen_editor_notice(model, format!("The editor holds {title} now."));
+            only_buffer_notice(model);
             sync_editor_after_buffer_change(model, previous_buffer_id);
             if model.buffers.active_idx != previous_idx && model.allows_motion() {
                 model.motion.begin_tab_glide();
@@ -3889,6 +3961,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let previous_buffer_id = model.buffers.active_buffer().id;
             model.sync_active_buffer_from_editor();
             model.buffers.prev_buffer();
+            let title = model.buffers.active_buffer().title.clone();
+            unseen_editor_notice(model, format!("The editor holds {title} now."));
+            only_buffer_notice(model);
             sync_editor_after_buffer_change(model, previous_buffer_id);
             if model.buffers.active_idx != previous_idx && model.allows_motion() {
                 model.motion.begin_tab_glide();
@@ -3955,11 +4030,25 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ToggleEditorSplit => {
             model.sync_active_buffer_from_editor();
             model.buffers.cycle_split_mode();
+            let split = match model.buffers.split_mode {
+                crate::buffer::EditorSplitMode::None => "The editor is not split now.",
+                _ => "The editor is split now.",
+            };
+            unseen_editor_notice(model, split.to_owned());
+            only_buffer_notice(model);
             Vec::new()
         }
         Action::TogglePinEditorBuffer => {
             model.sync_active_buffer_from_editor();
-            model.buffers.toggle_pin_active();
+            // A lone buffer has no tab to carry the pin.
+            model.buffer_notice = Some(
+                if model.buffers.toggle_pin_active() {
+                    "Pinned this buffer."
+                } else {
+                    "Unpinned this buffer."
+                }
+                .to_owned(),
+            );
             if model.allows_motion() {
                 model.motion.begin_tab_glide();
             }
@@ -3982,13 +4071,23 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::DataBrowser => data_browser_open(model),
         Action::PlanDiff => plan_diff_open(model),
         Action::ResultAnalytics => result_analytics_open(model),
-        Action::PinResultSnapshot => pin_result_snapshot(model),
-        Action::CompareResultSnapshot => compare_result_snapshot(model),
+        Action::PinResultSnapshot => {
+            let effects = pin_result_snapshot(model);
+            say_unseen(model, model.result_diff_notice.clone());
+            effects
+        }
+        Action::CompareResultSnapshot => {
+            let effects = compare_result_snapshot(model);
+            say_unseen(model, model.result_diff_notice.clone());
+            effects
+        }
         Action::QueryBench => query_bench_open(model),
         Action::SchemaSnapshot => schema_snapshot_open(model),
         Action::SqlRunbook => sql_runbook_open(model),
         Action::StopWatch => {
-            model.watch = None;
+            if model.watch.take().is_none() {
+                return refuse(model, &Action::StopWatch);
+            }
             Vec::new()
         }
         Action::OpenHistory => {
@@ -4007,21 +4106,30 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ToggleHistoryRecording => {
             // Configuration wins: a session cannot turn on something the user
             // has switched off in their own file.
-            if !model.history_disabled {
-                model.history_paused = !model.history_paused;
+            if model.history_disabled {
+                return refuse(model, &Action::ToggleHistoryRecording);
             }
+            model.history_paused = !model.history_paused;
+            // The header drops its mark in a narrow terminal.
+            model.buffer_notice = Some(
+                if model.history_paused {
+                    "Recording of statements paused."
+                } else {
+                    "Recording of statements resumed."
+                }
+                .to_owned(),
+            );
             Vec::new()
         }
         Action::ToggleExpandedRow => {
-            if !model.plan.is_visible() {
-                model.expanded_row = !model.expanded_row;
+            model.expanded_row = !model.expanded_row;
+            if model.visible_result().is_none() {
+                row_layout_notice(model);
             }
             Vec::new()
         }
         Action::ToggleInspector => {
-            if !model.plan.is_visible() {
-                toggle_inspector(model);
-            }
+            toggle_inspector(model);
             Vec::new()
         }
         Action::ExplainPlan => begin_plan(model, false),
@@ -4076,22 +4184,22 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
         Action::PlanCollapseAll => plan_collapse_all(model),
-        Action::CopyPlanSummary => begin_copy_plan_summary(model),
-        Action::CopyPlanNode => begin_copy_plan_node(model),
-        Action::CopyPlanMarkdown => begin_copy_plan_markdown(model),
-        Action::CopyPlanJson => begin_copy_plan_json(model),
-        Action::CopyPlanCsv => begin_copy_plan_csv(model),
-        Action::CopyPlanTsv => begin_copy_plan_tsv(model),
-        Action::CopyPlanYaml => begin_copy_plan_yaml(model),
-        Action::CopyPlanNdjson => begin_copy_plan_ndjson(model),
-        Action::CopyPlanMermaid => begin_copy_plan_mermaid(model),
-        Action::CopyPlanDot => begin_copy_plan_dot(model),
-        Action::CopyPlanToml => begin_copy_plan_toml(model),
-        Action::CopyPlanXml => begin_copy_plan_xml(model),
-        Action::CopyPlanHtml => begin_copy_plan_html(model),
-        Action::CopyPlanAscii => begin_copy_plan_ascii(model),
-        Action::CopyPlanTree => begin_copy_plan_tree(model),
-        Action::CopyValue => begin_copy(model),
+        Action::CopyPlanSummary => answer_copy(model, begin_copy_plan_summary),
+        Action::CopyPlanNode => answer_copy(model, begin_copy_plan_node),
+        Action::CopyPlanMarkdown => answer_copy(model, begin_copy_plan_markdown),
+        Action::CopyPlanJson => answer_copy(model, begin_copy_plan_json),
+        Action::CopyPlanCsv => answer_copy(model, begin_copy_plan_csv),
+        Action::CopyPlanTsv => answer_copy(model, begin_copy_plan_tsv),
+        Action::CopyPlanYaml => answer_copy(model, begin_copy_plan_yaml),
+        Action::CopyPlanNdjson => answer_copy(model, begin_copy_plan_ndjson),
+        Action::CopyPlanMermaid => answer_copy(model, begin_copy_plan_mermaid),
+        Action::CopyPlanDot => answer_copy(model, begin_copy_plan_dot),
+        Action::CopyPlanToml => answer_copy(model, begin_copy_plan_toml),
+        Action::CopyPlanXml => answer_copy(model, begin_copy_plan_xml),
+        Action::CopyPlanHtml => answer_copy(model, begin_copy_plan_html),
+        Action::CopyPlanAscii => answer_copy(model, begin_copy_plan_ascii),
+        Action::CopyPlanTree => answer_copy(model, begin_copy_plan_tree),
+        Action::CopyValue => answer_copy(model, begin_copy),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
         Action::CopyRowAsCsv => begin_copy_retained(model, crate::app::model::CopyKind::RowCsv),
@@ -4491,8 +4599,12 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectInsertQualifiedName => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::QualifiedName)
         }
-        Action::ObjectCopyQualifiedName => begin_copy_object_qualified_name(model),
-        Action::GenerateCellUpdate => begin_cell_update(model),
+        Action::ObjectCopyQualifiedName => answer_copy(model, begin_copy_object_qualified_name),
+        Action::GenerateCellUpdate => {
+            let effects = begin_cell_update(model);
+            say_unseen(model, model.cell_update_notice.clone());
+            effects
+        }
         Action::RefreshResult => begin_refresh_result(model),
         Action::FormatBuffer => {
             format_buffer(model);
@@ -4695,7 +4807,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::DuplicateStatement => {
             apply_statement_transform(model, StatementTransformKind::Duplicate)
         }
-        Action::CopyStatementSql => begin_copy_statement_sql(model),
+        Action::CopyStatementSql => answer_copy(model, begin_copy_statement_sql),
         Action::RunBuffer => {
             let sql = model.editor.text().to_owned();
             run(model, sql, None)
@@ -5643,7 +5755,7 @@ fn show_definition(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let Some(object) = selected_object(model) else {
-        return Vec::new();
+        return refuse(model, &Action::ShowDefinition);
     };
     let request = model.tree.allocate_request();
     model.definition = Some(crate::app::model::Definition {
@@ -5667,7 +5779,7 @@ fn show_definition(model: &mut Model) -> Vec<Effect> {
 /// Asks what the selected object depends on, and what depends on it.
 fn show_dependencies(model: &mut Model) -> Vec<Effect> {
     let Some(object) = selected_object(model) else {
-        return Vec::new();
+        return refuse(model, &Action::ShowDependencies);
     };
     let request = model.tree.allocate_request();
     model.pending_dependencies = Some(request);
@@ -5678,6 +5790,121 @@ fn show_dependencies(model: &mut Model) -> Vec<Effect> {
         request,
         object: Box::new(object),
     }]
+}
+
+/// Says that there is no other editor buffer to switch to, split with or close.
+fn only_buffer_notice(model: &mut Model) {
+    if model.buffers.count() == 1 {
+        model.buffer_notice = Some("Only the active editor buffer is open.".to_owned());
+    }
+}
+
+/// Says in the footer why a command did nothing, and does nothing else.
+///
+/// The words are the prerequisite that the command palette shows beside the same
+/// command, so the two cannot disagree. A key that silently does nothing looks
+/// like a broken key.
+fn refuse(model: &mut Model, action: &Action) -> Vec<Effect> {
+    if let Some(reason) = crate::app::discovery::action_prerequisite(model, action) {
+        say(model, &reason);
+    }
+    Vec::new()
+}
+
+/// Puts a reason in the footer as a sentence.
+fn say(model: &mut Model, reason: &str) -> Vec<Effect> {
+    model.buffer_notice = sentence(reason);
+    Vec::new()
+}
+
+/// A reason as a sentence: a capital first and one full stop last.
+fn sentence(reason: &str) -> Option<String> {
+    let mut letters = reason.trim_end_matches('.').chars();
+    letters
+        .next()
+        .map(|first| format!("{}{}.", first.to_uppercase(), letters.as_str()))
+}
+
+/// Says how rows are shown, for when the screen itself cannot show it.
+fn row_layout_notice(model: &mut Model) {
+    model.buffer_notice = Some(
+        if model.expanded_row {
+            "Rows show expanded."
+        } else {
+            "Rows show as a table."
+        }
+        .to_owned(),
+    );
+}
+
+/// Says what changed in the editor when another pane has its place.
+fn unseen_editor_notice(model: &mut Model, message: String) {
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    if crate::ui::layout::pane_geometry(model, area)
+        .editor
+        .is_none()
+    {
+        model.buffer_notice = Some(message);
+    }
+}
+
+/// Whether the object tree has a place on screen.
+fn objects_pane_drawn(model: &Model) -> bool {
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    crate::ui::layout::pane_geometry(model, area)
+        .objects
+        .is_some()
+}
+
+/// What is open over the panes, and which pane a key would reach.
+fn open_surface(model: &Model) -> impl PartialEq + use<> {
+    let screens = [
+        model.help_open,
+        model.notice_details.is_some(),
+        model.inspector.is_some(),
+        model.definition.is_some(),
+        model.schema_diagram.is_some(),
+        model.server_activity.is_some(),
+        model.security_audit.is_some(),
+        model.schema_diff.is_some(),
+        model.import_wizard.is_some(),
+        model.routine_runner.is_some(),
+        model.maintenance_ops.is_some(),
+        model.completion.menu.is_some(),
+        model.find_replace.is_some(),
+        model.tree.filtering,
+        model.result_filtering,
+        model.query_performance.is_some(),
+        model.index_advisor.is_some(),
+        model.wal_observability.is_some(),
+        model.connection_pool.is_some(),
+        model.data_masking.is_some(),
+        model.data_sync.is_some(),
+        model.synthetic_seed.is_some(),
+        model.snippet_library.is_some(),
+        model.lint_findings.is_some(),
+        model.logical_replication.is_some(),
+        model.cluster_config.is_some(),
+        model.data_browser.is_some(),
+        model.plan_diff.is_some(),
+        model.result_analytics.is_some(),
+        model.result_diff.is_some(),
+        model.query_bench.is_some(),
+        model.schema_snapshot.is_some(),
+        model.sql_runbook.is_some(),
+        model.palette.is_some(),
+        model.name_prompt.is_some(),
+    ];
+    (screens, model.focus)
+}
+
+/// Says why SQL was not sent. A refresh says it in words of its own.
+fn refuse_run(model: &mut Model) -> Vec<Effect> {
+    if !model.refresh_pending {
+        model.buffer_notice = Some("There is no SQL statement here to run.".to_owned());
+        refuse(model, &Action::RunStatement);
+    }
+    Vec::new()
 }
 
 /// The object the tree has selected, when it has one.
@@ -5795,9 +6022,7 @@ fn definition_action(model: &mut Model, action: Action) -> Vec<Effect> {
 /// Opens the schema entity-relationship (ER) diagram overlay.
 fn schema_diagram_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() && model.completion.catalog().is_none() {
-        model.schema_diagram_notice =
-            Some("Connect to a database before opening the schema diagram.".to_owned());
-        return Vec::new();
+        return refuse(model, &Action::SchemaDiagram);
     }
     let unicode = !model.presentation.glyphs.is_ascii();
     let initial_graph = if let Some(catalog) = model.completion.catalog() {
@@ -5910,7 +6135,7 @@ fn schema_diagram_action(model: &mut Model, action: Action) -> Vec<Effect> {
 /// Opens the server activity and locks dashboard overlay.
 fn server_activity_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::ServerActivity);
     }
     let unicode = !model.presentation.glyphs.is_ascii();
     model.server_activity_request = model.server_activity_request.wrapping_add(1);
@@ -6023,7 +6248,7 @@ fn server_activity_action(model: &mut Model, action: Action) -> Vec<Effect> {
 /// Opens the roles, privilege grants, and RLS auditor overlay.
 fn security_audit_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::SecurityAudit);
     }
     let unicode = !model.presentation.glyphs.is_ascii();
     model.security_audit_request = model.security_audit_request.wrapping_add(1);
@@ -6148,7 +6373,7 @@ fn schema_diff_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::SchemaDiff);
     }
     let unicode = !model.presentation.glyphs.is_ascii();
     let schemas = available_diff_schemas(model);
@@ -6356,7 +6581,11 @@ fn import_wizard_open(model: &mut Model) -> Vec<Effect> {
         model.import_wizard = None;
         return Vec::new();
     }
-    if !model.connection.is_ready() || model.import_in_flight.is_some() {
+    if !model.connection.is_ready() {
+        return refuse(model, &Action::ImportData);
+    }
+    if model.import_in_flight.is_some() {
+        model.buffer_notice = Some("Wait for the running import to finish.".to_owned());
         return Vec::new();
     }
     let Some((schema, table)) = selected_import_target(model) else {
@@ -6893,7 +7122,7 @@ fn routine_runner_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::RoutineRunner);
     }
 
     let state = crate::app::model::RoutineRunnerState {
@@ -7153,7 +7382,7 @@ fn maintenance_ops_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::MaintenanceOps);
     }
 
     let state = crate::app::model::MaintenanceOpsState {
@@ -7424,7 +7653,7 @@ fn query_performance_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::QueryPerformance);
     }
 
     let state = crate::app::model::QueryPerformanceState {
@@ -7575,7 +7804,7 @@ fn index_advisor_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::IndexAdvisor);
     }
 
     let state = crate::app::model::IndexAdvisorState {
@@ -7670,7 +7899,7 @@ fn wal_observability_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::WalObservability);
     }
 
     let state = crate::app::model::WalObservabilityState {
@@ -7740,7 +7969,7 @@ fn connection_pool_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::ConnectionPool);
     }
 
     let state = crate::app::model::ConnectionPoolState {
@@ -7762,7 +7991,7 @@ fn logical_replication_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::LogicalReplication);
     }
 
     let state = crate::app::model::LogicalReplicationState {
@@ -7852,7 +8081,7 @@ fn cluster_config_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::ClusterConfig);
     }
 
     let state = crate::app::model::ClusterConfigState {
@@ -7991,7 +8220,7 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::DataBrowser);
     }
     let (schema, table) = selected_object(model)
         .filter(|obj| {
@@ -8195,7 +8424,7 @@ fn plan_diff_open(model: &mut Model) -> Vec<Effect> {
     }
     let buffer_sql = model.editor.text().to_owned();
     if !model.connection.is_ready() || buffer_sql.trim().is_empty() {
-        return Vec::new();
+        return refuse(model, &Action::PlanDiff);
     }
 
     let parsed = statements::split(&buffer_sql);
@@ -8414,7 +8643,7 @@ fn result_analytics_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     let Some(set) = model.visible_result() else {
-        return Vec::new();
+        return refuse(model, &Action::ResultAnalytics);
     };
     model.result_analytics = Some(crate::app::model::ResultAnalyticsState::from_result(set));
     Vec::new()
@@ -8628,7 +8857,7 @@ fn query_bench_open(model: &mut Model) -> Vec<Effect> {
     }
     let buffer_sql = model.editor.text().to_owned();
     if !model.connection.is_ready() || buffer_sql.trim().is_empty() {
-        return Vec::new();
+        return refuse(model, &Action::QueryBench);
     }
 
     let parsed = statements::split(&buffer_sql);
@@ -8931,7 +9160,7 @@ fn schema_snapshot_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::SchemaSnapshot);
     }
     model.schema_snapshot = Some(crate::app::model::SchemaSnapshotState::default());
     schema_snapshot_dispatch(model)
@@ -9031,7 +9260,7 @@ fn sql_runbook_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if model.editor.text().trim().is_empty() {
-        return Vec::new();
+        return refuse(model, &Action::SqlRunbook);
     }
     model.sql_runbook = Some(crate::app::model::SqlRunbookState::from_buffer(
         model.editor.text(),
@@ -9156,7 +9385,7 @@ fn data_masking_open(model: &mut Model) -> Vec<Effect> {
         return Vec::new();
     }
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::DataMasking);
     }
 
     let state = crate::app::model::DataMaskingState {
@@ -9236,7 +9465,7 @@ fn data_masking_action(model: &mut Model, action: Action) -> Vec<Effect> {
 /// Opens the Cross-Database Copy and Sync Pipelines overlay.
 fn data_sync_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::DataSync);
     }
 
     let state = crate::app::model::DataSyncState {
@@ -9303,7 +9532,7 @@ fn data_sync_action(model: &mut Model, action: Action) -> Vec<Effect> {
 /// Opens the Synthetic Test Fixture Generator overlay.
 fn synthetic_seed_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
-        return Vec::new();
+        return refuse(model, &Action::SyntheticSeed);
     }
 
     let state = crate::app::model::SyntheticSeedState {
@@ -9480,7 +9709,7 @@ fn discard_recovery_action(model: &Model) -> Vec<Effect> {
 /// nothing useful.
 fn lint_buffer_open(model: &mut Model) -> Vec<Effect> {
     if model.editor.text().trim().is_empty() {
-        return Vec::new();
+        return refuse(model, &Action::LintBuffer);
     }
     let report = crate::lint::lint_source(None, model.editor.text());
     model.lint_findings = Some(crate::app::model::LintFindingsState::new(report.findings));
@@ -9693,7 +9922,7 @@ fn adjust_panes(model: &mut Model, action: &Action) {
         model.splits.zoomed = !model.splits.zoomed;
         return;
     }
-    model.splits.zoomed = false;
+    let zoomed = std::mem::take(&mut model.splits.zoomed);
     let geometry = pane_geometry(model, area);
     let grow = matches!(action, Action::GrowPane);
     if model.focus == Focus::Objects {
@@ -9713,6 +9942,19 @@ fn adjust_panes(model: &mut Model, action: &Action) {
             editor.height.saturating_sub(1)
         };
         model.splits.editor_rows = Some(desired.clamp(3, geometry.body.height.saturating_sub(3)));
+    }
+    let after = pane_geometry(model, area);
+    if !zoomed && (after.objects, after.editor) == (geometry.objects, geometry.editor) {
+        say(
+            model,
+            // The keys move the edge of the editor also when Results has the focus.
+            match (model.focus == Focus::Objects, grow) {
+                (true, true) => "the sidebar is as large as it gets",
+                (true, false) => "the sidebar is as small as it gets",
+                (false, true) => "the editor is as large as it gets",
+                (false, false) => "the editor is as small as it gets",
+            },
+        );
     }
 }
 
@@ -10290,6 +10532,7 @@ fn toggle_inspector(model: &mut Model) {
         return;
     }
     if model.plan.is_visible() {
+        refuse(model, &Action::ToggleInspector);
         return;
     }
     if model.inspector.is_some() {
@@ -10306,6 +10549,8 @@ fn toggle_inspector(model: &mut Model) {
     });
     if exists {
         model.inspector = Some(crate::app::inspect::Inspector::new());
+    } else {
+        refuse(model, &Action::ToggleInspector);
     }
 }
 
@@ -11058,7 +11303,51 @@ fn refuse_unavailable_result(model: &mut Model) -> bool {
         crate::query::result::RETAINED_DATA_UNAVAILABLE,
         crate::query::result::RETAINED_DATA_GUIDANCE
     ));
+    say_unseen(model, model.result_grid.note.clone());
     true
+}
+
+/// Says a result notice in the footer when the Results pane does not draw it.
+fn say_unseen(model: &mut Model, notice: Option<String>) {
+    if let Some(notice) = notice
+        && !crate::ui::widgets::results::shows_notice(model, &notice)
+    {
+        say(model, &notice);
+    }
+}
+
+/// Starts a copy, and says in the footer what its own notice cannot show.
+fn answer_copy(model: &mut Model, copy: fn(&mut Model) -> Vec<Effect>) -> Vec<Effect> {
+    let effects = copy(model);
+    say_unseen_copy_notice(model);
+    effects
+}
+
+/// Says a copy notice in the footer when its own place above the grid does not show it.
+///
+/// Copying reads the retained value, so an error or a failed transaction over the grid
+/// hides the notice without being the reason for it.
+fn say_unseen_copy_notice(model: &mut Model) {
+    let Some(notice) = &model.clipboard_notice else {
+        return;
+    };
+    let hidden = crate::app::discovery::hides_result_grid(model);
+    let busy = model.phase.is_busy();
+    let message = notice.message();
+    if !busy && crate::ui::widgets::results::shows_notice(model, &message) {
+        return;
+    }
+    let unavailable = matches!(notice, crate::app::model::ClipboardNotice::Unavailable);
+    let reason = if !unavailable {
+        None
+    } else if busy {
+        Some("wait for the current query")
+    } else if model.plan.is_visible() || model.visible_result().is_none() {
+        hidden
+    } else {
+        None
+    };
+    say(model, reason.unwrap_or(&message));
 }
 
 /// Opens a value-free copy confirmation for the selected retained cell.
@@ -11170,6 +11459,13 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
 
 /// Opens a value-free copy confirmation for retained result data (JSON, CSV, or Markdown).
 fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> Vec<Effect> {
+    let effects = open_retained_copy(model, kind);
+    say_unseen_copy_notice(model);
+    effects
+}
+
+/// Opens the copy question for retained rows, or leaves the notice that says why not.
+fn open_retained_copy(model: &mut Model, kind: crate::app::model::CopyKind) -> Vec<Effect> {
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
@@ -15549,6 +15845,7 @@ fn begin_refresh_result(model: &mut Model) -> Vec<Effect> {
         Ok(source) => source,
         Err(reason) => {
             model.refresh_notice = Some(reason);
+            say_unseen(model, model.refresh_notice.clone());
             return Vec::new();
         }
     };
@@ -15582,13 +15879,21 @@ fn begin_cell_update_with_patch(
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
-    if model.focus != Focus::Results
-        || model.phase.is_busy()
-        || model.plan.is_visible()
-        || model.visible_result().is_none()
-    {
-        model.cell_update_notice =
-            Some("Focus Results on a retained cell before generating an UPDATE.".to_owned());
+    let first = if model.phase.is_busy() {
+        Some("Wait for the current query")
+    } else if model.plan.is_loading() {
+        Some("Wait for the query plan")
+    } else if model.plan.is_visible() {
+        Some("Close the query plan")
+    } else if model.visible_result().is_none() {
+        Some("Run a query that returns rows")
+    } else if model.focus != Focus::Results {
+        Some("Focus Results on a retained cell")
+    } else {
+        None
+    };
+    if let Some(first) = first {
+        model.cell_update_notice = Some(format!("{first} before generating an UPDATE."));
         return Vec::new();
     }
     if model.environment().is_production() {
@@ -15793,28 +16098,34 @@ fn update_lookup_has_newer_owner(model: &Model) -> bool {
 
 /// Starts a plain plan immediately or stages an analyzed plan for confirmation.
 fn begin_plan(model: &mut Model, analyze: bool) -> Vec<Effect> {
+    let action = if analyze {
+        Action::AnalyzePlan
+    } else {
+        Action::ExplainPlan
+    };
     if !model.connection.is_usable()
         || model.is_tx_or_query_busy()
         || model.transaction == crate::query::result::TransactionState::Failed
     {
-        return Vec::new();
+        return refuse(model, &action);
     }
     let Some(source) = error_location::source_at_cursor(model.editor.text(), model.editor.cursor())
     else {
-        return Vec::new();
+        return refuse(model, &action);
     };
     let sql = model.editor.text()[source.start..source.end]
         .trim()
         .to_owned();
     if sql.is_empty() || is_explain_statement(&sql) {
-        return Vec::new();
+        return refuse(model, &action);
     }
     if statements::single_statement(&sql).is_none() {
         if let Some(refusal) = statements::legacy_count_refusal(&sql, "planning a statement") {
             model.error = Some(refusal);
             clear_error_location(model);
+            return Vec::new();
         }
-        return Vec::new();
+        return refuse(model, &action);
     }
     let impact = crate::query::classify_sql(&sql);
     if analyze {
@@ -15944,12 +16255,12 @@ fn is_explain_statement(sql: &str) -> bool {
 /// Selects one SQL statement, keeping a watch directive's editor context.
 fn run_statement(model: &mut Model) -> Vec<Effect> {
     if model.phase.is_busy() {
-        return Vec::new();
+        return refuse_run(model);
     }
     let text = model.editor.text();
     let cursor = model.editor.cursor();
     let Some(mut source) = error_location::source_at_cursor(text, cursor) else {
-        return Vec::new();
+        return refuse_run(model);
     };
     if let Some(watch_start) = crate::metacommand::watch_start(text) {
         if cursor >= watch_start {
@@ -16035,7 +16346,7 @@ fn report_run_error(model: &mut Model, diag: crate::diagnostics::Diagnostic) -> 
 /// production and it is not a read.
 fn run(model: &mut Model, sql: String, statement: Option<StatementSource>) -> Vec<Effect> {
     if model.phase.is_busy() || sql.trim().is_empty() {
-        return Vec::new();
+        return refuse_run(model);
     }
     let source = Some(model.editor_submission(statement));
     if crate::metacommand::contains_metacommand(&sql) {
@@ -16057,6 +16368,7 @@ fn run_metacommand(
     match command {
         crate::metacommand::MetaCommand::ToggleExpanded(explicit) => {
             model.expanded_row = explicit.unwrap_or(!model.expanded_row);
+            row_layout_notice(model);
             Vec::new()
         }
         crate::metacommand::MetaCommand::ToggleTiming(explicit) => {
@@ -16073,12 +16385,17 @@ fn run_metacommand(
                     }
                 },
             };
+            model.buffer_notice = Some(
+                if model.timing_display == crate::app::model::TimingDisplay::Off {
+                    "Timing is off."
+                } else {
+                    "Timing is on."
+                }
+                .to_owned(),
+            );
             Vec::new()
         }
-        crate::metacommand::MetaCommand::StopWatch => {
-            model.watch = None;
-            Vec::new()
-        }
+        crate::metacommand::MetaCommand::StopWatch => apply_action(model, Action::StopWatch),
         crate::metacommand::MetaCommand::Help => {
             let set = crate::metacommand::help_result();
             let columns = set.columns.clone();
@@ -16119,7 +16436,7 @@ fn run_metacommand(
             companion_sql,
         } => {
             if !model.connection.is_usable() {
-                return Vec::new();
+                return refuse_run(model);
             }
             let (target_sql, mut source) = match companion_sql {
                 Some(sql) => (Some(sql), source),
@@ -16183,11 +16500,11 @@ fn run_sql_statement(
     watch_interval_secs: Option<u64>,
 ) -> Vec<Effect> {
     if !model.connection.is_usable() || model.is_tx_or_query_busy() || sql.trim().is_empty() {
-        return Vec::new();
+        return refuse_run(model);
     }
     let parsed = statements::split(&sql);
     if parsed.is_empty() {
-        return Vec::new();
+        return refuse_run(model);
     }
 
     // The advisory classification decides which PROD submissions need
@@ -16401,8 +16718,16 @@ fn selected_grid_column(model: &Model) -> Option<usize> {
 
 /// Opens the named, contextual result-grid controls surface.
 fn open_result_controls(model: &mut Model) -> Vec<Effect> {
+    model.result_grid.note = None;
+    let effects = choose_result_control(model);
+    say_unseen(model, model.result_grid.note.clone());
+    effects
+}
+
+/// Opens the list, or leaves the note that says why not.
+fn choose_result_control(model: &mut Model) -> Vec<Effect> {
     let Some(set) = model.visible_result() else {
-        model.result_grid.note = Some("Run a query with rows before opening grid controls.".into());
+        model.buffer_notice = Some("Run a query with rows before opening grid controls.".into());
         return Vec::new();
     };
     if model.focus != Focus::Results {
@@ -16421,8 +16746,16 @@ fn open_result_controls(model: &mut Model) -> Vec<Effect> {
 
 /// Applies one view-only grid command and never returns an I/O effect.
 fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
+    model.result_grid.note = None;
+    let effects = change_result_grid(model, command);
+    say_unseen(model, model.result_grid.note.clone());
+    effects
+}
+
+/// Changes the grid, or leaves the note that says why not.
+fn change_result_grid(model: &mut Model, command: GridCommand) -> Vec<Effect> {
     let Some(column_count) = model.visible_result().map(|set| set.columns.len()) else {
-        model.result_grid.note = Some("There is no retained result to change.".into());
+        model.buffer_notice = Some("There is no retained result to change.".into());
         return Vec::new();
     };
     if column_count == 0 {
@@ -16462,7 +16795,17 @@ fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
             } else {
                 -step
             };
-            let _ = model.result_grid.adjust_width(column, automatic, delta);
+            let before = model.result_grid.width_for(column, automatic);
+            if model.result_grid.adjust_width(column, automatic, delta) == before {
+                model.buffer_notice = Some(
+                    if delta < 0 {
+                        "This column is as narrow as it gets."
+                    } else {
+                        "This column is as wide as it gets."
+                    }
+                    .to_owned(),
+                );
+            }
         }
         GridCommand::ToggleTypes => {
             let has_types = model
@@ -16550,7 +16893,7 @@ fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
 /// Toggles a source column chosen from the searchable chooser.
 fn toggle_result_column(model: &mut Model, index: usize) {
     let Some(set) = model.visible_result() else {
-        model.result_grid.note = Some("There is no retained result to change.".into());
+        model.buffer_notice = Some("There is no retained result to change.".into());
         return;
     };
     let count = set.columns.len();
@@ -16593,7 +16936,7 @@ fn reveal_palette_results(model: &mut Model) {
 /// Jumps directly to a source column, unhiding it if hidden without rerunning SQL.
 fn jump_to_result_column(model: &mut Model, index: usize) {
     let Some(set) = model.visible_result() else {
-        model.result_grid.note = Some("There is no retained result to change.".into());
+        model.buffer_notice = Some("There is no retained result to change.".into());
         return;
     };
     let count = set.columns.len();
@@ -16829,11 +17172,29 @@ fn result_column_jump_entries(model: &Model) -> Vec<crate::app::palette::Palette
         .collect()
 }
 
+/// Opens the guide to the second key of a chord, at its top.
+fn begin_prefix(model: &mut Model) {
+    model.prefix_pending = true;
+    model.prefix_scroll = 0;
+}
+
 /// Resolves the second key of a chord.
 ///
-/// Whatever it is, the chord ends here: an unrecognised key cancels rather than
-/// leaving the interface waiting in a state the user cannot see out of.
+/// A guide that is too short for all its keys scrolls. Any other key ends the
+/// chord: an unrecognised one cancels rather than leaving the interface waiting
+/// in a state the user cannot see out of.
 fn resolve_prefix(model: &mut Model, action: Action) -> Vec<Effect> {
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    let chords = if model.keymap_snapshot.is_empty() {
+        crate::ui::keymap::CHORDS.len()
+    } else {
+        model.keymap_snapshot.chords.len()
+    };
+    let guide = crate::ui::widgets::overlays::chord_guide_rows(chords, &model.presentation, area);
+    if let Some(scroll) = guide.navigate(model.prefix_scroll, &action) {
+        model.prefix_scroll = scroll;
+        return Vec::new();
+    }
     model.prefix_pending = false;
     match action {
         Action::Quit => apply_action(model, Action::Quit),
@@ -16848,7 +17209,26 @@ fn resolve_prefix(model: &mut Model, action: Action) -> Vec<Effect> {
                 .flatten()
                 .or_else(|| crate::ui::keymap::chord_action(ch));
             match chord {
-                Some(chord) => apply_action(model, chord),
+                Some(chord) => {
+                    let covered = model.help_open || pane_input_owned(model);
+                    let reopens = chord == Action::Complete && model.completion.menu.is_some();
+                    let surface = open_surface(model);
+                    let effects = apply_action(model, chord);
+                    // An open screen that keeps a key for itself stays as it was.
+                    if covered
+                        && !reopens
+                        && effects.is_empty()
+                        && open_surface(model) == surface
+                        && model.buffer_notice.is_none()
+                    {
+                        if model.overlay_holds_session() {
+                            say(model, "wait for this screen to finish its work");
+                        } else {
+                            say(model, "close the open screen first");
+                        }
+                    }
+                    effects
+                }
                 None => Vec::new(),
             }
         }
@@ -17274,7 +17654,7 @@ fn notice_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 crate::app::discovery::palette_note(model),
             ))
         }
-        Action::BeginPrefix => model.prefix_pending = true,
+        Action::BeginPrefix => begin_prefix(model),
         Action::Quit => {
             model.should_quit = true;
             return vec![Effect::Quit];
@@ -17760,7 +18140,6 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.inspector = None;
     model.definition = None;
     model.schema_diagram = None;
-    model.schema_diagram_notice = None;
     model.server_activity = None;
     model.security_audit = None;
     model.query_bench = None;

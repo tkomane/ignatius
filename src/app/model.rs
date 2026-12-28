@@ -4475,7 +4475,7 @@ impl ClipboardNotice {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Unavailable => "Focus Results on a retained text cell to copy a value.".into(),
+            Self::Unavailable => "Copying needs Results in focus, on a retained text cell.".into(),
             Self::Disabled => {
                 "Copy is off; set `[clipboard] osc52 = true` if this terminal path may carry the value."
                     .into()
@@ -5170,6 +5170,8 @@ pub struct Model {
     pub palette: Option<crate::app::palette::Palette>,
     /// Whether a two-key chord is waiting for its second key.
     pub prefix_pending: bool,
+    /// How far the guide to that second key is scrolled.
+    pub prefix_scroll: usize,
     /// A run held back until the user confirms it.
     pub pending_run: Option<PendingRun>,
     /// Named parameter values being collected for one pending run.
@@ -5438,8 +5440,6 @@ pub struct Model {
     pub schema_diagram: Option<SchemaDiagramState>,
     /// Request counter for in-flight schema diagram queries.
     pub schema_diagram_request: u64,
-    /// Feedback banner shown when diagram action is unavailable.
-    pub schema_diagram_notice: Option<String>,
     /// Interactive server activity and lock contention dashboard overlay state.
     pub server_activity: Option<ServerActivityState>,
     /// Request counter for in-flight server activity queries.
