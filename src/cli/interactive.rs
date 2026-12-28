@@ -593,6 +593,9 @@ pub fn run(
         #[cfg(unix)]
         termination,
     ));
+    // The event loop waited for all that matters. What is left, such as a read of
+    // a file that never answers, must not hold the quit.
+    runtime.shutdown_background();
 
     // Restore explicitly so any error below is printed on a working terminal.
     let restore = guard.restore();
@@ -854,6 +857,9 @@ async fn event_loop(
     // preserving exact ordering between startup load, recordings, and reloads.
     let (history_tx, history_worker) = spawn_history_worker(tx.clone());
     let _ = history_tx.send(HistoryWork::Load(history.clone()));
+
+    // Files that the user asked for. A quit waits until each of them is written.
+    let mut file_work = tokio::task::JoinSet::new();
 
     let (recovery_error_tx, mut recovery_error_rx) = mpsc::unbounded_channel::<Diagnostic>();
 
@@ -1773,7 +1779,7 @@ async fn event_loop(
                                 write_visible_rows_export(visible, &path, format)
                             });
                             let tx = tx.clone();
-                            tokio::spawn(async move {
+                            file_work.spawn(async move {
                                 let result = export.await.unwrap_or_else(|error| {
                                     Err(Diagnostic::new(
                                         DiagnosticKind::Internal,
@@ -1816,7 +1822,7 @@ async fn event_loop(
                         library.save_with_intent(&save_name, &sql, &intent)
                     });
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    file_work.spawn(async move {
                         let result = saving.await.unwrap_or_else(|error| {
                             Err(Diagnostic::new(
                                 DiagnosticKind::Internal,
@@ -1865,7 +1871,7 @@ async fn event_loop(
                         library.remove_reviewed(&name, &path, version)
                     });
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    file_work.spawn(async move {
                         let result = removing.await.unwrap_or_else(|error| {
                             Err(Diagnostic::new(
                                 DiagnosticKind::Internal,
@@ -1901,7 +1907,7 @@ async fn event_loop(
                         crate::snippet::capture_editor(&directory, &sql)
                     });
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    file_work.spawn(async move {
                         let result = capturing.await.unwrap_or_else(|error| {
                             Err(Diagnostic::new(
                                 DiagnosticKind::Internal,
@@ -1923,7 +1929,7 @@ async fn event_loop(
                         crate::snippet::remove_reviewed(&directory, &reviewed_id, &path, version)
                     });
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    file_work.spawn(async move {
                         let result = removal.await.unwrap_or_else(|error| {
                             Err(Diagnostic::new(
                                 DiagnosticKind::Internal,
@@ -1958,7 +1964,7 @@ async fn event_loop(
                 }
                 Effect::InstallNerdFontSymbols => {
                     let setup_tx = tx.clone();
-                    tokio::spawn(async move {
+                    file_work.spawn(async move {
                         let result = tokio::task::spawn_blocking(
                             crate::platform::font::install_symbols_font,
                         )
@@ -1977,7 +1983,7 @@ async fn event_loop(
                 Effect::SavePreferences { patch, skipped } => {
                     let save_paths = paths.clone();
                     let setup_tx = tx.clone();
-                    tokio::spawn(async move {
+                    file_work.spawn(async move {
                         let path = save_paths.config_file.clone();
                         let result = tokio::task::spawn_blocking(move || {
                             if skipped && !save_paths.config_file.exists() {
@@ -2021,6 +2027,8 @@ async fn event_loop(
             history.resume();
         }
 
+        while file_work.try_join_next().is_some() {}
+
         // Start and stop each ticker with what it animates, so nothing spins
         // while the client is sitting idle.
         sync_ticker(&activity, model.is_busy_animating());
@@ -2036,11 +2044,6 @@ async fn event_loop(
     Ok(ExitCode::Success)
     }.await;
 
-    // Close the history channel and give any queued write a brief window to
-    // flush cleanly before tearing down the runtime.
-    drop(history_tx);
-    let _ = tokio::time::timeout(Duration::from_secs(2), history_worker).await;
-
     // A terminal that is gone, as after a hangup, can fail the next frame before
     // the signal is read. The drafts are kept all the same.
     if result.is_err()
@@ -2048,6 +2051,12 @@ async fn event_loop(
     {
         let _ = recovery.checkpoint(&model.buffers, true);
     }
+    while file_work.join_next().await.is_some() {}
+    let result = result.and_then(|code| late_file_failure(&mut rx).map_or(Ok(code), Err));
+    // The history is a convenience, and a disk that hangs must not hold the quit.
+    drop(history_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(2), history_worker).await;
+
     // Dropping the renderer shows the cursor, and prints a failure to do so. When
     // the terminal has gone, standard error can be gone with it, and that print
     // would panic.
@@ -2066,6 +2075,27 @@ async fn event_loop(
     *exit_notice_counts = model.notice_state.pending;
     input_stop.store(true, std::sync::atomic::Ordering::SeqCst);
     result
+}
+
+/// Why a file that the user asked for just before the quit was not written.
+///
+/// No screen is left to say it, so the command ends with it.
+fn late_file_failure(rx: &mut mpsc::UnboundedReceiver<Message>) -> Option<Diagnostic> {
+    while let Ok(message) = rx.try_recv() {
+        let failure = match message {
+            Message::RowsExported(result) => result.err(),
+            Message::QuerySaved { result, .. } => result.err(),
+            Message::QueryRemoved(result) => result.err(),
+            Message::SnippetCaptured { result, .. } => result.err(),
+            Message::SnippetRemoved { result, .. } => result.err(),
+            Message::PreferencesSaved { result, .. } => result.err(),
+            _ => None,
+        };
+        if failure.is_some() {
+            return failure;
+        }
+    }
+    None
 }
 
 /// Performs the one-way clipboard write at the already-held terminal boundary.

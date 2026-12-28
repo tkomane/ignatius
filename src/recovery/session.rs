@@ -41,6 +41,7 @@ pub struct PendingCheckpoint {
     latest_seq: Arc<AtomicU64>,
     completed_seq: Arc<AtomicU64>,
     has_journal_on_disk: Arc<AtomicBool>,
+    write_failed: Arc<AtomicBool>,
     seq: u64,
     journal: RecoveryJournal,
     completed: bool,
@@ -65,6 +66,8 @@ impl PendingCheckpoint {
                 let res = self.journal.save_owned(&slot);
                 if res.is_ok() {
                     self.has_journal_on_disk.store(true, Ordering::Release);
+                } else {
+                    self.write_failed.store(true, Ordering::Release);
                 }
                 Some(res)
             }
@@ -99,6 +102,8 @@ pub struct RecoverySession {
     started_at: String,
     pending: bool,
     has_journal_on_disk: Arc<AtomicBool>,
+    /// A copy did not reach the disk, so its content is due again.
+    write_failed: Arc<AtomicBool>,
     latest_seq: Arc<AtomicU64>,
     completed_seq: Arc<AtomicU64>,
     last_write: Option<Instant>,
@@ -136,6 +141,7 @@ impl RecoverySession {
             started_at: now.to_rfc3339(),
             pending: has_journal,
             has_journal_on_disk: Arc::new(AtomicBool::new(has_journal)),
+            write_failed: Arc::new(AtomicBool::new(false)),
             latest_seq: Arc::new(AtomicU64::new(0)),
             completed_seq: Arc::new(AtomicU64::new(0)),
             last_write: None,
@@ -217,9 +223,11 @@ impl RecoverySession {
         }
 
         let content = content_signature(buffers);
-        if !force && !structural_change && self.last_content == Some(content) {
+        let retry = self.write_failed.load(Ordering::Acquire);
+        if !force && !structural_change && !retry && self.last_content == Some(content) {
             return None;
         }
+        self.write_failed.store(false, Ordering::Release);
 
         let journal =
             RecoveryJournal::from_buffers_at(buffers, &self.session_id, &self.started_at, false);
@@ -232,6 +240,7 @@ impl RecoverySession {
             latest_seq: Arc::clone(&self.latest_seq),
             completed_seq: Arc::clone(&self.completed_seq),
             has_journal_on_disk: Arc::clone(&self.has_journal_on_disk),
+            write_failed: Arc::clone(&self.write_failed),
             seq,
             journal,
             completed: false,

@@ -5857,8 +5857,8 @@ impl Model {
     /// The user's own work that the server may still be running.
     ///
     /// Leaving the client does not stop it. Reads that the client makes for
-    /// its own screens are not listed, and neither is a file export, which is
-    /// written before the next key is handled.
+    /// its own screens are not listed, and neither is a file, which the quit
+    /// waits for.
     #[must_use]
     pub(crate) fn unfinished_work(&self) -> Option<UnfinishedWork> {
         let route = |requested| {

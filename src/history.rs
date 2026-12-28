@@ -301,7 +301,9 @@ impl History {
         let mut file = options
             .open(&self.path)
             .map_err(|err| self.failure("opening", &err))?;
-        writeln!(file, "{line}").map_err(|err| self.failure("writing to", &err))?;
+        // One write for the line and its end, so that two clients cannot mix them.
+        file.write_all(format!("{line}\n").as_bytes())
+            .map_err(|err| self.failure("writing to", &err))?;
 
         self.prune()?;
         Ok(Recorded::Written)
