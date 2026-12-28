@@ -3748,9 +3748,14 @@ fn ctrl_c_right_after_the_partial_file_is_made_is_an_interrupted_export() {
 
 /// A client that takes no key any more cannot even be told to quit.
 #[test]
-fn a_key_reader_that_panics_is_heard_and_one_that_ends_is_not() {
+fn a_key_reader_that_ends_by_itself_is_heard_and_one_that_a_quit_ends_is_not() {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let watch = InputWatch(tx.clone());
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watching = || InputWatch {
+        tx: tx.clone(),
+        stop: Arc::clone(&stop),
+    };
+    let watch = watching();
     assert!(
         std::thread::spawn(move || {
             let _watch = watch;
@@ -3760,10 +3765,48 @@ fn a_key_reader_that_panics_is_heard_and_one_that_ends_is_not() {
         .is_err()
     );
     assert!(matches!(rx.try_recv(), Ok(Message::InputStopped)));
-    drop(InputWatch(tx));
+    drop(watching());
+    assert!(
+        matches!(rx.try_recv(), Ok(Message::InputStopped)),
+        "a terminal that gives an error leaves the client as deaf"
+    );
+    let watch = watching();
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    drop(watch);
     assert!(rx.try_recv().is_err(), "a quit ends the thread as well");
     for (kept, told) in [(true, "offers the text"), (false, "is lost")] {
         let next = input_stopped(kept).next_action.expect("what to do");
         assert!(next.contains(told), "{next}");
     }
+}
+
+/// A history that cannot be read looked empty, and one that cannot be written
+/// looked complete.
+#[tokio::test]
+async fn a_history_that_cannot_be_used_is_said() {
+    let folder = tempfile::tempdir().expect("a folder where the file should be");
+    let history = crate::history::History::at(folder.path(), 10);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (error_tx, mut error_rx) = mpsc::unbounded_channel();
+    let (work, worker) = spawn_history_worker(tx, error_tx);
+    let entry = crate::history::Entry::now(
+        "app@localhost/orders",
+        "orders",
+        "local",
+        "SELECT 1",
+        crate::history::Outcome::Succeeded,
+        Duration::ZERO,
+    );
+    work.send(HistoryWork::Load(history.clone())).expect("load");
+    work.send(HistoryWork::Record { history, entry })
+        .expect("record");
+    drop(work);
+    worker.await.expect("the worker goes on");
+    assert!(matches!(rx.try_recv(), Ok(Message::HistoryLoaded(entries)) if entries.is_empty()));
+    assert!(error_rx.try_recv().is_ok(), "the list is not simply empty");
+    let Ok(Message::HistoryRecorded { entry, recorded }) = rx.try_recv() else {
+        panic!("the record is answered");
+    };
+    assert!(entry.is_none());
+    assert!(recorded.note().expect("a note").contains("not be written"));
 }

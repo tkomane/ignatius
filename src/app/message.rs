@@ -1739,7 +1739,7 @@ pub enum Message {
         /// The place in the source, for a report.
         place: String,
     },
-    /// The thread that reads the keys panicked. The event loop ends the client.
+    /// The thread that reads the keys ended by itself. The event loop ends the client.
     InputStopped,
     /// An execution finished. Carries its job identity so a stale result from a
     /// superseded query can be recognised and discarded.

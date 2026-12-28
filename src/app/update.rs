@@ -21084,6 +21084,14 @@ fn stop_waiting(model: &mut Model, reason: &str) {
         // The rows on screen are still those of the last page that loaded.
         browser.request = loaded.clone();
     }
+    if let Some(open) = model.definition.as_mut().filter(|it| it.pending.is_some()) {
+        open.pending = None;
+        open.error = Some(reason.to_owned());
+    }
+    if model.pending_dependencies.take().is_some() {
+        // As when the lookup fails: the waiting palette would hide the message.
+        model.palette = None;
+    }
     say!(error: schema_diagram, server_activity, security_audit, schema_diff);
     say!(
         status_message: query_performance, index_advisor, wal_observability, connection_pool,

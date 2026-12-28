@@ -7037,8 +7037,7 @@ fn run_sync(
         if !args.dry_run
             && args.connection.environment.is_some()
             && src_target.environment.is_production()
-            && args.target_environment.is_none()
-            && !tgt_str.starts_with('@')
+            && tgt_target.environment == Environment::Unclassified
         {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
@@ -7046,7 +7045,11 @@ fn run_sync(
                 "checking whether sync can write to the destination",
             )
             .likely_cause("the production classification may have been meant for the destination")
-            .next_action("add --target-environment, for example --target-environment staging"));
+            .next_action(if tgt_str.starts_with('@') {
+                "set environment in the profile of the destination"
+            } else {
+                "say what the destination is with --target-environment, for example production or staging"
+            }));
         }
         if !args.dry_run && tgt_target.environment.is_production() && !args.confirm_production {
             return Err(Diagnostic::new(
