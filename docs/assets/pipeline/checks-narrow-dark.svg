@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 1096" width="390" height="1096" role="img" aria-labelledby="checks-narrow-dark-title checks-narrow-dark-desc">
+  <title id="checks-narrow-dark-title">What a change must pass</title>
+  <desc id="checks-narrow-dark-desc">20 jobs run on every pull request to main, in four groups. Does it work? Linux Ubuntu, Windows console too, macOS on Intel. With PostgreSQL? 14, 15, 16, 17, 18, 18 Unix socket. Is the code sound? Style format, lints, docs, Rust 1.90 oldest supported, Lockfile and completions, Release what it may hold. Is it safe? CodeQL Rust, CodeQL Python, CodeQL workflows, Crates and licences, Secrets all history, Workflows are valid, Workflows are secure. One red check holds the merge.</desc>
+  <defs>
+    <linearGradient id="ground-checks-narrow-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#201C18" />
+      <stop offset="52%" stop-color="#151310" />
+      <stop offset="100%" stop-color="#0E0C0A" />
+    </linearGradient>
+    <radialGradient id="shadow-checks-narrow-dark">
+      <stop offset="0%" stop-color="#040303" stop-opacity="0.55" />
+      <stop offset="60%" stop-color="#040303" stop-opacity="0.25" />
+      <stop offset="100%" stop-color="#040303" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="6.5" y="6.5" width="377" height="1083" rx="19.5" fill="url(#ground-checks-narrow-dark)" stroke="#544A40" />
+  <g fill="none" stroke="#6E6357" stroke-linecap="round" stroke-opacity="0.72"><path d="M 26 26 h 12 M 26 26 v 12" /><path d="M 26 1070 h 12 M 26 1070 v -12" /><path d="M 364 26 h -12 M 364 26 v 12" /><path d="M 364 1070 h -12 M 364 1070 v -12" /></g>
+  <text x="30" y="72" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="37" font-weight="500" letter-spacing="-0.6" fill="#FAF5EC">What a change</text>
+  <text x="30" y="115" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="37" font-weight="500" letter-spacing="-0.6" fill="#FAF5EC">must pass</text>
+  <text x="31" y="148" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="17" font-weight="400" font-style="italic" fill="#BDB3A6">One red check holds the merge.</text>
+  <text x="358" y="117" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="46" font-weight="500" letter-spacing="-1.5" text-anchor="end" fill="#8EC5BC">20</text>
+  <text x="357" y="148" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" text-anchor="end" fill="#BDB3A6">jobs</text>
+  <text x="30" y="206" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="23" font-weight="500" fill="#FAF5EC">Does it work?</text>
+  <text x="30" y="228" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">The test suite, on three systems</text>
+  <polygon points="30,252 43.6,244 357.6,244 344,252" fill="#6FA8A0" />
+  <polygon points="344,252 357.6,244 357.6,306 344,314" fill="#1C3835" />
+  <rect x="30" y="252" width="314" height="62" fill="#254642" />
+  <path d="M 30 252.5 H 344 L 357.6 244.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="82.33" y="282" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Linux</text>
+  <text x="82.33" y="301.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">Ubuntu</text>
+  <path d="M 148.27 244 L 134.67 252 V 314" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 136.07 253 V 314" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="187" y="282" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Windows</text>
+  <text x="187" y="301.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">console too</text>
+  <path d="M 252.93 244 L 239.33 252 V 314" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 240.73 253 V 314" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="291.67" y="282" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">macOS</text>
+  <text x="291.67" y="301.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">on Intel</text>
+  <text x="30" y="356" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="23" font-weight="500" fill="#FAF5EC">With PostgreSQL?</text>
+  <text x="30" y="378" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">The database tests, on a real server</text>
+  <polygon points="30,402 43.6,394 357.6,394 344,402" fill="#6FA8A0" />
+  <polygon points="344,402 357.6,394 357.6,456 344,464" fill="#1C3835" />
+  <rect x="30" y="402" width="314" height="62" fill="#254642" />
+  <path d="M 30 402.5 H 344 L 357.6 394.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="82.33" y="442.52" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="28" font-weight="500" text-anchor="middle" fill="#FAF5EC">14</text>
+  <path d="M 148.27 394 L 134.67 402 V 464" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 136.07 403 V 464" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="187" y="442.52" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="28" font-weight="500" text-anchor="middle" fill="#FAF5EC">15</text>
+  <path d="M 252.93 394 L 239.33 402 V 464" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 240.73 403 V 464" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="291.67" y="442.52" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="28" font-weight="500" text-anchor="middle" fill="#FAF5EC">16</text>
+  <polygon points="30,474 43.6,466 357.6,466 344,474" fill="#6FA8A0" />
+  <polygon points="344,474 357.6,466 357.6,528 344,536" fill="#1C3835" />
+  <rect x="30" y="474" width="314" height="62" fill="#254642" />
+  <path d="M 30 474.5 H 344 L 357.6 466.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="82.33" y="514.52" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="28" font-weight="500" text-anchor="middle" fill="#FAF5EC">17</text>
+  <path d="M 148.27 466 L 134.67 474 V 536" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 136.07 475 V 536" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="187" y="514.52" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="28" font-weight="500" text-anchor="middle" fill="#FAF5EC">18</text>
+  <path d="M 252.93 466 L 239.33 474 V 536" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 240.73 475 V 536" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="291.67" y="504" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="28" font-weight="500" text-anchor="middle" fill="#FAF5EC">18</text>
+  <text x="291.67" y="523.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">Unix socket</text>
+  <text x="30" y="578" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="23" font-weight="500" fill="#FAF5EC">Is the code sound?</text>
+  <text x="30" y="600" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">Style, the compiler, the release rules</text>
+  <polygon points="30,624 43.6,616 357.6,616 344,624" fill="#6FA8A0" />
+  <polygon points="344,624 357.6,616 357.6,678 344,686" fill="#1C3835" />
+  <rect x="30" y="624" width="314" height="62" fill="#254642" />
+  <path d="M 30 624.5 H 344 L 357.6 616.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="108.5" y="654" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Style</text>
+  <text x="108.5" y="673.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">format, lints, docs</text>
+  <path d="M 200.6 616 L 187 624 V 686" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 188.4 625 V 686" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="265.5" y="654" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Rust 1.90</text>
+  <text x="265.5" y="673.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">oldest supported</text>
+  <polygon points="30,696 43.6,688 357.6,688 344,696" fill="#6FA8A0" />
+  <polygon points="344,696 357.6,688 357.6,750 344,758" fill="#1C3835" />
+  <rect x="30" y="696" width="314" height="62" fill="#254642" />
+  <path d="M 30 696.5 H 344 L 357.6 688.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="108.5" y="726" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Lockfile</text>
+  <text x="108.5" y="745.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">and completions</text>
+  <path d="M 200.6 688 L 187 696 V 758" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 188.4 697 V 758" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="265.5" y="726" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Release</text>
+  <text x="265.5" y="745.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">what it may hold</text>
+  <text x="30" y="800" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="23" font-weight="500" fill="#FAF5EC">Is it safe?</text>
+  <text x="30" y="822" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">The code, what it uses and these checks</text>
+  <polygon points="30,846 43.6,838 357.6,838 344,846" fill="#6FA8A0" />
+  <polygon points="344,846 357.6,838 357.6,900 344,908" fill="#1C3835" />
+  <rect x="30" y="846" width="314" height="62" fill="#254642" />
+  <path d="M 30 846.5 H 344 L 357.6 838.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="82.33" y="876" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">CodeQL</text>
+  <text x="82.33" y="895.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">Rust</text>
+  <path d="M 148.27 838 L 134.67 846 V 908" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 136.07 847 V 908" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="187" y="876" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">CodeQL</text>
+  <text x="187" y="895.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">Python</text>
+  <path d="M 252.93 838 L 239.33 846 V 908" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 240.73 847 V 908" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="291.67" y="876" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">CodeQL</text>
+  <text x="291.67" y="895.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">workflows</text>
+  <polygon points="30,918 43.6,910 357.6,910 344,918" fill="#6FA8A0" />
+  <polygon points="344,918 357.6,910 357.6,972 344,980" fill="#1C3835" />
+  <rect x="30" y="918" width="314" height="62" fill="#254642" />
+  <path d="M 30 918.5 H 344 L 357.6 910.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="108.5" y="948" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Crates</text>
+  <text x="108.5" y="967.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">and licences</text>
+  <path d="M 200.6 910 L 187 918 V 980" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 188.4 919 V 980" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="265.5" y="948" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Secrets</text>
+  <text x="265.5" y="967.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">all history</text>
+  <polygon points="30,990 43.6,982 357.6,982 344,990" fill="#6FA8A0" />
+  <polygon points="344,990 357.6,982 357.6,1044 344,1052" fill="#1C3835" />
+  <rect x="30" y="990" width="314" height="62" fill="#254642" />
+  <path d="M 30 990.5 H 344 L 357.6 982.5" fill="none" stroke="#C4E6E0" stroke-width="1" />
+  <text x="108.5" y="1020" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Workflows</text>
+  <text x="108.5" y="1039.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">are valid</text>
+  <path d="M 200.6 982 L 187 990 V 1052" fill="none" stroke="#0A0908" stroke-width="1.4" />
+  <path d="M 188.4 991 V 1052" fill="none" stroke="#C4E6E0" stroke-width="0.7" stroke-opacity="0.5" />
+  <text x="265.5" y="1020" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18.5" font-weight="500" text-anchor="middle" fill="#FAF5EC">Workflows</text>
+  <text x="265.5" y="1039.9" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14" font-weight="400" text-anchor="middle" fill="#C9DEDA">are secure</text>
+</svg>

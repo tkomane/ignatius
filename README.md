@@ -7,7 +7,7 @@
 </picture>
 
 [![CI](https://github.com/tkomane/ignatius/actions/workflows/ci.yml/badge.svg)](https://github.com/tkomane/ignatius/actions/workflows/ci.yml)
-[![PostgreSQL 14-18](https://img.shields.io/badge/postgresql-14--18-25486B?labelColor=1B1917&logo=postgresql&logoColor=FAF5EC)](docs/support/compatibility.md)
+[![PostgreSQL 14-18](https://img.shields.io/badge/postgresql-14--18-25486B?labelColor=1B1917)](docs/support/compatibility.md)
 [![Telemetry: none](https://img.shields.io/badge/telemetry-none-144F63?labelColor=1B1917)](docs/security/data-handling.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-4B443C?labelColor=1B1917)](LICENSE)
 
@@ -151,7 +151,7 @@ Every area in [that plan](docs/architecture/pgadmin-parity-plan.md) now has an i
 
 - **Use by people who did not build it**, on real work and without help. Whatever stops them gets fixed.
 - **Testing by hand** in Warp, Windows Terminal and Linux desktop terminals, with VoiceOver and NVDA, and against live Entra, AWS and Google Cloud databases. Automated checks already run on macOS, Linux and Windows.
-- **A signed stable release** that you can verify, install and roll back. The test version is signed the same way.
+- **A signed stable release** that you can [verify](docs/operations/pipeline.md#verify-a-download), install and roll back. The test version is signed the same way.
 
 Two larger ideas are proposed for later: worksheets that keep the results of several statements together, and one search across commands, objects, saved queries and history.
 
@@ -231,6 +231,7 @@ read-only = true            # starts the session read-only, enforced by PostgreS
 | [Connecting](docs/reference/connecting.md) | [Data handling](docs/security/data-handling.md) | [Verification](docs/operations/verification.md) |
 | [Scripting and CI](docs/reference/cli.md) | [Threat model](docs/security/threat-model.md) | [Status](docs/status.md) |
 | [Privacy and recovery](docs/reference/privacy.md) | [Security policy](SECURITY.md) | [Changelog](CHANGELOG.md) |
+| [Verify a download](docs/operations/pipeline.md#verify-a-download) | [How it is built, tested and released](docs/operations/pipeline.md) | [Release guide](docs/operations/release.md) |
 
 ## License
 

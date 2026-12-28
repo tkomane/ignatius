@@ -232,7 +232,8 @@ jobs:
   integration:
     name: PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    # The slowest took 14 minutes, 6 of them to fetch the source from GitHub.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
