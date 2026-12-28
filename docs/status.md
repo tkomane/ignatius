@@ -9,11 +9,15 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 ## In short
 
-- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.2`.
+- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.3`.
 - `0.1.0-rc.2` has been a public test version since 27 December 2026
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
   [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27)).
   It replaces `0.1.0-rc.1` of 25 December, which has seven faults that are fixed since.
+- `0.1.0-rc.3` is prepared to replace it, and is not tagged or published yet. The owner
+  approved it on
+  [28 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28).
+  Its [notes](../release-notes/0.1.0-rc.3.md) say what changes for scripts.
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -63,13 +67,16 @@ below was found while fixing something else and is still open.
 
 ## Waiting for the owner
 
-1. The approval of `0.1.0` itself. Those for the test versions do not cover it.
+1. The tag of `0.1.0-rc.3`, for one exact commit, after both rehearsals on it. The
+   signing rehearsal writes to a public log and needs a yes too.
+   [Steps](operations/release.md#steps)
+2. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
-2. A trademark search, and whether to register a domain. The name stays, although another
+3. A trademark search, and whether to register a domain. The name stays, although another
    tool has the same command.
    [What was checked](product/landscape.md)
-3. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
-4. Whether the workbench may try out a routine that writes, with rollback on. Today
+4. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
+5. Whether the workbench may try out a routine that writes, with rollback on. Today
    PostgreSQL refuses it there.
    [Entry](status/archive/2026-12.md#the-routine-runner-works-with-procedures-and-writes---22-december-2026)
 
@@ -80,8 +87,9 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Use `0.1.0-rc.2` by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
-   with a screen reader. Record each in `docs/support/compatibility.md`.
+1. Use `0.1.0-rc.3`, once it is published, by hand in Warp, Windows Terminal and a Linux
+   desktop, and plain mode with a screen reader. Record each in
+   `docs/support/compatibility.md`.
 2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
 3. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.

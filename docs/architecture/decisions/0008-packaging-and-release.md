@@ -211,6 +211,17 @@ It is no record of the compilation, and the project claims no SLSA level.
 that run as the builder. It was not chosen, because the job that compiles every
 dependency would then hold the signing identity.
 
+## Owner approval of 0.1.0-rc.3 - 2026-12-28
+
+On 28 December 2026 the owner approved publishing `0.1.0-rc.3` as a public test
+version that replaces `0.1.0-rc.2`. The recorded reference is
+`approval:owner-2026-12-28-v0.1.0-rc.3`. It covers the same files, destination and
+conditions as the approval of `0.1.0-rc.1`. Making the tag `v0.1.0-rc.3` is a separate
+yes of the owner, for one exact commit on `main`. `0.1.0` still needs its own approval.
+
+It is the first version with GitHub's immutable releases switched on: its files and its
+tag are locked from the moment it is published, and a fault in it needs a new version.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,

@@ -252,6 +252,43 @@ fn the_newest_entry_of_the_changelog_is_the_one_of_this_version() {
     }
 }
 
+/// The versions with a hyphen that a text names, such as `0.1.0-rc.2` in an archive name.
+fn test_versions(text: &str) -> BTreeSet<&str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || ".-".contains(c)))
+        .flat_map(|word| {
+            word.match_indices("-rc.").filter_map(move |(at, _)| {
+                let core = word[..at].rsplit(['-', 'v']).next()?;
+                let digits = word[at + 4..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(word.len() - at - 4);
+                Some(&word[at - core.len()..at + 4 + digits])
+            })
+        })
+        .collect()
+}
+
+/// The notes are made from those of the version before. An older name that stays in them
+/// sends people to the wrong version, and compares with one that they do not have.
+#[test]
+fn the_notes_name_only_this_version_and_the_one_that_it_replaces() {
+    let sample = "`ignatius-0.1.0-rc.12-x86_64.zip`, v0.1.0-rc.3/a and 0.1.0-rc.2. Not 0.2.0";
+    let found: Vec<&str> = test_versions(sample).into_iter().collect();
+    assert_eq!(found, ["0.1.0-rc.12", "0.1.0-rc.2", "0.1.0-rc.3"]);
+
+    let changelog = read("CHANGELOG.md");
+    let titles = sections(&changelog);
+    let (before, _) = titles.get(2).expect("a version before this one");
+    let before = before.trim_matches(['[', ']']);
+    let notes = read(&format!("release-notes/{VERSION}.md"));
+    for version in test_versions(&notes) {
+        assert!(
+            version == VERSION || version == before,
+            "the notes of {VERSION} name {version}, and {before} came before it"
+        );
+    }
+    assert!(!notes.contains(['\u{2013}', '\u{2014}']), "a long dash");
+}
+
 /// `release-publish.yml` refuses a version without this, but only when the tag exists
 /// and is signed. The approval belongs into the change that prepares the version.
 #[test]

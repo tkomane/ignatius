@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+## [0.1.0-rc.3]
+
+28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.
+
 - Fixed: `Ctrl+C` right after `query --output` had made its `.partial` file could end the client there, without the message and exit `9` of an interrupted export. The statement is now cancelled and the partial file is named, as later in the export.
 - Fixed: In `query` and plain mode, a `Ctrl+C` that reached the server between two steps of a statement, such as the check before one with parameters, stopped nothing, and later presses did not help. PostgreSQL is now asked again every second until the statement ends.
 - Fixed: `Ctrl+C` just before `ignatius backup` started `pg_dump` could leave an empty `.partial` file, which the next backup asked you to remove. The backup now removes it, and exits `8`. A `Ctrl+C` that ends `pg_dump` at once is no longer reported as an error of `pg_dump`.
@@ -70,7 +74,7 @@ source can generate user-facing notes.
 - Changed: `ignatius snippet add` refuses a name that you already use, and replaces your snippet only with `--force`. It replaced it without a word. It leaves the target of a link alone, refuses a name that could not be removed later, and keeps a title or description of several lines out of the SQL.
 - Fixed: Tags of saved queries and descriptions of snippets are redacted like the texts beside them.
 - Fixed: `ignatius docs` says that the document is incomplete when a schema has more than 5000 indexes, constraints, policies or references, and writes links and Mermaid diagrams that work for names with `_`, spaces or parentheses. `ignatius diagram` no longer shows a foreign key as one-to-one because of a partial unique index.
-- Fixed: `index-advisor` suggests different names for indexes whose long names PostgreSQL would cut to the same 63 bytes. `mask-rules` no longer takes an `author` column for a secret.
+- Fixed: The index advisor screen suggests different names for indexes whose long names PostgreSQL would cut to the same 63 bytes. `mask-rules` no longer takes an `author` column for a secret.
 - Changed: `ignatius maintain` refuses `--output` and `--format json` for `vacuum`, `analyze` and `reindex`, which ignored them.
 - Fixed: `listen --format plain` escapes control characters on a terminal. Files and pipes get each payload as it was sent. Names of migrations are escaped wherever `migrate` prints them.
 - Fixed: A filter in `browse` and the data browser takes column names in double quotes that hold an apostrophe or a parenthesis.

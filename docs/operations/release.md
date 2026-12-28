@@ -36,6 +36,10 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
+**Prepared on 28 December 2026, not tagged and not published:** `0.1.0-rc.3`
+([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28),
+[notes](../../release-notes/0.1.0-rc.3.md)). The newest published version is the next one.
+
 **Published on 27 December 2026** at 23:57 SAST: the tag `v0.1.0-rc.2` on
 `e002ecac99e4e590500cd4e81b912f8b77e47af6` built `ci/52169787512-1`, which became the
 pre-release `0.1.0-rc.2` with 23 files. It replaces `0.1.0-rc.1`. The same commit was
@@ -203,7 +207,8 @@ source.
 
    `ATTEMPT` is the last number in the name of the retained aggregate
    artifact. For a rehearsal use `--ref main` and a run dispatched on `main`;
-   its signature names `main` and is never promoted. Signing writes to a public
+   its signature names `main` and is never promoted. `main` may have moved on since that
+   run: `source_revision` stays the commit that was built. Signing writes to a public
    transparency log, so a rehearsal needs the owner's yes as well. The workflow
    has three jobs:
    - The first can only read. It runs `manifest verify` and `sbom candidate bind`,
@@ -1296,7 +1301,8 @@ work for this project accepts branches only.
    ~~~
 
 4. Read the list of files in the run summary. Then run the same command with
-   `-f publish=true`.
+   `-f publish=true`. Nothing can be corrected after that: GitHub locks the files and the
+   tag when the draft becomes public. Only the notes can still be edited.
 
 A version with a hyphen becomes a pre-release, which GitHub never shows as the
 latest release. If the last job stops after it made a draft, the draft stays, and
@@ -1354,7 +1360,8 @@ When an advisory is reported:
    ```bash
    cargo xtask verify
    ```
-4. Run the non-publishing release rehearsal against the exact patched source.
+4. Run the non-publishing release rehearsal on `main` while the patch is its newest
+   commit. The workflow takes no commit, and only a rehearsal on `main` can be signed.
    It produces archives and CycloneDX inventories for macOS, Windows, and Linux.
 5. Obtain the owner's authorization for the exact tag and release actions.
    The tag-triggered workflow also stops at candidate preparation. Follow
@@ -1412,11 +1419,24 @@ ensure compromised identities cannot publish or validate releases:
    the tests on Windows and macOS. If the commit has no such runs, do not tag it. Confirm
    too that this commit passed on Apple silicon: either the status `Tests on Apple silicon`
    from the [owner's Mac](mac-check.md) is green on it, or a run of `macos.yml` started by
-   hand on it passed. If GitHub has no such Mac, start it again.
+   hand on it passed (`gh workflow run macos.yml --ref main`). If GitHub has no such Mac,
+   start it again.
 4. Confirm `docs/support/compatibility.md` matches reality, especially the tested
    server versions and the unsupported parameter list.
 5. Rehearse both release workflows on that commit of `main`, then tag it. One
-   tag, one version, one changelog entry.
+   tag, one version, one changelog entry. `release.yml` and `macos.yml` take no commit:
+   started by hand they use the newest one of `main`. So merge nothing between this
+   version and the start of both, and compare the commit of each run with the one to tag.
+
+   ~~~sh
+   gh workflow run release.yml --ref main
+   ~~~
+
+   When it has passed and the owner has said yes to the public log entry, start
+   `release-sign.yml` with `--ref main` as in
+   [step 4 of the checklist](#owner-release-decision-checklist-adr-0008). No release
+   workflow uses a build cache, so the builds on Intel Macs take 12 to 20 minutes longer
+   than they did for `0.1.0-rc.2`.
 6. Build artefacts in CI for each target from that tagged commit.
 7. Re-verify all three target bundles, aggregate their records and exact bytes,
    and inspect the retained twelve-file scope, including one inventory per target.
