@@ -73,20 +73,32 @@ fn not_runnable(tool: &str, error: &std::io::Error) -> Diagnostic {
 /// Ctrl+C reaches the tool too, which then cancels its own statement. Waiting for
 /// it is what lets the caller clean up and say what is left. A second Ctrl+C ends
 /// the tool.
+///
+/// `prepare` names the command. It may make the file that the tool writes: Ctrl+C no
+/// longer ends the client by then, and comes back as an error before the tool starts.
 pub(super) fn run_tool(
-    (tool, args, environment): &ToolCommand,
+    prepare: impl FnOnce() -> Result<ToolCommand, Diagnostic>,
     err: &mut impl Write,
     mut read: impl FnMut(&str),
 ) -> Result<Ended, Diagnostic> {
-    let mut process = std::process::Command::new(tool);
-    process.args(args).stderr(Stdio::piped());
-    set_environment(&mut process, environment);
-
     runtime()?.block_on(async {
         let mut stop = interrupts()?;
+        let (tool, args, environment) = prepare()?;
+        // A signal shows only once the runtime has waited for something.
+        let pressed = tokio::time::timeout(Duration::from_millis(1), stop.recv()).await;
+        if pressed.is_ok() {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                format!("cancelled before {tool} started"),
+                "running the PostgreSQL client tools",
+            ));
+        }
+        let mut process = std::process::Command::new(&tool);
+        process.args(&args).stderr(Stdio::piped());
+        set_environment(&mut process, &environment);
         let mut child = tokio::process::Command::from(process)
             .spawn()
-            .map_err(|error| not_runnable(tool, &error))?;
+            .map_err(|error| not_runnable(&tool, &error))?;
         let mut interrupted = false;
         if let Some(stderr) = child.stderr.take() {
             let mut lines = BufReader::new(stderr).split(b'\n');

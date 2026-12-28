@@ -5098,10 +5098,13 @@ pub(crate) async fn export_once_with_reservation_reported(
     mut writer: crate::cli::output::StreamWriter,
 ) -> Reported<Result<ExportOutcome, Diagnostic>> {
     let connected = connect_for(&target, config, &sql).await;
-    let reserved = connected
-        .value
-        .and_then(|ready| reserve_export().map(|export| (ready, export)));
-    let ((session, in_transaction), mut export) = match reserved {
+    // Listening starts before there is a file, so that no Ctrl+C can end the client
+    // and leave one behind without a word.
+    let reserved = connected.value.and_then(|ready| {
+        let stop = super::interrupts()?;
+        Ok((ready, stop, reserve_export()?))
+    });
+    let ((session, in_transaction), mut stop, mut export) = match reserved {
         Ok(ready) => ready,
         Err(error) => {
             return Reported {
@@ -5127,16 +5130,15 @@ pub(crate) async fn export_once_with_reservation_reported(
                 None => session.stream_reported(&sql, &mut sink).await,
             }
         };
-        tokio::pin!(stream);
-        tokio::select! {
-            result = &mut stream => result,
-            signal = tokio::signal::ctrl_c() => {
-                if signal.is_ok() {
-                    let _ = cancel.cancel().await;
-                }
-                stream.await
+        let interrupted = async {
+            if stop.recv().await.is_none() {
+                std::future::pending::<()>().await;
             }
-        }
+        };
+        run_until_interrupted(stream, interrupted, async || {
+            let _ = cancel.cancel().await;
+        })
+        .await
     };
     if in_transaction
         && outcome.value.is_ok()

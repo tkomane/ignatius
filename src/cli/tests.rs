@@ -2836,3 +2836,46 @@ fn a_partition_plan_needs_every_partition_of_the_table() {
     let refusal = partition_to_plan(&snapshot, "s", "events").expect_err("cut short");
     assert!(refusal.headline.contains("more than 5000"), "{refusal:?}");
 }
+
+/// A backup makes its file while the tool is being prepared. A Ctrl+C there comes back
+/// as an error, which lets the backup remove the file, and the tool never starts.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_before_a_client_tool_starts_comes_back_and_starts_nothing() {
+    use std::process::Command;
+
+    const MARKER: &str = "IGNATIUS_EARLY_CTRL_C_TOOL";
+    // The signal goes to a process of its own, because it ends one that is not listening.
+    if let Some(marker) = std::env::var_os(MARKER) {
+        let prepare = || {
+            let sent = Command::new("kill")
+                .args(["-INT", &std::process::id().to_string()])
+                .status()
+                .expect("press Ctrl+C");
+            assert!(sent.success());
+            let marker = marker.to_string_lossy().into_owned();
+            Ok(("touch".to_owned(), vec![marker], Vec::new()))
+        };
+        let Err(stopped) = client_tools::run_tool(prepare, &mut Vec::new(), |_| {}) else {
+            panic!("the tool ran");
+        };
+        assert_eq!(stopped.kind, DiagnosticKind::Cancelled);
+        assert_eq!(stopped.headline, "cancelled before touch started");
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("a directory");
+    let marker = directory.path().join("started");
+    let child = Command::new(std::env::current_exe().expect("this test"))
+        .args([
+            "--exact",
+            "cli::tests::ctrl_c_before_a_client_tool_starts_comes_back_and_starts_nothing",
+        ])
+        .env(MARKER, &marker)
+        .output()
+        .expect("run the tool");
+    let said = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success(), "{:?}: {said}", child.status);
+    assert!(said.contains("1 passed"), "{said}");
+    assert!(!marker.exists());
+}

@@ -3659,3 +3659,69 @@ fn notice_that_c_cleared_is_gone_before_the_next_key_is_handled() {
         assert_eq!(channels, ["events"]);
     });
 }
+
+/// A Ctrl+C between the partial file and the first row stops the statement and is
+/// reported. It used to end the client there, which left the file without a word.
+#[cfg(unix)]
+#[allow(clippy::print_stderr)]
+#[test]
+fn ctrl_c_right_after_the_partial_file_is_made_is_an_interrupted_export() {
+    use std::process::Command;
+
+    const DESTINATION: &str = "IGNATIUS_EARLY_CTRL_C_EXPORT";
+    const REPORTED: &str = "the export was interrupted";
+    let Some(target) = fixture_target() else {
+        return;
+    };
+
+    // The signal goes to a process of its own, because it ends one that is not listening.
+    if let Some(destination) = std::env::var_os(DESTINATION) {
+        let options = crate::cli::output::OutputOptions {
+            format: crate::cli::output::Format::Csv,
+            ..Default::default()
+        };
+        let ended = tokio::runtime::Runtime::new().expect("a runtime").block_on(
+            export_once_with_reservation_reported(
+                target,
+                &Config::default(),
+                "SELECT pg_sleep(60)".to_owned(),
+                None,
+                || {
+                    let export = crate::query::export::Export::create(
+                        std::path::Path::new(&destination),
+                        false,
+                    )?;
+                    let sent = Command::new("kill")
+                        .args(["-INT", &std::process::id().to_string()])
+                        .status()
+                        .expect("press Ctrl+C");
+                    assert!(sent.success());
+                    Ok(export)
+                },
+                crate::cli::output::StreamWriter::new(options).expect("CSV streams"),
+            ),
+        );
+        match ended.value {
+            Ok(ExportOutcome::Interrupted { reason, .. }) => {
+                assert_eq!(reason.kind, DiagnosticKind::Cancelled, "{reason:?}");
+                eprintln!("{REPORTED}");
+            }
+            other => panic!("not an interrupted export: {other:?}"),
+        }
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("a directory");
+    let child = Command::new(std::env::current_exe().expect("this test"))
+        .args([
+            "--exact",
+            "cli::interactive::tests::ctrl_c_right_after_the_partial_file_is_made_is_an_interrupted_export",
+            "--nocapture",
+        ])
+        .env(DESTINATION, directory.path().join("rows.csv"))
+        .output()
+        .expect("run the export");
+    let said = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "{:?}: {said}", child.status);
+    assert!(said.contains(REPORTED), "{said}");
+}

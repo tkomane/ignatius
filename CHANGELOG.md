@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: `Ctrl+C` right after `query --output` had made its `.partial` file could end the client there, without the message and exit `9` of an interrupted export. The statement is now cancelled and the partial file is named, as later in the export.
+- Fixed: `Ctrl+C` just before `ignatius backup` started `pg_dump` could leave an empty `.partial` file, which the next backup asked you to remove. The backup now removes it, and exits `8`.
 - Improved: Behind a proxy that pools by transaction, such as PgBouncer, a typed `SET` stays on the server session and reaches the proxy's other clients. The workbench, plain mode, `query`, `analytics` and `runbook` now warn when that happens, and name `SET LOCAL`. They also warn for `RESET`, `set_config`, `SET ROLE`, `LISTEN`, `PREPARE`, temporary objects, session advisory locks and cursors `WITH HOLD`. The SQL is sent as before. With `--format json`, `query` puts the warning on stderr as `shared_session_warning`.
 - Improved: Supavisor, PgCat and Pgpool-II were tried as poolers beside PgBouncer ([what each does](docs/support/compatibility.md#connection-poolers)).
 - Fixed: The row of counts at the top of the workbench screens is no longer cut in a narrow terminal. It goes on in a second row, as the keys at the bottom do. At 80x24 the server config, query performance, index advisor, WAL stats, connection pool, data masking, data sync and test data generator lost their last counts, and other screens did with long values. In a window too small for every row, the last one says how many counts are missing, and a warning such as `[WRITES: ALLOWED]` stays.
