@@ -1342,3 +1342,102 @@ fn select_preferred_connect_diagnostic_keeps_tls_and_auth_over_trailing_connecti
     assert_eq!(chosen_conn_chain.kind, DiagnosticKind::Connection);
     assert_eq!(chosen_conn_chain.headline, "connection refused (2)");
 }
+
+#[test]
+fn maintenance_session_guards_refuse_read_only_and_unconfirmed_production() {
+    use crate::connection::Environment;
+    use crate::ops::{MaintenanceKind, MaintenanceOptions, ReindexScope};
+
+    let info = |environment: Environment, read_only: bool| SessionInfo {
+        target: "postgres://reader@127.0.0.1:5432/app".into(),
+        database: "app".into(),
+        user: "reader".into(),
+        server_version: "18.7".into(),
+        backend_pid: "42".into(),
+        search_path: "\"$user\", public".into(),
+        read_only,
+        tls: TlsState::Disabled,
+        environment,
+        statement_timeout: None,
+        lock_timeout: None,
+        idle_in_transaction_session_timeout: None,
+    };
+
+    let kinds = [
+        MaintenanceKind::Vacuum {
+            full: false,
+            freeze: false,
+            verbose: false,
+            analyze: false,
+        },
+        MaintenanceKind::Vacuum {
+            full: true,
+            freeze: false,
+            verbose: false,
+            analyze: false,
+        },
+        MaintenanceKind::Analyze { verbose: false },
+        MaintenanceKind::Reindex {
+            concurrently: false,
+            scope: ReindexScope::Table,
+        },
+        MaintenanceKind::Reindex {
+            concurrently: true,
+            scope: ReindexScope::Table,
+        },
+        MaintenanceKind::Cluster { verbose: false },
+    ];
+
+    let ro = info(Environment::Local, true);
+    for kind in &kinds {
+        let err = check_maintenance_session_guards(
+            &ro,
+            &MaintenanceOptions {
+                kind: kind.clone(),
+                target: Some("orders".into()),
+                confirm_production: true,
+            },
+        )
+        .expect_err("read-only session must refuse every maintenance kind");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(err.headline.contains("read-only"), "{}", err.headline);
+        assert!(
+            err.likely_cause
+                .as_deref()
+                .unwrap_or_default()
+                .contains("default_transaction_read_only"),
+            "{:?}",
+            err.likely_cause
+        );
+    }
+
+    let prod_rw = info(Environment::Production, false);
+    for kind in &kinds {
+        let res = check_maintenance_session_guards(
+            &prod_rw,
+            &MaintenanceOptions {
+                kind: kind.clone(),
+                target: Some("orders".into()),
+                confirm_production: false,
+            },
+        );
+        if kind.needs_production_confirmation() {
+            let err = res.expect_err("locking maintenance must require production confirmation");
+            assert_eq!(err.kind, DiagnosticKind::Usage);
+            assert!(err.headline.starts_with("refusing "), "{}", err.headline);
+        } else {
+            assert!(res.is_ok(), "{kind:?} should not require confirmation");
+        }
+        assert!(
+            check_maintenance_session_guards(
+                &prod_rw,
+                &MaintenanceOptions {
+                    kind: kind.clone(),
+                    target: Some("orders".into()),
+                    confirm_production: true,
+                },
+            )
+            .is_ok()
+        );
+    }
+}

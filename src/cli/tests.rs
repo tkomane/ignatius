@@ -2847,6 +2847,112 @@ fn runbook_production_write_guard_refuses_unconfirmed_writes_and_allows_reads() 
 }
 
 #[test]
+fn maintain_guards_refuse_read_only_and_unconfirmed_production_before_connecting() {
+    let target = |environment: &str, read_only: bool| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            read_only,
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+    let local_ro = target("local", true);
+    let prod_rw = target("production", false);
+    let prod_ro = target("production", true);
+
+    let vacuum_plain = MaintainAction::Vacuum {
+        table: Some("orders".into()),
+        full: false,
+        freeze: false,
+        verbose: false,
+        analyze: false,
+    };
+    let vacuum_full = MaintainAction::Vacuum {
+        table: Some("orders".into()),
+        full: true,
+        freeze: false,
+        verbose: false,
+        analyze: false,
+    };
+    let analyze = MaintainAction::Analyze {
+        table: Some("orders".into()),
+        verbose: false,
+    };
+    let reindex_blocking = MaintainAction::Reindex {
+        target: Some("orders".into()),
+        concurrently: false,
+        schema: false,
+        database: false,
+    };
+    let reindex_concurrent = MaintainAction::Reindex {
+        target: Some("orders".into()),
+        concurrently: true,
+        schema: false,
+        database: false,
+    };
+
+    // Progress is read-only and stays allowed on both read-only and production targets.
+    assert!(check_maintenance_guards(&local_ro, &MaintainAction::Progress, false).is_ok());
+    assert!(check_maintenance_guards(&prod_ro, &MaintainAction::Progress, false).is_ok());
+
+    // Every mutating maintenance action is refused on read-only targets, even with --confirm-production.
+    for action in [
+        &vacuum_plain,
+        &vacuum_full,
+        &analyze,
+        &reindex_blocking,
+        &reindex_concurrent,
+    ] {
+        for confirm in [false, true] {
+            let err = check_maintenance_guards(&local_ro, action, confirm)
+                .expect_err("read-only target must refuse maintenance");
+            assert_eq!(err.kind, DiagnosticKind::Usage);
+            assert!(err.headline.contains("read-only"), "{}", err.headline);
+            assert!(
+                err.likely_cause
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("default_transaction_read_only"),
+                "{:?}",
+                err.likely_cause
+            );
+        }
+    }
+
+    // Production locking operations require --confirm-production.
+    let err = check_maintenance_guards(&prod_rw, &vacuum_full, false)
+        .expect_err("VACUUM FULL must require confirmation on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(
+        err.headline
+            .contains("refusing VACUUM FULL against production"),
+        "{}",
+        err.headline
+    );
+    assert!(check_maintenance_guards(&prod_rw, &vacuum_full, true).is_ok());
+
+    let err = check_maintenance_guards(&prod_rw, &reindex_blocking, false)
+        .expect_err("non-concurrent REINDEX must require confirmation on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(
+        err.headline
+            .contains("refusing non-concurrent REINDEX against production"),
+        "{}",
+        err.headline
+    );
+    assert!(check_maintenance_guards(&prod_rw, &reindex_blocking, true).is_ok());
+    assert!(check_maintenance_guards(&prod_rw, &reindex_concurrent, false).is_ok());
+    assert!(check_maintenance_guards(&prod_rw, &analyze, false).is_ok());
+}
+
+#[test]
 fn one_captured_plan_shows_the_names_in_it_escaped() {
     let plan = r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"orders",
         "Index Name":"i\u001b]0;pwned\u0007\u009b","Startup Cost":0.0,"Total Cost":1.0,"Plan Rows":1},

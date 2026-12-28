@@ -5856,6 +5856,103 @@ fn write_maintenance_outcome(
     writeln!(out, "{}", result.message).map_err(io_diagnostic)
 }
 
+fn check_maintenance_guards(
+    target: &crate::connection::ConnectionTarget,
+    action: &MaintainAction,
+    confirm_production: bool,
+) -> Result<(), Diagnostic> {
+    let kind = match action {
+        MaintainAction::Progress => return Ok(()),
+        MaintainAction::Vacuum {
+            full,
+            freeze,
+            verbose,
+            analyze,
+            ..
+        } => crate::ops::MaintenanceKind::Vacuum {
+            full: *full,
+            freeze: *freeze,
+            verbose: *verbose,
+            analyze: *analyze,
+        },
+        MaintainAction::Analyze { verbose, .. } => {
+            crate::ops::MaintenanceKind::Analyze { verbose: *verbose }
+        }
+        MaintainAction::Reindex {
+            concurrently,
+            schema,
+            database,
+            ..
+        } => {
+            let scope = if *database {
+                crate::ops::ReindexScope::Database
+            } else if *schema {
+                crate::ops::ReindexScope::Schema
+            } else {
+                crate::ops::ReindexScope::Table
+            };
+            crate::ops::MaintenanceKind::Reindex {
+                concurrently: *concurrently,
+                scope,
+            }
+        }
+    };
+
+    if target.read_only {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing {} when read-only was asked for",
+                kind.display_name()
+            ),
+            "executing maintenance command",
+        )
+        .likely_cause(
+            "PostgreSQL executes VACUUM, ANALYZE, REINDEX, and CLUSTER even when \
+             default_transaction_read_only = on, so the server would not refuse it",
+        )
+        .next_action(
+            "leave out --read-only, or use a profile without read-only, if maintenance is intended",
+        ));
+    }
+
+    if target.environment.is_production()
+        && kind.needs_production_confirmation()
+        && !confirm_production
+    {
+        return match kind {
+            crate::ops::MaintenanceKind::Vacuum { .. } => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "refusing VACUUM FULL against production database without confirmation",
+                "executing maintenance command",
+            )
+            .likely_cause(
+                "VACUUM FULL acquires AccessExclusiveLock, blocking concurrent reads and writes",
+            )
+            .next_action("pass --confirm-production to confirm table-locking maintenance")),
+            crate::ops::MaintenanceKind::Reindex { .. } => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "refusing non-concurrent REINDEX against production database without confirmation",
+                "executing maintenance command",
+            )
+            .likely_cause("REINDEX without CONCURRENTLY locks out concurrent reads and writes")
+            .next_action("pass --concurrently or --confirm-production")),
+            _ => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!(
+                    "refusing {} against production database without confirmation",
+                    kind.display_name()
+                ),
+                "executing maintenance command",
+            )
+            .likely_cause("it acquires AccessExclusiveLock, blocking concurrent reads and writes")
+            .next_action("pass --confirm-production to confirm table-locking maintenance")),
+        };
+    }
+
+    Ok(())
+}
+
 fn run_maintain(
     args: &MaintainArgs,
     paths: &Paths,
@@ -5919,6 +6016,7 @@ fn run_maintain(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    check_maintenance_guards(&target, &args.action, args.confirm_production)?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
@@ -5956,19 +6054,6 @@ fn run_maintain(
                 verbose: *verbose,
                 analyze: *analyze,
             };
-            if target.environment.is_production()
-                && kind.needs_production_confirmation()
-                && !args.confirm_production
-            {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    "refusing VACUUM FULL against production database without confirmation",
-                    "executing maintenance command",
-                )
-                .likely_cause("VACUUM FULL acquires AccessExclusiveLock, blocking concurrent reads and writes")
-                .next_action("pass --confirm-production to confirm table-locking maintenance"));
-            }
-
             let opts = crate::ops::MaintenanceOptions {
                 kind,
                 target: table.clone(),
@@ -6015,20 +6100,6 @@ fn run_maintain(
                 concurrently: *concurrently,
                 scope,
             };
-
-            if target.environment.is_production()
-                && kind.needs_production_confirmation()
-                && !args.confirm_production
-            {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    "refusing non-concurrent REINDEX against production database without confirmation",
-                    "executing maintenance command",
-                )
-                .likely_cause("REINDEX without CONCURRENTLY locks out concurrent reads and writes")
-                .next_action("pass --concurrently or --confirm-production"));
-            }
-
             let opts = crate::ops::MaintenanceOptions {
                 kind,
                 target: reindex_target.clone(),

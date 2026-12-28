@@ -2993,6 +2993,7 @@ impl Session {
         &self,
         options: &crate::ops::MaintenanceOptions,
     ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
+        check_maintenance_session_guards(&self.info, options)?;
         let mut options = options.clone();
         if options.target.is_none()
             && matches!(
@@ -3016,23 +3017,6 @@ impl Session {
         let sql = crate::ops::build_maintenance_sql(&options).map_err(|e| {
             Diagnostic::new(DiagnosticKind::Usage, e, "validating maintenance options")
         })?;
-        // The CLI and the workbench ask first. This is the backstop for a
-        // caller that did not.
-        if self.info.environment.is_production()
-            && options.kind.needs_production_confirmation()
-            && !options.confirm_production
-        {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "refusing {} against a production database without confirmation",
-                    options.kind.display_name()
-                ),
-                "executing maintenance command",
-            )
-            .likely_cause("it takes AccessExclusiveLock, which blocks concurrent reads and writes")
-            .next_action("confirm the operation for production, then run it again"));
-        }
 
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
@@ -4734,6 +4718,48 @@ fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Dia
          streaming export as csv, tsv, ndjson or insert, or select a smaller value.",
     )
     .technical("Limit", limit.to_string())
+}
+
+/// Refuses maintenance when the session is read-only or when a locking
+/// operation targets production without confirmation.
+///
+/// The CLI and the workbench check first; this is the backstop for any caller
+/// that reaches [`Session::execute_maintenance`] directly.
+fn check_maintenance_session_guards(
+    info: &SessionInfo,
+    options: &crate::ops::MaintenanceOptions,
+) -> Result<(), Diagnostic> {
+    if info.read_only {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing {} on a read-only session",
+                options.kind.display_name()
+            ),
+            "executing maintenance command",
+        )
+        .likely_cause(
+            "PostgreSQL executes VACUUM, ANALYZE, REINDEX, and CLUSTER even when \
+             default_transaction_read_only = on, so the server would not refuse it",
+        )
+        .next_action("connect without read-only mode to run maintenance"));
+    }
+    if info.environment.is_production()
+        && options.kind.needs_production_confirmation()
+        && !options.confirm_production
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing {} against a production database without confirmation",
+                options.kind.display_name()
+            ),
+            "executing maintenance command",
+        )
+        .likely_cause("it takes AccessExclusiveLock, which blocks concurrent reads and writes")
+        .next_action("confirm the operation for production, then run it again"));
+    }
+    Ok(())
 }
 
 /// Opens a session, applying the resolved target's policy.
