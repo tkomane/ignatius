@@ -20659,6 +20659,91 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
 }
 
 #[test]
+fn the_data_browser_sorts_by_the_selected_column_and_keeps_selection_on_reload() {
+    let page = || {
+        let columns = vec!["id".to_owned(), "amount".to_owned(), "status".to_owned()];
+        crate::postgres::crud::BrowsePageResult {
+            page: crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns: columns.clone(),
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![
+                    Some("1".into()),
+                    Some("10".into()),
+                    Some("open".into()),
+                ]],
+                page_size: 50,
+                has_more: false,
+                has_prev: false,
+                next_cursor: None,
+                prev_cursor: None,
+                key_reach: crate::crud::KeyReach::OneRow,
+            },
+            result_set: crate::query::result::ResultSet::new(columns, 50),
+            sql: String::new(),
+            has_more: false,
+            next_cursor: None,
+            prev_cursor: None,
+        }
+    };
+    let press = |model: &mut Model, action: Action| {
+        update(model, Message::Action(action))
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::LoadBrowsePage { request, browse } => Some((request, browse)),
+                _ => None,
+            })
+    };
+    let answer = |model: &mut Model, request| {
+        update(
+            model,
+            Message::BrowsePageLoaded {
+                request,
+                result: Box::new(Ok(page())),
+            },
+        );
+    };
+
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+    update(&mut model, Message::Action(Action::DataBrowser));
+    let initial_request = model.data_browser_request;
+    answer(&mut model, initial_request);
+
+    // First press on the default PK column flips displayed ASC to DESC.
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("sort pk");
+    assert_eq!(req.sort_column.as_deref(), Some("id"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Desc);
+    answer(&mut model, request);
+
+    // Pressing s again on the same column flips back to ASC.
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("flip pk");
+    assert_eq!(req.sort_column.as_deref(), Some("id"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Asc);
+    answer(&mut model, request);
+
+    // Moving right to amount and pressing s switches sort column and starts ASC.
+    press(&mut model, Action::Move(Direction::Right));
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("sort amount");
+    assert_eq!(req.sort_column.as_deref(), Some("amount"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Asc);
+    answer(&mut model, request);
+
+    // Reloading keeps the selected column so pressing s again flips amount to DESC.
+    assert_eq!(model.data_browser.as_ref().unwrap().selected_col, 1);
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("flip amount");
+    assert_eq!(req.sort_column.as_deref(), Some("amount"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Desc);
+    answer(&mut model, request);
+
+    // Moving right to status switches again to status ASC.
+    press(&mut model, Action::Move(Direction::Right));
+    let (_request, req) = press(&mut model, Action::Insert('s')).expect("sort status");
+    assert_eq!(req.sort_column.as_deref(), Some("status"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Asc);
+}
+
+#[test]
 fn a_report_screen_says_which_part_could_not_be_read() {
     let missing =
         |part: &str| crate::telemetry::missing::MissingPart::new(part, "permission denied");
