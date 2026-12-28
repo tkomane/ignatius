@@ -671,6 +671,49 @@ fn a_copy_names_the_switch_only_when_the_switch_is_the_reason() {
     }
 }
 
+/// The answer to a confirmed copy comes after the key, and an error, a failed
+/// transaction or expanded rows can stand where it is normally drawn. A copy that is
+/// not acknowledged looks like a copy that was not made.
+#[test]
+fn a_confirmed_copy_is_answered_where_the_user_can_see_it() {
+    let mut asked = Vec::new();
+    for (name, mut open) in states() {
+        open.focus = Focus::Results;
+        open.clipboard_osc52 = true;
+        chord(&mut open, 'c');
+        let Some(pending) = &open.pending_copy else {
+            continue;
+        };
+        let (bytes, characters) = (pending.bytes, pending.characters);
+        let mut stale = open.clone();
+        asked.push(name);
+
+        let effects = press(&mut open, Action::Activate);
+        assert!(
+            matches!(effects[..], [Effect::CopyValue { .. }]),
+            "{name}: {effects:?}"
+        );
+        update(&mut open, Message::ClipboardSent { bytes, characters });
+        let shown = screen(&open);
+        assert_eq!(shown.matches("Sent 1 bytes").count(), 1, "{name}\n{shown}");
+
+        // Another result took the place of the one that the question was about.
+        stale.pending_copy.as_mut().expect("a question").result_job = JobId(999);
+        assert!(press(&mut stale, Action::Activate).is_empty(), "{name}");
+        let shown = screen(&stale);
+        let refused = shown.matches("The selected result changed").count();
+        assert_eq!(refused, 1, "{name}\n{shown}");
+    }
+    for name in [
+        "rows",
+        "expanded rows",
+        "a failed transaction over rows",
+        "an error over rows",
+    ] {
+        assert!(asked.contains(&name), "{name}: no copy was offered");
+    }
+}
+
 /// The keys that ask for the table first really have nothing to show beside expanded
 /// rows, and leave the table as it was.
 #[test]
