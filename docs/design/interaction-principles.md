@@ -116,7 +116,7 @@ and hover remain unbound with no context menus, preventing gestures from
 conflicting with platform window management or terminal conventions.
 
 **Formatting is a local, reversible edit.** `Ctrl+K q`, `Ctrl+Shift+F`, the
-palette, and plain `\\format` expose the same deterministic operation. It
+palette, and plain `\format` expose the same deterministic operation. It
 changes whitespace and layout only outside protected SQL regions, never runs a
 query, and reports whether it applied, had nothing to do, or refused safely.
 One Undo restores the complete prior buffer and cursor; a changed buffer also
