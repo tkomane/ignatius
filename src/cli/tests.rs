@@ -2689,7 +2689,7 @@ fn every_command_declares_its_production_guard() {
         ("partition plan", Reads),
         ("plan-history capture", Reads),
         ("pool-stats", Reads),
-        ("profile-routine", Reads),
+        ("profile-routine", Flag("confirm-production")),
         ("replication", Reads),
         ("snapshot capture", Reads),
         ("snapshot check", Reads),
@@ -2950,6 +2950,55 @@ fn maintain_guards_refuse_read_only_and_unconfirmed_production_before_connecting
     assert!(check_maintenance_guards(&prod_rw, &reindex_blocking, true).is_ok());
     assert!(check_maintenance_guards(&prod_rw, &reindex_concurrent, false).is_ok());
     assert!(check_maintenance_guards(&prod_rw, &analyze, false).is_ok());
+}
+
+#[test]
+fn profile_routine_production_guard_refuses_unconfirmed_production_targets() {
+    let target = |environment: &str, read_only: bool| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            read_only,
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+
+    for read_only in [false, true] {
+        let prod = target("production", read_only);
+        let err = check_profile_routine_production_guard(&prod, false)
+            .expect_err("profile-routine must refuse production without confirmation");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(
+            err.next_action
+                .as_deref()
+                .unwrap_or_default()
+                .contains("--confirm-production"),
+            "{:?}",
+            err.next_action
+        );
+        assert!(check_profile_routine_production_guard(&prod, true).is_ok());
+    }
+    assert!(check_profile_routine_production_guard(&target("staging", false), false).is_ok());
+
+    let parsed = Cli::try_parse_from([
+        "ignatius",
+        "profile-routine",
+        "postgres://localhost/app",
+        "public.calculate_tax",
+        "--confirm-production",
+    ])
+    .expect("parse profile-routine --confirm-production");
+    let Some(Command::ProfileRoutine(args)) = parsed.command else {
+        panic!("expected profile-routine command");
+    };
+    assert!(args.confirm_production);
 }
 
 #[test]

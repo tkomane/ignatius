@@ -4963,6 +4963,9 @@ pub struct ProfileRoutineArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
+    /// Explicit confirmation required to run the live sample call against a production target.
+    #[arg(long)]
+    pub confirm_production: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -5236,6 +5239,28 @@ fn run_routine_command(
     Ok(ExitCode::Success)
 }
 
+fn check_profile_routine_production_guard(
+    target: &crate::connection::ConnectionTarget,
+    confirm_production: bool,
+) -> Result<(), Diagnostic> {
+    if target.environment.is_production() && !confirm_production {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "refusing to profile a routine against a production target without confirmation",
+            "profiling routine with ignatius profile-routine",
+        )
+        .likely_cause(
+            "the target is classified as production, and profiling executes a live sample call \
+             that can acquire locks or advance sequences even when rolled back",
+        )
+        .next_action(
+            "pass --confirm-production if running the sample call on production is intentional",
+        )
+        .technical("Environment", target.environment.label()));
+    }
+    Ok(())
+}
+
 fn profile_routine_command(
     args: &ProfileRoutineArgs,
     paths: &Paths,
@@ -5300,13 +5325,11 @@ fn profile_routine_command(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    check_profile_routine_production_guard(&target, args.confirm_production)?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let session = rt.block_on(ConnectFor::OwnWork.connect(&target, &loaded.config))?;
 
     let routine = rt.block_on(session.find_routine(&readings))?;
     let report = rt.block_on(session.profile_routine(&routine, &sample_args))?;
@@ -5368,6 +5391,9 @@ pub struct ListenArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
+    /// Explicit confirmation required to run the live sample call against a production target.
+    #[arg(long)]
+    pub confirm_production: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -7173,10 +7199,7 @@ fn run_seed(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let mut session = rt.block_on(crate::postgres::session::connect(
-        &target,
-        std::time::Duration::from_secs(30),
-    ))?;
+    let mut session = rt.block_on(ConnectFor::OwnWork.connect(&target, &loaded.config))?;
 
     let selected =
         rt.block_on(session.discover_selected_tables(args.schema.as_deref(), &args.tables))?;

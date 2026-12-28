@@ -7126,8 +7126,9 @@ $$ BEGIN RAISE NOTICE 'limit=%', current_setting('statement_timeout'); END $$;"
         assert_eq!(notice("", "run-routine"), "limit=0");
         assert_eq!(notice(ONE_MINUTE_FROM_QUERY, "run-routine"), "limit=1min");
         // Nobody chose the arguments of a profile's sample call, so it stays
-        // bounded, and the report says when it was cut off.
-        assert_eq!(notice("", "profile-routine"), "limit=30s");
+        // bounded by profile_routine's 10s sample timeout, and the report says
+        // when it was cut off.
+        assert_eq!(notice("", "profile-routine"), "limit=10s");
     }
 
     #[test]

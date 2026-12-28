@@ -2632,41 +2632,119 @@ impl Session {
         if cancellation.is_cancelled() {
             return Err(withdrawn());
         }
-        let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
-
-        let sql = crate::routine::build_test_harness_sql(
+        let sql = crate::routine::build_test_harness_sql_with_timeout(
             routine,
             &options.args,
             options.rollback_savepoint,
+            options.timeout_ms,
         );
 
-        let start = std::time::Instant::now();
-        let query_messages = match self.client.simple_query(&sql).await {
-            Ok(messages) => messages,
-            Err(error) => {
-                let mut diagnostic = from_query_error(&error, 1);
-                if options.rollback_savepoint {
-                    // An error skips the harness's own ROLLBACK, which would
-                    // leave the session inside its failed transaction.
-                    if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err() {
-                        diagnostic
-                            .headline
-                            .push_str(". Rollback could not be confirmed");
-                        diagnostic = diagnostic.next_action(
-                            "check the connection and transaction state before continuing",
-                        );
+        let (query_messages, elapsed_ms, captured_notices) =
+            if let Some(timeout_ms) = options.timeout_ms {
+                // PostgreSQL starts the statement_timeout timer once per simple-query
+                // protocol message using the value in effect before the message begins.
+                // Sending BEGIN + SET LOCAL in its own message ensures the timeout applies
+                // to the routine call itself and vanishes when the transaction ends.
+                let timeout_sql = crate::routine::local_statement_timeout_sql(timeout_ms);
+                let setup_sql = if options.rollback_savepoint {
+                    format!("BEGIN;\n{timeout_sql}\nSAVEPOINT ignatius_routine_test;")
+                } else {
+                    format!("BEGIN;\n{timeout_sql}")
+                };
+                if let Err(error) = self.client.batch_execute(&setup_sql).await {
+                    let diagnostic = from_query_error(&error, 1);
+                    if !self.is_closed() {
+                        let _ = self.client.batch_execute("ROLLBACK").await;
                     }
-                } else if diagnostic.kind == DiagnosticKind::Connection {
-                    diagnostic.headline = "the connection closed during the routine call, so \
-                                           whether its changes were kept is unknown"
-                        .to_owned();
+                    return Err(diagnostic);
                 }
-                return Err(diagnostic);
-            }
-        };
 
-        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured_notices = operation.deliver_statement();
+                let call_sql = crate::routine::build_routine_call_sql(routine, &options.args);
+                let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
+                let start = std::time::Instant::now();
+                let query_messages = match self.client.simple_query(&call_sql).await {
+                    Ok(messages) => messages,
+                    Err(error) => {
+                        let mut diagnostic = from_query_error(&error, 1);
+                        if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err()
+                        {
+                            diagnostic
+                                .headline
+                                .push_str(". Rollback could not be confirmed");
+                            diagnostic = diagnostic.next_action(
+                                "check the connection and transaction state before continuing",
+                            );
+                        } else if !options.rollback_savepoint
+                            && diagnostic.kind == DiagnosticKind::Connection
+                        {
+                            diagnostic.headline = "the connection closed during the routine call, so \
+                                                   whether its changes were kept is unknown"
+                                .to_owned();
+                        }
+                        return Err(diagnostic);
+                    }
+                };
+                let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+                let captured_notices = operation.deliver_statement();
+
+                let finish_sql = if options.rollback_savepoint {
+                    "ROLLBACK TO SAVEPOINT ignatius_routine_test;\nROLLBACK;"
+                } else {
+                    "COMMIT;"
+                };
+                if let Err(error) = self.client.batch_execute(finish_sql).await {
+                    let mut diagnostic = from_query_error(&error, 1);
+                    if options.rollback_savepoint {
+                        if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err()
+                        {
+                            diagnostic
+                                .headline
+                                .push_str(". Rollback could not be confirmed");
+                            diagnostic = diagnostic.next_action(
+                                "check the connection and transaction state before continuing",
+                            );
+                        }
+                    } else if diagnostic.kind == DiagnosticKind::Connection {
+                        diagnostic.headline = "the connection closed during the routine call, so \
+                                               whether its changes were kept is unknown"
+                            .to_owned();
+                    }
+                    return Err(diagnostic);
+                }
+
+                (query_messages, elapsed_ms, captured_notices)
+            } else {
+                let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
+                let start = std::time::Instant::now();
+                let query_messages = match self.client.simple_query(&sql).await {
+                    Ok(messages) => messages,
+                    Err(error) => {
+                        let mut diagnostic = from_query_error(&error, 1);
+                        if options.rollback_savepoint {
+                            // An error skips the harness's own ROLLBACK, which would
+                            // leave the session inside its failed transaction.
+                            if !self.is_closed()
+                                && self.client.batch_execute("ROLLBACK").await.is_err()
+                            {
+                                diagnostic
+                                    .headline
+                                    .push_str(". Rollback could not be confirmed");
+                                diagnostic = diagnostic.next_action(
+                                    "check the connection and transaction state before continuing",
+                                );
+                            }
+                        } else if diagnostic.kind == DiagnosticKind::Connection {
+                            diagnostic.headline = "the connection closed during the routine call, so \
+                                                   whether its changes were kept is unknown"
+                                .to_owned();
+                        }
+                        return Err(diagnostic);
+                    }
+                };
+                let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+                let captured_notices = operation.deliver_statement();
+                (query_messages, elapsed_ms, captured_notices)
+            };
 
         let notices = captured_notices
             .into_iter()
