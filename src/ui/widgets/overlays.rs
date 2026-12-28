@@ -555,17 +555,18 @@ pub(crate) fn render_quit_question(
         }
         CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
     };
+    let text = theme.style(Token::Text);
     let lines = vec![
         Line::from(Span::styled(
             format!("{} is still running.", work.subject),
             theme.style(Token::Warning),
         )),
-        Line::from(cancel),
-        Line::from(format!(
-            "To leave anyway, quit again with {}.",
-            key(&Action::Quit)
-        )),
-        Line::from(work.after),
+        Line::styled(cancel, text),
+        Line::styled(
+            format!("To leave anyway, quit again with {}.", key(&Action::Quit)),
+            text,
+        ),
+        Line::styled(work.after, text),
     ];
     let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
         let key = sanitize_for_display(&key);
