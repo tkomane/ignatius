@@ -13,6 +13,11 @@ source can generate user-facing notes.
 - Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
 - Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
 - Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
+- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
+- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
+- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 
 ## [0.1.0-rc.3]
 

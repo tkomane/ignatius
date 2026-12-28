@@ -178,11 +178,14 @@ fn validate_sql(input: &str) -> Result<String, Diagnostic> {
             "plan history accepts at most 64 KiB of SQL without NUL bytes",
         ));
     }
-    let mut parsed = statements::split(input);
-    if parsed.len() != 1 {
-        return Err(usage("provide one SELECT, WITH, TABLE or VALUES statement"));
+    if let Some(refusal) =
+        statements::legacy_count_refusal(input, "validating plan history capture")
+    {
+        return Err(refusal);
     }
-    let statement = parsed.remove(0);
+    let Some(statement) = statements::single_statement(input) else {
+        return Err(usage("provide one SELECT, WITH, TABLE or VALUES statement"));
+    };
     let without_comments = statements::strip_comments(&statement.text);
     let verb = without_comments
         .trim_start()
@@ -224,3 +227,6 @@ fn usage(headline: &str) -> Diagnostic {
         "validating plan history capture",
     )
 }
+
+#[cfg(test)]
+mod tests;
