@@ -246,6 +246,18 @@ fn a_script_that_follows_the_printed_cursor_reads_every_row_of_a_family_once() {
     });
 }
 
+/// A login that may read only these columns of `parent`, and its URI.
+fn limited_role(uri: &str, admin: &Client, schema: &str, columns: &str) -> (String, String) {
+    let role = unique("role");
+    admin.run(&format!(
+        "CREATE ROLE {role} LOGIN PASSWORD '{role}'; GRANT USAGE ON SCHEMA {schema} TO {role}; \
+         GRANT SELECT ({columns}) ON parent TO {role}"
+    ));
+    let (_, address) = uri.rsplit_once('@').expect("a login in the URI");
+    let limited = format!("postgresql://{role}:{role}@{address}");
+    (role, limited)
+}
+
 /// `SELECT` on each column is all that reading those columns needs. The address of a
 /// row needs `SELECT` on the table, which this role does not have.
 #[test]
@@ -254,13 +266,7 @@ fn a_role_with_grants_on_every_column_can_still_browse_an_inheritance_parent() {
          CREATE TABLE child () INHERITS (parent); \
          INSERT INTO parent VALUES (1, 'p1'); INSERT INTO child VALUES (2, 'c2');";
     in_schema(setup, |uri, admin, schema| {
-        let role = unique("role");
-        admin.run(&format!(
-            "CREATE ROLE {role} LOGIN PASSWORD '{role}'; GRANT USAGE ON SCHEMA {schema} TO {role}; \
-             GRANT SELECT (id, note) ON parent TO {role}"
-        ));
-        let (_, address) = uri.rsplit_once('@').expect("a login in the URI");
-        let limited = format!("postgresql://{role}:{role}@{address}");
+        let (role, limited) = limited_role(uri, admin, schema, "id, note");
         let table = format!("{schema}.parent");
         let ran = ignatius(&["browse", &limited, "--table", &table, "--format", "json"]);
         admin.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
@@ -306,6 +312,131 @@ fn a_printed_cursor_without_a_key_leads_to_the_next_page() {
         let mut arguments = browse.to_vec();
         arguments.extend(["--format", "json", "--after", &after]);
         assert_eq!(notes(&succeed(&arguments)), ["n2", "n3"]);
+    });
+}
+
+/// `1.0` and `1.00` are one key. A role that cannot tell their rows apart reads both on
+/// one page, and gets no cursor that would skip the second. One of the two system
+/// columns is not enough, and both of them are.
+#[test]
+fn a_role_without_the_row_address_never_skips_a_row_that_shares_a_key() {
+    let setup = "CREATE TABLE parent (id numeric PRIMARY KEY, amount int, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent VALUES (1.0, 1, 'p1'), (2, 1, 'p2'), (3, NULL, 'p3'); \
+         INSERT INTO child VALUES (1.00, 1, 'c1'), (4, NULL, 'c4');";
+    in_schema(setup, |uri, admin, schema| {
+        let table = format!("{schema}.parent");
+        for (system, addressed) in [
+            ("", false),
+            (", tableoid", false),
+            (", ctid", false),
+            (", tableoid, ctid", true),
+        ] {
+            let columns = format!("id, amount, note{system}");
+            let (role, limited) = limited_role(uri, admin, schema, &columns);
+            let outcome = std::panic::catch_unwind(|| {
+                for sort in [&[][..], &["--sort", "amount"], &["--sort", "id"]] {
+                    let mut more = vec!["--table", &table, "--page-size", "3"];
+                    more.extend(sort);
+                    let pages = follow(&limited, &more, "next_cursor", None);
+                    let mut read: Vec<String> = pages.iter().flat_map(notes).collect();
+                    // The two rows with one key have no order of their own here.
+                    read[..2].sort();
+                    assert_eq!(read, ["c1", "p1", "p2", "p3", "c4"], "{system} {sort:?}");
+                    let last = pages.last().expect("a page");
+                    more.push("--prev");
+                    let back = follow(&limited, &more, "prev_cursor", Some(&last["prev_cursor"]));
+                    let mut read: Vec<String> = back.iter().rev().flat_map(notes).collect();
+                    read[..2].sort();
+                    assert_eq!(read, ["c1", "p1", "p2"], "back: {system} {sort:?}");
+                }
+                let edge = ["browse", &limited, "--table", &table, "--page-size", "1"];
+                let ran = ignatius(&edge);
+                assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+                assert_eq!(
+                    ran.stdout
+                        .contains("next_cursor: none, because rows here share a key"),
+                    !addressed,
+                    "{system}: {}",
+                    ran.stdout
+                );
+            });
+            admin.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+            if let Err(panic) = outcome {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
+}
+
+/// The same promise as in `a_printed_cursor_without_a_key_leads_to_the_next_page`, for a
+/// role that reads the columns and not the address. A refusal is fine. An empty or
+/// repeated page with exit code 0 is not.
+#[test]
+fn a_cursor_without_a_key_works_or_is_refused_for_a_role_with_column_grants() {
+    let setup = "CREATE TABLE parent (id text PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent VALUES ('a', 'p1'), ('z', 'p2');";
+    in_schema(setup, |uri, admin, schema| {
+        if !admin.is_before_18() {
+            eprintln!("skipping: PostgreSQL 18 keeps the key of a child NOT NULL");
+            return;
+        }
+        admin.run("ALTER TABLE child ALTER id DROP NOT NULL; INSERT INTO child VALUES (NULL, 'n')");
+        let (role, limited) = limited_role(uri, admin, schema, "id, note");
+        let table = format!("{schema}.parent");
+        let browse = [
+            "browse",
+            &limited,
+            "--table",
+            &table,
+            "--page-size",
+            "1",
+            "--desc",
+            "--format",
+            "json",
+        ];
+        let first = ignatius(&browse);
+        let next: Vec<Ran> = ["[null]", "null", ""]
+            .iter()
+            .map(|spelling| {
+                let after = format!("--after={spelling}");
+                let mut arguments = browse.to_vec();
+                arguments.push(&after);
+                ignatius(&arguments)
+            })
+            .collect();
+        admin.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+
+        assert_eq!(first.code, Some(0), "{}", first.stderr);
+        let first: Value = serde_json::from_str(&first.stdout).expect("JSON");
+        assert_eq!(notes(&first), ["n"]);
+        if first["next_cursor"].is_null() {
+            return;
+        }
+        for ran in next {
+            if ran.code == Some(0) {
+                let page: Value = serde_json::from_str(&ran.stdout).expect("JSON");
+                assert_eq!(notes(&page), ["p2"], "{}", ran.stdout);
+            } else {
+                assert_eq!(ran.code, Some(2), "{}", ran.stderr);
+            }
+        }
+    });
+}
+
+/// A page after the last row has no first row to go back from. That has nothing to do
+/// with shared keys or with grants, least of all on an ordinary table.
+#[test]
+fn an_empty_page_does_not_blame_shared_keys_or_missing_grants() {
+    let setup = "CREATE TABLE plain (id int PRIMARY KEY); INSERT INTO plain VALUES (1), (2);";
+    in_schema(setup, |uri, _, schema| {
+        let table = format!("{schema}.plain");
+        let ran = ignatius(&["browse", uri, "--table", &table, "--after", "2"]);
+        assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+        assert!(ran.stdout.contains("(0 rows)"), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("share a key"), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("needs SELECT"), "{}", ran.stdout);
     });
 }
 
