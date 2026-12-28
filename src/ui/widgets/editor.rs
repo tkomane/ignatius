@@ -464,10 +464,10 @@ fn completion_key_row(
             show_accept
                 .then(|| bound_key(model, &Action::Activate))
                 .flatten(),
-            "accepts",
+            "Accept",
         ),
-        (bound_key(model, &Action::Dismiss), "cancels"),
-        (vertical, "moves"),
+        (bound_key(model, &Action::Dismiss), "Cancel"),
+        (vertical, "Move"),
     ];
     let mut spans = Vec::new();
     let mut used = 0usize;

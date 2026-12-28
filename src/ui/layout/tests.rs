@@ -689,7 +689,7 @@ fn completion_menu_is_cursor_adjacent_and_readable_in_ascii_mode() {
     assert!(text.contains("Complete"), "{text}");
     assert!(text.contains("orders"), "{text}");
     assert!(text.contains("table"), "{text}");
-    assert!(text.contains("Enter accepts"), "{text}");
+    assert!(text.contains("Enter Accept"), "{text}");
     assert!(
         text.is_ascii(),
         "ASCII mode must not need Unicode: {text:?}"

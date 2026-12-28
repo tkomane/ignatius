@@ -1100,10 +1100,10 @@ fn the_completion_keys_are_keycaps_from_the_keymap() {
     let (y, row) = text
         .lines()
         .enumerate()
-        .find(|(_, row)| row.contains("Enter accepts"))
+        .find(|(_, row)| row.contains("Enter Accept"))
         .unwrap_or_else(|| panic!("no key row: {text}"));
     assert!(
-        row.contains("Enter accepts \u{00b7}  Esc cancels \u{00b7}  Up/Down moves"),
+        row.contains("Enter Accept \u{00b7}  Esc Cancel \u{00b7}  Up/Down Move"),
         "{row}"
     );
     let keycap = pres.theme.recessed_pill(Token::Focus);
@@ -1115,7 +1115,7 @@ fn the_completion_keys_are_keycaps_from_the_keymap() {
         "the key sits on a recessed keycap"
     );
     assert_eq!(Some(cell.fg), keycap.fg);
-    let label_x = row[..row.find("accepts").expect("label")].chars().count() as u16;
+    let label_x = row[..row.find("Accept").expect("label")].chars().count() as u16;
     assert_eq!(
         Some(buf[(label_x, y as u16)].fg),
         pres.theme.style(Token::Text).fg,
@@ -1138,7 +1138,7 @@ fn a_narrow_completion_key_row_drops_whole_pairs() {
             .map(|span| span.content.as_ref())
             .collect();
         assert!(text.chars().count() <= width, "{width}: {text:?}");
-        for pair in [" Enter accepts", " Esc cancels", " Up/Down moves"] {
+        for pair in [" Enter Accept", " Esc Cancel", " Up/Down Move"] {
             let key = pair.split_whitespace().next().expect("key");
             assert_eq!(text.contains(key), text.contains(pair), "{width}: {text:?}");
         }
@@ -1167,8 +1167,8 @@ fn compact_psql_completion_keeps_its_candidate_and_matching_keys_visible() {
                 .completion
                 .defer(crate::postgres::session::CatalogueDeferral::Busy);
             for (input, expected, key) in [
-                (r"\dt", r"\dt", "Enter accepts"),
-                (r"\invalid", "No matching psql commands.", "Esc cancels"),
+                (r"\dt", r"\dt", "Enter Accept"),
+                (r"\invalid", "No matching psql commands.", "Esc Cancel"),
             ] {
                 model.editor.set_text(input);
                 let result = model.completion.candidates_at(input, model.editor.cursor());
@@ -1190,7 +1190,7 @@ fn compact_psql_completion_keeps_its_candidate_and_matching_keys_visible() {
                 }
                 assert!(!text.contains("Catalogue deferred"), "{text}");
                 if input == r"\invalid" {
-                    assert!(!text.contains("Enter accepts"), "{text}");
+                    assert!(!text.contains("Enter Accept"), "{text}");
                 }
             }
         }
