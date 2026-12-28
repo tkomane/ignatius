@@ -2039,9 +2039,8 @@ pub(crate) fn render_schema_diagram(
     }
 
     let show_summary_pills = !diagram.loading && diagram.error.is_none() && inner.height >= 4;
-    let body_top = if show_summary_pills {
-        let kpi_area = Rect::new(inner.x, inner.y, inner.width, 1);
-        let mut capsules = vec![Span::raw(" ")];
+    let summary_rows = if show_summary_pills {
+        let mut capsules = CapsuleBar::indented();
         push_kv_capsule(
             &mut capsules,
             presentation,
@@ -2070,11 +2069,12 @@ pub(crate) fn render_schema_diagram(
             diagram.format.label().to_owned(),
             Token::Info,
         );
-        render_capsule_bar(capsules, kpi_area, buf);
-        inner.y.saturating_add(1)
+        capsules.rows(inner.width, inner.height - 3, presentation)
     } else {
-        inner.y
+        Vec::new()
     };
+    let summary_height = render_capsule_bar(summary_rows, inner, buf);
+    let body_top = inner.y.saturating_add(summary_height);
 
     let keys = hint_rows(
         &[
@@ -2088,11 +2088,11 @@ pub(crate) fn render_schema_diagram(
         inner.width - 1,
         presentation,
     );
-    let keys_height = hint_rows_height(&keys, inner.height, 4 + u16::from(show_summary_pills));
+    let keys_height = hint_rows_height(&keys, inner.height, 4 + summary_height);
     let body_height = inner
         .height
         .saturating_sub(keys_height)
-        .saturating_sub(u16::from(show_summary_pills));
+        .saturating_sub(summary_height);
     let body_area = Rect::new(inner.x, body_top, inner.width, body_height);
     let footer_area = Rect::new(
         inner.x + 1,
@@ -2442,22 +2442,12 @@ pub(crate) fn render_server_activity(
     }
 
     let show_telemetry_header = !activity.loading && activity.error.is_none() && inner.height >= 6;
-    let body_top = if show_telemetry_header {
-        let kpi_area = Rect::new(inner.x, inner.y, inner.width, 1);
-        let bar_area = Rect::new(inner.x, inner.y.saturating_add(1), inner.width, 1);
-        render_activity_kpi_and_bar(
-            &activity.snapshot.backends,
-            presentation,
-            kpi_area,
-            bar_area,
-            buf,
-        );
-        inner.y.saturating_add(2)
+    let header_height = if show_telemetry_header {
+        render_activity_kpi_and_bar(&activity.snapshot.backends, presentation, inner, buf)
     } else {
-        inner.y
+        0
     };
-
-    let header_height = if show_telemetry_header { 2 } else { 0 };
+    let body_top = inner.y.saturating_add(header_height);
     let keys = hint_rows(
         &[
             (arrow_keys(presentation), "Backend"),
@@ -2596,13 +2586,14 @@ pub(crate) fn render_server_activity(
     Paragraph::new(keys).render(footer_area, buf);
 }
 
+/// Draws the counts and the bar below them at the top of `inner`, and returns how
+/// many rows they took.
 fn render_activity_kpi_and_bar(
     backends: &[crate::activity::BackendProcess],
     presentation: &Presentation,
-    kpi_area: Rect,
-    bar_area: Rect,
+    inner: Rect,
     buf: &mut Buffer,
-) {
+) -> u16 {
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
     let active_count = backends.iter().filter(|b| b.state == "active").count();
@@ -2621,7 +2612,7 @@ fn render_activity_kpi_and_bar(
         })
         .count();
 
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -2659,7 +2650,9 @@ fn render_activity_kpi_and_bar(
             Token::Text,
         );
     }
-    render_capsule_bar(capsules, kpi_area, buf);
+    let kpi_rows = capsules.rows(inner.width, inner.height - 5, presentation);
+    let kpi_height = render_capsule_bar(kpi_rows, inner, buf);
+    let bar_area = Rect::new(inner.x, inner.y + kpi_height, inner.width, 1);
 
     let bar_w = usize::from(bar_area.width).saturating_sub(26).clamp(10, 36);
     let waiting_bar_count = backends
@@ -2773,6 +2766,7 @@ fn render_activity_kpi_and_bar(
         theme.style(Token::Muted),
     ));
     Paragraph::new(Line::from(spans)).render(bar_area, buf);
+    kpi_height + 1
 }
 
 /// Shows an interactive roles, privilege grants, and Row-Level Security (RLS) auditor overlay.
@@ -5043,22 +5037,6 @@ pub(crate) fn render_query_performance(
     }
     let keys_height = hint_rows_height(&keys, inner.height, 8 + status_height);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),             // Hardware capsules bar
-            Constraint::Length(1),             // Spacer
-            Constraint::Min(6),                // Main workspace (table + inspector split)
-            Constraint::Length(status_height), // Status / Reset prompt
-            Constraint::Length(keys_height),   // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let body_area = chunks[2];
-    let status_area = chunks[3];
-    let footer_area = chunks[4];
-
     // Hardware Capsules Bar
     let snapshot_opt = state.snapshot.as_ref();
     let hit_ratio = snapshot_opt.map_or(100.0, |s| s.global_hit_ratio);
@@ -5074,7 +5052,7 @@ pub(crate) fn render_query_performance(
         Token::Warning
     };
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -5110,7 +5088,28 @@ pub(crate) fn render_query_performance(
         state.sort_order.display_name().to_owned(),
         Token::Focus,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(6 + status_height + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6), // Main workspace (table + inspector split)
+            Constraint::Length(status_height), // Status / Reset prompt
+            Constraint::Length(keys_height), // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let body_area = chunks[2];
+    let status_area = chunks[3];
+    let footer_area = chunks[4];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     // Body: check if extension unavailable
     if let Some(snapshot) = snapshot_opt {
@@ -5418,24 +5417,6 @@ pub(crate) fn render_index_advisor(
     );
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),           // Hardware capsules bar
-            Constraint::Length(1),           // Tab selectors
-            Constraint::Length(1),           // Spacer
-            Constraint::Min(6),              // Main workspace (table + detail split)
-            Constraint::Length(1),           // Status line
-            Constraint::Length(keys_height), // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let tab_area = chunks[1];
-    let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
-
     let report_opt = state.report.as_ref();
     let health_score = report_opt.map_or(100, |r| r.health_score());
     let health_label = report_opt.map_or_else(|| "100%".to_owned(), |r| r.health_label());
@@ -5455,7 +5436,7 @@ pub(crate) fn render_index_advisor(
         Token::Warning
     };
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -5502,7 +5483,30 @@ pub(crate) fn render_index_advisor(
             Token::Text
         },
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(8 + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(1),                        // Tab selectors
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6),    // Main workspace (table + detail split)
+            Constraint::Length(1), // Status line
+            Constraint::Length(keys_height), // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let tab_area = chunks[1];
+    let body_area = chunks[3];
+    let status_area = chunks[4];
+    let footer_area = chunks[5];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     render_overlay_tabs(
         &[
@@ -5888,24 +5892,6 @@ pub(crate) fn render_wal_observability(
     );
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),           // Hardware capsules bar
-            Constraint::Length(1),           // Tab selectors
-            Constraint::Length(1),           // Spacer
-            Constraint::Min(6),              // Main workspace
-            Constraint::Length(1),           // Status line
-            Constraint::Length(keys_height), // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let tab_area = chunks[1];
-    let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
-
     let report_opt = state.report.as_ref();
     let commits_cnt = report_opt.map_or(0, |r| r.total_commits());
     let rollbacks_cnt = report_opt.map_or(0, |r| r.total_rollbacks());
@@ -5931,7 +5917,7 @@ pub(crate) fn render_wal_observability(
         Token::Warning
     };
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -5978,7 +5964,30 @@ pub(crate) fn render_wal_observability(
             Token::Text
         },
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(8 + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(1),                        // Tab selectors
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(1),                                  // Status line
+            Constraint::Length(keys_height),                        // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let tab_area = chunks[1];
+    let body_area = chunks[3];
+    let status_area = chunks[4];
+    let footer_area = chunks[5];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     render_overlay_tabs(
         &[
@@ -6637,24 +6646,6 @@ pub(crate) fn render_connection_pool(
     );
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),           // Hardware capsules bar
-            Constraint::Length(1),           // Tab selectors
-            Constraint::Length(1),           // Spacer
-            Constraint::Min(6),              // Main workspace
-            Constraint::Length(1),           // Status line
-            Constraint::Length(keys_height), // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let tab_area = chunks[1];
-    let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
-
     let report_opt = state.report.as_ref();
     let is_pgbouncer = report_opt.is_some_and(|r| r.is_pgbouncer);
     // Before the first report arrives the capsules show zero, as they do in the
@@ -6696,7 +6687,7 @@ pub(crate) fn render_connection_pool(
         Token::Danger
     };
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -6758,7 +6749,30 @@ pub(crate) fn render_connection_pool(
         format!("{pools_cnt}"),
         Token::Text,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(8 + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(1),                        // Tab selectors
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(1),                                  // Status line
+            Constraint::Length(keys_height),                        // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let tab_area = chunks[1];
+    let body_area = chunks[3];
+    let status_area = chunks[4];
+    let footer_area = chunks[5];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     render_overlay_tabs(
         &[
@@ -7235,24 +7249,6 @@ pub(crate) fn render_data_masking(
     );
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),           // Hardware capsules bar
-            Constraint::Length(1),           // Tab selectors
-            Constraint::Length(1),           // Spacer
-            Constraint::Min(6),              // Main workspace
-            Constraint::Length(1),           // Status line
-            Constraint::Length(keys_height), // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let tab_area = chunks[1];
-    let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
-
     let report_opt = state.report.as_ref();
     let candidates_cnt = report_opt.map_or(0, |r| r.candidates.len());
     let policies_cnt = report_opt.map_or(0, |r| r.policies.len());
@@ -7263,7 +7259,7 @@ pub(crate) fn render_data_masking(
         Token::Success
     };
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -7292,7 +7288,30 @@ pub(crate) fn render_data_masking(
         "Virtual Views Overlay".to_owned(),
         Token::Success,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(8 + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(1),                        // Tab selectors
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(1),                                  // Status line
+            Constraint::Length(keys_height),                        // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let tab_area = chunks[1];
+    let body_area = chunks[3];
+    let status_area = chunks[4];
+    let footer_area = chunks[5];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     render_overlay_tabs(
         &[
@@ -7502,24 +7521,6 @@ pub(crate) fn render_data_sync(
     );
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),           // Hardware capsules bar
-            Constraint::Length(1),           // Tab selectors
-            Constraint::Length(1),           // Spacer
-            Constraint::Min(6),              // Main workspace
-            Constraint::Length(1),           // Status line
-            Constraint::Length(keys_height), // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let tab_area = chunks[1];
-    let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
-
     let plan_opt = state.plan.as_ref();
     let tables_cnt = plan_opt.map_or(0, |p| p.insert_order.len());
     let has_cycles = plan_opt.is_some_and(|p| p.has_cycles);
@@ -7534,7 +7535,7 @@ pub(crate) fn render_data_sync(
         "STRICT DAG"
     };
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -7563,7 +7564,30 @@ pub(crate) fn render_data_sync(
         "Binary COPY Stream".to_owned(),
         Token::Focus,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(8 + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(1),                        // Tab selectors
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(1),                                  // Status line
+            Constraint::Length(keys_height),                        // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let tab_area = chunks[1];
+    let body_area = chunks[3];
+    let status_area = chunks[4];
+    let footer_area = chunks[5];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     let report_tables_cnt = state
         .sync_report
@@ -7834,28 +7858,10 @@ pub(crate) fn render_synthetic_seed(
     );
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
-    let chunks = Layout::default()
-        .direction(ratatui::layout::Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),           // Hardware capsules bar
-            Constraint::Length(1),           // Tab selectors
-            Constraint::Length(1),           // Spacer
-            Constraint::Min(6),              // Main workspace
-            Constraint::Length(1),           // Status line
-            Constraint::Length(keys_height), // Footer hotkey hints
-        ])
-        .split(inner);
-
-    let capsule_area = chunks[0];
-    let tab_area = chunks[1];
-    let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
-
     let tables_cnt = state.tables.len();
     let total_rows = state.report.as_ref().map_or(0, |r| r.total_rows);
 
-    let mut capsules = Vec::new();
+    let mut capsules = CapsuleBar::default();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -7891,7 +7897,30 @@ pub(crate) fn render_synthetic_seed(
         "DAG Parent Keys".to_owned(),
         Token::Focus,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(8 + keys_height),
+        presentation,
+    );
+
+    let chunks = Layout::default()
+        .direction(ratatui::layout::Direction::Vertical)
+        .constraints([
+            Constraint::Length(row_count(&capsule_rows)), // Hardware capsules bar
+            Constraint::Length(1),                        // Tab selectors
+            Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
+            Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(1),                                  // Status line
+            Constraint::Length(keys_height),                        // Footer hotkey hints
+        ])
+        .split(inner);
+
+    let tab_area = chunks[1];
+    let body_area = chunks[3];
+    let status_area = chunks[4];
+    let footer_area = chunks[5];
+
+    render_capsule_bar(capsule_rows, chunks[0], buf);
 
     let preview_cnt = state.report.as_ref().map_or(0, |r| r.tables.len());
     render_overlay_tabs(
@@ -8228,21 +8257,11 @@ pub(crate) fn render_snippet_library(
     } else {
         hint_rows_height(&keys, inner.height, 7)
     };
-    // Keep one row for a storage outcome even in the smallest usable window.
-    let [capsule_area, _, body_area, status_area, footer_area] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(u16::from(!short)),
-        Constraint::Fill(1),
-        Constraint::Length(u16::from(!short || state.status_message.is_some())),
-        Constraint::Length(keys_height),
-    ])
-    .areas(inner);
-
     let filtered = state.library.filtered_snippets();
     let total_count = state.library.total_count();
 
     // Dieter Rams hardware status capsules
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -8278,7 +8297,21 @@ pub(crate) fn render_snippet_library(
         );
     }
 
-    render_capsule_bar(capsules, capsule_area, buf);
+    let capsule_rows = capsules.rows(
+        inner.width,
+        inner.height.saturating_sub(5 + keys_height),
+        presentation,
+    );
+    // Keep one row for a storage outcome even in the smallest usable window.
+    let [capsule_area, _, body_area, status_area, footer_area] = Layout::vertical([
+        Constraint::Length(row_count(&capsule_rows)),
+        Constraint::Length(u16::from(!short && capsule_rows.len() == 1)),
+        Constraint::Fill(1),
+        Constraint::Length(u16::from(!short || state.status_message.is_some())),
+        Constraint::Length(keys_height),
+    ])
+    .areas(inner);
+    render_capsule_bar(capsule_rows, capsule_area, buf);
 
     // Split body into left (list) and right (preview)
     let body_split = Layout::default()
@@ -8568,7 +8601,7 @@ pub(crate) fn render_lint_findings(
     } else {
         Token::Success
     };
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -8590,16 +8623,14 @@ pub(crate) fn render_lint_findings(
         format!("{warnings}"),
         warning_token,
     );
-    render_capsule_bar(capsules, Rect::new(inner.x, inner.y, inner.width, 1), buf);
+    let capsule_rows = capsules.rows(inner.width, inner.height.saturating_sub(5), presentation);
+    let rule_y = inner.y + render_capsule_bar(capsule_rows, inner, buf);
     Paragraph::new(Line::from(Span::styled(
         hairline_rule(presentation).repeat(usize::from(inner.width)),
         theme.style(Token::Border),
     )))
     .style(theme.surface(Token::SurfaceOverlay))
-    .render(
-        Rect::new(inner.x, inner.y.saturating_add(1), inner.width, 1),
-        buf,
-    );
+    .render(Rect::new(inner.x, rule_y, inner.width, 1), buf);
 
     let keys = keycap_rows(
         &[
@@ -8611,12 +8642,12 @@ pub(crate) fn render_lint_findings(
         inner.width,
         presentation,
     );
-    let keys_height = hint_rows_height(&keys, inner.height, 4);
+    let keys_height = hint_rows_height(&keys, inner.height, 3 + rule_y - inner.y);
     let body_area = Rect::new(
         inner.x,
-        inner.y.saturating_add(2),
+        rule_y + 1,
         inner.width,
-        inner.height.saturating_sub(2 + keys_height),
+        inner.bottom().saturating_sub(rule_y + 1 + keys_height),
     );
     let body_height = usize::from(body_area.height);
     let footer_area = Rect::new(inner.x, body_area.bottom(), inner.width, keys_height);
@@ -8875,11 +8906,12 @@ fn modal_title_line(title: &str, presentation: &Presentation) -> Line<'static> {
 fn modal_inner_layout(
     title: String,
     keys: &ModalKeys<'_>,
+    capsules: &CapsuleBar,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
     fit: &ModalFit,
-) -> Option<(Rect, Rect, Rect, Rect)> {
+) -> Option<(Rect, Rect, Rect)> {
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
         .min(area.width);
@@ -8888,8 +8920,15 @@ fn modal_inner_layout(
         .min(area.height);
     let keys = keys.rows(modal_width.saturating_sub(2), presentation);
     let keys_height = hint_rows_height(&keys, tallest, MODAL_CHROME_ROWS + MODAL_MIN_BODY_ROWS);
+    let capsule_rows = capsules.rows(
+        modal_width.saturating_sub(2),
+        tallest.saturating_sub(MODAL_CHROME_ROWS - 1 + MODAL_MIN_BODY_ROWS + keys_height),
+        presentation,
+    );
+    let capsule_height = row_count(&capsule_rows);
     let modal_height = fit.rows.map_or(tallest, |rows| {
-        MODAL_CHROME_ROWS
+        (MODAL_CHROME_ROWS - 1)
+            .saturating_add(capsule_height)
             .saturating_add(keys_height)
             .saturating_add(rows.max(MODAL_MIN_BODY_ROWS))
             .min(tallest)
@@ -8922,7 +8961,7 @@ fn modal_inner_layout(
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
-            Constraint::Length(1),
+            Constraint::Length(capsule_height),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(MODAL_MIN_BODY_ROWS),
@@ -8931,6 +8970,7 @@ fn modal_inner_layout(
         ])
         .split(inner);
 
+    render_capsule_bar(capsule_rows, chunks[0], buf);
     Paragraph::new(keys).render(chunks[5], buf);
     Paragraph::new(Line::from(Span::styled(
         hairline_rule(presentation).repeat(usize::from(chunks[2].width)),
@@ -8943,7 +8983,7 @@ fn modal_inner_layout(
         .cell((chunks[3].x, chunks[3].y))
         .map_or(Color::Reset, |cell| cell.bg);
     fit.body.set(Some((chunks[3], background)));
-    Some((chunks[0], chunks[1], chunks[3], chunks[4]))
+    Some((chunks[1], chunks[3], chunks[4]))
 }
 
 /// Renders the Logical Replication & Replication Slots Manager overlay (`051`).
@@ -8978,12 +9018,6 @@ fn render_logical_replication_frame(
         ("r", "Refresh"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let report_opt = state.report.as_ref();
     let slots_cnt = report_opt.map_or(0, |r| r.slots.len());
     let pubs_cnt = report_opt.map_or(0, |r| r.publications.len());
@@ -8998,7 +9032,7 @@ fn render_logical_replication_frame(
         Token::Success
     };
 
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -9034,7 +9068,12 @@ fn render_logical_replication_frame(
         format!("{subs_cnt}"),
         Token::Text,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     render_overlay_tabs(
         &[
@@ -9446,12 +9485,6 @@ fn render_cluster_config_frame(
         ("r", "Refresh"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let report_opt = state.report.as_ref();
     let filter = (!state.filter_text.is_empty()).then_some(state.filter_text.as_str());
 
@@ -9486,7 +9519,7 @@ fn render_cluster_config_frame(
         Token::Success
     };
 
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -9530,7 +9563,12 @@ fn render_cluster_config_frame(
         format!("{servers_cnt}"),
         Token::Text,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     // The key row names `m`, so only a filter that hides rows needs a badge.
     let mut badges = Vec::new();
@@ -10073,12 +10111,6 @@ fn render_data_browser_frame(
         ("r", "Refresh"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let page_opt = state.page.as_ref();
     let pk_vec = page_opt
         .map(|p| &p.pk_columns)
@@ -10112,7 +10144,7 @@ fn render_data_browser_frame(
     };
     let table_label = sanitize_for_display(&format!("{}.{}", state.schema, state.table));
 
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -10135,11 +10167,18 @@ fn render_data_browser_frame(
         sort_label,
         Token::Focus,
     );
-    capsules.push(Span::styled(
-        format!(" [{page_badge}] "),
-        theme.recessed_pill(page_token),
-    ));
-    render_capsule_bar(capsules, capsule_area, buf);
+    push_pill_capsule(
+        &mut capsules,
+        presentation,
+        format!("[{page_badge}]"),
+        page_token,
+    );
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     let active_col_name = page_opt
         .and_then(|p| p.columns.get(state.selected_col))
@@ -10413,16 +10452,10 @@ fn render_plan_diff_frame(
         ("r", "Refresh"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let report_opt = state.report.as_ref();
     let single_opt = state.single_plan();
 
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     if let Some(report) = report_opt {
         let (verdict_label, verdict_token) = match report.verdict {
             crate::plandiff::DiffVerdict::Improvement => ("IMPROVEMENT", Token::Success),
@@ -10444,11 +10477,12 @@ fn render_plan_diff_frame(
             report.shared_hit_delta, report.shared_read_delta
         );
         let wal_delta = format_signed_bytes(report.wal_bytes_delta);
-        capsules.push(Span::styled(
-            format!(" [{verdict_label}] "),
-            theme.recessed_pill(verdict_token),
-        ));
-        capsules.push(Span::raw(" "));
+        push_pill_capsule(
+            &mut capsules,
+            presentation,
+            format!("[{verdict_label}]"),
+            verdict_token,
+        );
         push_kv_capsule(
             &mut capsules,
             presentation,
@@ -10476,11 +10510,12 @@ fn render_plan_diff_frame(
             .execution_time_ms
             .map_or_else(|| "n/a".to_owned(), |ms| format!("{ms:.2}ms"));
         let wal_str = crate::telemetry::format_bytes(snap.wal_bytes);
-        capsules.push(Span::styled(
-            " [SINGLE PLAN] ",
-            theme.recessed_pill(Token::Text),
-        ));
-        capsules.push(Span::raw(" "));
+        push_pill_capsule(
+            &mut capsules,
+            presentation,
+            "[SINGLE PLAN]".to_owned(),
+            Token::Text,
+        );
         push_kv_capsule(
             &mut capsules,
             presentation,
@@ -10498,17 +10533,25 @@ fn render_plan_diff_frame(
         );
         push_kv_capsule(&mut capsules, presentation, "WAL: ", wal_str, Token::Text);
     } else {
-        capsules.push(Span::styled(
-            " [UNCHANGED] ",
-            theme.recessed_pill(Token::Text),
-        ));
-        capsules.push(Span::raw(" "));
-        capsules.push(Span::styled(
-            " [NO PLANS CAPTURED] ",
-            theme.recessed_pill(Token::Text),
-        ));
+        push_pill_capsule(
+            &mut capsules,
+            presentation,
+            "[UNCHANGED]".to_owned(),
+            Token::Text,
+        );
+        push_pill_capsule(
+            &mut capsules,
+            presentation,
+            "[NO PLANS CAPTURED]".to_owned(),
+            Token::Text,
+        );
     }
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     let (mode_label, mode_token) = if state.analyze_mode {
         ("[MODE: ANALYZE+BUFFERS+WAL]", Token::Warning)
@@ -11193,14 +11236,8 @@ fn render_result_analytics_frame(
         ("e", "Export CSV/HTML/Parquet"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let analytics = &state.analytics;
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -11216,11 +11253,12 @@ fn render_result_analytics_frame(
         Token::Text,
     );
     if analytics.truncated {
-        capsules.push(Span::styled(
-            " [TRUNCATED] ",
-            theme.recessed_pill(Token::Warning),
-        ));
-        capsules.push(Span::raw(" "));
+        push_pill_capsule(
+            &mut capsules,
+            presentation,
+            "[TRUNCATED]".to_owned(),
+            Token::Warning,
+        );
     }
     push_kv_capsule(
         &mut capsules,
@@ -11229,7 +11267,12 @@ fn render_result_analytics_frame(
         "ZERO-QUERY".to_owned(),
         Token::Success,
     );
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     render_overlay_tabs(
         &[
@@ -11592,8 +11635,149 @@ fn format_analytics_opt_f64(value: Option<f64>) -> String {
     }
 }
 
+/// The row of counts and states at the top of a report screen.
+///
+/// It wraps as the keys at the bottom do, so a narrow screen shows every count
+/// that a wide one does. Callers push the capsules without padding, and
+/// [`Self::rows`] adds it where one row has the room.
+#[derive(Default)]
+struct CapsuleBar {
+    indent: &'static str,
+    capsules: Vec<Capsule>,
+}
+
+struct Capsule {
+    content: Line<'static>,
+    /// A safety state. It stays when a very small screen has no room for all.
+    safety: bool,
+}
+
+impl CapsuleBar {
+    const fn indented() -> Self {
+        Self {
+            indent: " ",
+            capsules: Vec::new(),
+        }
+    }
+
+    /// Lays the capsules out in `width`: in one row if they fit, and else in as
+    /// many as they need, up to `most`. Where that is too few, the last row counts
+    /// the capsules left out.
+    fn rows(&self, width: u16, most: u16, presentation: &Presentation) -> Vec<Line<'static>> {
+        let width = usize::from(width);
+        let padded = self
+            .capsules
+            .iter()
+            .map(|capsule| capsule.content.width() + 3)
+            .sum::<usize>();
+        if self.indent.len() + padded <= width {
+            let mut row = Line::raw(self.indent);
+            for capsule in &self.capsules {
+                let mut spans = capsule.content.spans.clone();
+                if let Some(first) = spans.first_mut() {
+                    first.content = format!(" {}", first.content).into();
+                }
+                if let Some(last) = spans.last_mut() {
+                    last.content = format!("{} ", last.content).into();
+                }
+                row.spans.extend(spans);
+                row.push_span(Span::raw(" "));
+            }
+            return vec![row];
+        }
+
+        let most = usize::from(most.max(1));
+        let unicode = !presentation.glyphs.is_ascii();
+        let whole = width.saturating_sub(self.indent.len());
+        let mut shown: Vec<&Capsule> = self.capsules.iter().collect();
+        loop {
+            let left_out = self.capsules.len() - shown.len();
+            let count = (left_out > 0).then(|| {
+                Line::styled(
+                    format!("+{left_out} more"),
+                    presentation.theme.style(Token::Muted),
+                )
+            });
+            // The last capsule makes room for the count beside it, so that a long
+            // name is shortened and not left out.
+            let room = match &count {
+                Some(count) if most == 1 && shown.len() == 1 => {
+                    whole.saturating_sub(count.width() + 1)
+                }
+                _ => whole,
+            };
+            let capsules = shown.iter().map(|capsule| capsule.shortened(room, unicode));
+            let rows = self.wrap(capsules.chain(count), width);
+            if rows.len() <= most || shown.len() <= 1 {
+                return rows;
+            }
+            let last = shown
+                .iter()
+                .rposition(|capsule| !capsule.safety)
+                .unwrap_or(shown.len() - 1);
+            shown.remove(last);
+        }
+    }
+
+    fn wrap(
+        &self,
+        capsules: impl Iterator<Item = Line<'static>>,
+        width: usize,
+    ) -> Vec<Line<'static>> {
+        let mut rows: Vec<Line<'static>> = Vec::new();
+        for capsule in capsules {
+            match rows.last_mut() {
+                Some(row) if row.width() + 1 + capsule.width() <= width => {
+                    row.push_span(Span::raw(" "));
+                    row.spans.extend(capsule.spans);
+                }
+                _ => {
+                    let mut row = Line::raw(self.indent);
+                    row.spans.extend(capsule.spans);
+                    rows.push(row);
+                }
+            }
+        }
+        rows
+    }
+}
+
+impl Capsule {
+    /// The capsule in at most `width`. Its value loses its end, not its bracket.
+    fn shortened(&self, width: usize, unicode: bool) -> Line<'static> {
+        let mut content = self.content.clone();
+        let over = content.width().saturating_sub(width);
+        if over > 0
+            && let Some(value) = content.spans.get_mut(1)
+        {
+            let room = display_width(&value.content).saturating_sub(over);
+            value.content = truncate_to_width(&value.content, room, unicode).into();
+        }
+        content
+    }
+}
+
+/// Draws the rows of a [`CapsuleBar`] at the top of `area`, and returns how many
+/// there are.
+fn render_capsule_bar(rows: Vec<Line<'static>>, area: Rect, buf: &mut Buffer) -> u16 {
+    let height = row_count(&rows);
+    Paragraph::new(rows).render(
+        Rect {
+            height: height.min(area.height),
+            ..area
+        },
+        buf,
+    );
+    height
+}
+
+/// How many rows a block of lines takes on the screen.
+fn row_count(rows: &[Line<'_>]) -> u16 {
+    u16::try_from(rows.len()).unwrap_or(u16::MAX)
+}
+
 fn push_kv_capsule(
-    spans: &mut Vec<Span<'static>>,
+    bar: &mut CapsuleBar,
     presentation: &Presentation,
     label: &str,
     value: String,
@@ -11602,42 +11786,44 @@ fn push_kv_capsule(
     let theme = &presentation.theme;
     let mut label_style = theme.recessed_pill(Token::Text);
     label_style.add_modifier.remove(Modifier::BOLD);
-    spans.push(Span::styled(format!(" [{label}"), label_style));
-    spans.push(Span::styled(value, theme.recessed_pill(value_token)));
-    spans.push(Span::styled("] ", label_style));
-    spans.push(Span::raw(" "));
+    bar.capsules.push(Capsule {
+        content: Line::from(vec![
+            Span::styled(format!("[{label}"), label_style),
+            Span::styled(value, theme.recessed_pill(value_token)),
+            Span::styled("]", label_style),
+        ]),
+        safety: false,
+    });
 }
 
 /// Secondary modal metadata: identity, counts and outcomes rest on a
 /// recessed pill (Principle XI, tier two), so the full capsule stays rare
 /// enough to mean something.
 fn push_pill_capsule(
-    spans: &mut Vec<Span<'static>>,
+    bar: &mut CapsuleBar,
     presentation: &Presentation,
     text: String,
     token: Token,
 ) {
-    spans.push(Span::styled(
-        format!(" {text} "),
-        presentation.theme.recessed_pill(token),
-    ));
-    spans.push(Span::raw(" "));
+    bar.capsules.push(Capsule {
+        content: Span::styled(text, presentation.theme.recessed_pill(token)).into(),
+        safety: false,
+    });
 }
 
 /// A high-salience safety state inside a modal, such as a failed gate,
 /// breaking drift, a live run that commits, or writes allowed. Only these
 /// take the full capsule (Principle XI, tier three); colour off reverses it.
 fn push_safety_capsule(
-    spans: &mut Vec<Span<'static>>,
+    bar: &mut CapsuleBar,
     presentation: &Presentation,
     text: String,
     token: Token,
 ) {
-    spans.push(Span::styled(
-        format!(" {text} "),
-        super::header::capsule_style(presentation, token),
-    ));
-    spans.push(Span::raw(" "));
+    bar.capsules.push(Capsule {
+        content: Span::styled(text, super::header::capsule_style(presentation, token)).into(),
+        safety: true,
+    });
 }
 
 /// A count badge whose token falls back to `Muted` at zero, so an empty
@@ -11649,29 +11835,6 @@ const fn count_token(count: usize, token: Token) -> Token {
 /// The first row to draw of a list, so that the selected one is on screen.
 fn first_row_shown(selected: usize, count: usize, visible: usize) -> usize {
     crate::app::list_window::ListWindow::default().start(selected, count, visible)
-}
-
-fn render_capsule_bar(capsules: Vec<Span<'static>>, area: Rect, buf: &mut Buffer) {
-    let total_width: usize = capsules.iter().map(|s| display_width(&s.content)).sum();
-    let max_width = usize::from(area.width);
-    let fitted = if total_width <= max_width {
-        capsules
-    } else {
-        capsules
-            .into_iter()
-            .map(|mut span| {
-                if span.content.starts_with(" [") {
-                    span.content = span.content[1..].to_owned().into();
-                }
-                if span.content.ends_with("] ") {
-                    let end = span.content.len() - 1;
-                    span.content = span.content[..end].to_owned().into();
-                }
-                span
-            })
-            .collect()
-    };
-    Paragraph::new(Line::from(fitted)).render(area, buf);
 }
 
 /// One tab of a report screen. The row that draws it puts the number before it.
@@ -12075,18 +12238,7 @@ fn render_query_bench_frame(
             ("Esc", "Close"),
         ]
     };
-    let Some((capsule_area, tab_area, body_area, status_area)) = modal_inner_layout(
-        title,
-        &ModalKeys::keycaps(hints),
-        presentation,
-        area,
-        buf,
-        fit,
-    ) else {
-        return;
-    };
-
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_pill_capsule(
         &mut capsules,
         presentation,
@@ -12155,7 +12307,18 @@ fn render_query_bench_frame(
             );
         }
     }
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) = modal_inner_layout(
+        title,
+        &ModalKeys::keycaps(hints),
+        &capsules,
+        presentation,
+        area,
+        buf,
+        fit,
+    ) else {
+        return;
+    };
 
     render_overlay_tabs(
         &[
@@ -12802,12 +12965,6 @@ fn render_schema_snapshot_frame(
         ("r", "Refresh"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let snap_opt = state.current.as_ref().or(state.baseline.as_ref());
     let version = snap_opt.map_or(crate::snapshot::SNAPSHOT_SCHEMA_VERSION, |s| {
         s.schema_version
@@ -12819,7 +12976,7 @@ fn render_schema_snapshot_frame(
     let tables_count = snap_opt.map_or(0, |s| s.tables.len());
     let views_count = snap_opt.map_or(0, |s| s.views.len());
 
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_pill_capsule(
         &mut capsules,
         presentation,
@@ -12861,7 +13018,12 @@ fn render_schema_snapshot_frame(
             count_token(diff.info_count, Token::Info),
         );
     }
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     let baseline_badge = if state.baseline.is_some() {
         ("[BASELINE: PINNED]".to_owned(), Token::Success)
@@ -13349,14 +13511,8 @@ fn render_sql_runbook_frame(
         ("Enter", "Jump to cell"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let report = state.dry_run_report();
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_pill_capsule(
         &mut capsules,
         presentation,
@@ -13407,7 +13563,12 @@ fn render_sql_runbook_frame(
             Token::Warning,
         );
     }
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     render_overlay_tabs(
         &[
@@ -13795,14 +13956,8 @@ fn render_result_diff_frame(
         ("Left/Right", "Cols"),
         ("Esc", "Close"),
     ]);
-    let Some((capsule_area, tab_area, body_area, status_area)) =
-        modal_inner_layout(title, &keys, presentation, area, buf, fit)
-    else {
-        return;
-    };
-
     let diff = &state.diff;
-    let mut capsules = vec![Span::raw(" ")];
+    let mut capsules = CapsuleBar::indented();
     push_kv_capsule(
         &mut capsules,
         presentation,
@@ -13869,7 +14024,12 @@ fn render_result_diff_frame(
             Token::Warning,
         );
     }
-    render_capsule_bar(capsules, capsule_area, buf);
+
+    let Some((tab_area, body_area, status_area)) =
+        modal_inner_layout(title, &keys, &capsules, presentation, area, buf, fit)
+    else {
+        return;
+    };
 
     let active_filter_tab = match state.filter {
         ResultDiffFilter::All => 0,
