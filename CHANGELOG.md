@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: Profiling in the routine runner (`p`) ignored the values that you set and called the routine with its defaults or `NULL`. It now uses them, shows the call it made, and clears the report when you change a value.
+- New: `ignatius profile-routine` takes argument values with `-a`, as `run-routine` does.
 - Fixed: The detail and hint of a notice, such as `RAISE NOTICE ... USING HINT` gives, were lost. `run-routine`, `profile-routine`, `query`, `maintain`, plain mode and the routine runner now show them under the notice. The JSON of `query`, `run-routine` and `profile-routine` has `detail`, `hint` and `context`. After a statement with parameters all three stay hidden, as the message does.
 - Improved: The routine runner shows the returned rows before the notices, and counts the lines that do not fit. Its profile tab lists the notices of the sample call.
 - Fixed: `run-routine`, `profile-routine` and `maintain` kept only the first 256 notices and did not say so. They now say on stderr how many are missing. When the call of `run-routine` or `profile-routine` fails, stderr shows the notices that came before the error.

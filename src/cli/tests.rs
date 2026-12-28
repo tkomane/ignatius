@@ -2587,7 +2587,7 @@ fn routine_parameters_keep_null_and_quoted_literals_and_nothing_else_is_sql() {
         assert_eq!(parse_cli_routine_value(raw), expected, "{raw:?}");
     }
 
-    let args = parse_cli_routine_args(&["7".into(), "note=a=b".into(), "x".into()]);
+    let args = parse_cli_routine_args(&["7".into(), "note=a=b".into(), "x".into()], "test");
     assert_eq!(
         args.expect("three arguments"),
         std::collections::BTreeMap::from([
@@ -2607,7 +2607,7 @@ fn routine_parameters_keep_null_and_quoted_literals_and_nothing_else_is_sql() {
         (r#""say ""hi"""=1"#, r#"say "hi""#),
         (r#""open=1"#, r#""open"#),
     ] {
-        let args = parse_cli_routine_args(&[raw.into()]);
+        let args = parse_cli_routine_args(&[raw.into()], "test");
         assert_eq!(
             args.expect(raw),
             std::collections::BTreeMap::from([(name.to_owned(), text("1"))]),
@@ -2624,7 +2624,7 @@ fn a_routine_argument_given_twice_is_refused_even_with_the_same_value() {
         (["1", "$1=2"], "position 1 is given twice"),
         (["a\u{1b}=1", "a\u{1b}=2"], r#""a\x1B" is given twice"#),
     ] {
-        let refusal = parse_cli_routine_args(&params.map(str::to_owned))
+        let refusal = parse_cli_routine_args(&params.map(str::to_owned), "test")
             .expect_err("one of the values would be dropped");
         assert_eq!(refusal.exit_code(), ExitCode::Usage, "{params:?}");
         assert_eq!(

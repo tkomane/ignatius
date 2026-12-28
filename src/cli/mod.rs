@@ -4901,6 +4901,9 @@ pub struct ProfileRoutineArgs {
     /// Routine name or qualified name (e.g. public.calculate_tax). Add the
     /// argument types to pick an overload (e.g. 'public.calculate_tax(numeric)').
     pub routine: Option<String>,
+    /// Argument values for the sample call, in key=value or positional format.
+    #[arg(short = 'a', long = "param", value_name = "KEY=VALUE")]
+    pub params: Vec<String>,
     /// Output representation format: table (default) or json.
     #[arg(short = 'f', long, value_enum, default_value_t = CliRoutineFormat::Table)]
     pub format: CliRoutineFormat,
@@ -4956,6 +4959,7 @@ fn parse_typed_routine(
 /// could reach the routine.
 fn parse_cli_routine_args(
     param_entries: &[String],
+    operation: &'static str,
 ) -> Result<std::collections::BTreeMap<String, crate::routine::RoutineArgument>, Diagnostic> {
     let mut args = std::collections::BTreeMap::new();
     for (idx, entry) in param_entries.iter().enumerate() {
@@ -4968,7 +4972,7 @@ fn parse_cli_routine_args(
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 format!("the routine was not called: {shown} is given twice"),
-                "reading the arguments of ignatius run-routine",
+                operation,
             )
             .next_action("give each parameter one value"));
         }
@@ -5117,7 +5121,10 @@ fn run_routine_command(
         .next_action("pass --confirm-production or keep rollback enabled"));
     }
 
-    let parsed_args = parse_cli_routine_args(&args.params)?;
+    let parsed_args = parse_cli_routine_args(
+        &args.params,
+        "reading the arguments of ignatius run-routine",
+    )?;
     require_writable_report(
         args.output.as_deref(),
         "executing routine with ignatius run-routine",
@@ -5206,6 +5213,10 @@ fn profile_routine_command(
         routine_raw,
         "profiling routine with ignatius profile-routine",
     )?;
+    let sample_args = parse_cli_routine_args(
+        &args.params,
+        "reading the arguments of ignatius profile-routine",
+    )?;
 
     if args
         .output
@@ -5248,7 +5259,7 @@ fn profile_routine_command(
     ))?;
 
     let routine = rt.block_on(session.find_routine(&readings))?;
-    let report = rt.block_on(session.profile_routine(&routine))?;
+    let report = rt.block_on(session.profile_routine(&routine, &sample_args))?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_profile_table(&report),
