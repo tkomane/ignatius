@@ -453,6 +453,23 @@ fn the_second_row_of_counts_takes_the_empty_row_and_not_one_of_the_list() {
     }
 }
 
+/// The snippet library has that empty row too, and it lists its snippets at once.
+#[test]
+fn the_first_snippet_stays_on_its_row_when_the_counts_need_a_second_one() {
+    for tier in TIERS {
+        let mut model = open(tier, ';');
+        for width in 45..=160 {
+            let shown = frame(&mut model, width, 24);
+            let row = |text: &str| shown.lines().position(|row| row.contains(text));
+            let counts = row("[SNIPPETS: ").expect("the counts");
+            let first = row("> [PRF] cache").expect("the first snippet, selected");
+            assert_eq!(first, counts + 2, "{width}x24\n{shown}");
+            let wrapped = row("[SCOPE: ") == Some(counts + 1);
+            assert!(width > 45 || wrapped, "one row at {width}\n{shown}");
+        }
+    }
+}
+
 /// Where one row has the room, it has the spacing that it always had.
 #[test]
 fn a_wide_window_keeps_one_row_with_its_old_spacing() {
