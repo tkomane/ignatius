@@ -296,6 +296,7 @@ jobs:
           --test retained_result_contract
           --test plan_history_contract
           --test fleet_contract
+          --test sql_rewrite_server_contract
       - name: Session and notice lifecycle guards over plain PostgreSQL
         env:
           IGNATIUS_TEST_PG_URI: postgres://ignatius_test:not-a-real-password-disposable-container@127.0.0.1:55432/ignatius_demo

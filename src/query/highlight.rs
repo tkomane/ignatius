@@ -14,11 +14,10 @@
 //! costs nothing. That is the whole point of keeping the list short and honest
 //! rather than exhaustive and stale.
 
-use crate::query::identifiers::unquoted_identifier_end;
 pub(crate) use crate::query::identifiers::{
     is_identifier_part_without_dollar as is_word_byte, is_identifier_start as is_word_start,
 };
-use crate::query::statements;
+use crate::query::lexer;
 
 /// What a run of characters is, for colouring only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,83 +54,18 @@ pub struct Token {
 /// one falls on a character boundary.
 #[must_use]
 pub fn tokens(sql: &str) -> Vec<Token> {
-    let bytes = sql.as_bytes();
     let mut tokens = Vec::new();
-    let mut i = 0usize;
 
-    while i < bytes.len() {
-        let byte = bytes[i];
-        match byte {
-            b'\'' => {
-                let end = statements::skip_single_quoted(sql, i);
-                push(&mut tokens, i, end, TokenKind::Literal);
-                i = end;
-            }
-            b'e' | b'E'
-                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
-            {
-                // Include the escape prefix only when it starts this token.
-                let end = statements::skip_single_quoted(sql, i + 1);
-                push(&mut tokens, i, end, TokenKind::Literal);
-                i = end;
-            }
-            b'"' => {
-                let end = statements::skip_double_quoted(sql, i);
-                push(&mut tokens, i, end, TokenKind::Identifier);
-                i = end;
-            }
-            b'$' => {
-                let end = statements::skip_dollar_quoted(sql, i);
-                if end > i {
-                    push(&mut tokens, i, end, TokenKind::Literal);
-                    i = end;
-                } else {
-                    // Not a dollar quote: `$1` and friends are placeholders.
-                    let mut j = i + 1;
-                    while j < bytes.len() && bytes[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    if j > i + 1 {
-                        push(&mut tokens, i, j, TokenKind::Identifier);
-                    }
-                    i = j.max(i + 1);
-                }
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                let end = statements::skip_line_comment(sql, i);
-                // The newline that ends the comment is not part of it.
-                let end = if sql[i..end].ends_with(['\n', '\r']) {
-                    end - 1
-                } else {
-                    end
-                };
-                push(&mut tokens, i, end, TokenKind::Comment);
-                i = end;
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let end = statements::skip_block_comment(sql, i);
-                push(&mut tokens, i, end, TokenKind::Comment);
-                i = end;
-            }
-            b'0'..=b'9' => {
-                let mut j = i;
-                while j < bytes.len()
-                    && (bytes[j].is_ascii_digit() || bytes[j] == b'.' || bytes[j] == b'_')
-                {
-                    j += 1;
-                }
-                push(&mut tokens, i, j, TokenKind::Number);
-                i = j;
-            }
-            _ if is_word_start(byte) => {
-                let j = unquoted_identifier_end(bytes, i);
-                if is_keyword(&sql[i..j]) {
-                    push(&mut tokens, i, j, TokenKind::Keyword);
-                }
-                i = j;
-            }
-            _ => i += 1,
-        }
+    for piece in lexer::lexemes(sql) {
+        let kind = match piece.kind {
+            lexer::Kind::String | lexer::Kind::DollarQuoted => TokenKind::Literal,
+            lexer::Kind::QuotedIdentifier | lexer::Kind::Parameter => TokenKind::Identifier,
+            lexer::Kind::LineComment | lexer::Kind::BlockComment => TokenKind::Comment,
+            lexer::Kind::Number => TokenKind::Number,
+            lexer::Kind::Word if is_keyword(&sql[piece.start..piece.end]) => TokenKind::Keyword,
+            _ => continue,
+        };
+        push(&mut tokens, piece.start, piece.end, kind);
     }
 
     tokens

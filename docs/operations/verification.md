@@ -3110,3 +3110,8 @@ without them reading the test body.
 Assert meaning, not pixels. A layout test checks that the production marker and
 the row count are present, not that a 3 KB buffer is byte-identical, because the
 second kind passes while the interface silently loses its meaning.
+
+Where the input is text the client does not control, generate it. See
+`tests/support/sql_fuzz.rs`: a fixed seed, a fixed budget and no dependency, so
+it runs with every other test. `IGNATIUS_FUZZ_SEED` moves a run to other cases,
+and a failure names the seed that reproduces it.
