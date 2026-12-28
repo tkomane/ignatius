@@ -6,6 +6,7 @@ set -euo pipefail
 export CARGO_INCREMENTAL=0
 export RUST_BACKTRACE=1
 export RUSTFLAGS="-D warnings"
+export IGNATIUS_XTASK_BIN="$PWD/target/debug/xtask"
 
 step() {
   echo "mac-check step: $1"

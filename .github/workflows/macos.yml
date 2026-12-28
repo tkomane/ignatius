@@ -35,7 +35,8 @@ jobs:
     # start on any branch, so it has another name and never answers for that check.
     name: ${{ github.event_name == 'workflow_dispatch' && 'macOS tests on Apple silicon' || 'Test on macOS' }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}
-    timeout-minutes: 30
+    # Intel Macs differ: 14 to 25 minutes on 28 December 2026. A run that hangs ends here.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +53,9 @@ jobs:
       - name: Require the Unix PTY launcher
         run: command -v script
       - name: Run every auto-discovered test target
+        env:
+          # As in ci.yml. Cargo writes the program anew each time it runs it on macOS.
+          IGNATIUS_XTASK_BIN: ${{ github.workspace }}/target/debug/xtask
         run: cargo test --locked --workspace --all-targets --all-features
       - name: Run documentation examples
         run: cargo test --locked --workspace --doc --all-features

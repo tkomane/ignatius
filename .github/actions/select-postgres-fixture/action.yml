@@ -1,5 +1,5 @@
 name: Select immutable PostgreSQL fixture
-description: Resolve one supported PostgreSQL major to its reviewed image digest.
+description: Resolve one supported PostgreSQL major to its reviewed image digest and pull it.
 
 inputs:
   major:
@@ -29,4 +29,17 @@ runs:
         esac
 
         image="$("$GITHUB_WORKSPACE/docker/postgres-image.sh" "$INPUT_MAJOR")"
-        printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+        # Docker Hub refuses a request now and then. Whoever starts the image finds it
+        # on the machine and asks for nothing.
+        for attempt in 1 2 3; do
+          if docker pull --quiet "$image"; then
+            printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "attempt $attempt to pull the PostgreSQL $INPUT_MAJOR fixture failed" >&2
+          if [[ "$attempt" -lt 3 ]]; then
+            sleep "$((attempt * 10))"
+          fi
+        done
+        echo "Docker Hub did not give the PostgreSQL $INPUT_MAJOR fixture in three attempts. Nothing was tested." >&2
+        exit 1

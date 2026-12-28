@@ -3,10 +3,24 @@
 ## Current GitHub Actions coverage
 
 CI tests plain and verified TLS with PostgreSQL 14 through 18 on pull requests,
-pushes to `main`, manual runs and the weekly schedule. A separate
-Linux job executes a query over a real PostgreSQL 18 Unix socket. The
-cross-platform Linux job runs on `ubuntu-24.04` to exercise the same glibc
-baseline as the GNU release target.
+pushes to `main`, manual runs and the weekly schedule. Each
+`PostgreSQL N` job runs every database test with a plain and a TLS server of that
+version. It finds them by itself: the unit tests, and each file in `tests/` that names
+`IGNATIUS_TEST_PG_URI` or `IGNATIUS_TEST_PG_TLS_URI`. So a new test needs no entry in a
+list. A few contracts then run once more over verified TLS. A separate Linux job runs
+the tests that need a Unix socket, with PostgreSQL 18.
+
+Cargo counts a test that skipped as passed. So the output of these jobs goes through
+`scripts/refuse-skipped-tests.sh`, which fails the job when a test skipped. The
+PostgreSQL jobs allow two kinds of skip and print them:
+
+- a test that needs `plpgsql_check`, PostGIS or pgvector, one each, which no CI job has;
+- a test that needs PostgreSQL 18, on the older versions, and five that need an older
+  version, on 18.
+
+`Test on Linux` and `Test on Windows` have no server and skip the database tests. They
+prove that the suite works without one. The Linux job runs on `ubuntu-24.04` to exercise
+the same glibc baseline as the GNU release target.
 
 On pull requests and main pushes, the Windows matrix also drives the built
 executable through a 120x32 ConPTY. It verifies guided staging, a configured
@@ -104,7 +118,7 @@ What can still turn a check red while the code is fine:
   seconds between two clicks that a test sends as a double click. Run the job again.
 - A download from GitHub, crates.io or a container registry fails, a job takes longer
   than its limit, or GitHub withdraws a runner label. Run the job again, or change the
-  label.
+  label. The PostgreSQL images are asked for three times before a job gives up.
 
 `macos.yml` restores the compiled dependencies that `main` saved, and only `main` saves
 them, because the caches of this repository fill its 10 GB limit.
@@ -2136,8 +2150,8 @@ reported as a pass):
 | API documentation | locked workspace `cargo doc`, warnings denied | Yes |
 | Complete auto-discovered test suite | locked workspace `cargo test --all-targets --all-features` | Yes |
 | Documentation examples | locked workspace `cargo test --doc --all-features` | Yes |
-| CLI, PostgreSQL, prompt and cloud-token integration | live plain and TLS services in CI | Yes for PostgreSQL 14 and 18 in `main` ruleset (15-17 run in CI; owner ruleset addition pending) |
-| Unix socket integration | focused live socket fixture on Linux in CI | Yes |
+| Every database test on every PostgreSQL version | live plain and TLS services in CI, where a skip fails the job | Yes for PostgreSQL 14 and 18 in `main` ruleset (15-17 run in CI; owner ruleset addition pending) |
+| Unix socket integration | live socket fixture on Linux in CI, where a skip fails the job | Yes |
 | Compilation on every primary OS | locked workspace build on Linux, macOS and Windows | Yes |
 | Minimum supported Rust | locked workspace check with Rust 1.90 | Yes |
 | Dependency advisories and licences | `cargo deny check` in CI | Yes |
