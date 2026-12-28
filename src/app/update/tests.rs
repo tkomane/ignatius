@@ -828,6 +828,7 @@ fn review_privacy_exact_update_keeps_intentionally_reviewed_literal_values() {
             ),
             secrecy::SecretString::from("7".to_owned()),
             secrecy::SecretString::from("old".to_owned()),
+            secrecy::SecretString::from("\"public\".\"orders\"".to_owned()),
         ],
     )
     .unwrap();
