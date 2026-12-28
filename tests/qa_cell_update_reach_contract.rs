@@ -430,3 +430,107 @@ fn the_reason_is_on_the_screen() {
         }
     });
 }
+
+/// Late-child detection still resolves the exact target when schema/table names need quoting,
+/// when a column is named `__ignatius_relation`, when the observed cell is NULL, or when
+/// `search_path` is empty or points to a namesake table in another schema.
+#[test]
+fn late_child_check_survives_special_names_param_name_column_null_and_search_path() {
+    let Some(uri) = uri_or_skip() else { return };
+    let pid = std::process::id();
+    let schema_a = format!("Qa.A'{pid}");
+    let schema_b = format!("Qa.B'{pid}");
+    let table = "Order\"Item\\ 1";
+    let qa = |s: &str| ignatius::query::identifiers::quote_identifier(s);
+    let q_a = format!("{}.{}", qa(&schema_a), qa(table));
+    let q_b = format!("{}.{}", qa(&schema_b), qa(table));
+
+    let client = Client::connect(&uri);
+    client.run(&format!(
+        "CREATE SCHEMA {sa}; CREATE SCHEMA {sb}; \
+         CREATE TABLE {q_a} (id int PRIMARY KEY, note text, \"__ignatius_relation\" text); \
+         INSERT INTO {q_a} VALUES (1, NULL, 'col-old'); \
+         CREATE TABLE {q_b} (id int PRIMARY KEY, note text, \"__ignatius_relation\" text); \
+         INSERT INTO {q_b} VALUES (1, 'b-same', 'b-col');",
+        sa = qa(&schema_a),
+        sb = qa(&schema_b),
+    ));
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // 1. Update with search_path = '' and special-char schema/table + __ignatius_relation column.
+        client.run(&format!("SET search_path = {}", qa(&schema_a)));
+        let sql_select = format!("SELECT id, note, \"__ignatius_relation\" FROM {q_a}");
+
+        // NULL observed cell with late child attached while search_path points to empty schema.
+        let mut null_edit = Results::at(&client, &sql_select, 0, 1);
+        null_edit.chord().expect("no child yet");
+        client.run(&format!(
+            "SET search_path = ''; \
+             CREATE TABLE {sa}.\"LateChild\" () INHERITS ({q_a}); \
+             INSERT INTO {sa}.\"LateChild\" SELECT * FROM ONLY {q_a}",
+            sa = qa(&schema_a),
+        ));
+        assert_eq!(null_edit.send("changed"), 0);
+        assert_eq!(
+            client.run(&format!(
+                "SELECT count(*) FROM {q_a} WHERE note IS NOT NULL"
+            )),
+            ["0"]
+        );
+
+        // Even when search_path points to schema_b (where namesake has NO children),
+        // updating schema_a must still see schema_a's late child and affect 0 rows.
+        client.run(&format!("SET search_path = {}", qa(&schema_a)));
+        let mut param_col_blocked = Results::at(&client, &sql_select, 0, 2);
+        // Temporarily detach so lookup passes, then re-attach before send.
+        client.run(&format!(
+            "ALTER TABLE {sa}.\"LateChild\" NO INHERIT {q_a}",
+            sa = qa(&schema_a),
+        ));
+        param_col_blocked.chord().expect("detached for lookup");
+        client.run(&format!(
+            "ALTER TABLE {sa}.\"LateChild\" INHERIT {q_a}; \
+             SET search_path = {}",
+            qa(&schema_b),
+            sa = qa(&schema_a),
+        ));
+        assert_eq!(param_col_blocked.send("col-new"), 0);
+        assert_eq!(
+            client.run(&format!("SELECT \"__ignatius_relation\" FROM ONLY {q_a}")),
+            ["col-old"]
+        );
+
+        // Conversely, attaching a child to schema_b's namesake must NOT block updating
+        // schema_a once schema_a's child is detached (even while search_path = schema_b).
+        client.run(&format!(
+            "DROP TABLE {sa}.\"LateChild\"; \
+             CREATE TABLE {sb}.\"BChild\" () INHERITS ({q_b}); \
+             SET search_path = {}",
+            qa(&schema_a),
+            sa = qa(&schema_a),
+            sb = qa(&schema_b),
+        ));
+        let mut param_col_allowed = Results::at(&client, &sql_select, 0, 2);
+        param_col_allowed.chord().expect("schema_a has no child");
+        client.run(&format!("SET search_path = {}", qa(&schema_b)));
+        assert_eq!(param_col_allowed.send("col-new"), 1);
+        assert_eq!(
+            client.run(&format!("SELECT \"__ignatius_relation\" FROM {q_a}")),
+            ["col-new"]
+        );
+        assert_eq!(
+            client.run(&format!("SELECT \"__ignatius_relation\" FROM {q_b}")),
+            ["b-col"]
+        );
+    }));
+
+    drop(client);
+    Client::connect(&uri).run(&format!(
+        "DROP SCHEMA IF EXISTS {sa} CASCADE; DROP SCHEMA IF EXISTS {sb} CASCADE",
+        sa = qa(&schema_a),
+        sb = qa(&schema_b),
+    ));
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
