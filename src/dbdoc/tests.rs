@@ -193,6 +193,71 @@ fn a_mermaid_relationship_keeps_an_optional_key_and_the_schema_it_points_to() {
 fn hostile_text_cannot_escape_a_markdown_cell_or_mermaid_label() {
     assert_eq!(markdown_cell("a|b\nc\td\u{1b}"), "a\\|b<br>c d ");
     assert_eq!(mermaid_label("say \"hi\"\u{1b}"), "say #quot;hi#quot; ");
+
+    let hostile = "safe\u{202E}evil\u{2066}iso\u{2067}\u{2068}\u{2069}\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\x1b[31m\x1b]52;c;YQ==\x07";
+    let md = markdown_cell(hostile);
+    let mm = mermaid_label(hostile);
+    for out in [&md, &mm] {
+        assert!(
+            !out.chars().any(|c| c.is_control() || is_bidi_control(c)),
+            "raw control or BiDi char leaked: {out:?}"
+        );
+        assert!(out.contains("safe"), "{out:?}");
+        assert!(out.contains("evil"), "{out:?}");
+    }
+}
+
+#[test]
+fn mermaid_preserves_dotted_and_multiple_foreign_keys() {
+    let mut document = SchemaDocument::new("demo", "sales", "2026-11-12T10:00:00+02:00");
+    let mut column_refs = None;
+    append_reference(&mut column_refs, "auth", "users", "id");
+    append_reference(&mut column_refs, "app.v1", "user.profiles", "user.id");
+    // Duplicate references on the same column are deduplicated without losing earlier ones.
+    append_reference(&mut column_refs, "auth", "users", "id");
+
+    document.relations.push(RelationDocument {
+        name: "orders".to_owned(),
+        kind: RelationKind::Table,
+        comment: None,
+        estimated_rows: None,
+        rls_enabled: false,
+        rls_forced: false,
+        columns: vec![ColumnDocument {
+            ordinal: 1,
+            name: "owner_id".to_owned(),
+            data_type: "integer".to_owned(),
+            nullable: false,
+            default: None,
+            primary_key: false,
+            references: column_refs.clone(),
+            comment: None,
+        }],
+        indexes: Vec::new(),
+        constraints: Vec::new(),
+        policies: Vec::new(),
+    });
+
+    assert_eq!(
+        column_refs.as_deref(),
+        Some("auth.users.id, \"app.v1\".\"user.profiles\".\"user.id\"")
+    );
+
+    let markdown = render_markdown(&document);
+    assert!(
+        markdown.contains("auth.users.id, \"app.v1\".\"user.profiles\".\"user.id\""),
+        "{markdown}"
+    );
+
+    let mermaid = render_mermaid(&document);
+    assert!(
+        mermaid.contains("\"sales.orders\" }o--|| \"auth.users\" : \"owner_id.id\""),
+        "cross-schema FK target must stay intact:\n{mermaid}"
+    );
+    assert!(
+        mermaid.contains("\"sales.orders\" }o--|| \"app.v1.user.profiles\" : \"owner_id.user.id\""),
+        "dotted schema/table/column identifiers must stay intact:\n{mermaid}"
+    );
 }
 
 #[test]
