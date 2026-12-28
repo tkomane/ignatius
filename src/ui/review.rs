@@ -1501,7 +1501,7 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
             if !pending.plan.guarded && pending.plan.optimistic_guard {
                 push(
                     &mut rows,
-                    "Optimistic check: the generated UPDATE verifies the observed cell value is still unchanged before applying.",
+                    "Optimistic check: the generated UPDATE verifies the observed cell value is still unchanged and the table has no inheritance children before applying.",
                     Token::Text,
                 );
             }

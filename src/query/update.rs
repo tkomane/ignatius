@@ -18,6 +18,14 @@ pub const MAX_UPDATE_SQL_BYTES: usize = 16 * 1024;
 
 const NEW_VALUE_PARAMETER: &str = "__ignatius_new_value";
 const OLD_VALUE_PARAMETER: &str = "__ignatius_old_value";
+const RELATION_PARAMETER: &str = "__ignatius_relation";
+
+/// SQL predicate on `pg_catalog.pg_class` alias `c` that holds when a table's
+/// primary key cannot be shared with inheritance children: either it is a
+/// partitioned table (`'p'`, whose key spans partitions) or it has no rows in
+/// `pg_catalog.pg_inherits` as a parent.
+pub(crate) const NO_INHERITANCE_CHILDREN_SQL: &str = "(c.relkind = 'p' OR NOT EXISTS \
+     (SELECT 1 FROM pg_catalog.pg_inherits AS h WHERE h.inhparent = c.oid))";
 
 /// A relation named by the source SQL, before an unqualified name is resolved
 /// by PostgreSQL's search path.
@@ -600,14 +608,14 @@ fn build_update(
             &mut parameter_values,
             &mut predicate,
         );
-        parameter_names.extend(["__ignatius_relation", "__ignatius_attribute"].map(str::to_owned));
+        parameter_names.extend([RELATION_PARAMETER, "__ignatius_attribute"].map(str::to_owned));
         parameter_values
             .extend([&relation, &target.name].map(|v| SecretString::from(v.to_owned())));
         // The update checks the result's origin even if a same-named table or
         // column was recreated after the metadata lookup.
         predicate.push(format!(
             "EXISTS (SELECT 1 FROM pg_catalog.pg_attribute AS a \
-             WHERE a.attrelid = pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid \
+             WHERE a.attrelid = pg_catalog.to_regclass(:{RELATION_PARAMETER})::pg_catalog.oid \
              AND a.attrelid = '{}'::pg_catalog.oid AND a.attnum = {} \
              AND a.atttypid = '{}'::pg_catalog.oid AND a.atttypmod = {} \
              AND a.attname = :__ignatius_attribute AND NOT a.attisdropped)",
@@ -626,8 +634,7 @@ fn build_update(
                JOIN pg_catalog.pg_class AS c ON c.oid = i.indrelid \
                WHERE i.indrelid = '{}'::pg_catalog.oid \
                AND i.indisprimary AND i.indisvalid AND i.indimmediate \
-               AND (c.relkind = 'p' OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits AS h \
-                    WHERE h.inhparent = c.oid)) \
+               AND {NO_INHERITANCE_CHILDREN_SQL} \
                AND (SELECT pg_catalog.jsonb_agg(k.attname::pg_catalog.text ORDER BY k.attnum) \
                     FROM pg_catalog.pg_attribute AS k WHERE k.attrelid = i.indrelid \
                     AND k.attnum = ANY(i.indkey[0: i.indnkeyatts - 1])) \
@@ -651,6 +658,16 @@ fn build_update(
             ),
             None => predicate.push(format!("{column} IS NULL")),
         }
+        // Re-check inheritance on the target relation itself (not row tableoid,
+        // which would still let a child row match) so a child attached between
+        // the metadata lookup and execution makes this UPDATE match 0 rows.
+        parameter_names.push(RELATION_PARAMETER.to_owned());
+        parameter_values.push(SecretString::from(relation.clone()));
+        predicate.push(format!(
+            "EXISTS (SELECT 1 FROM pg_catalog.pg_class AS c \
+             WHERE c.oid = pg_catalog.to_regclass(:{RELATION_PARAMETER})::pg_catalog.oid \
+             AND {NO_INHERITANCE_CHILDREN_SQL})"
+        ));
     }
     let sql_template = format!(
         "UPDATE {relation} SET {column} = :{NEW_VALUE_PARAMETER} WHERE {}",

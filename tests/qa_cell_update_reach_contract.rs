@@ -329,6 +329,62 @@ fn a_namesake_in_another_schema_does_not_decide() {
     });
 }
 
+/// `Ctrl+K u` also checks inheritance inside its `UPDATE`, so a child attached between the
+/// lookup and execution makes the statement affect 0 rows and leaves parent and child untouched.
+#[test]
+fn a_cell_update_changes_nothing_when_a_child_comes_during_the_review() {
+    let setup = "CREATE TABLE parent (id int PRIMARY KEY, note text); \
+         INSERT INTO parent VALUES (1, 'same');";
+    in_schema(setup, |client, _| {
+        for (attach, changed) in [
+            (
+                Some(
+                    "CREATE TABLE child () INHERITS (parent); INSERT INTO child SELECT * FROM ONLY parent",
+                ),
+                0,
+            ),
+            (Some("CREATE TABLE child () INHERITS (parent)"), 0),
+            (
+                Some(
+                    "CREATE TABLE child (id int PRIMARY KEY, note text); INSERT INTO child VALUES (1, 'same'); ALTER TABLE child INHERIT parent",
+                ),
+                0,
+            ),
+            (None, 1),
+        ] {
+            let mut results = Results::at(client, "SELECT id, note FROM parent", 0, 1);
+            results.chord().expect("no child yet");
+            if let Some(sql) = attach {
+                client.run(sql);
+            }
+            assert_eq!(results.send("changed"), changed, "attach: {attach:?}");
+            if attach.is_some() {
+                let rows = client.run(
+                    "SELECT format('%s %s %s', tableoid::regclass, id, note) FROM parent ORDER BY 1",
+                );
+                assert!(
+                    rows.iter().all(|row| row.ends_with(" 1 same")),
+                    "no row may change when a child was attached: {rows:?}"
+                );
+                client.run("DROP TABLE child");
+            }
+        }
+        assert_eq!(client.run("SELECT note FROM parent"), ["changed"]);
+    });
+
+    // A partitioned table and a leaf child keep working when another partition is attached.
+    let parted = "CREATE TABLE \"Parted\" (id int PRIMARY KEY, note text) PARTITION BY RANGE (id); \
+         CREATE TABLE p1 PARTITION OF \"Parted\" FOR VALUES FROM (0) TO (10); \
+         INSERT INTO \"Parted\" VALUES (1, 'same');";
+    in_schema(parted, |client, _| {
+        let mut results = Results::at(client, "SELECT id, note FROM \"Parted\"", 0, 1);
+        results.chord().expect("partitioned table is allowed");
+        client.run("CREATE TABLE p2 PARTITION OF \"Parted\" FOR VALUES FROM (10) TO (20)");
+        assert_eq!(results.send("changed"), 1);
+        assert_eq!(client.run("SELECT note FROM \"Parted\""), ["changed"]);
+    });
+}
+
 /// `e` on a nested value also looks inside its `UPDATE`, so a child that came after the
 /// lookup, with the same row, is not changed either.
 #[test]
