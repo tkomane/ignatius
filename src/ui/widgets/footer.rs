@@ -140,8 +140,15 @@ pub(crate) fn render_footer(
     } else {
         display_width(&status) + 1 > usize::from(area.width)
     };
+    let notice_waiting = model.buffer_notice.is_some()
+        || model.insert_template_notice.is_some()
+        || model.format_notice.is_some()
+        || model.paste_notice.is_some()
+        || model.find_notice.is_some()
+        || model.layout_notice.is_some()
+        || model.cell_update_notice.is_some();
     if let Some(shorter_status) = shorter_status
-        && status_overflows
+        && (status_overflows || (notice_waiting && usize::from(area.width) <= 50))
     {
         status = format!(" {leader}{shorter_status}");
     }

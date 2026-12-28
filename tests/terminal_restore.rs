@@ -971,7 +971,7 @@ fn drive_transaction_setup(child: &mut Child, display: &Path) -> io::Result<()> 
     // Checking completion is local. Wait for the startup object tree and the
     // completion snapshot to finish before opening the transaction.
     send_pty_input(child, b"\x0b ")?; // Ctrl+K, then Space
-    wait_for_pty_screen(child, display, &["Schema snapshot load"])?;
+    wait_for_pty_screen(child, display, &["snapshot "])?;
     send_pty_input(child, b"\x05")?; // Isolated Ctrl+E dismiss binding.
 
     const SHOW: &str = "SHOW transaction_isolation;";

@@ -8,6 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
+- Improved: Reviews break lines between words, and their keys look like the keys elsewhere.
+- Improved: First-run setup says the same about `Esc` everywhere, and no longer lists the keys of its last step twice.
+- Improved: The selected row of the object tree stays visible when another pane has the focus.
+- Improved: The error marker in the editor stands apart from the SQL, the buffer tabs are quieter, and the completion list gives the age of its names in fewer words.
+
 ## [0.1.0-rc.3]
 
 28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.

@@ -2023,7 +2023,7 @@ fn explicit_completion_replaces_only_the_psql_head_and_undo_restores_it() {
     pty.send(b"\x0b");
     pty.expect_screen(&["Ctrl+K then"], &[]);
     pty.send(b" ");
-    let popup = pty.expect_screen(&["Complete", "psql commands", r"\dt", "accepts"], &["ADD"]);
+    let popup = pty.expect_screen(&["Complete", "psql commands", r"\dt", "Accept"], &["ADD"]);
     assert!(
         popup.contains(r"\dta"),
         "original command remains visible: {popup}"
@@ -2059,7 +2059,7 @@ fn explicit_completion_replaces_only_the_psql_head_and_undo_restores_it() {
     pty.send(b" ");
     pty.expect_screen_at(
         (40, 8),
-        &["Complete", "psql commands", r"\d", "accepts"],
+        &["Complete", "psql commands", r"\d", "Accept"],
         &["ADD"],
     );
     pty.send(b"\r");
