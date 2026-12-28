@@ -20117,6 +20117,32 @@ fn cluster_config_overlay_filters_tabs_and_inserts_reviewed_ddl() {
 }
 
 #[test]
+fn the_data_browser_opens_the_selected_relation_and_no_other() {
+    use crate::postgres::ObjectKind;
+
+    // Nothing is selected, or something that holds no rows.
+    for mut model in [
+        connected(),
+        with_selected_object(ObjectKind::Function, "total"),
+    ] {
+        let effects = update(&mut model, Message::Action(Action::DataBrowser));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(model.data_browser.is_none());
+        assert_eq!(
+            model.buffer_notice.as_deref(),
+            Some("Select a table or view in the tree first.")
+        );
+    }
+
+    let mut model = with_selected_object(ObjectKind::View, "totals");
+    let effects = update(&mut model, Message::Action(Action::DataBrowser));
+    let [Effect::LoadBrowsePage { browse, .. }] = effects.as_slice() else {
+        panic!("expected a page load: {effects:?}");
+    };
+    assert_eq!((&*browse.schema, &*browse.table), ("public", "totals"));
+}
+
+#[test]
 fn a_poll_shows_each_notification_once_and_clearing_makes_the_session_forget() {
     let mut model = connected();
     update(&mut model, Message::Action(Action::MaintenanceOps));
@@ -20158,7 +20184,7 @@ fn a_poll_shows_each_notification_once_and_clearing_makes_the_session_forget() {
 
 #[test]
 fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
-    let mut model = connected();
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
     let effects = update(&mut model, Message::Action(Action::DataBrowser));
     assert_eq!(effects.len(), 1);
     let Effect::LoadBrowsePage { request, browse } = &effects[0] else {
@@ -20261,7 +20287,7 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
         let result = Box::new(result);
         update(model, Message::BrowsePageLoaded { request, result });
     };
-    let mut model = connected();
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
     update(&mut model, Message::Action(Action::DataBrowser));
     let request = model.data_browser_request;
     assert!(press(&mut model, 'n').is_none(), "no page is loaded yet");
@@ -34651,7 +34677,7 @@ fn the_data_browser_drafts_nothing_by_a_key_that_a_child_table_can_repeat() {
                 "Cannot draft DELETE: a child table can hold the same key;",
             ),
         ] {
-            let mut model = connected();
+            let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
             update(&mut model, Message::Action(Action::DataBrowser));
             let browser = model.data_browser.as_mut().expect("an open browser");
             browser.loading = false;
@@ -34689,7 +34715,7 @@ fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
 
     // Returns the editor text and the browser status after one draft key.
     let draft = |types: [&str; 2], digits: &str, link: MetadataLink, key: char, column: usize| {
-        let mut model = connected();
+        let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
         model.session_extra_float_digits = Some(digits.to_owned());
         model.metadata_link = link;
         let effects = update(&mut model, Message::Action(Action::DataBrowser));

@@ -564,7 +564,7 @@ With the workbench active, `Ctrl+K @` (`cluster-config`) opens the Server Config
 - `r` refreshes catalog state; `Esc` closes the overlay.
 The scriptable `ignatius cluster` CLI subcommand provides non-interactive parity.
 
-With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginated Data Browser & Batch CRUD cockpit:
+With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginated Data Browser & Batch CRUD cockpit on the table or view that is selected in the Object Tree. Without one it opens nothing and says so:
 - `j`, `k`, `Up`, `Down`, `h`, `l`, `Left`, `Right` navigate rows and columns on the current page.
 - `n` / `]` advances forward and `p` / `[` steps backward. Each row is on exactly one page, under every sort, while the table does not change. A view or a table without a primary key has no next page, and the screen says so.
 - `s` sorts by the selected column the first time and then toggles the direction; `r` reloads the current page.

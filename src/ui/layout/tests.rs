@@ -6212,6 +6212,18 @@ fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     for owner in "mjtk(>%^&*)|+;!#@_/'\"?h".chars() {
         let mut open = connected_model(Environment::Local);
         open.size = (80, 24);
+        if owner == '_' {
+            // The data browser opens the selected table.
+            open.tree.roots = vec![crate::app::tree::Node::new(
+                crate::app::tree::NodeKind::Object(crate::postgres::ObjectSummary {
+                    kind: crate::postgres::ObjectKind::Table,
+                    schema: "public".into(),
+                    name: "orders".into(),
+                    readable: true,
+                    detail: None,
+                }),
+            )];
+        }
         press(&mut open, owner);
         let before = screen(&open);
         for (key, _, _) in crate::ui::keymap::CHORDS {

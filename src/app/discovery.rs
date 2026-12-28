@@ -1825,7 +1825,9 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         | Action::SyntheticSeed
         | Action::LogicalReplication
         | Action::ClusterConfig => model.connection.is_ready(),
-        Action::DataBrowser => model.connection.is_ready(),
+        Action::DataBrowser => {
+            model.connection.is_ready() && crate::app::update::browsable_relation(model).is_some()
+        }
         Action::PlanDiff => model.connection.is_ready() && !model.editor.text().trim().is_empty(),
         Action::ResultAnalytics => model.visible_result().is_some(),
         Action::PinResultSnapshot => model
@@ -3033,8 +3035,13 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         | Action::SyntheticSeed
         | Action::LogicalReplication
         | Action::ClusterConfig
-        | Action::DataBrowser
         | Action::SchemaSnapshot => "connect to a database first".to_owned(),
+        Action::DataBrowser => if model.connection.is_ready() {
+            "select a table or view in the tree first"
+        } else {
+            "connect to a database first"
+        }
+        .to_owned(),
         Action::SetSearchPath
         | Action::SetStatementTimeout
         | Action::SetLockTimeout

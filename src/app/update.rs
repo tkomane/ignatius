@@ -8266,6 +8266,22 @@ fn watch_tick(model: &mut Model) -> Vec<Effect> {
     start(model, sql, Some(SubmissionSource::WatchedQuery))
 }
 
+/// The selected relation, or that of the selected column, if it holds rows.
+pub(crate) fn browsable_relation(model: &Model) -> Option<(String, String)> {
+    use crate::postgres::ObjectKind;
+
+    let (object, _) = model.tree.selected_object_with_columns()?;
+    matches!(
+        object.kind,
+        ObjectKind::Table
+            | ObjectKind::PartitionedTable
+            | ObjectKind::View
+            | ObjectKind::MaterializedView
+            | ObjectKind::ForeignTable
+    )
+    .then(|| (object.schema.clone(), object.name.clone()))
+}
+
 /// Opens the keyset-paginated data browser and batch CRUD overlay (`053`).
 fn data_browser_open(model: &mut Model) -> Vec<Effect> {
     if model.data_browser.is_some() {
@@ -8275,21 +8291,9 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
         return refuse(model, &Action::DataBrowser);
     }
-    let (schema, table) = selected_object(model)
-        .filter(|obj| {
-            matches!(
-                obj.kind,
-                crate::postgres::metadata::ObjectKind::Table
-                    | crate::postgres::metadata::ObjectKind::PartitionedTable
-                    | crate::postgres::metadata::ObjectKind::View
-                    | crate::postgres::metadata::ObjectKind::MaterializedView
-                    | crate::postgres::metadata::ObjectKind::ForeignTable
-            )
-        })
-        .map_or_else(
-            || ("public".to_owned(), "orders".to_owned()),
-            |obj| (obj.schema, obj.name),
-        );
+    let Some((schema, table)) = browsable_relation(model) else {
+        return refuse(model, &Action::DataBrowser);
+    };
 
     let state = crate::app::model::DataBrowserState::new(schema, table);
     let browse = state.request.clone();
