@@ -10,10 +10,12 @@
   Left open, it would have stayed "idle in transaction" behind a screen that says "lost".
   The screen says "rolled back" only when no statement was under way.
 - **Work on files** (export, saved queries, snippets, settings, history, recovery copy) has
-  no part in the session and reports its own failure. A panic there is logged and leaves the
-  connection and an open transaction alone.
+  no part in the session and reports its own failure. A panic there leaves the connection and
+  an open transaction alone. The history did not report it, nor a file that cannot be read or
+  written; it does now.
 - **The thread that reads the keys**: without it the client can do nothing, not even quit.
-  It ends with exit code 70, and the drafts are offered at the next start.
+  It ends with exit code 70, and the drafts are offered at the next start. The same holds when
+  the terminal gives an error instead of a key.
 - **What the message holds**: the crate, file and line. The folder of the build is left out,
   because it can hold a name, and the text of the panic, because it can hold SQL. A failure
   of work on files does show that text to the person whose file it is, as before.
@@ -24,7 +26,8 @@
   command asks for `READ WRITE` by itself.
 - **Options of a sync that looked like protection**: `--environment` and `--read-only` describe
   the source, which a sync never writes to. Whoever meant the destination was not told. Both
-  are refused now when the sync would write and the destination stays unclear.
+  are refused now when the sync would write: `--read-only` always, and `--environment
+  production` when neither `--target-environment` nor the profile classifies the destination.
 - **Copy statement**: the last line was counted up to the byte before the end, which can lie
   inside a character. 67 other text actions were run over statements that begin and end in
   long characters, with both line endings and a byte order mark, at every cursor: no other

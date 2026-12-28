@@ -171,6 +171,8 @@ pub enum Recorded {
     LooksLikeACredential,
     /// There was nothing to write.
     Empty,
+    /// The file could not be written.
+    Failed,
 }
 
 impl Recorded {
@@ -187,6 +189,7 @@ impl Recorded {
             Self::LooksLikeACredential => {
                 Some("Not added to history: this statement mentions a credential.")
             }
+            Self::Failed => Some("Not added to history: the file could not be written."),
             Self::Written | Self::Disabled | Self::Paused | Self::Empty => None,
         }
     }

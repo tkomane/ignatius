@@ -206,6 +206,12 @@ port = 1
 dbname = "destination"
 user = "sync"
 read-only = true
+
+[profiles.unclassified]
+host = "127.0.0.1"
+port = 1
+dbname = "destination"
+user = "sync"
 "#,
     )
     .expect("write sync profiles");
@@ -388,6 +394,14 @@ fn sync_pipeline_asks_when_a_safety_option_may_have_been_meant_for_the_destinati
     assert_eq!(exit, 2, "{message}");
     assert!(message.contains("--target-environment"), "{message}");
 
+    // A profile without a classification says no more than an address does.
+    let (exit, message) = run(&[&["--target", "@unclassified"][..], &production].concat());
+    assert_eq!(exit, 2, "{message}");
+    assert!(
+        message.contains("set environment in the profile"),
+        "{message}"
+    );
+
     for target in [literal, ["--target", "@development"]] {
         let (exit, message) = run(&[&target[..], &["--read-only"]].concat());
         assert_eq!(exit, 2, "{message}");
@@ -402,6 +416,7 @@ fn sync_pipeline_asks_when_a_safety_option_may_have_been_meant_for_the_destinati
             &["--target-environment", "staging"],
         ]
         .concat(),
+        &[&["--target", "@development"][..], &production].concat(),
         &[&literal[..], &production, &["--dry-run"]].concat(),
         &[&literal[..], &["--read-only", "--dry-run"]].concat(),
         &[&literal[..], &["--environment", "staging"]].concat(),
