@@ -2999,6 +2999,19 @@ fn profile_routine_production_guard_refuses_unconfirmed_production_targets() {
         panic!("expected profile-routine command");
     };
     assert!(args.confirm_production);
+
+    // `listen` is a read-only subscriber and must never advertise --confirm-production.
+    assert!(
+        Cli::try_parse_from([
+            "ignatius",
+            "listen",
+            "postgres://localhost/app",
+            "events",
+            "--confirm-production",
+        ])
+        .is_err(),
+        "listen must not accept --confirm-production"
+    );
 }
 
 #[test]

@@ -2612,6 +2612,7 @@ impl Session {
                 "executing routine",
             ));
         }
+        check_routine_timeout_semantics(routine, options)?;
         let withdrawn = || {
             Diagnostic::new(
                 DiagnosticKind::Cancelled,
@@ -4804,34 +4805,66 @@ fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Dia
     .technical("Limit", limit.to_string())
 }
 
-/// Resolves built-in column types directly from wire type OIDs without a
-/// `PREPARE` round-trip. Returns `None` when the count differs or any OID is
-/// not built-in (custom enum, domain, composite, or extension type).
-fn resolve_local_type_oids(
-    oids: impl ExactSizeIterator<Item = u32>,
-    expected_len: usize,
+/// Refuses a per-call `timeout_ms` on a non-rollback procedure call.
+///
+/// Applying `SET LOCAL statement_timeout` requires wrapping the call in an
+/// explicit `BEGIN ... COMMIT` block, which changes transaction semantics for
+/// procedures that manage their own `COMMIT`/`ROLLBACK` statements (PostgreSQL
+/// rejects them with SQLSTATE `2D000`).
+fn check_routine_timeout_semantics(
+    routine: &crate::routine::RoutineSignature,
+    options: &crate::routine::RoutineExecutionOptions,
+) -> Result<(), Diagnostic> {
+    if options.timeout_ms.is_some()
+        && !options.rollback_savepoint
+        && routine.kind == crate::routine::RoutineKind::Procedure
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "cannot combine a per-call timeout with non-rollback procedure execution",
+            "executing routine",
+        )
+        .likely_cause(
+            "applying SET LOCAL statement_timeout requires an explicit transaction block, \
+             which breaks procedures that execute internal COMMIT or ROLLBACK",
+        )
+        .next_action(
+            "enable rollback for a bounded test call, or configure the session statement_timeout instead",
+        ));
+    }
+    Ok(())
+}
+
+/// Resolves built-in column types directly from wire column `(name, type_oid)`
+/// pairs without a `PREPARE` round-trip. Returns `None` when the count or any
+/// column name differs, or when any OID is not built-in (custom enum, domain,
+/// composite, or extension type).
+fn resolve_local_named_oids<'a>(
+    wire: impl ExactSizeIterator<Item = (&'a str, u32)>,
+    expected_columns: &[String],
 ) -> Option<Vec<Option<Type>>> {
-    if oids.len() != expected_len {
+    if wire.len() != expected_columns.len() {
         return None;
     }
-    oids.map(|oid| Type::from_oid(oid).map(Some)).collect()
+    let mut resolved = Vec::with_capacity(expected_columns.len());
+    for ((wire_name, oid), expected_name) in wire.zip(expected_columns) {
+        if wire_name != expected_name {
+            return None;
+        }
+        resolved.push(Some(Type::from_oid(oid)?));
+    }
+    Some(resolved)
 }
 
 fn resolve_local_wire_types(
     original: &[SimpleColumn],
     expected_columns: &[String],
 ) -> Option<Vec<Option<Type>>> {
-    if original.len() != expected_columns.len()
-        || original
+    resolve_local_named_oids(
+        original
             .iter()
-            .zip(expected_columns)
-            .any(|(wire, name)| wire.name() != name)
-    {
-        return None;
-    }
-    resolve_local_type_oids(
-        original.iter().map(SimpleColumn::type_oid),
-        expected_columns.len(),
+            .map(|column| (column.name(), column.type_oid())),
+        expected_columns,
     )
 }
 

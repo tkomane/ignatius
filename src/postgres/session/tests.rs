@@ -1443,18 +1443,22 @@ fn maintenance_session_guards_refuse_read_only_and_unconfirmed_production() {
 }
 
 #[test]
-fn resolve_local_type_oids_skips_prepare_for_builtins_and_falls_back_for_custom_oids() {
-    let builtin_oids = [
-        Type::INT4.oid(),
-        Type::TEXT.oid(),
-        Type::JSONB.oid(),
-        Type::UUID.oid(),
-        Type::NUMERIC.oid(),
-        Type::TIMESTAMPTZ.oid(),
-        Type::INT4_ARRAY.oid(),
+fn resolve_local_named_oids_skips_prepare_for_builtins_and_falls_back_on_mismatch_or_custom() {
+    let builtin_wire = [
+        ("id", Type::INT4.oid()),
+        ("label", Type::TEXT.oid()),
+        ("payload", Type::JSONB.oid()),
+        ("uid", Type::UUID.oid()),
+        ("amount", Type::NUMERIC.oid()),
+        ("created_at", Type::TIMESTAMPTZ.oid()),
+        ("tags", Type::INT4_ARRAY.oid()),
     ];
-    let resolved = resolve_local_type_oids(builtin_oids.into_iter(), builtin_oids.len())
-        .expect("all built-in OIDs resolve locally without PREPARE");
+    let expected_names: Vec<String> = builtin_wire
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    let resolved = resolve_local_named_oids(builtin_wire.into_iter(), &expected_names)
+        .expect("all built-in OIDs with matching names resolve locally without PREPARE");
     let names: Vec<Option<&str>> = resolved
         .iter()
         .map(|ty| ty.as_ref().map(Type::name))
@@ -1472,16 +1476,86 @@ fn resolve_local_type_oids_skips_prepare_for_builtins_and_falls_back_for_custom_
         ]
     );
 
-    // Any unknown OID (custom enum, domain, extension type) forces fallback to PREPARE.
-    let with_custom = [Type::INT4.oid(), 999_999, Type::JSONB.oid()];
+    // Duplicate column names resolve positionally when names and OIDs match.
+    let dup_wire = [("val", Type::INT4.oid()), ("val", Type::TEXT.oid())];
+    let dup_expected = vec!["val".to_owned(), "val".to_owned()];
+    let dup_resolved = resolve_local_named_oids(dup_wire.into_iter(), &dup_expected)
+        .expect("duplicate column names should resolve positionally");
+    assert_eq!(
+        dup_resolved
+            .iter()
+            .map(|ty| ty.as_ref().map(Type::name))
+            .collect::<Vec<_>>(),
+        vec![Some("int4"), Some("text")]
+    );
+
+    // Empty columns resolve cleanly to empty vec.
+    assert_eq!(
+        resolve_local_named_oids(std::iter::empty(), &[]),
+        Some(Vec::new())
+    );
+
+    // Column-name mismatch forces fallback to PREPARE.
+    let wrong_names = vec!["val".to_owned(), "other".to_owned()];
     assert!(
-        resolve_local_type_oids(with_custom.into_iter(), with_custom.len()).is_none(),
+        resolve_local_named_oids(dup_wire.into_iter(), &wrong_names).is_none(),
+        "column name mismatch must fall back to prepare(sql)"
+    );
+
+    // Any unknown OID (custom enum, domain, extension type) forces fallback to PREPARE.
+    let with_custom = [
+        ("id", Type::INT4.oid()),
+        ("mood", 999_999),
+        ("payload", Type::JSONB.oid()),
+    ];
+    let custom_names = vec!["id".to_owned(), "mood".to_owned(), "payload".to_owned()];
+    assert!(
+        resolve_local_named_oids(with_custom.into_iter(), &custom_names).is_none(),
         "unknown OID must fall back to prepare(sql)"
     );
 
     // Column count mismatch forces fallback to PREPARE.
+    let extra_names = vec!["val".to_owned(), "val".to_owned(), "extra".to_owned()];
     assert!(
-        resolve_local_type_oids(builtin_oids.into_iter(), builtin_oids.len() + 1).is_none(),
+        resolve_local_named_oids(dup_wire.into_iter(), &extra_names).is_none(),
         "column count mismatch must fall back to prepare(sql)"
     );
+}
+
+#[test]
+fn call_routine_timeout_semantics_refuses_non_rollback_timed_procedures() {
+    use crate::routine::{RoutineExecutionOptions, RoutineKind, RoutineSignature};
+    use std::collections::BTreeMap;
+
+    let signature = |kind: RoutineKind| RoutineSignature {
+        oid: 1,
+        schema: "public".into(),
+        name: "do_work".into(),
+        identity: "public.do_work()".into(),
+        kind,
+        language: "plpgsql".into(),
+        return_type: (kind != RoutineKind::Procedure).then(|| "void".into()),
+        is_set_returning: false,
+        params: Vec::new(),
+        source: "BEGIN COMMIT; END;".into(),
+        volatility: "volatile".into(),
+        security_definer: false,
+    };
+    let opts = |rollback_savepoint: bool, timeout_ms: Option<u64>| RoutineExecutionOptions {
+        args: BTreeMap::new(),
+        rollback_savepoint,
+        timeout_ms,
+    };
+
+    let proc = signature(RoutineKind::Procedure);
+    let func = signature(RoutineKind::Function);
+
+    let err = check_routine_timeout_semantics(&proc, &opts(false, Some(5_000)))
+        .expect_err("non-rollback timed procedure must be refused");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(err.headline.contains("procedure"), "{}", err.headline);
+
+    assert!(check_routine_timeout_semantics(&proc, &opts(true, Some(5_000))).is_ok());
+    assert!(check_routine_timeout_semantics(&proc, &opts(false, None)).is_ok());
+    assert!(check_routine_timeout_semantics(&func, &opts(false, Some(5_000))).is_ok());
 }

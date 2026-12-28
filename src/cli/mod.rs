@@ -5391,9 +5391,6 @@ pub struct ListenArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
-    /// Explicit confirmation required to run the live sample call against a production target.
-    #[arg(long)]
-    pub confirm_production: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
