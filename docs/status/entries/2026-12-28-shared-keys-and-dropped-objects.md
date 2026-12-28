@@ -15,6 +15,10 @@
     Other tables, partitioned ones included, get the same SQL as before.
   - `browse --after` with only a key still works when at most one row has it. When several
     do, it is refused, because any choice could skip a row.
+  - Two faults that the QA pass found in the first version are fixed. A role with `SELECT` on
+    each column but not on the table was refused, because `tableoid` and `ctid` need more. It
+    now pages by the key, and the page says when rows share one. And a cursor after a row
+    without a key, once printed, could not be passed back.
   - `read_past_drops` in `src/postgres/dropped.rs` starts a read of the catalogue again
     after such an error. The new read begins later and no longer lists the object. The same
     object missing twice in a row is damage, and is reported. No statement of the user goes

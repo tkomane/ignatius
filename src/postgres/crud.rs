@@ -14,7 +14,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::error::from_query_error;
 use crate::query::identifiers::quote_identifier;
 use crate::query::result::ResultSet;
-use crate::query::value::{Cell, MAX_RETAINED_VALUE_BYTES};
+use crate::query::value::{Cell, MAX_RETAINED_VALUE_BYTES, NULL_MARKER};
 
 const COLUMNS_SQL: &str = r#"
 SELECT a.attname::text AS column_name
@@ -59,8 +59,9 @@ SELECT EXISTS (
 ) AS has_ctid
 "#;
 
-/// Whether a relation has inheritance children, and whether one of them allows NULL
-/// in a key column. The children of a partitioned table do not count: its primary
+/// Whether a relation has inheritance children, whether one of them can hold NULL in a
+/// key column, and whether the role may read the address of a row. PostgreSQL does not
+/// enforce NOT NULL on a foreign table. The children of a partitioned table do not count: its primary
 /// key spans them all.
 const KEY_REACH_SQL: &str = r#"
 WITH RECURSIVE child AS (
@@ -80,11 +81,24 @@ SELECT EXISTS (SELECT 1 FROM child) AS shared,
        EXISTS (
            SELECT 1
            FROM child
+           JOIN pg_catalog.pg_class c ON c.oid = child.oid
            JOIN pg_catalog.pg_attribute a ON a.attrelid = child.oid
            WHERE a.attname = ANY($3::text[])
              AND a.attnum > 0
-             AND NOT a.attnotnull
-       ) AS nullable
+             AND (NOT a.attnotnull OR c.relkind = 'f')
+       ) AS nullable,
+       COALESCE((
+           -- A view has no such columns, and asking about one it lacks is an error.
+           SELECT pg_catalog.bool_and(
+               pg_catalog.has_column_privilege(c.oid, a.attname::text, 'SELECT'))
+           FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_attribute a
+             ON a.attrelid = c.oid
+            AND a.attname IN ('tableoid', 'ctid')
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = $1
+             AND c.relname = $2
+       ), false) AS addressed
 "#;
 
 /// Which of these columns the session prints in a way that does not lead back to
@@ -220,10 +234,13 @@ async fn key_reach(client: &Client, req: &BrowseRequest) -> Result<KeyReach, Dia
         .query_one(KEY_REACH_SQL, &[&req.schema, &req.table, &req.pk_columns])
         .await
         .map_err(|err| from_query_error(&err, 1))?;
-    Ok(match (row.get("shared"), row.get("nullable")) {
-        (false, _) => KeyReach::OneRow,
-        (true, false) => KeyReach::Shared,
-        (true, true) => KeyReach::SharedOrNull,
+    Ok(if row.get("shared") {
+        KeyReach::Shared {
+            nullable: row.get("nullable"),
+            addressed: row.get("addressed"),
+        }
+    } else {
+        KeyReach::OneRow
     })
 }
 
@@ -249,6 +266,35 @@ fn row_condition(cursor: &KeysetCursor) -> String {
         .join(" AND ")
 }
 
+/// Reads `columns` of at most two rows that match `condition`.
+async fn matching_rows(
+    client: &Client,
+    req: &BrowseRequest,
+    columns: &str,
+    condition: &str,
+) -> Result<Vec<Vec<Option<String>>>, Diagnostic> {
+    let sql = format!(
+        "SELECT {columns} FROM {}.{} WHERE {condition} LIMIT 2;",
+        quote_identifier(&req.schema),
+        quote_identifier(&req.table),
+    );
+    let messages = client
+        .simple_query(&sql)
+        .await
+        .map_err(|err| from_query_error(&err, 1))?;
+    Ok(messages
+        .iter()
+        .filter_map(|message| match message {
+            SimpleQueryMessage::Row(row) => Some(
+                (0..row.len())
+                    .map(|at| row.get(at).map(str::to_owned))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Completes a cursor that holds only the key, as `browse --after` can give it, on a
 /// relation where several rows can share that key. Refuses when they do.
 async fn find_row_address(
@@ -256,7 +302,7 @@ async fn find_row_address(
     req: &mut BrowseRequest,
     reach: KeyReach,
 ) -> Result<(), Diagnostic> {
-    let Some(cursor) = &mut req.cursor else {
+    let Some(cursor) = &req.cursor else {
         return Ok(());
     };
     if reach == KeyReach::OneRow
@@ -265,42 +311,121 @@ async fn find_row_address(
     {
         return Ok(());
     }
-    let sql = format!(
-        "SELECT tableoid, ctid FROM {}.{} WHERE {} LIMIT 2;",
-        quote_identifier(&req.schema),
-        quote_identifier(&req.table),
-        row_condition(cursor),
-    );
-    let messages = client
-        .simple_query(&sql)
-        .await
-        .map_err(|err| from_query_error(&err, 1))?;
-    let rows: Vec<_> = messages
-        .iter()
-        .filter_map(|message| match message {
-            SimpleQueryMessage::Row(row) => Some([0, 1].map(|at| row.get(at).map(str::to_owned))),
-            _ => None,
-        })
-        .collect();
-    let address = match rows.as_slice() {
-        // No row has this key, so every address lies between its neighbours.
-        [] => ["0", "(0,0)"].map(|value| Some(value.to_owned())),
-        [address] => address.clone(),
-        _ => {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                "several rows have the key to continue from",
-                "paging through a table with inheritance children",
-            )
-            .likely_cause("the table and its children each hold a row with this key")
-            .next_action(
-                "pass every value of the cursor that the page printed: the key, tableoid and ctid",
-            ));
-        }
+    let address = if reach.is_addressed() {
+        "tableoid, ctid"
+    } else {
+        "1"
     };
-    cursor.pk_columns = reach.row_columns(&req.pk_columns);
-    cursor.pk_values.extend(address);
+    let mut rows = matching_rows(client, req, address, &row_condition(cursor)).await?;
+    if rows.len() > 1 {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "several rows have the key to continue from",
+            "paging through a table with inheritance children",
+        )
+        .likely_cause("the table and its children each hold a row with this key")
+        .next_action(if reach.is_addressed() {
+            "pass every value of the cursor that the page printed: the key, tableoid and ctid"
+        } else {
+            "ask for SELECT on the whole table, or continue from a key that one row has"
+        }));
+    }
+    if reach.is_addressed() {
+        // Without a row that has this key, every address lies between its neighbours.
+        let address = rows
+            .pop()
+            .unwrap_or_else(|| ["0", "(0,0)"].map(|value| Some(value.to_owned())).into());
+        let columns = reach.row_columns(&req.pk_columns);
+        if let Some(cursor) = &mut req.cursor {
+            cursor.pk_columns = columns;
+            cursor.pk_values.extend(address);
+        }
+    }
     Ok(())
+}
+
+/// How a page or a script writes a key value that is NULL: as the table prints it, as
+/// `jq` prints it, and as `jq` joins it.
+const NULL_SPELLINGS: [&str; 3] = [NULL_MARKER, "null", ""];
+
+/// Reads NULL where a cursor from the command line has only a spelling of it. The row
+/// itself says whether its key is NULL or a text that looks the same.
+async fn restore_null_keys(
+    client: &Client,
+    req: &mut BrowseRequest,
+    reach: KeyReach,
+) -> Result<(), Diagnostic> {
+    let Some(cursor) = &req.cursor else {
+        return Ok(());
+    };
+    let keys = req.pk_columns.len();
+    let spelled = |value: &Option<String>| {
+        value
+            .as_deref()
+            .is_some_and(|value| NULL_SPELLINGS.contains(&value))
+    };
+    if !matches!(
+        reach,
+        KeyReach::Shared {
+            nullable: true,
+            addressed: true
+        }
+    ) || cursor.pk_columns != reach.row_columns(&req.pk_columns)
+        || cursor.pk_values.len() != cursor.pk_columns.len()
+        || !cursor.pk_values[..keys].iter().any(spelled)
+    {
+        return Ok(());
+    }
+    let is_null = req
+        .pk_columns
+        .iter()
+        .map(|column| format!("{} IS NULL", quote_identifier(column)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let address = KeysetCursor {
+        pk_columns: cursor.pk_columns[keys..].to_vec(),
+        pk_values: cursor.pk_values[keys..].to_vec(),
+        sort: None,
+    };
+    let rows = matching_rows(client, req, &is_null, &row_condition(&address)).await?;
+    let Some(row) = rows.first() else {
+        return Err(row_is_gone());
+    };
+    if let Some(cursor) = &mut req.cursor {
+        for (value, is_null) in cursor.pk_values.iter_mut().zip(row) {
+            if spelled(value) && is_null.as_deref() == Some("t") {
+                *value = None;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn row_is_gone() -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Usage,
+        "the row to continue from is not in the table",
+        "paging through a table",
+    )
+    .likely_cause("it was changed or deleted, or the value is not the one a page printed")
+    .next_action("start again from the first page, or continue from a row that exists")
+}
+
+/// Drops a cursor that names several rows, for a role that cannot tell them apart.
+async fn keep_if_one_row(
+    client: &Client,
+    req: &BrowseRequest,
+    reach: KeyReach,
+    cursor: Option<KeysetCursor>,
+) -> Result<Option<KeysetCursor>, Diagnostic> {
+    let Some(cursor) = cursor else {
+        return Ok(None);
+    };
+    if reach == KeyReach::OneRow || reach.is_addressed() {
+        return Ok(Some(cursor));
+    }
+    let rows = matching_rows(client, req, "1", &row_condition(&cursor)).await?;
+    Ok((rows.len() < 2).then_some(cursor))
 }
 
 /// Refuses to continue from a value that was rounded on its way to the client,
@@ -334,41 +459,24 @@ async fn read_missing_sort_value(
     let Some(sort) = req.sort_outside_key().map(str::to_owned) else {
         return Ok(());
     };
-    let Some(cursor) = &mut req.cursor else {
+    let Some(cursor) = &req.cursor else {
         return Ok(());
     };
     if cursor.sort.is_some() || cursor.pk_values.len() != cursor.pk_columns.len() {
         // A wrong number of values is refused with its own words below.
         return Ok(());
     }
-    let sql = format!(
-        "SELECT {} FROM {}.{} WHERE {} LIMIT 1;",
-        quote_identifier(&sort),
-        quote_identifier(&req.schema),
-        quote_identifier(&req.table),
-        row_condition(cursor),
-    );
-    let messages = client
-        .simple_query(&sql)
-        .await
-        .map_err(|err| from_query_error(&err, 1))?;
-    let found = messages.iter().find_map(|message| match message {
-        SimpleQueryMessage::Row(row) => Some(row.get(0).map(str::to_owned)),
-        _ => None,
-    });
-    let Some(value) = found else {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "the row to continue from is not in the table",
-            "paging through a sorted table",
-        )
-        .likely_cause("it was deleted, or the key value is not the one a page printed")
-        .next_action("start again from the first page, or continue from a row that exists"));
+    let condition = row_condition(cursor);
+    let rows = matching_rows(client, req, &quote_identifier(&sort), &condition).await?;
+    let Some(value) = rows.into_iter().next().and_then(|mut row| row.pop()) else {
+        return Err(row_is_gone());
     };
-    cursor.sort = Some(SortAnchor {
-        column: sort,
-        value,
-    });
+    if let Some(cursor) = &mut req.cursor {
+        cursor.sort = Some(SortAnchor {
+            column: sort,
+            value,
+        });
+    }
     Ok(())
 }
 
@@ -394,6 +502,7 @@ pub async fn browse_table_page(
     if effective_req.cursor.is_some() {
         refuse_inexact_cursor(client, &effective_req).await?;
         find_row_address(client, &mut effective_req, reach).await?;
+        restore_null_keys(client, &mut effective_req, reach).await?;
         read_missing_sort_value(client, &mut effective_req).await?;
     }
 
@@ -478,8 +587,11 @@ pub async fn browse_table_page(
         None
     };
 
+    let next_cursor = keep_if_one_row(client, &effective_req, reach, next_cursor).await?;
+    let prev_cursor = keep_if_one_row(client, &effective_req, reach, prev_cursor).await?;
+
     // The address of a row is for the cursor. It is not a column of the table.
-    if reach != KeyReach::OneRow {
+    if reach.is_addressed() {
         let shown = columns.len().saturating_sub(ROW_ADDRESS.len());
         columns.truncate(shown);
         raw_text_rows.iter_mut().for_each(|row| row.truncate(shown));

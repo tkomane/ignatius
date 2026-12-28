@@ -620,6 +620,114 @@ fn browse_after_a_shared_key_needs_the_address_of_the_row() {
     });
 }
 
+/// Such a role may read each column, but not `tableoid` and `ctid`.
+#[test]
+fn a_role_with_column_grants_pages_until_rows_that_it_cannot_tell_apart() {
+    let Some(uri) = uri_or_skip() else { return };
+    let setup = "CREATE TABLE parent (id int PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent SELECT g, 'p' || g FROM generate_series(1, 6) g; \
+         INSERT INTO child VALUES (4, 'c4')";
+    in_schema(&uri, setup, |client, schema| {
+        let role = unique("role");
+        client.run(&format!(
+            "CREATE ROLE {role} LOGIN PASSWORD '{role}'; GRANT USAGE ON SCHEMA {schema} TO {role}; \
+             GRANT SELECT (id, note) ON parent TO {role}"
+        ));
+        let limited = uri_as(&uri, Some(&role), None);
+        let table = format!("{schema}.parent");
+        let browse = |more: &[&str]| {
+            let mut arguments = vec!["browse", &limited, "--table", &table, "--page-size", "2"];
+            arguments.extend(more);
+            ignatius(&arguments)
+        };
+        let second = browse(&["--after", "1"]);
+        let third = browse(&["--after", "4"]);
+        let last = browse(&["--after", "5"]);
+        client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+
+        assert!(
+            second.stdout.contains("next_cursor: id=3\n"),
+            "{}",
+            second.stdout
+        );
+        assert_eq!(third.code, Some(2), "{}", third.stdout);
+        assert!(
+            third.stderr.contains("SELECT on the whole table"),
+            "{}",
+            third.stderr
+        );
+        assert!(last.stdout.contains("| p6 "), "{}", last.stdout);
+    });
+    in_schema(&uri, setup, |client, schema| {
+        let role = unique("role");
+        client.run(&format!(
+            "CREATE ROLE {role} LOGIN PASSWORD '{role}'; GRANT USAGE ON SCHEMA {schema} TO {role}; \
+             GRANT SELECT (id, note) ON parent TO {role}"
+        ));
+        let limited = uri_as(&uri, Some(&role), None);
+        let table = format!("{schema}.parent");
+        let page = ignatius(&["browse", &limited, "--table", &table, "--page-size", "4"]);
+        client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+        assert!(
+            page.stdout
+                .contains("next_cursor: none, because rows here share a key"),
+            "{}{}",
+            page.stdout,
+            page.stderr
+        );
+    });
+}
+
+/// `--after` can only spell a NULL key: as the table prints it, or as `jq` does.
+#[test]
+fn browse_continues_after_a_child_row_without_a_key() {
+    let Some(uri) = uri_or_skip() else { return };
+    let setup = "CREATE TABLE parent (id text PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent VALUES ('[null]', 'p1'), ('null', 'p2'), ('', 'p3')";
+    in_schema(&uri, setup, |client, schema| {
+        if client
+            .text("SELECT current_setting('server_version_num')")
+            .as_str()
+            >= "180000"
+        {
+            eprintln!("skipping: PostgreSQL 18 keeps the key of a child NOT NULL");
+            return;
+        }
+        client.run(
+            "ALTER TABLE child ALTER id DROP NOT NULL; \
+             INSERT INTO child VALUES (NULL, 'n1'), (NULL, 'n2'), (NULL, 'n3')",
+        );
+        let table = format!("{schema}.parent");
+        for spelling in ["[null]", "null", ""] {
+            let mut read = Vec::new();
+            let mut after: Option<String> = None;
+            loop {
+                let mut arguments = vec!["browse", &uri, "--table", &table, "--page-size", "1"];
+                arguments.extend(["--format", "json"]);
+                if let Some(after) = &after {
+                    arguments.extend(["--after", after]);
+                }
+                let page = json(&succeed(&arguments));
+                read.push(page["rows"][0][1].as_str().expect("a note").to_owned());
+                assert!(read.len() < 10, "paging does not end: {read:?}");
+                let Some(values) = page["next_cursor"]["pk_values"].as_array() else {
+                    break;
+                };
+                let values: Vec<&str> = values
+                    .iter()
+                    .map(|value| value.as_str().unwrap_or(spelling))
+                    .collect();
+                after = Some(values.join(","));
+            }
+            assert_eq!(read[3..], ["n1", "n2", "n3"], "{spelling:?}: {read:?}");
+            read.sort();
+            assert_eq!(read, ["n1", "n2", "n3", "p1", "p2", "p3"], "{spelling:?}");
+        }
+    });
+}
+
 #[test]
 fn paging_is_refused_when_the_session_rounds_the_sort_value() {
     let Some(uri) = uri_or_skip() else { return };

@@ -598,6 +598,15 @@ fn an_unsorted_cursor_serializes_as_before() {
     );
 }
 
+const SHARED: KeyReach = KeyReach::Shared {
+    nullable: false,
+    addressed: true,
+};
+const NULLABLE: KeyReach = KeyReach::Shared {
+    nullable: true,
+    addressed: true,
+};
+
 fn cursor_with_address(value: Option<&str>) -> KeysetCursor {
     KeysetCursor {
         pk_columns: ["id", "tableoid", "ctid"].map(str::to_owned).to_vec(),
@@ -615,7 +624,7 @@ fn a_key_shared_by_inheritance_children_is_completed_with_the_row_address() {
     let mut req = sample_request();
     req.cursor = Some(cursor_with_address(Some("5")));
     assert_eq!(
-        build_browse_sql(&req, KeyReach::Shared).expect("a page"),
+        build_browse_sql(&req, SHARED).expect("a page"),
         "SELECT \"id\", \"customer\", \"status\", tableoid, ctid FROM \"public\".\"orders\" \
          WHERE (\"id\", \"tableoid\", \"ctid\") > ('5', '16400', '(0,1)') \
          ORDER BY \"id\" ASC, tableoid ASC, ctid ASC LIMIT 51;"
@@ -626,7 +635,7 @@ fn a_key_shared_by_inheritance_children_is_completed_with_the_row_address() {
         pk_values: vec![Some("5".to_owned())],
         sort: None,
     });
-    assert!(build_browse_sql(&req, KeyReach::Shared).is_err());
+    assert!(build_browse_sql(&req, SHARED).is_err());
     assert!(build_browse_sql(&req, KeyReach::OneRow).is_ok());
 }
 
@@ -634,16 +643,37 @@ fn a_key_shared_by_inheritance_children_is_completed_with_the_row_address() {
 fn a_child_that_allows_a_null_key_is_paged_past_it() {
     let mut req = sample_request();
     req.cursor = Some(cursor_with_address(Some("5")));
-    let sql = build_browse_sql(&req, KeyReach::SharedOrNull).expect("a page");
+    let sql = build_browse_sql(&req, NULLABLE).expect("a page");
     assert!(sql.contains("\"id\" > '5' OR \"id\" IS NULL OR"), "{sql}");
     req.cursor = Some(cursor_with_address(None));
-    let sql = build_browse_sql(&req, KeyReach::SharedOrNull).expect("a page");
+    let sql = build_browse_sql(&req, NULLABLE).expect("a page");
     assert!(sql.contains("(\"id\" IS NULL AND (\"tableoid\""), "{sql}");
-    assert!(build_browse_sql(&req, KeyReach::Shared).is_err());
+    assert!(build_browse_sql(&req, SHARED).is_err());
 
     let columns = ["id", "tableoid", "ctid"].map(str::to_owned);
     let row = [None, Some("7".to_owned()), Some("(0,2)".to_owned())];
-    let cursor = cursor_for_row_of(&req, KeyReach::SharedOrNull, &columns, &row);
+    let cursor = cursor_for_row_of(&req, NULLABLE, &columns, &row);
     assert_eq!(cursor.expect("a cursor").pk_values, row);
-    assert!(cursor_for_row_of(&req, KeyReach::Shared, &columns, &row).is_none());
+    assert!(cursor_for_row_of(&req, SHARED, &columns, &row).is_none());
+}
+
+#[test]
+fn a_role_that_may_not_read_the_row_address_is_not_asked_for_it() {
+    for nullable in [false, true] {
+        let reach = KeyReach::Shared {
+            nullable,
+            addressed: false,
+        };
+        let mut req = sample_request();
+        let first = build_browse_sql(&req, reach).expect("a page");
+        assert_eq!(first, build_keyset_browse_sql(&req).expect("a page"));
+        req.cursor = Some(KeysetCursor {
+            pk_columns: vec!["id".to_owned()],
+            pk_values: vec![Some("5".to_owned())],
+            sort: None,
+        });
+        let next = build_browse_sql(&req, reach).expect("a page");
+        assert!(!next.contains("tableoid"), "{next}");
+        assert_eq!(next.contains("\"id\" IS NULL"), nullable, "{next}");
+    }
 }

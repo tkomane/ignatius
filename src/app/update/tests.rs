@@ -20230,13 +20230,26 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
     assert!(next.cursor.is_some());
 
     // Without a key there is nothing to continue from, and the screen says so.
-    let request = model.data_browser_request;
-    answer(&mut model, request, Ok(page(None)));
-    assert!(press(&mut model, 'n').is_none());
-    let status = model
-        .data_browser
-        .and_then(|browser| browser.status_message);
-    assert!(status.is_some_and(|status| status.contains("primary key")));
+    // So it does where rows share a key that the role cannot tell apart, both ways.
+    for (keyed, reason) in [(false, "primary key"), (true, "share a key")] {
+        for (key, side) in [('n', "No next page"), ('p', "No previous page")] {
+            let request = model.data_browser_request;
+            let mut result = page(None);
+            result.page.has_prev = true;
+            if !keyed {
+                result.page.pk_columns.clear();
+            }
+            answer(&mut model, request, Ok(result));
+            assert!(press(&mut model, key).is_none());
+            let status = model
+                .data_browser
+                .as_ref()
+                .and_then(|browser| browser.status_message.clone())
+                .expect("a reason");
+            assert!(status.starts_with(side), "{status}");
+            assert!(status.contains(reason), "{status}");
+        }
+    }
 }
 
 #[test]

@@ -34,8 +34,9 @@ pub const MAX_BATCH_MUTATIONS: usize = 200;
 
 const TABLE_COL_MAX_WIDTH: usize = 32;
 
-/// Why there is no next page although more rows exist.
-pub const NO_KEY_TO_PAGE_BY: &str = "paging needs a primary key";
+const NO_KEY_TO_PAGE_BY: &str = "paging needs a primary key";
+
+const KEY_WITHOUT_ADDRESS: &str = "rows here share a key, so paging needs SELECT on the table";
 
 /// The system columns that tell two rows with the same key apart: the table that
 /// holds the row, and its place in it.
@@ -51,9 +52,13 @@ pub enum KeyReach {
     #[default]
     OneRow,
     /// Several rows, in the parent and its children.
-    Shared,
-    /// The same, and a child also allows NULL in a key column.
-    SharedOrNull,
+    Shared {
+        /// Whether a child can hold NULL in a key column.
+        nullable: bool,
+        /// Whether the role may read [`ROW_ADDRESS`]. A grant on each column of the
+        /// table does not include it.
+        addressed: bool,
+    },
 }
 
 impl KeyReach {
@@ -61,10 +66,26 @@ impl KeyReach {
     #[must_use]
     pub fn row_columns(self, pk_columns: &[String]) -> Vec<String> {
         let mut columns = pk_columns.to_vec();
-        if self != Self::OneRow {
+        if self.is_addressed() {
             columns.extend(ROW_ADDRESS.map(str::to_owned));
         }
         columns
+    }
+
+    /// Whether [`ROW_ADDRESS`] is part of the order, the cursor and the result.
+    #[must_use]
+    pub const fn is_addressed(self) -> bool {
+        matches!(
+            self,
+            Self::Shared {
+                addressed: true,
+                ..
+            }
+        )
+    }
+
+    const fn is_nullable(self) -> bool {
+        matches!(self, Self::Shared { nullable: true, .. })
     }
 }
 
@@ -327,12 +348,17 @@ pub fn build_browse_sql(req: &BrowseRequest, reach: KeyReach) -> Result<String, 
         let mut key: Vec<_> = cursor.pk_columns.iter().zip(&cursor.pk_values).collect();
         key.sort_by_key(|(col, _)| req.sort_column.as_ref() != Some(*col));
         // Comparing whole rows can use the index of the key, but never finds a NULL.
-        let stepwise = if reach == KeyReach::SharedOrNull {
-            key.len() - ROW_ADDRESS.len()
+        let stepwise = if reach.is_nullable() {
+            req.pk_columns.len()
         } else {
             0
         };
-        let mut keyset_expr = row_follows(&key[stepwise..], cmp_op)?;
+        let mut keyset_expr = if stepwise == key.len() {
+            // Nothing follows the one row that has this key.
+            "false".to_owned()
+        } else {
+            row_follows(&key[stepwise..], cmp_op)?
+        };
         for (col, value) in key[..stepwise].iter().rev() {
             keyset_expr =
                 sorted_keyset_predicate(col, value.as_deref(), effective_order, &keyset_expr)?;
@@ -369,8 +395,7 @@ pub fn build_browse_sql(req: &BrowseRequest, reach: KeyReach) -> Result<String, 
             .join(", ")
     };
 
-    let shared = reach != KeyReach::OneRow;
-    if shared {
+    if reach.is_addressed() {
         for column in ROW_ADDRESS {
             let _ = write!(select_list, ", {column}");
         }
@@ -385,7 +410,7 @@ pub fn build_browse_sql(req: &BrowseRequest, reach: KeyReach) -> Result<String, 
             order_terms.push(format!("{} {order_kw}", quote_identifier(pk)));
         }
     }
-    if shared {
+    if reach.is_addressed() {
         order_terms.extend(ROW_ADDRESS.map(|column| format!("{column} {order_kw}")));
     }
     if req.pk_columns.is_empty() && req.has_ctid {
@@ -501,7 +526,7 @@ pub fn cursor_for_row_of(
     row: &[Option<String>],
 ) -> Option<KeysetCursor> {
     let names = reach.row_columns(&req.pk_columns);
-    let mut cursor = if reach == KeyReach::SharedOrNull && !req.pk_columns.is_empty() {
+    let mut cursor = if reach.is_nullable() && !req.pk_columns.is_empty() {
         let value = |name| row.get(columns.iter().position(|column| column == name)?);
         KeysetCursor {
             pk_values: names
@@ -841,6 +866,16 @@ pub struct BrowsePage {
 }
 
 impl BrowsePage {
+    /// Why this page has no cursor on a side where more rows exist.
+    #[must_use]
+    pub const fn why_no_cursor(&self) -> &'static str {
+        if self.pk_columns.is_empty() {
+            NO_KEY_TO_PAGE_BY
+        } else {
+            KEY_WITHOUT_ADDRESS
+        }
+    }
+
     /// Renders an aligned plain-ASCII table summary suitable for terminals and plain logs.
     #[must_use]
     pub fn render_table(&self) -> String {
@@ -921,11 +956,13 @@ impl BrowsePage {
 
         if let Some(prev) = &self.prev_cursor {
             let _ = writeln!(out, "prev_cursor: {}", format_cursor_summary(prev));
+        } else if self.has_prev {
+            let _ = writeln!(out, "prev_cursor: none, because {}", self.why_no_cursor());
         }
         if let Some(next) = &self.next_cursor {
             let _ = writeln!(out, "next_cursor: {}", format_cursor_summary(next));
         } else if self.has_more {
-            let _ = writeln!(out, "next_cursor: none, because {NO_KEY_TO_PAGE_BY}");
+            let _ = writeln!(out, "next_cursor: none, because {}", self.why_no_cursor());
         }
 
         out
