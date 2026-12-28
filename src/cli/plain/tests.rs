@@ -496,3 +496,30 @@ fn plain_prompt_confirmation_and_summary_escape_untrusted_server_text() {
     assert!(summary.contains("\\x1B[32m"), "{summary}");
     assert!(summary.contains("\\u{202E}"), "{summary}");
 }
+
+#[test]
+fn qa_plain_sanitization_preserves_utf8_and_confirmation_matches_raw_name() {
+    let name = "café\x1b[31m";
+    let with_crlf = "café\x1b[31m\r\n";
+    let line = prompt(
+        with_crlf,
+        &Environment::Local,
+        TransactionState::Autocommit,
+        false,
+    );
+    assert!(line.contains("café"), "{line}");
+    assert!(!line.contains('\x1b') && !line.contains('\r') && !line.contains('\n'));
+
+    let pending = PendingRun {
+        sql: "DROP TABLE orders".into(),
+        impact: crate::query::Impact::Destructive,
+        typed: String::new(),
+        required: name.into(),
+        source: None,
+    };
+    let q = confirmation_question(&pending);
+    assert!(q.contains("café"), "{q}");
+    assert!(q.contains("\\x1B[31m"), "{q}");
+    assert!(confirmation_accepted(&pending, name));
+    assert!(!confirmation_accepted(&pending, "café\\x1B[31m"));
+}

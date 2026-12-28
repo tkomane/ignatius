@@ -3166,3 +3166,44 @@ fn ctrl_c_before_a_client_tool_starts_comes_back_and_starts_nothing() {
     assert!(said.contains("1 passed"), "{said}");
     assert!(!marker.exists());
 }
+
+#[test]
+fn qa_maintain_read_only_refuses_all_scopes_including_schema_and_database_reindex() {
+    let options = ConnectionOptions {
+        environment: Some("production".to_owned()),
+        read_only: true,
+        ..ConnectionOptions::default()
+    };
+    let target = crate::connection::resolve(
+        None,
+        &options.to_args().expect("arguments"),
+        &EnvSnapshot::default(),
+        &config::Config::default().connection,
+    )
+    .expect("resolve");
+
+    for action in [
+        MaintainAction::Analyze {
+            table: None,
+            verbose: false,
+        },
+        MaintainAction::Reindex {
+            target: Some("public".into()),
+            concurrently: true,
+            schema: true,
+            database: false,
+        },
+        MaintainAction::Reindex {
+            target: None,
+            concurrently: false,
+            schema: false,
+            database: true,
+        },
+    ] {
+        let err = check_maintenance_guards(&target, &action, true)
+            .expect_err("read-only must refuse every non-progress maintenance action");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(err.headline.contains("read-only"), "{}", err.headline);
+    }
+    assert!(check_maintenance_guards(&target, &MaintainAction::Progress, false).is_ok());
+}

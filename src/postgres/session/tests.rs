@@ -1559,3 +1559,21 @@ fn call_routine_timeout_semantics_refuses_non_rollback_timed_procedures() {
     assert!(check_routine_timeout_semantics(&proc, &opts(false, None)).is_ok());
     assert!(check_routine_timeout_semantics(&func, &opts(false, Some(5_000))).is_ok());
 }
+
+#[test]
+fn qa_resolve_local_named_oids_handles_short_wire_and_first_custom_oid() {
+    let single = [("a", Type::INT4.oid())];
+    let two = vec!["a".to_owned(), "b".to_owned()];
+    assert!(resolve_local_named_oids(single.into_iter(), &two).is_none());
+
+    let first_user_oid = [("col", 16_384)];
+    assert!(resolve_local_named_oids(first_user_oid.into_iter(), &["col".to_owned()]).is_none());
+
+    let unknown_builtin = [("u", Type::UNKNOWN.oid()), ("r", Type::RECORD.oid())];
+    let resolved = resolve_local_named_oids(
+        unknown_builtin.into_iter(),
+        &["u".to_owned(), "r".to_owned()],
+    )
+    .expect("built-in pseudo-types resolve locally");
+    assert_eq!(resolved.len(), 2);
+}
