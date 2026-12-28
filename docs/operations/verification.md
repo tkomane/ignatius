@@ -2,6 +2,10 @@
 
 ## Current GitHub Actions coverage
 
+[How Ignatius is built, tested and released](pipeline.md) says in plain words what each
+check tells you and what stops a bad change. This section has the details for whoever
+maintains the checks.
+
 CI tests plain and verified TLS with PostgreSQL 14 through 18 on pull requests,
 pushes to `main`, manual runs and the weekly schedule. Each
 `PostgreSQL N` job runs every database test with a plain and a TLS server of that
@@ -160,9 +164,8 @@ workflow and local action:
   reach the shell through `env:` as data;
 - a sha256 digest on every literal container image, with one digest per image.
 
-Dependabot proposes Cargo and GitHub Actions version updates weekly, seven days
-after an upstream release. The cooldown does not delay Dependabot security
-updates. The actionlint, Gitleaks and zizmor images are referenced inside `run:`
+Dependabot proposes updates of crates and actions
+([when](pipeline.md#what-stops-what)). The actionlint, Gitleaks and zizmor images are referenced inside `run:`
 scripts, which Dependabot does not track, so their digests are refreshed by hand.
 
 ## Installed Warp acceptance, PR 121 and ADR-0008 - 21 November 2026
@@ -3091,30 +3094,9 @@ Earlier 2026-08-16 runs remain historical evidence for their recorded
 revisions. They do not supersede the later local and hosted evidence or close
 any cross-platform installation, supply-chain or authorization gate.
 
-## Open checks at the 3 September 2026 checkpoint
+## Open checks
 
-The latest rehearsal outcomes are recorded at the top of this document.
-
-- **Hosted runtime privacy correction.** The corrected target archives passed
-  hosted packaging, reproducibility, aggregation and runtime smoke, but the
-  replacement binaries have not yet had the direct logging privacy audit that
-  rejected the historical candidate. The smoke jobs do not execute a database
-  query or enable `IGNATIUS_LOG=debug`.
-- **Canonical evidence and supply-chain records.** The retained nine-file
-  aggregate is a run-scoped transport artifact. The canonical evidence path is
-  not materialised, and no dependency inventory, verified signature or verified
-  provenance record is attached.
-- **Windows and Linux by hand.** CI builds and tests both platforms, but nobody
-  has opened the full-screen client there. The same is true of Warp's renderer
-  and a live terminal resize.
-- **PostgreSQL 15 and 17.** CI exercises 14, 16 and 18; the local server is 18.4.
-- **Windows terminal restoration.** The Unix pty test passes; the equivalent
-  ConPTY test remains open work.
-- **Panic and signal restoration as a process-level claim.** The RAII and panic
-  paths are covered in code and unit tests; only the normal Unix pty path is
-  exercised end to end here.
-
-These are tracked in `docs/status.md`.
+What is still open is in [the status](../status.md#not-done).
 
 ## Adding a test
 

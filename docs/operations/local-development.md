@@ -6,6 +6,7 @@
   your `rustc` comes from a package manager instead, the pin is inert: check
   `rustc --version` matches before trusting a build difference to be real.
 - Docker, for the disposable PostgreSQL server.
+- OpenSSL, for the test certificates that `cargo xtask db up` makes.
 - Git.
 
 Nothing else. There is no code generator, no database to install, and no account.

@@ -7,7 +7,7 @@
   - The socket job runs both files with socket tests whole. A contract fails when another file asks for the socket.
   - The PostgreSQL images are pulled in three attempts, also before a release.
   - Tests that need xtask take the one that the job built. On macOS each `cargo xtask` writes the program anew, and on 28 December one test found it missing while another did that.
-  - A job that hangs ends after 16 minutes for PostgreSQL and 12 for the socket.
+  - A job that hangs ends after 20 minutes for PostgreSQL and 12 for the socket.
   - The images for PostgreSQL 15 to 18 are the current official ones.
 - **Found**: nothing in the product. Every test passes on every version. Five of the tests had never run in CI on a pull request or before a release, because they need a version before 18.
 - **What it costs**: a PostgreSQL job takes 5 to 8 minutes instead of 3. The macOS tests still take longer.

@@ -4,6 +4,8 @@ This document defines the release process and labels rehearsal evidence
 separately. What has been published is on the
 [releases page](https://github.com/tkomane/ignatius/releases). No artefact may be
 described as signed, notarised or published until a real release proves it.
+[How Ignatius is built, tested and released](pipeline.md) is the short version, with
+pictures. This one is for whoever makes a release.
 
 ## Publishing options
 
@@ -1180,7 +1182,9 @@ approved producer.
 
 Consumer verification of Sigstore signatures and SLSA provenance statements
 does not depend on repository tooling. Users verify downloaded archives using
-official standalone verifiers.
+official standalone verifiers. For a published version,
+[Verify a download](pipeline.md#verify-a-download) has the commands with the real values
+and what they print. The ones here leave the values open, for a candidate.
 
 #### Sigstore keyless signature verification (cosign)
 
