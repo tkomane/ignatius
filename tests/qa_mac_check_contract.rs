@@ -439,6 +439,86 @@ fn the_script_the_workflow_and_the_documents_use_one_name() {
     }
 }
 
+/// Two documents say what a tag needs. A release must not hang on which one is read: both
+/// have to name the status of the Mac and the run by hand together, and lead to the page
+/// that says what the status means.
+#[test]
+fn both_documents_name_the_two_ways_to_a_pass_on_apple_silicon() {
+    let status = format!("`{}`", context());
+    for document in [
+        "docs/operations/release.md",
+        "docs/operations/verification.md",
+    ] {
+        let mut parts = vec![String::new()];
+        for line in text(document).lines() {
+            let number = line.trim_start_matches(|letter: char| letter.is_ascii_digit());
+            let step = number.len() < line.len() && number.starts_with(". ");
+            if line.trim().is_empty() || step {
+                parts.push(String::new());
+            }
+            let part = parts.last_mut().expect("a part");
+            part.push_str(line.trim());
+            part.push(' ');
+        }
+        assert!(
+            parts.iter().any(|part| {
+                [status.as_str(), "`macos.yml`", "(mac-check.md)"]
+                    .iter()
+                    .all(|needed| part.contains(needed))
+            }),
+            "{document} has no step or paragraph with {status}, `macos.yml` and mac-check.md"
+        );
+    }
+}
+
+/// The check has been at work since 28 December 2026. A page that still says otherwise
+/// sends the reader to a run by hand, or lets a red status pass for a trial. The entries
+/// under docs/status are records of their day and stay as they are.
+#[test]
+fn no_page_says_that_the_check_is_still_to_come() {
+    const OUTDATED: [&str; 4] = [
+        "it is not installed",
+        "installed and has no result",
+        "has not reported a result",
+        "has not tested a real commit",
+    ];
+    let mut folders = vec![repository("docs")];
+    let mut pages = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).expect("folder") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() && path != repository("docs/status") {
+                folders.push(path);
+            } else if path.extension().is_some_and(|kind| kind == "md") {
+                let page = fs::read_to_string(&path).expect("page");
+                pages.push((path.display().to_string(), page));
+            }
+        }
+    }
+    // Only what is not released yet. The rest of the changelog is a record too.
+    let changelog = text("CHANGELOG.md");
+    let (_, unreleased) = changelog.split_once("\n## Unreleased").expect("Unreleased");
+    let unreleased = unreleased.split("\n## ").next().expect("a section");
+    pages.push(("CHANGELOG.md".to_owned(), unreleased.replace('\n', "\n\n")));
+
+    let mut seen = 0;
+    for (name, page) in pages {
+        let whole = name.ends_with("mac-check.md");
+        for part in page.split("\n\n") {
+            if !whole && !part.contains("mac-check") {
+                continue;
+            }
+            seen += 1;
+            let words: Vec<&str> = part.split_whitespace().collect();
+            let words = words.join(" ").to_lowercase();
+            for outdated in OUTDATED {
+                assert!(!words.contains(outdated), "{name} still says: {outdated}");
+            }
+        }
+    }
+    assert!(seen > 3, "the pages about the check were not found");
+}
+
 // ------------------------------------------------------------------ one round
 
 #[test]
@@ -655,6 +735,19 @@ fn one_kind_of_trouble_does_not_hide_another_on_the_same_day() {
     for (line, word) in shown().lines().zip(["GB", "token", "three times"]) {
         assert!(line.contains(word), "{word}: {line}");
     }
+}
+
+/// Below this a round starts nothing, so somebody who sets it up has to know the number.
+#[test]
+fn the_guide_names_the_free_disk_that_a_round_wants() {
+    let script = text("scripts/mac-check/mac-check.sh");
+    let free = script
+        .lines()
+        .find_map(|line| line.strip_prefix("FREE_GB="))
+        .expect("the limit");
+    let guide = text("docs/operations/mac-check.md");
+    let (_, setup) = guide.split_once("\n## Set it up\n").expect("the setup");
+    assert!(setup.contains(&format!(" {free} GB")), "{free} GB");
 }
 
 /// The tests have to reach their own limit first. A machine that is stopped from outside
