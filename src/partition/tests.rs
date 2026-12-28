@@ -21,6 +21,7 @@ fn partition(name: &str, bound: &str) -> PartitionEntry {
     PartitionEntry {
         schema: "billing".to_owned(),
         name: name.to_owned(),
+        level: 1,
         bound: bound.to_owned(),
         total_bytes: 8192,
         estimated_rows: Some(10),
@@ -397,4 +398,73 @@ fn the_status_and_the_plan_comments_escape_every_server_text() {
         )),
         "{sql}"
     );
+}
+
+/// PostgreSQL writes a `timestamptz` bound in the time zone of the session.
+#[test]
+fn a_bound_with_an_offset_is_read_as_that_moment() {
+    let mut parent = parent(
+        PartitionStrategy::Range,
+        "RANGE (created_at)",
+        "timestamp with time zone",
+    );
+    // October to 5 in the morning of 1 November, UTC.
+    parent.partitions.push(partition(
+        "invoices_west",
+        &monthly_range("2026-10-01 00:00:00-05", "2026-11-01 00:00:00-05"),
+    ));
+    // 2 to 30 November, UTC.
+    parent.partitions.push(partition(
+        "invoices_east",
+        &monthly_range("2026-11-02 02:00:00+02", "2026-12-01 05:30:00+05:30"),
+    ));
+    let plan = plan_partitions(
+        &parent,
+        PlanPeriod::Monthly,
+        date(2026, 12, 1),
+        1,
+        Some(date(2026, 11, 1)),
+    )
+    .expect("the November partition ends where December starts");
+    assert!(plan.expires.is_empty(), "{:?}", plan.expires);
+    let refused = plan_partitions(&parent, PlanPeriod::Daily, date(2026, 11, 1), 1, None);
+    assert!(
+        matches!(refused, Err(PlanError::Overlap { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_plan_leaves_the_partitions_of_a_partition_alone() {
+    let mut parent = parent(PartitionStrategy::Range, "RANGE (created_at)", "date");
+    parent.partitions.push(partition(
+        "invoices_p2026_11",
+        &monthly_range("2026-11-01", "2026-12-01"),
+    ));
+    for (name, bound) in [
+        ("below_old", monthly_range("2020-01-01", "2021-01-01")),
+        ("below_new", monthly_range("2026-12-01", "2027-01-01")),
+        ("below_list", "FOR VALUES IN ('a')".to_owned()),
+        ("below_default", "DEFAULT".to_owned()),
+    ] {
+        parent.partitions.push(PartitionEntry {
+            level: 2,
+            ..partition(name, &bound)
+        });
+    }
+    let plan = plan_partitions(
+        &parent,
+        PlanPeriod::Monthly,
+        date(2026, 12, 1),
+        1,
+        Some(date(2026, 1, 1)),
+    )
+    .expect("the partitions below have other keys");
+    assert!(plan.expires.is_empty(), "{:?}", plan.expires);
+    assert!(!plan.has_default);
+
+    let mut snapshot = PartitionSnapshot::empty();
+    snapshot.parents.push(parent);
+    let text = snapshot.render_table();
+    assert!(text.contains("(1 partition(s), 4 below them)"), "{text}");
 }

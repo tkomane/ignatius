@@ -48,6 +48,7 @@ SELECT
     p.oid AS parent_oid,
     cn.nspname::text AS child_schema,
     c.relname::text AS child,
+    pt.level AS level,
     pg_catalog.pg_get_expr(c.relpartbound, c.oid)::text AS bound,
     pg_catalog.pg_total_relation_size(c.oid)::bigint AS total_bytes,
     CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END AS estimated_rows
@@ -114,6 +115,7 @@ pub async fn partition_snapshot(
         parents[index].partitions.push(PartitionEntry {
             schema: get(row, "child_schema")?,
             name: get(row, "child")?,
+            level: get::<i32>(row, "level")?.max(1) as u32,
             bound,
             total_bytes: total_bytes.max(0) as u64,
             estimated_rows: get(row, "estimated_rows")?,
