@@ -266,4 +266,58 @@ mod windows {
             assert!(answer.err.contains(NO_PYTHON), "{end:?}: {}", answer.err);
         }
     }
+
+    /// These lead to a batch file only for whoever resolves the whole path, or name
+    /// its contents instead of the file.
+    #[test]
+    fn a_detour_to_a_batch_file_starts_no_shell_either() {
+        for end in ["/", r"\ \", r"\ \.", r"\.", r"\x\..", "::$DATA", ":python"] {
+            let mut computer = Computer::with_package();
+            let mut value = computer
+                .write("pyenv/python.bat", BATCH_FILE)
+                .into_os_string();
+            value.push(end);
+            computer.variables = vec![("CLOUDSDK_PYTHON", value)];
+            let answer = computer.sign_in("gcp", ENCRYPTED);
+            assert!(
+                computer.no_shell_ran(),
+                "{end:?} was started through a shell"
+            );
+            let refused = [NO_PYTHON, "gcloud could not be run"]
+                .iter()
+                .any(|message| answer.err.contains(message));
+            assert!(refused, "{end:?}: {}", answer.err);
+        }
+    }
+
+    /// Refusing batch files must not cost anyone a Python that worked.
+    #[test]
+    fn a_real_python_starts_however_its_name_is_written() {
+        let mut computer = Computer::with_package();
+        let folder = computer.dir.path().join("Python 3.12.1 (x64)");
+        fs::create_dir_all(&folder).expect("folder");
+        fs::copy(env!("CARGO_BIN_EXE_ignatius"), folder.join("python.exe")).expect("a program");
+        computer.path.push(folder.clone());
+        let full = |name: &str| folder.join(name).into_os_string();
+        for value in [
+            full("python.exe"),
+            full("PYTHON.EXE"),
+            // `set CLOUDSDK_PYTHON=C:\...\python.exe && ignatius` leaves this space.
+            full("python.exe "),
+            full("python"),
+            r"Python 3.12.1 (x64)/python.exe".into(),
+            "python.exe".into(),
+            "python".into(),
+        ] {
+            computer.variables = vec![("CLOUDSDK_PYTHON", value.clone())];
+            let answer = computer.sign_in("gcp", ENCRYPTED);
+            assert_eq!(answer.code, Some(5), "{value:?}: {}", answer.err);
+            assert!(
+                answer.err.contains("unexpected argument '-S'"),
+                "{value:?}: {}",
+                answer.err
+            );
+        }
+        assert!(computer.no_shell_ran());
+    }
 }
