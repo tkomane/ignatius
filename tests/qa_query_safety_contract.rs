@@ -309,6 +309,20 @@ fn a_slice_that_starts_at_a_positional_parameter_still_runs() {
     }
 }
 
+/// Only `$1` is a value there. `:low` is one too, and yet both of these are asked for.
+#[test]
+fn both_bounds_of_a_slice_may_be_named_parameters() {
+    refuses(
+        &[
+            "query",
+            UNREACHABLE,
+            "-c",
+            "SELECT (ARRAY[10,20,30])[:low:high], $1:other",
+        ],
+        "each of: :low, :high, :other",
+    );
+}
+
 #[test]
 fn plan_history_refuses_a_hidden_second_statement_before_connecting() {
     refuses(
