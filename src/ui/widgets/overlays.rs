@@ -11625,7 +11625,8 @@ impl<'a> OverlayTab<'a> {
 }
 
 /// Draws the tabs of a report screen and the badges after them in one row, with
-/// the longest labels that leave every tab and badge whole.
+/// the longest labels that leave every tab and badge whole. A row too narrow even
+/// for the open label and the badges loses the end of the last badge.
 fn render_overlay_tabs(
     tabs: &[OverlayTab<'_>],
     active_tab: usize,

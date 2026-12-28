@@ -81,8 +81,6 @@ that found it.
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
   does not require them for a merge.
   [Checks](operations/verification.md#required-gates-before-merging)
-- On Windows, the `gcp` sign-in provider does not find Google's own Cloud CLI archive.
-  [Entry](status/archive/2026-11.md#wave-84---check-the-bundled-google-cloud-cli-interpreter-directly---26-november-2026)
 
 ## Waiting for the owner
 
