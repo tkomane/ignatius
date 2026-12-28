@@ -318,6 +318,24 @@ pub struct RoutineNotice {
     pub context: Option<String>,
 }
 
+impl RoutineNotice {
+    /// The lines that follow the message, safe to display. The context is left
+    /// to the JSON, as `psql` leaves it out for anything but an error.
+    #[must_use]
+    pub fn remarks(&self) -> Vec<String> {
+        detail_and_hint(self.detail.as_deref(), self.hint.as_deref())
+    }
+}
+
+/// What the server said beside a message, one line for each part it gave, safe
+/// to display.
+fn detail_and_hint(detail: Option<&str>, hint: Option<&str>) -> Vec<String> {
+    [("Detail", detail), ("Hint", hint)]
+        .into_iter()
+        .filter_map(|(label, text)| Some(format!("{label}: {}", sanitize_for_display(text?))))
+        .collect()
+}
+
 /// Execution outcome of a routine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutineExecutionResult {
@@ -404,12 +422,7 @@ impl ProfileFinding {
     /// The lines that follow the message and the statement, safe to display.
     #[must_use]
     pub fn remarks(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        for (label, text) in [("Detail", &self.detail), ("Hint", &self.hint)] {
-            if let Some(text) = text {
-                lines.push(format!("{label}: {}", sanitize_for_display(text)));
-            }
-        }
+        let mut lines = detail_and_hint(self.detail.as_deref(), self.hint.as_deref());
         if !self.tables.is_empty() {
             let named = self.tables.iter().take(Self::TABLES_NAMED).map(|table| {
                 let plural = if table.triggers.len() == 1 { "" } else { "s" };
@@ -1085,6 +1098,17 @@ fn push_line(out: &mut String, line: &str) {
     out.push('\n');
 }
 
+/// Writes what the routine raised, the same way for a call and a profile.
+fn push_notices(out: &mut String, notices: &[RoutineNotice]) {
+    push_line(out, "--- Captured Notices ---");
+    for notice in notices {
+        push_line(out, &format!("[{}] {}", notice.severity, notice.message));
+        for remark in notice.remarks() {
+            push_line(out, &format!("  {remark}"));
+        }
+    }
+}
+
 /// Renders a tabular ASCII representation of routine execution results.
 #[must_use]
 pub fn render_routine_result_table(result: &RoutineExecutionResult) -> String {
@@ -1109,19 +1133,7 @@ pub fn render_routine_result_table(result: &RoutineExecutionResult) -> String {
     out.push('\n');
 
     if !result.notices.is_empty() {
-        push_line(&mut out, "--- Captured Notices ---");
-        for notice in &result.notices {
-            push_line(
-                &mut out,
-                &format!("[{}] {}", notice.severity, notice.message),
-            );
-            if let Some(ref detail) = notice.detail {
-                push_line(&mut out, &format!("  Detail: {detail}"));
-            }
-            if let Some(ref hint) = notice.hint {
-                push_line(&mut out, &format!("  Hint: {hint}"));
-            }
-        }
+        push_notices(&mut out, &result.notices);
         out.push('\n');
     }
 
@@ -1236,13 +1248,7 @@ pub fn render_routine_profile_table(report: &RoutineProfileReport) -> String {
 
     if !report.notices.is_empty() {
         out.push('\n');
-        push_line(&mut out, "--- Captured Notices ---");
-        for notice in &report.notices {
-            push_line(
-                &mut out,
-                &format!("[{}] {}", notice.severity, notice.message),
-            );
-        }
+        push_notices(&mut out, &report.notices);
     }
 
     out

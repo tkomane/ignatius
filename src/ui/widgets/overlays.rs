@@ -4109,6 +4109,12 @@ pub(crate) fn render_routine_runner(
                             theme.style(Token::Text),
                         ),
                     ]));
+                    lines.extend(notice.remarks().into_iter().map(|remark| {
+                        Line::from(Span::styled(
+                            format!("     {remark}"),
+                            theme.style(Token::Muted),
+                        ))
+                    }));
                 }
                 let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
@@ -4168,6 +4174,15 @@ pub(crate) fn render_routine_runner(
                         Token::Muted
                     };
                     lines.push(Line::from(Span::styled(note, theme.style(token))));
+                }
+                // The values it was made with are still set: changing one clears
+                // the profile. The report's own SQL has the rollback around it.
+                if prof.invocation_sql.is_some() {
+                    let call_sql = crate::routine::build_routine_call_sql(r, &state.args);
+                    lines.push(Line::from(vec![
+                        Span::styled("Sample call: ", theme.style(Token::Muted)),
+                        Span::styled(sanitize_for_display(&call_sql), theme.style(Token::Text)),
+                    ]));
                 }
                 if let Some(error) = &prof.sample_call_error {
                     lines.push(Line::from(Span::styled(
@@ -4249,6 +4264,24 @@ pub(crate) fn render_routine_runner(
                             )));
                         }
                     }
+                }
+                for notice in &prof.notices {
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("[{}] ", sanitize_for_display(&notice.severity)),
+                            theme.style(Token::Warning),
+                        ),
+                        Span::styled(
+                            sanitize_for_display(&notice.message),
+                            theme.style(Token::Text),
+                        ),
+                    ]));
+                    lines.extend(notice.remarks().into_iter().map(|remark| {
+                        Line::from(Span::styled(
+                            format!("     {remark}"),
+                            theme.style(Token::Muted),
+                        ))
+                    }));
                 }
                 if !prof.routine.source.is_empty() {
                     let dash = hairline_rule(presentation);
