@@ -126,6 +126,53 @@ fn infinity_nan_and_long_numbers_keep_the_order_of_the_server_in_min_and_max() {
 }
 
 #[test]
+fn money_and_interval_columns_use_value_order_and_refuse_mixed_currencies_in_minmax() {
+    let money = make_set(
+        vec!["price"],
+        vec![Some("money")],
+        vec![
+            vec![Cell::Text("$10.00".to_owned())],
+            vec![Cell::Text("$2.00".to_owned())],
+            vec![Cell::Text("-$5.00".to_owned())],
+            vec![Cell::Null],
+        ],
+        100,
+    );
+    let col = &profile_result_set(&money).columns[0];
+    assert_eq!(col.min_value.as_deref(), Some("-$5.00"));
+    assert_eq!(col.max_value.as_deref(), Some("$10.00"));
+    assert_eq!(col.mean, None);
+
+    let mixed = make_set(
+        vec!["price"],
+        vec![Some("money")],
+        vec![
+            vec![Cell::Text("$10.00".to_owned())],
+            vec![Cell::Text("€5.00".to_owned())],
+        ],
+        100,
+    );
+    let col = &profile_result_set(&mixed).columns[0];
+    assert_eq!(col.min_value.as_deref(), Some("$10.00"));
+    assert_eq!(col.max_value.as_deref(), Some("€5.00"));
+
+    let intervals = make_set(
+        vec!["dur"],
+        vec![Some("interval day to second(3)")],
+        vec![
+            vec![Cell::Text("10 days".to_owned())],
+            vec![Cell::Text("2 days".to_owned())],
+            vec![Cell::Text("00:30:00".to_owned())],
+        ],
+        100,
+    );
+    let col = &profile_result_set(&intervals).columns[0];
+    assert_eq!(col.min_value.as_deref(), Some("00:30:00"));
+    assert_eq!(col.max_value.as_deref(), Some("10 days"));
+    assert_eq!(col.mean, None);
+}
+
+#[test]
 fn computes_numeric_statistics_percentiles_and_numeric_minmax() {
     let rows = vec![
         vec![Cell::Text("2".to_owned())],

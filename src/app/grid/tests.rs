@@ -341,6 +341,65 @@ fn sort_puts_a_fraction_below_one_above_zero_and_infinity_and_nan_where_the_serv
 }
 
 #[test]
+fn sort_orders_money_values_numerically_across_signs_and_locales() {
+    let mut usd = set(&[
+        &[Some("$10.00")],
+        &[Some("-$5.00")],
+        &[Some("$2.00")],
+        &[Some("($1.00)")],
+        &[Some("$1,234.56")],
+        &[Some("$0.00")],
+    ]);
+    usd.set_column_types(vec![Some("money".into()), None]);
+    assert_eq!(
+        sorted_ascending(&usd),
+        ["-$5.00", "($1.00)", "$0.00", "$2.00", "$10.00", "$1,234.56"]
+    );
+
+    let mut eur = set(&[
+        &[Some("€1.234,56")],
+        &[Some("€2,50")],
+        &[Some("-€10,00")],
+        &[Some("€10,00")],
+    ]);
+    eur.set_column_types(vec![Some("money".into()), None]);
+    assert_eq!(
+        sorted_ascending(&eur),
+        ["-€10,00", "€2,50", "€10,00", "€1.234,56"]
+    );
+}
+
+#[test]
+fn sort_orders_interval_values_chronologically() {
+    let mut result = set(&[
+        &[Some("10 days")],
+        &[Some("00:30:00")],
+        &[Some("1 year 2 mons 3 days 04:05:06.789")],
+        &[Some("-2 days")],
+        &[Some("2 days")],
+        &[Some("3 days 14:00:00")],
+        &[Some("1 mon")],
+        &[Some("00:00:00")],
+        &[Some("-00:30:00")],
+    ]);
+    result.set_column_types(vec![Some("interval".into()), None]);
+    assert_eq!(
+        sorted_ascending(&result),
+        [
+            "-2 days",
+            "-00:30:00",
+            "00:00:00",
+            "00:30:00",
+            "2 days",
+            "3 days 14:00:00",
+            "10 days",
+            "1 mon",
+            "1 year 2 mons 3 days 04:05:06.789",
+        ]
+    );
+}
+
+#[test]
 fn a_column_with_numbers_and_words_has_one_order_whatever_the_order_of_arrival() {
     let values = ["10", "5a", "9", "Infinity", "", "apple", "2"];
     let expected = ["", "2", "9", "10", "5a", "apple", "Infinity"];
@@ -477,6 +536,18 @@ fn parse_row_jump_accepts_grouped_digits_and_hash_and_rejects_invalid_bounds() {
     assert_eq!(parse_row_jump("1", 10).unwrap(), 0);
     assert_eq!(parse_row_jump(" #42 ", 100).unwrap(), 41);
     assert_eq!(parse_row_jump("1,420", 2000).unwrap(), 1419);
+    assert_eq!(parse_row_jump("1,234,567", 2_000_000).unwrap(), 1_234_566);
+
+    for malformed in [
+        "1,2,3", "12,34", "1234,567", "1,234,56", "0,123", "1,,2", ",5", "5,",
+    ] {
+        assert!(
+            parse_row_jump(malformed, 500_000)
+                .unwrap_err()
+                .contains("Invalid row number"),
+            "{malformed}"
+        );
+    }
 
     assert!(
         parse_row_jump("0", 10)
