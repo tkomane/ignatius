@@ -657,3 +657,148 @@ fn a_routine_report_in_a_file_holds_the_remarks_too() {
         }
     }
 }
+
+/// Text whose characters can have no width, and escapes, which get wider.
+const NARROW: &str = "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ \
+    DECLARE part text; many int; BEGIN \
+    FOREACH part IN ARRAY ARRAY[E'\\u0e17\\u0e35\\u0e48 ', E'e\\u0301', \
+        E'x\\u0301\\u0301\\u0301\\u0301\\u0301\\u0301\\u0301', E'\\x1b'] LOOP \
+      FOREACH many IN ARRAY ARRAY[3, 30, 36, 45, 60, 75, 90, 140, 180, 900] LOOP \
+        RAISE NOTICE 'said' USING DETAIL = repeat(part, many) || 'END', HINT = 'after'; \
+      END LOOP; \
+    END LOOP; RETURN 7; END $$;";
+
+#[test]
+fn text_with_accents_is_shown_to_its_end_or_marked_as_cut() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(&uri, "narrow", NARROW);
+    let mut runner = Runner::open(&uri, &schema);
+    for tab in ["arguments", "profile"] {
+        if tab == "arguments" {
+            runner.call();
+        } else {
+            runner.profile();
+        }
+        for (tier, mark) in [(GlyphTier::Unicode, "\u{2026}"), (GlyphTier::Ascii, "...")] {
+            for width in [80, 100] {
+                let screen = runner.screen(tier, width, 400);
+                let details: Vec<_> = screen
+                    .split("Detail: ")
+                    .skip(1)
+                    .map(|rest| rest.split("Hint: after").next().expect("its text"))
+                    .collect();
+                assert_eq!(details.len(), 40, "{tab}\n{screen}");
+                let cut = details.iter().filter(|text| text.contains(mark)).count();
+                assert!((4..40).contains(&cut), "{tab}: {cut} are cut");
+                for detail in details {
+                    assert_ne!(
+                        detail.contains("END"),
+                        detail.contains(mark),
+                        "{tab} at {width}: whole or marked\n{detail}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// -------------------------------------------- a call that fails or loses its result
+
+#[test]
+fn a_failed_call_keeps_its_notices_its_exit_code_and_a_clean_stdout() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(
+        &uri,
+        "fails",
+        "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN \
+         FOR i IN 1..300 LOOP RAISE NOTICE 'said %.', i USING HINT = 'the hint'; END LOOP; \
+         RAISE EXCEPTION 'it failed'; END $$;",
+    );
+    let name = format!("{}.f", schema.name);
+    let folder = tempfile::tempdir().expect("a folder");
+    for command in ["run-routine", "profile-routine"] {
+        for format in ["table", "json"] {
+            let ran = run(&[command, &uri, &name, "-f", format], "");
+            let what = format!("{command} -f {format}\n{}", ran.err);
+            // Every notice that was kept, in order, each with its hint.
+            let said: String = (1..=256)
+                .map(|i| format!("NOTICE: said {i}.\n  Hint: the hint\n"))
+                .collect();
+            let after = ran.err.strip_prefix(&said).expect(&what);
+            assert!(
+                after.starts_with("Client omitted 44 observed server notices"),
+                "{what}"
+            );
+            assert!(!after.contains("abandoned"), "{what}");
+            if command == "run-routine" {
+                assert_eq!(ran.code, Some(7), "{what}");
+                assert_eq!(ran.out, "", "{what}");
+                assert!(after.contains("\nQuery error: it failed\n"), "{what}");
+            } else {
+                // The rest of the profile stands, so it is still a success.
+                assert_eq!(ran.code, Some(0), "{what}");
+                assert!(ran.out.contains("it failed"), "{what}");
+                assert!(!ran.out.contains("Hint: the hint"), "{what}");
+                if format == "json" {
+                    let report: Value = serde_json::from_str(&ran.out).expect("JSON");
+                    assert_eq!(report["sample_call_error"]["message"], "it failed");
+                }
+            }
+        }
+    }
+    let file = folder.path().join("result");
+    let output = file.to_str().expect("UTF-8");
+    let ran = run(&["run-routine", &uri, &name, "--output", output], "");
+    assert_eq!(ran.code, Some(7), "{}", ran.err);
+    assert!(!file.exists(), "a failed call leaves no result file");
+}
+
+/// `/dev/full` refuses every write, as a full disk does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_result_is_written_although_the_counts_cannot_be() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(
+        &uri,
+        "full",
+        "CREATE TABLE t (a int); \
+         CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql SET search_path FROM CURRENT AS $$ BEGIN \
+         INSERT INTO t VALUES (1); FOR i IN 1..300 LOOP RAISE NOTICE 'said %.', i; END LOOP; \
+         RETURN 4711; END $$;",
+    );
+    let name = format!("{}.f", schema.name);
+    let to_full = |arguments: &[&str]| {
+        let state = tempfile::tempdir().expect("private directories");
+        let full = std::fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .expect("/dev/full");
+        let output = Command::new(env!("CARGO_BIN_EXE_ignatius"))
+            .env("IGNATIUS_CONFIG_DIR", state.path())
+            .env("IGNATIUS_DATA_DIR", state.path().join("data"))
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stderr(full)
+            .output()
+            .expect("run ignatius");
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+
+    // The call commits, so its result cannot be asked for again.
+    let kept = to_full(&["run-routine", &uri, &name, "--rollback=false", "-f", "json"]);
+    let result: Value = serde_json::from_str(&kept).expect("the whole result");
+    assert_eq!(result["notices"].as_array().map(Vec::len), Some(256));
+    assert!(kept.contains("4711"), "{kept}");
+    let rows = query(
+        &uri,
+        &["--format", "csv"],
+        &format!("SELECT count(*) AS n FROM {}.t", schema.name),
+    );
+    assert_eq!(rows.out.replace("\r\n", "\n"), "n\n1\n", "it committed");
+
+    let table = to_full(&["run-routine", &uri, &name]);
+    assert!(table.contains("4711\n(1 rows)"), "{table}");
+    let profile = to_full(&["profile-routine", &uri, &name, "-f", "json"]);
+    let report: Value = serde_json::from_str(&profile).expect("the whole profile");
+    assert_eq!(report["notices"].as_array().map(Vec::len), Some(256));
+}
