@@ -250,8 +250,8 @@ The [release guide](release.md#steps) has the commands.
   [not finished](../status.md#not-done).
 - **`0.1.0-rc.1` and `0.1.0-rc.2` are older than parts of this pipeline.** Their builds for
   Linux and macOS used a shared cache, one job both checked and signed them, and their files
-  are not locked. The check at the top of this page works for both. `0.1.0-rc.3`, published
-  on 28 December 2026, is the first that went the new way.
+  are not locked. The check at the top of this page works for both. `0.1.0-rc.3` of
+  28 December 2026 is the first that went the whole way shown here.
 
 ## Work on the pipeline
 

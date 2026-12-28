@@ -15,6 +15,9 @@ is in the [dated entries](#where-a-new-entry-goes).
   [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28)).
   It replaces `0.1.0-rc.2` of 27 December, which has faults that could change or remove the
   wrong rows. Its [notes](../release-notes/0.1.0-rc.3.md) say what changes for scripts.
+- `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
+  `main` has the fix, and no published version has it yet
+  ([entry](status/entries/2026-12-28-third-test-version.md)).
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -55,15 +58,12 @@ Also missing, without a task of their own:
 ## Known gaps
 
 What PostgreSQL features, settings and platforms are supported is in
-[compatibility](support/compatibility.md), with the limits of each command. The gaps
-below are still open.
+[compatibility](support/compatibility.md), with the limits of each command. The gap
+below was found while fixing something else and is still open.
 
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
   does not require them for a merge. The owner has decided to add them to the ruleset.
   [Checks](operations/verification.md#required-gates-before-merging)
-- `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
-  `main` has the fix, and no published version has it yet.
-  [Entry](status/entries/2026-12-28-third-test-version.md)
 
 ## Waiting for the owner
 
