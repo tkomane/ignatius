@@ -507,7 +507,7 @@ fn partition_status_leaves_out_a_dropped_parent_and_a_partition_attached_since()
     after_a_drop(|reader, schema| {
         let snapshot = reader
             .runtime
-            .block_on(reader.session.partition_snapshot(Some(schema)))
+            .block_on(reader.session.partition_snapshot(Some(schema), None))
             .expect("the partitions");
         let parents: Vec<_> = snapshot
             .parents

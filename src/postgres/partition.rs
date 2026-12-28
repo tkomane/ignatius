@@ -29,8 +29,9 @@ LEFT JOIN pg_catalog.pg_attribute a
 WHERE c.relkind = 'p'
   AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
   AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text))
+  AND ($2::text IS NULL OR c.relname::text = $2::text)
 ORDER BY n.nspname, c.relname
-LIMIT $2
+LIMIT $3
 "#;
 
 const PARTITIONS_SQL: &str = r#"
@@ -41,8 +42,9 @@ WITH parents AS (
     WHERE c.relkind = 'p'
       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
       AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text))
+      AND ($2::text IS NULL OR c.relname::text = $2::text)
     ORDER BY n.nspname, c.relname
-    LIMIT $2
+    LIMIT $3
 )
 SELECT
     p.oid AS parent_oid,
@@ -57,17 +59,19 @@ JOIN LATERAL pg_catalog.pg_partition_tree(p.oid) pt ON pt.level > 0
 JOIN pg_catalog.pg_class c ON c.oid = pt.relid
 JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace
 ORDER BY p.nspname, p.relname, c.relname
-LIMIT $3
+LIMIT $4
 "#;
 
-/// Reads a bounded partition snapshot, optionally filtered to one schema.
+/// Reads a bounded partition snapshot, optionally filtered to one schema and
+/// to the tables with one name.
 pub async fn partition_snapshot(
     client: &Client,
     schema: Option<&str>,
+    table: Option<&str>,
 ) -> Result<PartitionSnapshot, Diagnostic> {
     let parent_limit = (MAX_PARENTS + 1) as i64;
     let parent_rows = client
-        .query(PARENTS_SQL, &[&schema, &parent_limit])
+        .query(PARENTS_SQL, &[&schema, &table, &parent_limit])
         .await
         .map_err(|error| from_query_error(&error, 1))?;
     let truncated_parents = parent_rows.len() > MAX_PARENTS;
@@ -95,7 +99,7 @@ pub async fn partition_snapshot(
     let partition_rows = client
         .query(
             PARTITIONS_SQL,
-            &[&schema, &(MAX_PARENTS as i64), &partition_limit],
+            &[&schema, &table, &(MAX_PARENTS as i64), &partition_limit],
         )
         .await
         .map_err(|error| from_query_error(&error, 1))?;

@@ -1422,13 +1422,16 @@ impl Session {
         read_past_drops(|| crate::postgres::growth::growth_snapshot(&self.client, options)).await
     }
 
-    /// Reads the bounded partition tree for a schema.
+    /// Reads the bounded partition tree for a schema, or for one table in it.
     pub async fn partition_snapshot(
         &self,
         schema: Option<&str>,
+        table: Option<&str>,
     ) -> Result<crate::partition::PartitionSnapshot, Diagnostic> {
-        read_past_drops(|| crate::postgres::partition::partition_snapshot(&self.client, schema))
-            .await
+        read_past_drops(|| {
+            crate::postgres::partition::partition_snapshot(&self.client, schema, table)
+        })
+        .await
     }
 
     /// Reads the bounded logical replication and slot safety overview.

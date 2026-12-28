@@ -2590,6 +2590,35 @@ fn dependencies_are_read_in_both_directions_and_say_what_they_cannot_see() {
     assert!(found.is_empty());
 }
 
+/// The list of partitions has a limit, and the other tables of a schema must not
+/// use it up for the one table that a plan is for.
+#[test]
+fn partitions_can_be_read_for_one_table_alone() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("one_table_{}", std::process::id());
+    let setup = format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.a (d int) PARTITION BY RANGE (d);
+         CREATE TABLE {schema}.a_1 PARTITION OF {schema}.a FOR VALUES FROM (1) TO (2);
+         CREATE TABLE {schema}.b (d int) PARTITION BY RANGE (d);
+         CREATE TABLE {schema}.b_1 PARTITION OF {schema}.b FOR VALUES FROM (1) TO (2)"
+    );
+    let made = fx.block_on(fx.session.execute(&setup, 10, JobId(1)));
+    assert_eq!(made.status, ExecutionStatus::Succeeded, "{made:?}");
+    let read = |table| fx.block_on(fx.session.partition_snapshot(Some(&schema), table));
+    let (all, one) = (read(None), read(Some("b")));
+    let _ = fx.block_on(
+        fx.session
+            .execute(&format!("DROP SCHEMA {schema} CASCADE"), 10, JobId(2)),
+    );
+
+    assert_eq!(all.expect("both tables").parents.len(), 2);
+    let one = one.expect("one table").parents;
+    assert_eq!(one.len(), 1);
+    assert_eq!((one[0].table.as_str(), one[0].partitions.len()), ("b", 1));
+}
+
 /// The tree lists each overload under the same name, so no single one can be shown
 /// as the one that was chosen.
 #[test]

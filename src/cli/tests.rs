@@ -2805,3 +2805,22 @@ fn one_captured_plan_shows_the_names_in_it_escaped() {
         );
     }
 }
+
+/// A partition that was not read could be one that the plan should expire.
+#[test]
+fn a_partition_plan_needs_every_partition_of_the_table() {
+    use crate::partition::{PartitionParent, PartitionSnapshot, PartitionStrategy};
+    let mut snapshot = PartitionSnapshot::empty();
+    snapshot.parents.push(PartitionParent {
+        schema: "s".into(),
+        table: "events".into(),
+        strategy: PartitionStrategy::Range,
+        key_def: "RANGE (day)".into(),
+        key_type: Some("date".into()),
+        partitions: Vec::new(),
+    });
+    assert!(partition_to_plan(&snapshot, "s", "events").is_ok());
+    snapshot.truncated_partitions = true;
+    let refusal = partition_to_plan(&snapshot, "s", "events").expect_err("cut short");
+    assert!(refusal.headline.contains("more than 5000"), "{refusal:?}");
+}
