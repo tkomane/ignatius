@@ -225,10 +225,10 @@ jobs:
         shell: pwsh
         run: ./scripts/check-windows-aws-cli.ps1
 
-  # The complete suite of Ignatius against a plain and a TLS server of every
-  # supported major, before merge. No list of tests is kept here, so a new one
-  # cannot be left out, and a skipped one fails the job. It leaves xtask out, whose
-  # tests need no server: so this is the program with the features it ships with.
+  # Every database test against a plain and a TLS server of every supported major,
+  # before merge. The job finds the tests by itself, so a new one cannot be left out,
+  # and a skipped one fails the job. xtask is not compiled along: so this is the
+  # program with the features it ships with.
   integration:
     name: PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-latest
@@ -290,14 +290,18 @@ jobs:
             docker compose -f docker/compose.yaml logs --no-color
             exit 1
           fi
-      # The socket job has the Unix socket. No reviewed server has the extensions. The
-      # rest is what PostgreSQL 18 changed, and the test names the version that it needs.
-      - name: Complete suite over plain PostgreSQL and TLS
+      # A test learns the address of a server from one of two variables, so the files
+      # that name one are the database tests. `--lib` has those in src. The others ran in
+      # "Test on Linux". Two skips are allowed: no reviewed server has the extensions, and
+      # what PostgreSQL 18 changed can only be tested on one side of it.
+      - name: Every database test over plain PostgreSQL and TLS
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --all-targets --no-fail-fast -- --show-output 2>&1 |
-            scripts/refuse-skipped-tests.sh 'IGNATIUS_TEST_PG_(SOCKET|PLPGSQL_CHECK|POSTGIS|VECTOR)_URI|PostgreSQL 18'
+          files="$(grep -lE 'IGNATIUS_TEST_PG_(TLS_)?URI' tests/*.rs)"
+          mapfile -t targets < <(sed -E 's|^tests/(.+)\.rs$|--test=\1|' <<< "$files")
+          cargo test --locked --lib "${targets[@]}" --no-fail-fast -- --show-output 2>&1 |
+            scripts/refuse-skipped-tests.sh 'IGNATIUS_TEST_PG_(PLPGSQL_CHECK|POSTGIS|VECTOR)_URI|PostgreSQL 18'
       - name: Parameter semantics, privacy, notices and retained data over verified TLS
         env:
           IGNATIUS_TEST_PG_URI: postgres://ignatius_test:not-a-real-password-disposable-container@localhost:55433/ignatius_demo?sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt

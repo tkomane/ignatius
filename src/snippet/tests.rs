@@ -112,6 +112,7 @@ fn user_snippet_creation_and_disk_roundtrip() {
             SnippetCategory::User,
             "SELECT date_trunc('month', created_at) AS m, sum(total) FROM orders GROUP BY 1;",
             Some(temp_dir.path()),
+            false,
         )
         .expect("add snippet");
 
@@ -319,4 +320,83 @@ fn capture_listing_and_removal_do_not_follow_linked_snippets() {
     );
     assert_eq!(fs::read_to_string(outside).unwrap(), "SELECT 'keep';");
     assert_eq!(fs::read_dir(outside_directory).unwrap().count(), 1);
+}
+
+#[test]
+fn a_name_that_removal_refuses_is_refused_when_saving() {
+    let directory = tempfile::tempdir().unwrap();
+    for name in ["a:b", "a\nb", "a\u{1b}b"] {
+        let mut library = SnippetLibrary::new();
+        let added = library.add_user_snippet(
+            name,
+            "t",
+            "d",
+            SnippetCategory::User,
+            "SELECT 1",
+            Some(directory.path()),
+            true,
+        );
+        assert!(added.is_err(), "{name:?}");
+    }
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_title_of_two_lines_does_not_change_the_saved_sql() {
+    let directory = tempfile::tempdir().unwrap();
+    SnippetLibrary::new()
+        .add_user_snippet(
+            "two-lines",
+            "one\ntwo",
+            "three\r\nfour",
+            SnippetCategory::User,
+            "SELECT 1",
+            Some(directory.path()),
+            false,
+        )
+        .unwrap();
+    let mut library = SnippetLibrary::new();
+    library.load_user_directory(directory.path());
+    let saved = library
+        .snippets
+        .iter()
+        .find(|snippet| snippet.id == "two-lines")
+        .unwrap();
+    assert_eq!(saved.sql, "SELECT 1");
+    assert_eq!(saved.title, "one two");
+}
+
+#[cfg(unix)]
+#[test]
+fn saving_a_snippet_leaves_what_a_link_points_to_alone() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let outside = root.path().join("outside.sql");
+    fs::write(&outside, "keep").unwrap();
+    let directory = root.path().join("snippets");
+    fs::create_dir(&directory).unwrap();
+    symlink(&outside, directory.join("mine.sql")).unwrap();
+    let add = |directory: &Path, replace: bool| {
+        SnippetLibrary::new()
+            .add_user_snippet(
+                "mine",
+                "t",
+                "d",
+                SnippetCategory::User,
+                "SELECT 1",
+                Some(directory),
+                replace,
+            )
+            .map(|_| ())
+    };
+    assert!(add(&directory, false).is_err());
+    assert!(directory.join("mine.sql").is_symlink());
+    add(&directory, true).unwrap();
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+    let saved = directory.join("mine.sql");
+    assert!(saved.symlink_metadata().unwrap().is_file());
+
+    let linked = root.path().join("linked");
+    symlink(&directory, &linked).unwrap();
+    assert!(add(&linked, true).is_err());
 }

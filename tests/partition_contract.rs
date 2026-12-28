@@ -360,7 +360,10 @@ fn expiry_and_timestamptz_literals_are_generated_without_execution() {
         sql.contains(&format!("DROP TABLE \"{schema}\".\"events_p2024_12\";")),
         "{sql}"
     );
-    assert!(!sql.contains("events_p2026_11;\nDROP"));
+    assert!(
+        !sql.contains("events_p2026_11"),
+        "a partition after the cutoff was touched: {sql}"
+    );
 
     let timestamps = run_plan(
         &root,

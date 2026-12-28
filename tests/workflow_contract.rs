@@ -1297,10 +1297,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         !integration.lines().any(|line| line.starts_with("    if:")),
         "all CI triggers must run the TCP/TLS matrix"
     );
-    // No list of tests: whatever is added meets a server of every major, and a job
-    // that has the servers does not take a skip for a pass.
     for expected in [
-        "cargo test --locked --all-targets --no-fail-fast -- --show-output 2>&1 |\n            scripts/refuse-skipped-tests.sh 'IGNATIUS_TEST_PG_(SOCKET|PLPGSQL_CHECK|POSTGIS|VECTOR)_URI|PostgreSQL 18'\n",
         "\n      IGNATIUS_TEST_PG_URI: postgres://",
         "\n      IGNATIUS_TEST_PG_TLS_URI: postgres://",
         "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
@@ -1313,7 +1310,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         );
     }
 
-    // The complete suite has these over plain PostgreSQL. They run once more with TLS.
+    // These ran over plain PostgreSQL with every other database test. They run once more with TLS.
     for expected in [
         "--test parameter_semantics_contract",
         "--test runtime_privacy_contract",
@@ -1340,7 +1337,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
             "the socket integration job is missing its live-endpoint wiring: {expected}"
         );
     }
-    // Every test that asks for the socket is in that job. No other job has one.
+    // Every test that asks for the socket is in that job. No other has one.
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     for entry in fs::read_dir(tests).expect("tests") {
         let path = entry.expect("a test").path();
@@ -1354,6 +1351,75 @@ fn shared_ci_runs_the_complete_declared_coverage() {
             "{name} never meets a Unix socket"
         );
     }
+}
+
+/// The real step with a `cargo` that writes down what it is asked for. A file that is not
+/// there never meets a server on a pull request, and nothing else would tell.
+#[cfg(unix)]
+#[test]
+fn every_test_that_can_ask_for_a_server_is_in_the_postgresql_jobs() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ci = workflow_text(&root.join(".github/workflows/ci.yml"));
+    let step = "Every database test over plain PostgreSQL and TLS";
+    let script = step_script(&job_block(&ci, "integration"), step);
+    let folder = tempfile::tempdir().expect("a folder");
+    let cargo = folder.path().join("cargo");
+    let body = "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$ASKED\"\necho successes:\necho \"$SAYS\"\n";
+    fs::write(&cargo, body).expect("a stand-in");
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("executable");
+    let path = std::env::var("PATH").expect("PATH");
+    let run = |says: &str| {
+        std::process::Command::new("bash")
+            .args(["-c", &script])
+            .current_dir(root)
+            .env("PATH", format!("{}:{path}", folder.path().display()))
+            .env("ASKED", folder.path().join("asked"))
+            .env("SAYS", says)
+            .output()
+            .expect("run the step")
+            .status
+            .success()
+    };
+    assert!(run("test a ... ok"));
+    for (says, passes) in [
+        ("skipping: IGNATIUS_TEST_PG_URI is not set", false),
+        ("skipping: IGNATIUS_TEST_PG_TLS_URI is not set", false),
+        (
+            "skipping: IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI is not set",
+            true,
+        ),
+        ("skipping: ssl_groups needs PostgreSQL 18", true),
+    ] {
+        assert_eq!(run(says), passes, "{says}");
+    }
+    let asked = fs::read_to_string(folder.path().join("asked")).expect("the request");
+    let asked: BTreeSet<_> = asked.lines().collect();
+    for expected in ["--locked", "--lib", "--no-fail-fast", "--show-output"] {
+        assert!(asked.contains(expected), "{asked:?}");
+    }
+
+    let reads = |path: &Path| {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        text.contains("IGNATIUS_TEST_PG_URI") || text.contains("IGNATIUS_TEST_PG_TLS_URI")
+    };
+    let mut found = 0;
+    let mut open = vec![root.join("tests")];
+    while let Some(directory) = open.pop() {
+        for entry in fs::read_dir(&directory).expect("tests") {
+            let path = entry.expect("a test").path();
+            if path.is_dir() {
+                open.push(path);
+            } else if reads(&path) {
+                // A helper that reads it would hide the tests that use the helper.
+                assert_eq!(directory, root.join("tests"), "{}", path.display());
+                let name = path.file_stem().expect("a name").to_string_lossy();
+                assert!(asked.contains(format!("--test={name}").as_str()), "{name}");
+                found += 1;
+            }
+        }
+    }
+    assert!(found > 70, "{found}");
 }
 
 /// The real check behind the PostgreSQL jobs, given what cargo said.

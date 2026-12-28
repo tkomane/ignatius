@@ -747,16 +747,18 @@ pub fn render_plan_table(plan: &MigrationPlan, up_to: Option<u64>) -> String {
     if pending.is_empty() {
         return "No pending migrations.\n".to_owned();
     }
-    let mut output = String::from("ORDER  VERSION  NAME\n");
+    let mut output = ReportText::default();
+    output.push_str("ORDER  VERSION  NAME\n");
     for (index, entry) in pending.iter().enumerate() {
-        output.push_str(&format!(
-            "{:<6} {:<8} {}\n",
+        let _ = writeln!(
+            output,
+            "{:<6} {:<8} {}",
             index + 1,
             entry.raw_version(),
             entry.name()
-        ));
+        );
     }
-    output
+    output.into_string()
 }
 
 #[cfg(test)]

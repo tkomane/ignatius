@@ -1,6 +1,7 @@
 //! Multi-tab and split editor buffer management.
 
 use crate::app::editor::Editor;
+use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -248,6 +249,13 @@ impl BufferManager {
         }
 
         self.buffers.remove(self.active_idx);
+        // The other pane keeps its buffer when one before it goes.
+        self.secondary_idx = self
+            .secondary_idx
+            .map(|sec| sec - usize::from(sec > self.active_idx));
+        if self.buffers.len() == 1 {
+            self.split_mode = EditorSplitMode::None;
+        }
         if self.active_idx >= self.buffers.len() {
             self.active_idx = self.buffers.len().saturating_sub(1);
         }
@@ -422,29 +430,42 @@ impl BufferManager {
 
     /// Loads multiple files into buffers. If files are provided, the first file replaces
     /// the initial empty buffer, and subsequent files are added as new buffers.
-    pub fn load_files(&mut self, files: &[PathBuf]) {
-        if files.is_empty() {
-            return;
+    ///
+    /// # Errors
+    ///
+    /// Refuses more files than there can be buffers, and a file that cannot be
+    /// read: an empty buffer under its name would look like its contents.
+    pub fn load_files(&mut self, files: &[PathBuf]) -> Result<(), Diagnostic> {
+        let refused = |headline: String| {
+            Diagnostic::new(DiagnosticKind::Usage, headline, "opening the SQL files")
+        };
+        if files.len() > MAX_EDITOR_BUFFERS {
+            return Err(refused(format!(
+                "{} files are too many: the editor holds {MAX_EDITOR_BUFFERS}",
+                files.len()
+            ))
+            .next_action("open fewer files"));
         }
         for (i, path) in files.iter().enumerate() {
-            if self.buffers.len() >= MAX_EDITOR_BUFFERS && i > 0 {
-                break;
-            }
             let title = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("buffer.sql")
                 .to_string();
-            let content = std::fs::read_to_string(path).ok();
+            let content = std::fs::read_to_string(path).map_err(|error| {
+                refused(format!("could not read {}: {error}", path.display()))
+                    .next_action("check the path and that the file is UTF-8 text")
+            })?;
             if i == 0 {
-                self.buffers[0] = EditorBuffer::new(self.buffers[0].id, title, content);
+                self.buffers[0] = EditorBuffer::new(self.buffers[0].id, title, Some(content));
                 self.buffers[0].file_path = Some(path.clone());
             } else {
-                let idx = self.new_buffer(Some(title), content);
+                let idx = self.new_buffer(Some(title), Some(content));
                 self.buffers[idx].file_path = Some(path.clone());
             }
         }
         self.active_idx = 0;
+        Ok(())
     }
 }
 

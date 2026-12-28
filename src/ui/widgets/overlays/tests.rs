@@ -3957,6 +3957,141 @@ fn hiding_unmodified_settings_shows_in_the_tab_row_of_a_narrow_screen() {
     }
 }
 
+/// Databases and their distance to wraparound that did not fit were left out
+/// without a word.
+#[test]
+fn the_transaction_tab_follows_the_selection() {
+    use crate::app::model::WalObservabilityState;
+    use crate::telemetry::{DatabaseXactStats, TelemetryReport, XidFreezeMetric};
+
+    let presentation = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 24);
+    let mut wal = WalObservabilityState {
+        report: Some(TelemetryReport {
+            databases: (0..40)
+                .map(|n| DatabaseXactStats {
+                    database_name: format!("commits_{n:02}"),
+                    ..Default::default()
+                })
+                .collect(),
+            xid_freeze: (0..40)
+                .map(|n| XidFreezeMetric {
+                    database_name: format!("age_{n:02}"),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        loading: false,
+        active_tab: 1,
+        ..Default::default()
+    };
+    for _ in 0..40 {
+        let mut buf = Buffer::empty(area);
+        render_wal_observability(&wal, &presentation, area, &mut buf);
+        let text = buffer_to_string(&buf);
+        for name in ["commits", "age"] {
+            let wanted = format!("{name}_{:02}", wal.selected_idx);
+            assert!(text.contains(&wanted), "{wanted}:\n{text}");
+        }
+        wal.move_selection(1);
+    }
+}
+
+#[test]
+fn the_nodes_of_one_plan_follow_the_selection() {
+    let area = Rect::new(0, 0, 80, 24);
+    let scans: Vec<_> = (0..40)
+        .map(|n| serde_json::json!({"Node Type": "Seq Scan", "Relation Name": format!("part_{n:02}")}))
+        .collect();
+    let json = serde_json::json!([{"Plan": {"Node Type": "Append", "Plans": scans}}]).to_string();
+    let plan = crate::plandiff::parse_extended_explain_json("one", &json).expect("plan");
+    // Only the second plan is captured, which counted as no rows at all.
+    let mut plans = crate::app::model::PlanDiffState {
+        candidate: Some(plan),
+        active_tab: 1,
+        ..Default::default()
+    };
+    for _ in 0..40 {
+        plans.move_selection(1);
+    }
+    let mut buf = Buffer::empty(area);
+    render_plan_diff(&plans, &presentation(ColorDepth::TrueColor), area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("> 0.39"), "{text}");
+    assert!(text.contains("part_39"), "{text}");
+}
+
+#[test]
+fn the_checkpoint_ratio_has_the_colour_of_its_words() {
+    let presentation = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 160, 30);
+    let state = crate::app::model::WalObservabilityState {
+        report: Some(crate::telemetry::TelemetryReport {
+            checkpointer: crate::telemetry::CheckpointerStats {
+                timed_checkpoints: 82,
+                requested_checkpoints: 18,
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+        loading: false,
+        ..Default::default()
+    };
+    let mut buf = Buffer::empty(area);
+    render_wal_observability(&state, &presentation, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    let (y, x) = text
+        .lines()
+        .enumerate()
+        .find_map(|(y, line)| {
+            let at = line.find("82.0% (healthy)")?;
+            Some((y, line[..at].chars().count()))
+        })
+        .expect("the ratio and its words");
+    assert_eq!(
+        Some(buf[(x as u16, y as u16)].fg),
+        presentation.theme.style(Token::Success).fg
+    );
+}
+
+#[test]
+fn a_waiting_query_keeps_its_words_apart_and_wraps() {
+    let area = Rect::new(0, 0, 100, 24);
+    let state = crate::app::model::ConnectionPoolState {
+        report: Some(crate::pool::PoolReport {
+            waiting_clients: vec![crate::pool::ClientWaitMetric {
+                query:
+                    "SELECT total\nFROM orders\nWHERE customer_reference = 'a long value'\nLIMIT 7"
+                        .into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        loading: false,
+        active_tab: 2,
+        ..Default::default()
+    };
+    let mut buf = Buffer::empty(area);
+    render_connection_pool(&state, &presentation(ColorDepth::TrueColor), area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("SELECT total FROM orders"), "{text}");
+    assert!(text.contains("LIMIT 7"), "{text}");
+}
+
+#[test]
+fn a_snippet_description_is_redacted_like_its_title() {
+    let mut state = crate::app::model::SnippetLibraryState::new();
+    state.library.snippets[0].description = "password=demo-fixture".into();
+    let area = Rect::new(0, 0, 100, 30);
+    let mut buf = Buffer::empty(area);
+    let pres = presentation(ColorDepth::TrueColor);
+    render_snippet_library(&state, &Keymap::new(), &pres, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("ABOUT: password=[redacted]"), "{text}");
+    assert!(!text.contains("demo-fixture"), "{text}");
+}
+
 #[test]
 fn a_row_of_counts_wraps_and_never_loses_one_without_saying_so() {
     let presentation = ascii_presentation();

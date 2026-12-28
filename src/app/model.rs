@@ -1385,7 +1385,8 @@ pub struct MaintenanceOpsState {
     /// Active tab/step.
     pub step: MaintenanceOpsStep,
     /// Subscribed channel names.
-    pub channels: Vec<String>,
+    /// `None` until the server says which ones the session listens on.
+    pub channels: Option<Vec<String>>,
     /// Notification channel input buffer.
     pub channel_input: String,
     /// Notification payload input buffer.
@@ -1422,7 +1423,7 @@ impl Default for MaintenanceOpsState {
     fn default() -> Self {
         Self {
             step: MaintenanceOpsStep::PubSub,
-            channels: Vec::new(),
+            channels: None,
             channel_input: "events".to_owned(),
             payload_input: String::new(),
             edit_focus: 0,
@@ -2651,15 +2652,23 @@ pub struct PlanDiffState {
 }
 
 impl PlanDiffState {
+    /// The plan that is shown while there is only one.
+    pub(crate) fn single_plan(&self) -> Option<&crate::plandiff::PlanSnapshot> {
+        self.baseline.as_ref().or(self.candidate.as_ref())
+    }
+
     /// Returns item count in the currently active tab.
     #[must_use]
     pub fn current_tab_len(&self) -> usize {
         match self.active_tab {
             0 => self.report.as_ref().map_or(0, |r| r.findings.len()),
-            1 => self.report.as_ref().map_or(0, |r| r.node_changes.len()),
-            2 => self.report.as_ref().map_or(
-                self.baseline.as_ref().map_or(0, |p| p.settings.len()),
-                |r| r.setting_changes.len(),
+            1 => self.report.as_ref().map_or_else(
+                || self.single_plan().map_or(0, |plan| plan.nodes.len()),
+                |report| report.node_changes.len(),
+            ),
+            2 => self.report.as_ref().map_or_else(
+                || self.single_plan().map_or(0, |plan| plan.settings.len()),
+                |report| report.setting_changes.len(),
             ),
             _ => 0,
         }
@@ -5950,6 +5959,15 @@ impl Model {
         }
         crate::app::result_filter::ParsedResultFilter::parse(&self.result_filter, &set.columns)
             .unknown_columns
+    }
+
+    /// Whether `result_filter` is longer than what is applied to the rows.
+    #[must_use]
+    pub fn result_filter_is_cut(&self) -> bool {
+        self.visible_result().is_some_and(|set| {
+            crate::app::result_filter::ParsedResultFilter::parse(&self.result_filter, &set.columns)
+                .truncated
+        })
     }
 
     /// The source row of the result the selection points at after filtering and

@@ -818,6 +818,9 @@ pub struct Definition {
     pub source: DefinitionSource,
     /// The definition itself.
     pub text: String,
+    /// What drops the object before `text` makes it again. Empty for an
+    /// aggregate, which `text` does not make.
+    pub drop_statement: String,
 }
 
 impl Definition {
@@ -832,17 +835,11 @@ impl Definition {
         )
     }
 
-    /// Canonical `DROP ... IF EXISTS ... CASCADE;` statement for this object.
-    #[must_use]
-    pub fn drop_statement(&self) -> String {
-        crate::ddl::canonical_drop_statement(self.kind, &self.schema, &self.name, None)
-    }
-
     /// Returns the definition text optionally prefixed by its `DROP ... IF EXISTS` statement.
     #[must_use]
     pub fn full_script(&self, include_drop: bool) -> String {
-        if include_drop {
-            format!("{}\n\n{}", self.drop_statement(), self.text)
+        if include_drop && !self.drop_statement.is_empty() {
+            format!("{}\n\n{}", self.drop_statement, self.text)
         } else {
             self.text.clone()
         }
@@ -856,6 +853,7 @@ impl Definition {
 /// interpolates identifiers must be as safe to inspect as it is to list.
 pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Definition, Diagnostic> {
     let (schema, name) = (object.schema.as_str(), object.name.as_str());
+    let mut drop_statement = crate::ddl::canonical_drop_statement(object.kind, schema, name, None);
     let (source, text) = match object.kind {
         ObjectKind::View | ObjectKind::MaterializedView => {
             let rendered = one_text(
@@ -896,10 +894,11 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
             )
             .await?,
         ),
-        ObjectKind::Function => (
-            DefinitionSource::Server,
-            every_overload(client, schema, name).await?,
-        ),
+        ObjectKind::Function => {
+            let (text, drops) = every_overload(client, schema, name).await?;
+            drop_statement = drops;
+            (DefinitionSource::Server, text)
+        }
         ObjectKind::Sequence => (
             DefinitionSource::Assembled,
             assemble_sequence(client, schema, name).await?,
@@ -920,6 +919,7 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
         name: object.name.clone(),
         source,
         text,
+        drop_statement,
     })
 }
 
@@ -927,7 +927,12 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
 ///
 /// The object tree knows a routine by its name alone. Showing one of several
 /// overloads could show another than the one meant, so all of them are shown.
-async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<String, Diagnostic> {
+/// The second text drops each of them, with the arguments that tell it apart.
+async fn every_overload(
+    client: &Client,
+    schema: &str,
+    name: &str,
+) -> Result<(String, String), Diagnostic> {
     const OVERLOADS: &str = "SELECT p.prokind::text AS kind, \
              pg_catalog.pg_get_function_identity_arguments(p.oid)::text AS arguments, \
              CASE WHEN p.prokind <> 'a' OR count(*) OVER () = 1 \
@@ -941,9 +946,21 @@ async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<Str
         .await
         .map_err(|err| from_query_error(&err, 0))?;
     let mut parts = Vec::with_capacity(rows.len());
+    let mut drops = Vec::new();
     for row in &rows {
         let definition: Option<String> = row.get("definition");
         if let Some(definition) = definition {
+            let drop = crate::ddl::canonical_drop_statement(
+                ObjectKind::Function,
+                schema,
+                name,
+                row.get("arguments"),
+            );
+            drops.push(if row.get::<_, String>("kind") == "p" {
+                drop.replacen("DROP FUNCTION", "DROP PROCEDURE", 1)
+            } else {
+                drop
+            });
             // Each is a statement of its own, so all of them still run as SQL.
             let ending = if rows.len() > 1 { ";" } else { "" };
             parts.push(format!("{}{ending}", definition.trim_end()));
@@ -956,17 +973,18 @@ async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<Str
             ));
         }
     }
-    match parts.as_slice() {
-        [] => Err(no_definition(schema, name)),
-        [only] => Ok(only.clone()),
+    let text = match parts.as_slice() {
+        [] => return Err(no_definition(schema, name)),
+        [only] => only.clone(),
         several => {
             let mut text = format!("-- {} routines have this name.\n", several.len());
             for part in several {
                 text.push_str(&format!("\n{part}\n"));
             }
-            Ok(text)
+            text
         }
-    }
+    };
+    Ok((text, drops.join("\n")))
 }
 
 /// Runs a definition query that returns one text column.
@@ -1307,7 +1325,7 @@ pub async fn schema_graph(
          EXISTS( \
              SELECT 1 FROM pg_catalog.pg_index idx \
              WHERE idx.indrelid = con.conrelid \
-               AND idx.indisunique \
+               AND idx.indisunique AND idx.indpred IS NULL \
                AND idx.indkey::smallint[] @> con.conkey \
                AND con.conkey @> idx.indkey::smallint[] \
          ) AS is_one_to_one, \
@@ -1576,7 +1594,7 @@ pub async fn server_activity(
 
 /// Reads the live roles (`pg_roles`, `pg_auth_members`), table Row-Level Security
 /// posture and policies (`pg_class`, `pg_policy`), and table privilege grants
-/// (`information_schema.role_table_grants`) for the Roles, Privileges, & RLS Auditor
+/// (`pg_class.relacl`) for the Roles, Privileges, & RLS Auditor
 /// (`031-roles-privileges-and-rls-auditor`).
 pub async fn security_audit(
     client: &Client,
@@ -1650,18 +1668,30 @@ pub async fn security_audit(
            AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
          ORDER BY n.nspname, c.relname, p.polname";
 
+    // What `information_schema.role_table_grants` shows a superuser. To any other
+    // role that view shows only the grants which the role gave or got.
     const GRANTS_QUERY: &str = "SELECT \
-         g.table_schema::text AS schema, \
-         g.table_name::text AS table_name, \
-         g.grantee::text AS grantee, \
-         ARRAY_AGG(DISTINCT g.privilege_type::text ORDER BY g.privilege_type::text) AS privileges, \
-         COALESCE(ARRAY_AGG(DISTINCT g.privilege_type::text ORDER BY g.privilege_type::text) \
-             FILTER (WHERE g.is_grantable = 'YES'), ARRAY[]::text[]) AS grantable \
-         FROM information_schema.role_table_grants g \
-         WHERE g.table_schema !~ '^pg_' AND g.table_schema <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(g.table_schema::text) = lower($1::text)) \
-         GROUP BY g.table_schema, g.table_name, g.grantee \
-         ORDER BY g.table_schema, g.table_name, g.grantee";
+         n.nspname::text AS schema, \
+         c.relname::text AS table_name, \
+         COALESCE(r.rolname, 'PUBLIC')::text AS grantee, \
+         ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) AS privileges, \
+         COALESCE(ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) \
+             FILTER (WHERE a.is_grantable \
+                        OR pg_catalog.pg_has_role(a.grantee, c.relowner, 'USAGE')), \
+             ARRAY[]::text[]) AS grantable \
+         FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         CROSS JOIN LATERAL pg_catalog.aclexplode( \
+             COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a \
+         LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee \
+         WHERE c.relkind IN ('r', 'v', 'f', 'p') \
+           AND (a.grantee = 0 OR r.oid IS NOT NULL) \
+           AND a.privilege_type IN ('INSERT', 'SELECT', 'UPDATE', 'DELETE', 'TRUNCATE', \
+                                    'REFERENCES', 'TRIGGER') \
+           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
+         GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
+         ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
 
     let role_rows = client
         .query(ROLES_QUERY, &[])

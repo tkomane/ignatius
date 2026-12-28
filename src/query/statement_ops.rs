@@ -2246,8 +2246,8 @@ pub fn toggle_statement_explain_at(
     } else {
         "\n"
     };
-    let (leading_comments, body) = split_leading_line_comments(slice);
-    let trimmed_body = body.trim_start();
+    // Block comments too: the statement is read from its first word on.
+    let (leading_comments, trimmed_body) = slice.split_at(skip_ws_and_comments(slice, 0));
     let keyword = first_sql_keyword(trimmed_body).ok_or(StatementOpError::NotExplainable)?;
 
     let replacement = if keyword.eq_ignore_ascii_case("EXPLAIN") {
