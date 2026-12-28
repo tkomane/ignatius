@@ -415,6 +415,10 @@ fn help_lists_every_command_that_exists() {
         assert!(help.contains(command), "{command} missing from help");
     }
     assert!(help.contains("Ctrl+C"), "cancelling must be discoverable");
+    assert!(
+        help.contains("In a started statement, \\q is SQL: press Ctrl+C first."),
+        "the way out of a started statement must be discoverable: {help}"
+    );
     assert!(help.contains("semicolon"), "how to run a statement: {help}");
 }
 
