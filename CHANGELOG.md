@@ -22,14 +22,14 @@ source can generate user-facing notes.
 - Fixed: `docs` keeps every foreign key of a column that has several, reads quoted names with a dot, and removes characters that reverse the reading direction from Markdown and Mermaid. `references` in its JSON then lists the targets with a comma between them, and quotes a name that needs it.
 - Fixed: `wal-stats`, `pool-stats` and `cluster` say when they show only the first databases, pools, waiting clients or foreign servers. Their JSON has `truncated_databases`, `truncated_pools`, `truncated_waiting_clients` and `truncated_foreign_servers`, and the screens show `50+`.
 - Improved: Completion reads at most 25,000 relations and functions together, relations first, and 100,000 columns. The workbench and plain mode say so when the database has more.
+- Fixed: When a background task of the workbench failed inside, the screen stayed at "Running" for good. The client now says that the task stopped and that the outcome is unknown, keeps your text, and quits as usual. Nothing more is sent on that connection until you connect again.
+- Security: `ignatius sync` wrote into a destination that opens its sessions read-only, such as a profile with `read-only = true`. Such a profile is now refused before it connects, and any other read-only destination by the server. **A script that relies on this** needs a destination that may write. `--dry-run` works as before.
+- Fixed: Copying the statement at the cursor ended the client when the statement had no semicolon and ended in a letter such as `é`.
 - Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
 - Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
 - Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
-- Fixed: When a background task of the workbench failed inside, the screen stayed at "Running" for good. The client now says that the task stopped and that the outcome is unknown, keeps your text, and quits as usual. Nothing more is sent on that connection until you connect again.
-- Security: `ignatius sync` wrote into a destination that opens its sessions read-only, such as a profile with `read-only = true`. Such a profile is now refused before it connects, and any other read-only destination by the server. **A script that relies on this** needs a destination that may write. `--dry-run` works as before.
-- Fixed: Copying the statement at the cursor ended the client when the statement had no semicolon and ended in a letter such as `é`.
 
 ## [0.1.0-rc.3]
 
