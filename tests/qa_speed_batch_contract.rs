@@ -66,6 +66,39 @@ fn redo_brings_back_the_newest_text_however_large_the_buffer() {
     }
 }
 
+/// The same with typed words, just before and after the undo limit is reached. A way
+/// back that is cut short by the limit still leads forward to the last word.
+#[test]
+fn redo_brings_back_the_last_word_typed_into_half_a_mebibyte() {
+    let line = "SELECT 1234567;\n";
+    for words in [62, 63, 64, 70] {
+        let mut editor = Editor::default();
+        assert!(editor.insert_paste(&line.repeat(512 * 1024 / line.len())));
+        for word in 0..words {
+            for ch in format!("w{word} ").chars() {
+                editor.insert(ch);
+            }
+        }
+        let newest = editor.text().to_owned();
+        for _ in 0..2 {
+            let mut undone = 0;
+            while editor.can_undo() {
+                editor.undo();
+                undone += 1;
+            }
+            assert!(undone >= 60, "{words} words: only {undone} steps");
+            while editor.can_redo() {
+                editor.redo();
+            }
+            assert!(
+                editor.text() == newest,
+                "{words} words: the text ends in {:?}",
+                &editor.text()[editor.text().len() - 8..]
+            );
+        }
+    }
+}
+
 /// An ordinary buffer keeps its two hundred steps, and the newest step stays when
 /// one text alone is over the limit.
 #[test]

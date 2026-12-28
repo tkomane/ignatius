@@ -1480,3 +1480,42 @@ fn qa_move_line_refusal_and_replace_all_noop_preserve_line_starts() {
     assert_eq!(editor.revision(), rev);
     assert_eq!(editor.line_starts, compute_line_starts(editor.text()));
 }
+
+/// Undo and redo never drop a step, so what they may hold together is what undo alone
+/// held at its limit, with the text on screen in place of the oldest one.
+#[test]
+fn qa_moving_steps_between_the_stacks_never_grows_the_history() {
+    let held = |stack: &VecDeque<Snapshot>| stack.iter().map(|s| s.text.len()).sum::<usize>();
+    let mut editor = Editor::default();
+    for index in 0..12 {
+        let line = format!("SELECT {index};\n");
+        assert!(editor.insert_paste(&line.repeat(PASTE_LIMIT_BYTES / line.len())));
+    }
+    let (steps, all) = (editor.past.len(), held(&editor.past) + editor.text().len());
+    assert!(held(&editor.past) <= HISTORY_MAX_BYTES);
+    for _ in 0..2 {
+        while editor.can_undo() {
+            editor.undo();
+            assert_eq!(editor.past_bytes, held(&editor.past));
+            let now = held(&editor.past) + held(&editor.future) + editor.text().len();
+            assert_eq!(now, all);
+        }
+        assert_eq!((editor.past_bytes, editor.future.len()), (0, steps));
+        while editor.can_redo() {
+            editor.redo();
+            assert_eq!(editor.past_bytes, held(&editor.past));
+        }
+        assert_eq!(editor.past.len(), steps);
+    }
+
+    // A new change after every step came back, and one made half way.
+    editor.insert('x');
+    assert_eq!(editor.past_bytes, held(&editor.past));
+    assert!(editor.past_bytes <= HISTORY_MAX_BYTES);
+    editor.undo();
+    editor.undo();
+    editor.insert('y');
+    assert!(editor.future.is_empty());
+    assert_eq!(editor.past_bytes, held(&editor.past));
+    assert!(editor.past_bytes <= HISTORY_MAX_BYTES);
+}
