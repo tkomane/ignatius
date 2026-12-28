@@ -567,7 +567,7 @@ With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginate
 - `j`, `k`, `Up`, `Down`, `h`, `l`, `Left`, `Right` navigate rows and columns on the current page.
 - `n` / `]` advances forward and `p` / `[` steps backward. Each row is on exactly one page, under every sort, while the table does not change. A view or a table without a primary key has no next page, and the screen says so.
 - `s` sorts by the selected column the first time and then toggles the direction; `r` reloads the current page.
-- `Enter` / `g` loads a reviewed, primary-key-guarded `BEGIN; UPDATE ...; COMMIT;` (or `INSERT` on empty tables) into the SQL editor without executing automatically; `d` loads a primary-key-guarded `DELETE`. Keyless tables refuse batch `UPDATE`/`DELETE`.
+- `Enter` / `g` loads a reviewed, primary-key-guarded `BEGIN; UPDATE ...; COMMIT;` (or `INSERT` on empty tables) into the SQL editor without executing automatically; `d` loads a primary-key-guarded `DELETE`. Keyless tables refuse batch `UPDATE`/`DELETE`. So does a table with inheritance children, because a child can hold the same key: write `UPDATE ONLY` or `DELETE FROM ONLY` yourself, or open the child.
 - `Esc` closes the overlay without modifying rows or the editor.
 The scriptable `ignatius browse` CLI subcommand provides non-interactive parity.
 

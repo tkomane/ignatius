@@ -277,72 +277,216 @@ fn quantizer_never_produces_a_redefinable_low_index() {
 
 // ---- Colour depth: the fixed 16-colour table -----------------------------
 
-/// The contract's family per token, written out by hand: `(normal, bright)`.
-fn contract_family(token: Token) -> (u8, Option<u8>) {
-    match token {
-        Token::Danger | Token::EnvironmentProduction | Token::TransactionFailed => (1, Some(9)),
-        Token::Success | Token::SyntaxLiteral => (2, Some(10)),
-        Token::Warning | Token::TransactionActive | Token::SyntaxNumber => (3, Some(11)),
-        Token::Focus | Token::Selection => (4, Some(12)),
-        Token::SyntaxKeyword => (5, Some(13)),
-        Token::Info | Token::SyntaxIdentifier => (6, Some(14)),
-        Token::Text | Token::Header | Token::Border => (7, Some(15)),
-        Token::Muted
-        | Token::EnvironmentNonProduction
-        | Token::NullValue
-        | Token::SyntaxComment
-        | Token::Surface
-        | Token::SurfaceAlt
-        | Token::SurfacePane
-        | Token::SurfaceOverlay => (8, None),
-    }
+const BLACK: Rgb = Rgb(0, 0, 0);
+const WHITE: Rgb = Rgb(255, 255, 255);
+
+/// What a terminal program draws for the 16 basic colours.
+struct Palette16 {
+    name: &'static str,
+    colours: [&'static str; 16],
+    /// A foreground of its own, on a dark and on a light background.
+    default_ink: (Rgb, Rgb),
+}
+
+/// xterm first, because its values are the ones the interface is held to, then
+/// GNOME Terminal and the Windows console with their own defaults.
+const PALETTES: [Palette16; 3] = [
+    Palette16 {
+        name: "xterm",
+        colours: [
+            "#000000", "#CD0000", "#00CD00", "#CDCD00", "#0000EE", "#CD00CD", "#00CDCD", "#E5E5E5",
+            "#7F7F7F", "#FF0000", "#00FF00", "#FFFF00", "#5C5CFF", "#FF00FF", "#00FFFF", "#FFFFFF",
+        ],
+        default_ink: (Rgb(0xe5, 0xe5, 0xe5), BLACK),
+    },
+    Palette16 {
+        name: "GNOME Terminal",
+        colours: [
+            "#171421", "#C01C28", "#26A269", "#A2734C", "#12488B", "#A347BA", "#2AA1B3", "#D0CFCC",
+            "#5E5C64", "#F66151", "#33DA7A", "#E9AD0C", "#2A7BDE", "#C061CB", "#33C7DE", "#FFFFFF",
+        ],
+        default_ink: (Rgb(0xd0, 0xcf, 0xcc), Rgb(0x17, 0x14, 0x21)),
+    },
+    Palette16 {
+        name: "Windows console",
+        colours: [
+            "#0C0C0C", "#C50F1F", "#13A10E", "#C19C00", "#0037DA", "#881798", "#3A96DD", "#CCCCCC",
+            "#767676", "#E74856", "#16C60C", "#F9F1A5", "#3B78FF", "#B4009E", "#61D6D6", "#F2F2F2",
+        ],
+        default_ink: (Rgb(0xcc, 0xcc, 0xcc), Rgb(0x0c, 0x0c, 0x0c)),
+    },
+];
+
+/// The lowest contrast a foreground reaches on a black or a white background.
+///
+/// Faint text is drawn at two thirds of its colour, as xterm does.
+fn worst_contrast_16(palette: &Palette16, foreground: Color, modifiers: Modifier) -> f64 {
+    [
+        (BLACK, palette.default_ink.0),
+        (WHITE, palette.default_ink.1),
+    ]
+    .into_iter()
+    .map(|(background, default_ink)| {
+        let mut ink = match foreground {
+            Color::Reset => default_ink,
+            Color::Indexed(index) => {
+                Rgb::from_hex(palette.colours[usize::from(index)]).expect("a palette value")
+            }
+            other => panic!("{other:?} is not one of the 16 basic colours"),
+        };
+        if modifiers.contains(Modifier::DIM) {
+            let faint = |channel: u8| (u16::from(channel) * 2 / 3) as u8;
+            ink = Rgb(faint(ink.0), faint(ink.1), faint(ink.2));
+        }
+        ink.contrast(background)
+    })
+    .fold(f64::INFINITY, f64::min)
 }
 
 #[test]
-fn basic_16_uses_the_contract_family_and_the_luminance_rule() {
+fn sixteen_colour_ink_reads_on_black_and_on_white_in_every_theme() {
     for theme in themes() {
-        for token in Token::ALL {
-            let (normal, bright) = contract_family(*token);
-            let expected = match bright {
-                Some(bright) if theme.rgb(*token).luminance() >= 0.5 => bright,
-                _ => normal,
-            };
-            assert_eq!(
-                basic_16(*token, &theme),
-                expected,
-                "{:?}/{token:?}",
-                theme.selection()
-            );
+        let theme = theme.with_depth(ColorDepth::Basic16);
+        for palette in &PALETTES {
+            for token in Token::ALL {
+                if SURFACE_TOKENS.contains(token) {
+                    continue;
+                }
+                for style in [
+                    theme.style(*token),
+                    theme.capsule(*token),
+                    theme.pill(*token),
+                    theme.keycap(*token),
+                    theme.recessed_pill(*token),
+                    theme.active_tab(*token),
+                    theme.on_stripe(*token),
+                ] {
+                    assert_eq!(style.bg, None, "{token:?} painted a background");
+                    let ink = style.fg.unwrap_or(Color::Reset);
+                    let ratio = worst_contrast_16(palette, ink, style.add_modifier);
+                    let floor = if ink == Color::Reset { READABLE } else { 3.0 };
+                    assert!(
+                        ratio >= floor,
+                        "{:?}/{token:?} is {ratio:.2}:1 with the {} palette",
+                        theme.selection(),
+                        palette.name
+                    );
+                }
+            }
         }
     }
 }
 
 #[test]
-fn basic_16_matches_hand_written_values() {
-    let dark = Theme::new(ThemeChoice::Dark, true);
-    let light = Theme::new(ThemeChoice::Light, true);
-    let high = Theme::new(ThemeChoice::HighContrast, true);
-    // text/grey: bright when the palette's text is light, normal when dark.
-    assert_eq!(basic_16(Token::Text, &dark), 15);
-    assert_eq!(basic_16(Token::Text, &light), 7);
-    // red stays normal on all three palettes.
-    assert_eq!(basic_16(Token::Danger, &dark), 1);
-    assert_eq!(basic_16(Token::Danger, &light), 1);
-    assert_eq!(basic_16(Token::Danger, &high), 1);
-    // green and yellow are bright on the dark palette.
-    assert_eq!(basic_16(Token::Success, &dark), 10);
-    assert_eq!(basic_16(Token::Warning, &dark), 11);
-    // mauve focus is normal at dark, bright on the high-contrast palette.
-    assert_eq!(basic_16(Token::Focus, &dark), 4);
-    assert_eq!(basic_16(Token::Focus, &high), 12);
-    // muted never brightens.
-    assert_eq!(basic_16(Token::Muted, &dark), 8);
-    assert_eq!(basic_16(Token::Muted, &high), 8);
-    // border is dark grey at dark and bright on the light palette.
-    assert_eq!(basic_16(Token::Border, &dark), 7);
-    assert_eq!(basic_16(Token::Border, &light), 15);
-    // surface tokens were never foregrounds and always take muted.
-    assert_eq!(basic_16(Token::SurfacePane, &light), 8);
+fn the_two_sixteen_colour_inks_reach_four_to_one_with_the_xterm_palette() {
+    for (index, token) in [(9, Token::Danger), (12, Token::Focus)] {
+        assert_eq!(basic_16(token), Color::Indexed(index));
+        let ratio = worst_contrast_16(&PALETTES[0], basic_16(token), Modifier::empty());
+        // Bright red on white is 3.998:1.
+        assert!(ratio >= 3.99, "{token:?} is {ratio:.3}:1");
+    }
+}
+
+#[test]
+fn sixteen_colours_never_tell_a_state_by_colour_alone() {
+    let theme = Theme::new(ThemeChoice::Dark, true).with_depth(ColorDepth::Basic16);
+    let plain = theme.style(Token::Text).add_modifier;
+    for token in [
+        Token::Danger,
+        Token::EnvironmentProduction,
+        Token::TransactionFailed,
+        Token::TransactionActive,
+        Token::Warning,
+        Token::Focus,
+        Token::Header,
+        Token::Selection,
+        Token::Muted,
+        Token::NullValue,
+        Token::SyntaxKeyword,
+    ] {
+        assert_ne!(theme.style(token).add_modifier, plain, "{token:?}");
+    }
+}
+
+/// Every cell of the drawn workbench, not only the tokens on their own: a
+/// widget can put one style over another.
+#[test]
+fn the_workbench_reads_on_black_and_on_white_at_sixteen_colours() {
+    use crate::app::model::{ConnectionState, Model, Presentation};
+    use crate::app::{Action, Message, update};
+    use crate::connection::Environment;
+    use crate::postgres::{SessionInfo, TlsState};
+    use crate::ui::glyphs::{GlyphTier, Glyphs};
+    use crate::ui::keymap::Keymap;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    const WIDTH: u16 = 120;
+    let area = Rect::new(0, 0, WIDTH, 36);
+    for theme in themes() {
+        let choice = theme.selection();
+        let mut model = Model::new(100);
+        model.size = (area.width, area.height);
+        model.presentation = Presentation::new(
+            theme.with_depth(ColorDepth::Basic16),
+            Glyphs::new(GlyphTier::Unicode),
+            true,
+        );
+        model.connection = ConnectionState::Connected(Box::new(SessionInfo {
+            target: "app@localhost:5432/orders".into(),
+            database: "orders".into(),
+            user: "app".into(),
+            server_version: "18.7".into(),
+            backend_pid: "42".into(),
+            search_path: "public".into(),
+            read_only: false,
+            tls: TlsState::Disabled,
+            environment: Environment::Production,
+            statement_timeout: None,
+            lock_timeout: None,
+            idle_in_transaction_session_timeout: None,
+        }));
+        model.editor.set_text("DELETE FROM customers");
+        let mut guide = model.clone();
+        guide.prefix_pending = true;
+        update(&mut model, Message::Action(Action::RunStatement));
+        assert!(model.pending_run.is_some(), "the client asks first");
+
+        for (model, expected) in [
+            (
+                &model,
+                ["[PROD]", "DELETE FROM customers", "Type the database name"],
+            ),
+            (
+                &guide,
+                [
+                    "[PROD]",
+                    "Format the SQL buffer",
+                    "Open the command palette",
+                ],
+            ),
+        ] {
+            let mut buf = Buffer::empty(area);
+            crate::ui::layout::render(model, &Keymap::new(), area, &mut buf);
+            let text: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+            for words in expected {
+                assert!(text.contains(words), "{words}");
+            }
+            for (position, cell) in buf.content.iter().enumerate() {
+                if cell.symbol().trim().is_empty() {
+                    continue;
+                }
+                assert_eq!(cell.bg, Color::Reset);
+                let ratio = worst_contrast_16(&PALETTES[0], cell.fg, cell.modifier);
+                let (x, y) = buf.pos_of(position);
+                assert!(
+                    ratio >= 3.0,
+                    "{choice:?}: {:?} at {x},{y} is {ratio:.2}:1",
+                    cell.symbol()
+                );
+            }
+        }
+    }
 }
 
 // ---- Colour depth: depth-aware emission ----------------------------------
@@ -383,7 +527,7 @@ fn indexed_256_emits_indexed_colours_from_the_quantizer() {
 }
 
 #[test]
-fn basic_16_emits_family_foregrounds_and_paints_no_surface() {
+fn basic_16_emits_the_table_and_paints_no_surface() {
     for choice in [
         ThemeChoice::Dark,
         ThemeChoice::Light,
@@ -404,13 +548,7 @@ fn basic_16_emits_family_foregrounds_and_paints_no_surface() {
                 assert!(style.fg.is_none(), "{choice:?}: selection needs reversed");
                 assert!(style.add_modifier.contains(Modifier::REVERSED));
             } else {
-                match style.fg {
-                    Some(Color::Indexed(index)) => assert!(
-                        (1..=15).contains(&index),
-                        "{choice:?}/{token:?} emitted index {index}"
-                    ),
-                    other => panic!("{choice:?}/{token:?} emitted {other:?}"),
-                }
+                assert_eq!(style.fg, Some(basic_16(*token)), "{choice:?}/{token:?}");
             }
         }
         assert!(theme.stripe().bg.is_none(), "{choice:?}: stripe painted");
@@ -605,7 +743,7 @@ fn banner_ramp_honours_color_depths_and_disabled_color() {
         assert!(expected_idx >= 16);
     }
 
-    // Basic16 emits two flat bands in 0..=15.
+    // Basic16 emits two flat bands from the 16-colour table.
     let basic_theme = base_theme.clone().with_depth(ColorDepth::Basic16);
     let ramp_16 = basic_theme.banner_ramp(WIDTH);
     assert_eq!(ramp_16.len(), WIDTH);
@@ -617,11 +755,6 @@ fn banner_ramp_honours_color_depths_and_disabled_color() {
             assert_eq!(style.fg, left_expected);
         } else {
             assert_eq!(style.fg, right_expected);
-        }
-        if let Some(Color::Indexed(idx)) = style.fg {
-            assert!(idx <= 15);
-        } else {
-            panic!("Expected Color::Indexed for Basic16, got {:?}", style.fg);
         }
     }
 
@@ -1062,18 +1195,12 @@ fn keycap_and_recessed_pill_respect_all_depths_and_strip_dim() {
         // Basic16
         let b16 = Theme::new(choice, true).with_depth(ColorDepth::Basic16);
         let keycap_16 = b16.keycap(Token::Focus);
-        assert_eq!(
-            keycap_16.fg,
-            Some(Color::Indexed(basic_16(Token::Focus, &b16)))
-        );
+        assert_eq!(keycap_16.fg, Some(basic_16(Token::Focus)));
         assert!(keycap_16.bg.is_none());
         assert!(keycap_16.add_modifier.contains(Modifier::BOLD));
 
         let pill_16 = b16.recessed_pill(Token::Muted);
-        assert_eq!(
-            pill_16.fg,
-            Some(Color::Indexed(basic_16(Token::Muted, &b16)))
-        );
+        assert_eq!(pill_16.fg, Some(basic_16(Token::Muted)));
         assert!(pill_16.bg.is_none());
         assert!(pill_16.add_modifier.contains(Modifier::BOLD));
         assert!(!pill_16.add_modifier.contains(Modifier::DIM));

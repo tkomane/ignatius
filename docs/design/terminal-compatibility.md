@@ -92,8 +92,11 @@ Terminal colour depth is determined through a strict five-tier precedence:
    `truecolor` or `24bit`. Emits direct 24-bit RGB escape sequences.
 4. **Indexed256**: Detected when `TERM` contains `256color`. Uses the deterministic
    6x6x6 color cube and greyscale ramp, never emitting indices 0-15.
-5. **Basic16**: The universal fallback when none of the above match. Maps tokens
-   through the fixed 16-colour ANSI table.
+5. **Basic16**: The universal fallback when none of the above match, for example in
+   xterm with `TERM=xterm`. Text takes the terminal's own foreground, with red and
+   blue as the only two other colours, so it reads on a dark and on a light
+   background. Every theme looks the same at this depth. If the terminal shows 256
+   colours, `--color-depth 256` brings the theme back.
 
 ### OSC 11 background luminance probing
 

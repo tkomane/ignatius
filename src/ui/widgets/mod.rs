@@ -800,9 +800,8 @@ fn sidebar_row_region(model: &Model, pane: Rect, column: u16, row: u16) -> Optio
     let visible = body.height as usize;
     let offset = model
         .tree
-        .selected
-        .saturating_sub(visible.saturating_sub(1))
-        .min(rows.len().saturating_sub(1));
+        .window
+        .start(model.tree.selected, rows.len(), visible);
     let index = offset.saturating_add(usize::from(row.saturating_sub(body.y)));
     if index >= rows.len() {
         return None;
@@ -881,8 +880,40 @@ fn editor_region(model: &Model, editor: Rect, column: u16, row: u16) -> Option<R
     Some(Region::EditorText { line, column })
 }
 
-/// Maps a cell inside the results pane to a header, value cell or scrollbar.
-fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Region> {
+/// The rows that fit in the object tree, or `None` when it draws none.
+pub(crate) fn objects_viewport(model: &Model, area: Rect) -> Option<usize> {
+    let pane = pane_geometry(model, area).objects?;
+    Some(objects::content_capacity(model, pane)).filter(|rows| *rows > 0)
+}
+
+/// The part of the result grid that is on screen.
+pub(crate) struct ResultsViewport {
+    /// How many rows fit.
+    pub(crate) rows: usize,
+    /// The source columns drawn, in order.
+    pub(crate) columns: Vec<usize>,
+}
+
+/// What the result grid shows, or `None` when something else is in its place.
+pub(crate) fn results_viewport(model: &Model, area: Rect) -> Option<ResultsViewport> {
+    let set = grid_result(model)?;
+    let inner = inner_rect(pane_geometry(model, area).results?);
+    if inner.width == 0 || inner.height == 0 {
+        return None;
+    }
+    let count = model.displayed_rows().len();
+    let drawable =
+        results::grid_rows(model, set, model.presentation.spacing(), inner, count).drawable;
+    let needs_scrollbar = drawable > 0 && count > drawable;
+    let grid_width = usize::from(inner.width).saturating_sub(usize::from(needs_scrollbar));
+    Some(ResultsViewport {
+        rows: drawable.max(1),
+        columns: grid_columns(model, set, grid_width).0,
+    })
+}
+
+/// The result that the Results pane draws as a grid, if it draws one.
+fn grid_result(model: &Model) -> Option<&crate::query::result::ResultSet> {
     if model.plan.is_visible()
         || model.expanded_row
         || model.transaction == crate::query::result::TransactionState::Failed
@@ -890,7 +921,44 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
     {
         return None;
     }
-    let set = model.visible_result().filter(|set| set.is_available())?;
+    model.visible_result().filter(|set| set.is_available())
+}
+
+/// The width of the row-number gutter.
+fn grid_gutter(set: &crate::query::result::ResultSet) -> usize {
+    set.rows.len().max(1).to_string().len().max(2)
+}
+
+/// The source columns on screen, and the width of every source column.
+fn grid_columns(
+    model: &Model,
+    set: &crate::query::result::ResultSet,
+    grid_width: usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let widths: Vec<usize> = (0..set.columns.len())
+        .map(|index| {
+            let automatic = crate::app::grid::automatic_column_width(set, index);
+            model.result_grid.width_for(index, automatic)
+        })
+        .collect();
+    let visible_columns = model.result_grid.visible_columns(set.columns.len());
+    let selected_column = visible_columns
+        .iter()
+        .copied()
+        .find(|index| *index == model.selected_column)
+        .or_else(|| visible_columns.first().copied());
+    let window = model.result_grid.column_window(
+        &visible_columns,
+        selected_column.unwrap_or(0),
+        &widths,
+        grid_width.saturating_sub(grid_gutter(set) + 1),
+    );
+    (window, widths)
+}
+
+/// Maps a cell inside the results pane to a header, value cell or scrollbar.
+fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Region> {
+    let set = grid_result(model)?;
     let inner = inner_rect(pane);
     if !in_rect(inner, column, row) || inner.width == 0 || inner.height == 0 {
         return None;
@@ -913,30 +981,8 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
         return Some(Region::ResultsScrollbar);
     }
 
-    let gutter = set.rows.len().max(1).to_string().len().max(2);
-    let available = grid_width.saturating_sub(gutter + 1);
-    let automatic_widths: Vec<usize> = (0..set.columns.len())
-        .map(|index| crate::app::grid::automatic_column_width(set, index))
-        .collect();
-    let widths: Vec<usize> = automatic_widths
-        .iter()
-        .enumerate()
-        .map(|(index, automatic)| model.result_grid.width_for(index, *automatic))
-        .collect();
-    let visible_columns = model.result_grid.visible_columns(set.columns.len());
-    let selected_column = visible_columns
-        .iter()
-        .copied()
-        .find(|index| *index == model.selected_column)
-        .or_else(|| visible_columns.first().copied());
-    let window = crate::app::grid::column_window(
-        &visible_columns,
-        selected_column.unwrap_or(0),
-        &widths,
-        available,
-        model.result_grid.freeze_first,
-        model.result_grid.horizontal_start,
-    );
+    let gutter = grid_gutter(set);
+    let (window, widths) = grid_columns(model, set, grid_width);
     let content_x = inner
         .x
         .saturating_add(u16::try_from(gutter.saturating_add(1)).unwrap_or(u16::MAX));
@@ -954,8 +1000,9 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
         return None;
     }
     let position = model
-        .selected_row
-        .saturating_sub(visible_rows.saturating_sub(1))
+        .result_grid
+        .window
+        .start(model.selected_row, rows.len(), visible_rows)
         .saturating_add(top.saturating_sub(header_rows));
     if position >= rows.len() {
         return None;
