@@ -65,11 +65,6 @@ Also missing, without a task of their own:
 What PostgreSQL features, settings and platforms are supported is in
 [compatibility](support/compatibility.md), with the limits of each command. The faults that
 a user can meet are in the [notes of 0.1.0-rc.4](../release-notes/0.1.0-rc.4.md#known-limitations).
-The gap below was found while fixing something else and is still open.
-
-- `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
-  does not require them for a merge. The owner has decided to add them to the ruleset.
-  [Checks](operations/verification.md#required-gates-before-merging)
 
 ## Waiting for the owner
 
