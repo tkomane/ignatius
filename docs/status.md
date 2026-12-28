@@ -66,9 +66,8 @@ that found it.
 
 **Workbench**
 
-- At 80x24 the tab names of three report screens are cut, and long maintenance notices
-  do not scroll.
-  [Entry](status/archive/2026-12.md#every-workbench-screen-shows-its-keys-at-80x24-and-a-sweep-of-the-client---24-december-2026)
+- At 80x24 the row of counts above the tabs of the server config is cut.
+  [Entry](status/entries/2026-12-28-tab-names-notices-and-notifications.md)
 
 **Connection poolers**
 
@@ -82,8 +81,6 @@ that found it.
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
   does not require them for a merge.
   [Checks](operations/verification.md#required-gates-before-merging)
-- On Windows, the `gcp` sign-in provider does not find Google's own Cloud CLI archive.
-  [Entry](status/archive/2026-11.md#wave-84---check-the-bundled-google-cloud-cli-interpreter-directly---26-november-2026)
 
 ## Waiting for the owner
 

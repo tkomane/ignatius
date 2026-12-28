@@ -16979,16 +16979,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
         (
             |model| {
                 model.maintenance_ops = Some(MaintenanceOpsState {
-                    notifications: crate::ops::NotificationLog {
-                        events: vec![crate::ops::PubSubNotification {
-                            timestamp: "10:00:00".into(),
-                            channel: "events".into(),
-                            sender_pid: 7,
-                            payload: "ready".into(),
-                        }],
-                        dropped: 0,
-                        through: 1,
-                    },
+                    notifications: held_notifications(0, 1..=1),
                     ..Default::default()
                 });
             },
@@ -17262,6 +17253,247 @@ fn a_multi_line_maintenance_notice_keeps_its_lines() {
             "          buffer usage: 7 hits  ",
         ],
     );
+}
+
+/// The runner tab after `ANALYZE VERBOSE` answered with `count` long notices.
+fn maintenance_with_notices(count: usize, size: (u16, u16)) -> Model {
+    let mut model = maintenance_review_model(
+        Environment::Local,
+        crate::ops::MaintenanceKind::Analyze { verbose: true },
+    );
+    show_ascii_without_colour(&mut model, size);
+    let ops = model.maintenance_ops.as_mut().unwrap();
+    ops.last_result = Some(crate::ops::MaintenanceResult {
+        executed_sql: "ANALYZE (VERBOSE);".into(),
+        success: true,
+        elapsed_ms: 1.0,
+        notices: (1..=count)
+            .map(|n| format!("table {n} {}\nend of {n};", "word ".repeat(30)))
+            .collect(),
+        message: "Maintenance completed".into(),
+    });
+    model
+}
+
+#[test]
+fn long_maintenance_notices_scroll_to_the_last_one_and_back() {
+    for size in [(120, 40), (80, 24), (42, 12)] {
+        let mut model = maintenance_with_notices(40, size);
+        let top = split_frame(&model);
+        assert!(top.contains(" Rows 1-"), "{top}");
+        assert!(!top.contains("end of 40;"), "{top}");
+
+        press_quietly(&mut model, [Action::MoveLineEnd]);
+        let end = split_frame(&model);
+        assert!(end.contains("end of 40;"), "{end}");
+        press_quietly(
+            &mut model,
+            [
+                Action::Move(Direction::Down),
+                Action::MovePage(Direction::Down),
+            ],
+        );
+        assert_eq!(split_frame(&model), end, "the end leaves no gap");
+
+        // One key up moves one row, also right after the end.
+        let last = model.maintenance_ops.as_ref().unwrap().scroll_y;
+        press_quietly(&mut model, [Action::Insert('k')]);
+        assert_eq!(model.maintenance_ops.as_ref().unwrap().scroll_y, last - 1);
+        press_quietly(&mut model, [Action::MoveLineStart]);
+        assert_eq!(split_frame(&model), top);
+    }
+}
+
+#[test]
+fn paging_through_maintenance_notices_shows_every_one_of_them() {
+    let mut model = maintenance_with_notices(40, (80, 24));
+    let mut shown = String::new();
+    for _ in 0..40 {
+        shown.push_str(&split_frame(&model));
+        press_quietly(&mut model, [Action::MovePage(Direction::Down)]);
+    }
+    for n in 1..=40 {
+        assert!(shown.contains(&format!("end of {n};")), "{n} never showed");
+    }
+}
+
+#[test]
+fn the_maintenance_runner_counts_rows_only_when_some_are_hidden() {
+    let model = maintenance_with_notices(1, (120, 40));
+    let frame = split_frame(&model);
+    assert!(!frame.contains(" Rows 1-"), "{frame}");
+}
+
+#[test]
+fn a_new_maintenance_run_or_target_starts_at_the_top() {
+    for key in ['v', 'd', '2', 'r'] {
+        let mut model = maintenance_with_notices(40, (80, 24));
+        press_quietly(&mut model, [Action::MoveLineEnd]);
+        assert!(model.maintenance_ops.as_ref().unwrap().scroll_y > 0);
+        update(&mut model, Message::Action(Action::Insert(key)));
+        assert_eq!(model.maintenance_ops.as_ref().unwrap().scroll_y, 0, "{key}");
+    }
+}
+
+/// What the session holds after it received `payloads` and dropped `dropped` before.
+fn held_notifications(
+    dropped: u64,
+    payloads: std::ops::RangeInclusive<u32>,
+) -> crate::ops::TakenNotifications {
+    crate::ops::TakenNotifications {
+        events: payloads
+            .map(|n| crate::ops::PubSubNotification {
+                timestamp: "2026-12-28 06:39:18 UTC".into(),
+                channel: "events".into(),
+                sender_pid: 118,
+                payload: format!("payload-{n};"),
+            })
+            .collect(),
+        dropped,
+    }
+}
+
+/// The Pub/Sub tab, before the session answered what it holds.
+fn pubsub_model(size: (u16, u16)) -> Model {
+    let mut model = operation_review_model(Environment::Local);
+    show_ascii_without_colour(&mut model, size);
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    model
+}
+
+fn answer_poll(model: &mut Model, notifications: crate::ops::TakenNotifications) {
+    let request = model.maintenance_ops_request;
+    update(
+        model,
+        Message::NotificationsPolled {
+            request,
+            notifications,
+        },
+    );
+}
+
+#[test]
+fn polling_again_shows_each_notification_once() {
+    let mut model = pubsub_model((80, 24));
+    answer_poll(&mut model, held_notifications(0, 1..=1));
+    for _ in 0..2 {
+        update(&mut model, Message::Action(Action::Insert('r')));
+        answer_poll(&mut model, held_notifications(0, 1..=1));
+    }
+    let frame = split_frame(&model);
+    assert_eq!(frame.matches("payload-1;").count(), 1, "{frame}");
+    assert_hints(&model, &["Total Received: 1", "No new notifications"]);
+
+    update(&mut model, Message::Action(Action::Insert('r')));
+    answer_poll(&mut model, held_notifications(0, 1..=3));
+    assert_hints(
+        &model,
+        &[
+            "payload-3;",
+            "Total Received: 3",
+            "2 more notifications received",
+        ],
+    );
+}
+
+#[test]
+fn the_pubsub_screen_says_how_many_notifications_were_dropped() {
+    let mut model = pubsub_model((80, 24));
+    answer_poll(&mut model, held_notifications(0, 1..=500));
+    assert!(!split_frame(&model).contains("dropped"));
+    press_quietly(&mut model, [const { Action::Insert('j') }; 200]);
+    assert_hints(&model, &["> 2026-12-28 06:39:18 UTC", "payload-201;"]);
+
+    // The selection stays on its notification when older ones give way.
+    answer_poll(&mut model, held_notifications(120, 121..=620));
+    assert_hints(
+        &model,
+        &[
+            "Total Received: 620",
+            "Showing the newest 500. 120 older ones were dropped.",
+        ],
+    );
+    let selected = |model: &Model| {
+        let ops = model.maintenance_ops.as_ref().unwrap();
+        ops.notifications.events[ops.selected_idx].payload.clone()
+    };
+    assert_eq!(selected(&model), "payload-201;");
+    answer_poll(&mut model, held_notifications(700, 701..=1200));
+    assert_eq!(selected(&model), "payload-701;");
+}
+
+#[test]
+fn the_selected_notification_stays_on_a_narrow_screen() {
+    for width in (40..=120).step_by(4) {
+        for height in [16, 24] {
+            let mut model = pubsub_model((width, height));
+            model.maintenance_ops.as_mut().unwrap().channels = vec!["events".into()];
+            answer_poll(&mut model, held_notifications(120, 121..=620));
+            press_quietly(&mut model, [const { Action::Insert('j') }; 25]);
+            assert_hints(&model, &["> 2026-12-28"]);
+        }
+    }
+}
+
+#[test]
+fn clearing_notifications_forgets_only_the_ones_that_were_read() {
+    let mut model = pubsub_model((80, 24));
+    answer_poll(&mut model, held_notifications(120, 121..=620));
+    let effects = update(&mut model, Message::Action(Action::Insert('c')));
+    assert!(
+        matches!(
+            effects[..],
+            [Effect::ClearNotifications { received: 620, .. }]
+        ),
+        "{effects:?}"
+    );
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert_eq!(ops.notifications, crate::ops::TakenNotifications::default());
+    // Pressed twice, it forgets nothing that the screen has not shown.
+    let effects = update(&mut model, Message::Action(Action::Insert('c')));
+    assert!(
+        matches!(
+            effects[..],
+            [Effect::ClearNotifications { received: 0, .. }]
+        ),
+        "{effects:?}"
+    );
+    answer_poll(&mut model, held_notifications(0, 621..=621));
+    assert_hints(&model, &["payload-621;", "Total Received: 1"]);
+    assert!(!split_frame(&model).contains("dropped"));
+}
+
+#[test]
+fn a_long_progress_list_follows_its_selection() {
+    let mut model = pubsub_model((80, 24));
+    let request = model.maintenance_ops_request;
+    let entry = |pid| crate::ops::MaintenanceProgressEntry {
+        pid,
+        datname: "app".into(),
+        relname: Some("orders".into()),
+        command: "VACUUM".into(),
+        phase: None,
+        heap_blks_total: None,
+        heap_blks_scanned: None,
+        heap_blks_vacuumed: None,
+        index_vacuum_count: None,
+        percent: None,
+    };
+    update(
+        &mut model,
+        Message::MaintenanceProgressLoaded {
+            request,
+            result: Box::new(Ok((7001..=7040).map(entry).collect())),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('3')));
+    assert_hints(&model, &["7001"]);
+    press_quietly(&mut model, [const { Action::Insert('j') }; 39]);
+    assert_hints(&model, &["7040"]);
+
+    // A poll that answers late belongs to the other tab and moves nothing here.
+    answer_poll(&mut model, held_notifications(0, 1..=2));
+    assert_hints(&model, &["7040"]);
 }
 
 #[test]
@@ -18335,10 +18567,9 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
         &mut model,
         Message::NotificationsPolled {
             request: req,
-            log: crate::ops::NotificationLog {
+            notifications: crate::ops::TakenNotifications {
                 events: sample_notifications,
                 dropped: 0,
-                through: 1,
             },
         },
     );
@@ -20197,46 +20428,6 @@ fn the_data_browser_opens_the_selected_relation_and_no_other() {
         panic!("expected a page load: {effects:?}");
     };
     assert_eq!((&*browse.schema, &*browse.table), ("public", "totals"));
-}
-
-#[test]
-fn a_poll_shows_each_notification_once_and_clearing_makes_the_session_forget() {
-    let mut model = connected();
-    update(&mut model, Message::Action(Action::MaintenanceOps));
-    let log = |count: u64| crate::ops::NotificationLog {
-        events: (0..count)
-            .map(|payload| crate::ops::PubSubNotification {
-                timestamp: "2026-12-28 01:00:00 UTC".into(),
-                channel: "events".into(),
-                sender_pid: 7,
-                payload: payload.to_string(),
-            })
-            .collect(),
-        dropped: 0,
-        through: count,
-    };
-    for count in [1, 2, 2] {
-        update(&mut model, Message::Action(Action::Insert('r')));
-        let request = model.maintenance_ops_request;
-        update(
-            &mut model,
-            Message::NotificationsPolled {
-                request,
-                log: log(count),
-            },
-        );
-        let ops = model.maintenance_ops.as_ref().expect("the screen");
-        assert_eq!(ops.notifications, log(count));
-    }
-
-    update(&mut model, Message::Action(Action::Move(Direction::Down)));
-    let effects = update(&mut model, Message::Action(Action::Insert('c')));
-    assert!(
-        matches!(effects[..], [Effect::ForgetNotifications { through: 2 }]),
-        "{effects:?}"
-    );
-    let ops = model.maintenance_ops.as_ref().expect("the screen");
-    assert!(ops.notifications.events.is_empty());
 }
 
 #[test]

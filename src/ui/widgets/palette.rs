@@ -1,6 +1,6 @@
 use super::{
     Region, hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
-    overlays::ChordGuideRows, painted_width, wrap_review_text,
+    overlays::RowWindow, painted_width, wrap_review_text,
 };
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
@@ -1999,7 +1999,7 @@ pub(crate) fn render_connection_details(
         presentation,
     );
     let (keys, room) = (keymap.scroll_keys(), usize::from(width - 2));
-    if let Some(position) = rows.position(scroll, &keys, "details", room, presentation) {
+    if let Some(position) = rows.position(scroll, &keys, "for more details", room, presentation) {
         block = block.title_bottom(position);
     }
     Paragraph::new(lines)
@@ -2024,7 +2024,7 @@ pub(crate) fn scroll_connection_details(model: &Model, action: &Action) -> Optio
 
 /// Counts the rows after wrapping, by drawing them where nobody looks. The last
 /// line always has text.
-fn connection_details_rows(lines: &[Line<'static>], outer: Rect) -> ChordGuideRows {
+fn connection_details_rows(lines: &[Line<'static>], outer: Rect) -> RowWindow {
     let width = outer.width.saturating_sub(2).max(1);
     let room: usize = lines
         .iter()
@@ -2040,8 +2040,7 @@ fn connection_details_rows(lines: &[Line<'static>], outer: Rect) -> ChordGuideRo
         .iter()
         .rposition(|cell| cell.symbol() != " ")
         .map_or(0, |last| last / usize::from(width) + 1);
-    ChordGuideRows {
-        columns: 1,
+    RowWindow {
         total,
         visible: total.min(usize::from(outer.height.saturating_sub(2))),
     }

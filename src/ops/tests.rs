@@ -354,13 +354,9 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
     };
     let mut queue = NotificationQueue::new(3);
     (1..=5).for_each(|n| queue.push(event(n)));
-    assert_eq!(payloads(&queue.waiting()), ["3", "4", "5"]);
+    assert_eq!(payloads(&queue.waiting().events), ["3", "4", "5"]);
 
-    let log = queue.log();
-    assert_eq!(
-        (payloads(&log.events), log.dropped),
-        (payloads(&queue.waiting()), 2)
-    );
+    assert_eq!(queue.waiting().dropped, 2);
 
     let taken = queue.take();
     assert_eq!(payloads(&taken.events), ["3", "4", "5"]);
@@ -377,33 +373,43 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
 }
 
 #[test]
-fn forgetting_what_was_seen_keeps_what_arrived_since() {
+fn forgetting_what_was_read_leaves_what_arrived_since() {
     let event = |payload: usize| PubSubNotification {
         timestamp: "2026-12-28 01:00:00 UTC".into(),
         channel: "orders".into(),
         sender_pid: 7,
         payload: payload.to_string(),
     };
-    let state = |queue: &NotificationQueue| {
-        let log = queue.log();
-        let payloads: Vec<String> = log.events.into_iter().map(|event| event.payload).collect();
-        (payloads.join(" "), log.dropped)
+    let left = |queue: &NotificationQueue| -> (Vec<String>, u64) {
+        let held = queue.waiting();
+        let payloads = held.events.into_iter().map(|event| event.payload);
+        (payloads.collect(), held.dropped)
     };
     let mut queue = NotificationQueue::new(3);
+    (1..=5).for_each(|n| queue.push(event(n)));
+    let read = queue.waiting().received();
+    assert_eq!(read, 5);
+
+    // Two more arrive before the read ones are forgotten.
+    (6..=7).for_each(|n| queue.push(event(n)));
+    queue.forget(read);
+    assert_eq!(left(&queue), (vec!["6".into(), "7".into()], 0));
+
+    // Unread ones that were dropped still count.
+    (8..=10).for_each(|n| queue.push(event(n)));
+    queue.forget(1);
+    assert_eq!(left(&queue), (vec!["8".into(), "9".into(), "10".into()], 1));
+    queue.forget(u64::MAX);
+    assert_eq!(left(&queue), (vec![], 0));
+
+    // Before anything was dropped, and when one that was read gave way since.
     (1..=2).for_each(|n| queue.push(event(n)));
-    let seen = queue.log().through;
+    let read = queue.waiting().received();
     queue.push(event(3));
-    queue.forget(seen);
-    assert_eq!(state(&queue), ("3".into(), 0));
-
-    // Two that were never shown gave way to newer ones, and that stays known.
-    let seen = queue.log().through;
+    queue.forget(read);
+    assert_eq!(left(&queue), (vec!["3".into()], 0));
+    let read = queue.waiting().received();
     (4..=8).for_each(|n| queue.push(event(n)));
-    queue.forget(seen);
-    assert_eq!(state(&queue), ("6 7 8".into(), 2));
-
-    let seen = queue.log().through;
-    queue.forget(seen);
-    queue.forget(seen);
-    assert_eq!(state(&queue), (String::new(), 0));
+    queue.forget(read);
+    assert_eq!(left(&queue), (vec!["6".into(), "7".into(), "8".into()], 2));
 }

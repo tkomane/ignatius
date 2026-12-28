@@ -393,7 +393,14 @@ fn render_overlays(
     if let Some(ops) = &model.maintenance_ops {
         render_layer(false, &mut |b| {
             let production = model.environment().is_production();
-            render_maintenance_ops(ops, production, presentation, area, b);
+            render_maintenance_ops(
+                ops,
+                production,
+                presentation,
+                area,
+                b,
+                &mut crate::ui::widgets::overlays::RowWindow::default(),
+            );
         });
     }
     if let Some(perf) = &model.query_performance {

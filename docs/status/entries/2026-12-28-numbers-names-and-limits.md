@@ -12,17 +12,14 @@
     the history had no `;` between statements.
   - **Connections that failed**: `connect_timeout=0`, and a password pasted with its line
     break. A `connect_timeout` that is no number was ignored.
-  - **Misleading text**: notifications shown again on each `r`, a `VALUES` list and JSON
-    reports that were cut short without saying so, and foreign keys drawn the wrong way
-    round in Mermaid.
+  - **Misleading text**: a `VALUES` list and JSON reports that were cut short without
+    saying so, and foreign keys drawn the wrong way round in Mermaid.
 - **What changed**: each is fixed at its cause, with a test that fails without the fix. One
   type, `NumberKey`, now holds PostgreSQL's order of numbers for the sort, the analytics
   and `BETWEEN`.
 - **Behaviour change for scripts**: a `connect_timeout` that `psql` refuses is refused here
   too. The first of two equal lines in a service file counts. The JSON of `audit` and
   `activity` has new fields and keeps the old ones.
-- **This closes** the open point on `r` in the pub/sub screen from the
-  [entry on listen, export and restore-drill](2026-12-28-listen-export-and-restore-drill.md).
 - **Still open**:
   - In the data browser, `s` sorts by the first column you chose until you close it.
   - The pub/sub screen listens only to `events`, and sends an empty payload. After you

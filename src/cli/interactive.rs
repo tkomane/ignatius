@@ -1440,19 +1440,22 @@ async fn event_loop(
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
-                Effect::ForgetNotifications { through } => {
-                    let slot = reader(&session, &metadata);
-                    tokio::spawn(async move {
-                        if let Some(session) = slot.read().await.as_ref() {
-                            session.forget_notifications(through);
-                        }
-                    });
-                }
                 Effect::PollNotifications { request } => {
                     spawn_poll_notifications(
                         tx.clone(),
                         reader(&session, &metadata),
                         request,
+                        0,
+                        Arc::clone(&connection_generation),
+                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                    );
+                }
+                Effect::ClearNotifications { request, received } => {
+                    spawn_poll_notifications(
+                        tx.clone(),
+                        reader(&session, &metadata),
+                        request,
+                        received,
                         Arc::clone(&connection_generation),
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
@@ -3898,10 +3901,13 @@ fn spawn_dispatch_notification(
     });
 }
 
+/// Reads the notifications that the session holds, after it forgot the first
+/// `forget` of them.
 fn spawn_poll_notifications(
     tx: mpsc::UnboundedSender<Message>,
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
+    forget: u64,
     generation: Arc<std::sync::atomic::AtomicU64>,
     request_generation: u64,
 ) {
@@ -3913,13 +3919,17 @@ fn spawn_poll_notifications(
         let Some(session) = opened else {
             return;
         };
-        let log = session.notification_log();
+        session.forget_notifications(forget);
+        let notifications = session.notifications().await;
         if !connection_generation_is_current(&generation, request_generation) {
             return;
         }
         let _ = tx.send(connection_message(
             request_generation,
-            Message::NotificationsPolled { request, log },
+            Message::NotificationsPolled {
+                request,
+                notifications,
+            },
         ));
     });
 }
@@ -4952,14 +4962,32 @@ pub(crate) async fn execute_until_interrupted(
             None => session.execute(sql, row_cap, job).await,
         }
     };
-    tokio::pin!(execution);
+    run_until_interrupted(execution, interrupted, async || {
+        let _ = cancel.cancel().await;
+    })
+    .await
+}
 
+/// Waits for `running`. Once `interrupted` is ready, it calls `cancel` and waits on.
+///
+/// `interrupted` gets the first look. That look is what starts the listening for
+/// Ctrl+C, and a statement that is done at its own first look would otherwise leave
+/// nobody listening: the next Ctrl+C would end the client.
+async fn run_until_interrupted<T>(
+    running: impl Future<Output = T>,
+    interrupted: impl Future<Output = ()>,
+    cancel: impl AsyncFnOnce(),
+) -> T {
+    tokio::pin!(running);
     tokio::select! {
-        result = &mut execution => result,
+        biased;
         () = interrupted => {
-            let _ = cancel.cancel().await;
-            execution.await
+            // The statement goes out first. When Ctrl+C was already waiting, the
+            // server would else be asked while it runs nothing, and the statement
+            // would run to its end with nobody listening.
+            tokio::join!(biased; running, cancel()).0
         }
+        result = &mut running => result,
     }
 }
 

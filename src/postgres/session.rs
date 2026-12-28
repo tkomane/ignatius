@@ -2779,21 +2779,16 @@ impl Session {
 
     /// Returns the captured asynchronous notifications received since the connection opened (`033-listen-notify-and-maintenance-ops`).
     ///
-    /// Only the newest [`KEPT_NOTIFICATIONS`] are kept until they are taken.
-    pub async fn notifications(&self) -> Vec<crate::ops::PubSubNotification> {
+    /// Only the newest [`KEPT_NOTIFICATIONS`] are kept until they are taken. The
+    /// answer counts the older ones.
+    pub async fn notifications(&self) -> crate::ops::TakenNotifications {
         self.notifications.queue().waiting()
     }
 
-    /// The same notifications, with what [`Self::forget_notifications`] needs.
-    #[must_use]
-    pub fn notification_log(&self) -> crate::ops::NotificationLog {
-        self.notifications.queue().log()
-    }
-
-    /// Drops the notifications that a reader has seen, up to
-    /// [`crate::ops::NotificationLog::through`].
-    pub fn forget_notifications(&self, through: u64) {
-        self.notifications.queue().forget(through);
+    /// Forgets the first `received` notifications, dropped ones included, and
+    /// keeps those that arrived after them.
+    pub fn forget_notifications(&self, received: u64) {
+        self.notifications.queue().forget(received);
     }
 
     /// Takes the notifications that arrived since the last call, with a count of

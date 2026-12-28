@@ -189,18 +189,23 @@ The account-free `--version` result `2.40.3` matched registered MSI
 `2.40.3.0`. Live RDS or Aurora IAM authentication requires a controlled
 database test. [Hosted Windows AWS launch probe](https://github.com/tkomane/ignatius/actions/runs/45705066295/job/139524815561)
 
-On Windows Server 2025 x64 image `20261123.321.1`, the built-in `gcp`
-direct launch returned a missing-program diagnostic on Google's verified
-bundled-Python archive `594.0.1`. Its packaged `gcloud.cmd` reported
-`594.0.1` in the independent account-free version check.
-[Hosted Windows Google Cloud CLI probe](https://github.com/tkomane/ignatius/actions/runs/45711578601/job/139549559128)
+On Windows, the built-in `gcp` provider tries a native `gcloud` first. Google's
+package has only a `gcloud.cmd`, so the client then looks for the first absolute
+directory on PATH that holds `gcloud.cmd` and has `lib/gcloud.py` next to it, as
+Google's `bin` folder does. It starts that script directly, with the interpreter in `CLOUDSDK_PYTHON` or else
+the one that the package brings, and keeps the same timeout and TLS requirement.
+A `gcloud.cmd` on its own, such as a package manager's shim, is passed over. The
+client does not search for another Python, as `gcloud.cmd` does, and does not use
+`CLOUDSDK_PYTHON_ARGS` or `CLOUDSDK_ENCODING`. `CLOUDSDK_PYTHON` must name a
+`python.exe`: a batch file is refused.
 
-On image `20261116.315.1`, the verified archive's bundled interpreter
-directly launched `lib/gcloud.py` with fixed version arguments and reported
-`594.0.1`. An automatic built-in route requires trusted package discovery
-and a supportable startup contract. Live Cloud SQL IAM requires its own
-controlled database test.
-[Hosted bundled-interpreter check](https://github.com/tkomane/ignatius/actions/runs/45716059236/job/139562288603)
+On Windows Server 2025 x64 image `20261213.340.1`, with Google's bundled-Python
+archive `594.0.1` on PATH, the plain launch still reported a missing program and
+the built-in provider ran its whole command. Google's CLI printed the synthetic
+token that the check gave it. With nobody signed in, `ignatius query --auth gcp`
+passed on its refusal and exited `5`. Google's installer, other versions of the
+package and a live Cloud SQL IAM sign-in remain unverified.
+[Hosted Windows Google Cloud CLI check](https://github.com/tkomane/ignatius/actions/runs/52235549425/job/161532925229)
 
 Credentials may come from a connection URI, a libpq keyword string, `PGPASSWORD`,
 a `.pgpass` password file, or the prompt: when the server asks for a password and

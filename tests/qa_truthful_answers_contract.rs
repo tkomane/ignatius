@@ -18,7 +18,7 @@ use ignatius::config::Config;
 use ignatius::connection::target::NO_CONNECT_LIMIT;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, Environment, resolve, service};
 use ignatius::history::{Entry, HistoryExportFormat, Outcome, format_history_export};
-use ignatius::ops::{NotificationQueue, PubSubNotification};
+use ignatius::ops::{NotificationQueue, PubSubNotification, TakenNotifications};
 use ignatius::postgres::metadata::{ObjectKind, ObjectSummary};
 use ignatius::postgres::session::{self, Session, SessionInfo};
 use ignatius::postgres::tls::TlsState;
@@ -695,30 +695,31 @@ fn forgetting_shown_notifications_keeps_the_ones_that_nobody_saw() {
         }
     };
     let payloads = |queue: &NotificationQueue| {
-        let log = queue.log();
-        let kept: Vec<String> = log.events.into_iter().map(|event| event.payload).collect();
-        (kept.join(","), log.dropped)
+        let held = queue.waiting();
+        let kept: Vec<String> = held.events.into_iter().map(|event| event.payload).collect();
+        (kept.join(","), held.dropped)
     };
     send(&mut queue, 2);
-    let shown = queue.log();
-    assert_eq!(queue.log(), shown, "reading twice shows the same");
+    let shown = queue.waiting();
+    assert_eq!(queue.waiting(), shown, "reading twice shows the same");
     send(&mut queue, 1);
-    queue.forget(shown.through);
+    queue.forget(shown.received());
     assert_eq!(payloads(&queue), ("3".into(), 0));
-    queue.forget(shown.through);
+    // The screen is empty after `c`, so a second one asks to forget nothing.
+    queue.forget(TakenNotifications::default().received());
     assert_eq!(
         payloads(&queue),
         ("3".into(), 0),
         "once more changes nothing"
     );
 
-    let shown = queue.log();
+    let shown = queue.waiting();
     send(&mut queue, 5);
     assert_eq!(payloads(&queue), ("6,7,8".into(), 3));
     // 3 was shown. 4 and 5 were dropped unseen, and that stays said.
-    queue.forget(shown.through);
+    queue.forget(shown.received());
     assert_eq!(payloads(&queue), ("6,7,8".into(), 2));
-    queue.forget(queue.log().through);
+    queue.forget(queue.waiting().received());
     assert_eq!(payloads(&queue), (String::new(), 0));
     send(&mut queue, 1);
     assert_eq!(payloads(&queue), ("9".into(), 0));

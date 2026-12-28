@@ -32,28 +32,24 @@ pub struct NotificationQueue {
     waiting: std::collections::VecDeque<PubSubNotification>,
     limit: usize,
     dropped: u64,
-    /// How many ever arrived. The last one waiting has this number.
-    arrived: u64,
 }
 
-/// What is waiting in a [`NotificationQueue`], which keeps it.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct NotificationLog {
-    /// The notifications, oldest first.
-    pub events: Vec<PubSubNotification>,
-    /// How many older ones were dropped.
-    pub dropped: u64,
-    /// The number of the last one, for [`NotificationQueue::forget`].
-    pub through: u64,
-}
-
-/// What [`NotificationQueue::take`] hands over.
+/// Notifications that waited in a [`NotificationQueue`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TakenNotifications {
     /// The notifications, oldest first.
     pub events: Vec<PubSubNotification>,
     /// How many arrived before these and were dropped since the last take.
     pub dropped: u64,
+}
+
+impl TakenNotifications {
+    /// How many arrived, with those that were dropped.
+    #[must_use]
+    pub fn received(&self) -> u64 {
+        self.dropped
+            .saturating_add(u64::try_from(self.events.len()).unwrap_or(u64::MAX))
+    }
 }
 
 impl NotificationQueue {
@@ -64,7 +60,6 @@ impl NotificationQueue {
             waiting: std::collections::VecDeque::new(),
             limit,
             dropped: 0,
-            arrived: 0,
         }
     }
 
@@ -76,7 +71,6 @@ impl NotificationQueue {
 
     /// Adds the newest notification.
     pub fn push(&mut self, event: PubSubNotification) {
-        self.arrived = self.arrived.saturating_add(1);
         self.waiting.push_back(event);
         self.drop_oldest();
     }
@@ -90,27 +84,20 @@ impl NotificationQueue {
 
     /// A copy of what is waiting, which stays in the queue.
     #[must_use]
-    pub fn waiting(&self) -> Vec<PubSubNotification> {
-        self.waiting.iter().cloned().collect()
-    }
-
-    /// A copy of what is waiting, with what a reader needs to forget it.
-    #[must_use]
-    pub fn log(&self) -> NotificationLog {
-        NotificationLog {
-            events: self.waiting(),
+    pub fn waiting(&self) -> TakenNotifications {
+        TakenNotifications {
+            events: self.waiting.iter().cloned().collect(),
             dropped: self.dropped,
-            through: self.arrived,
         }
     }
 
-    /// Drops what a reader has seen, up to and with the number `through`. What
-    /// arrived later stays.
-    pub fn forget(&mut self, through: u64) {
-        let gone = self.arrived - self.waiting.len() as u64;
-        self.dropped = self.dropped.min(gone.saturating_sub(through));
-        let seen = usize::try_from(through.saturating_sub(gone)).unwrap_or(usize::MAX);
-        self.waiting.drain(..seen.min(self.waiting.len()));
+    /// Forgets the oldest `received` since the last take, dropped or waiting,
+    /// and leaves what arrived after them.
+    pub fn forget(&mut self, received: u64) {
+        let dropped = self.dropped.min(received);
+        self.dropped -= dropped;
+        let waiting = usize::try_from(received - dropped).unwrap_or(usize::MAX);
+        self.waiting.drain(..waiting.min(self.waiting.len()));
     }
 
     /// Empties the queue and starts a new count of what was dropped.

@@ -1392,8 +1392,8 @@ pub struct MaintenanceOpsState {
     pub payload_input: String,
     /// Editing mode for input buffers: 0 = channel, 1 = payload, 2 = target table.
     pub edit_focus: usize,
-    /// The notifications that the session kept when it was last asked.
-    pub notifications: crate::ops::NotificationLog,
+    /// Log of received notifications.
+    pub notifications: crate::ops::TakenNotifications,
     /// Selected index in notification log or progress table.
     pub selected_idx: usize,
     /// Maintenance operation kind (Vacuum, Analyze, Reindex).
@@ -1412,8 +1412,8 @@ pub struct MaintenanceOpsState {
     pub progress: Vec<crate::ops::MaintenanceProgressEntry>,
     /// Whether a background operation is currently running.
     pub executing: bool,
-    /// Scroll offset for viewing logs or telemetry.
-    pub scroll_y: u16,
+    /// First row of the runner tab to show.
+    pub scroll_y: usize,
     /// Status message displayed in the overlay footer.
     pub status_message: Option<String>,
 }
@@ -1426,7 +1426,7 @@ impl Default for MaintenanceOpsState {
             channel_input: "events".to_owned(),
             payload_input: String::new(),
             edit_focus: 0,
-            notifications: crate::ops::NotificationLog::default(),
+            notifications: crate::ops::TakenNotifications::default(),
             selected_idx: 0,
             maintenance_kind: crate::ops::MaintenanceKind::Vacuum {
                 full: false,
@@ -1471,14 +1471,30 @@ impl MaintenanceOpsState {
         Ok((options, sql))
     }
 
-    /// Scroll down.
-    pub fn scroll_down(&mut self) {
-        self.scroll_y = self.scroll_y.saturating_add(1);
-    }
-
-    /// Scroll up.
-    pub fn scroll_up(&mut self) {
-        self.scroll_y = self.scroll_y.saturating_sub(1);
+    /// Shows what the session holds now in place of what it held before.
+    ///
+    /// The selection stays on its notification while that one is still held.
+    pub(crate) fn show_notifications(&mut self, held: crate::ops::TakenNotifications) {
+        let new = held
+            .received()
+            .saturating_sub(self.notifications.received());
+        let gone = held.dropped.saturating_sub(self.notifications.dropped);
+        // The other tabs count their own rows with the same selection.
+        if self.step == MaintenanceOpsStep::PubSub {
+            self.selected_idx = self
+                .selected_idx
+                .saturating_sub(usize::try_from(gone).unwrap_or(usize::MAX))
+                .min(held.events.len().saturating_sub(1));
+        }
+        self.notifications = held;
+        if new > 0 {
+            self.status_message = Some(format!(
+                "{new} more notification{} received",
+                if new == 1 { "" } else { "s" }
+            ));
+        } else if self.status_message.is_none() {
+            self.status_message = Some("No new notifications".to_owned());
+        }
     }
 
     /// Moves selection in the notification log or progress list.
