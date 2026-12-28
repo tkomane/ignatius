@@ -2366,11 +2366,13 @@ The presentation layer paints surfaces across a three-level elevation ladder:
 `Surface` (base canvas), `SurfacePane` (pane interior) and `SurfaceOverlay`
 (dialogs, prompts, palette and completion popups). Four colour depths are
 supported: `TrueColor` (24-bit direct RGB), `Indexed256` (quantized 256-colour
-cube and grayscale), `Basic16` (standard ANSI 16-colour table) and `None`
+cube and grayscale), `Basic16` (the terminal's own foreground, red and blue) and `None`
 (monochrome / modifier-only). Depth can be selected via `--color-depth` or
 `[ui] color-depth`. At `Basic16` and `None`, background surfaces remain
 unpainted so cells inherit the terminal's own background, with semantic meaning
-carried through borders, text modifiers and words.
+carried through borders, text modifiers and words. `Basic16` is the same in every
+theme and readable on black and on white. It was looked at in xterm 390 on Ubuntu
+24.04 with both backgrounds, under Xvfb; a light Windows console was not.
 
 The Session / Switch theme palette entry cycles the validated catalog without
 writing files or changing connection/query state. Direct bindings preserve input

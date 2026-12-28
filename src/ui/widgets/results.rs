@@ -1285,8 +1285,9 @@ pub(crate) fn heartbeat_line(
     } else {
         HEARTBEAT_TAIL_INDEXED
     };
-    // At 16 colours the head is bold as well as coloured; with no colour at
-    // all it is shape alone, the heavy glyph on the light track.
+    // At 16 colours the head is bold, because its ink can be the terminal's own
+    // like the track's; with no colour at all it is shape alone, the heavy glyph
+    // on the light track.
     let head_style = match depth {
         ColorDepth::Basic16 => theme.style(ink).add_modifier(Modifier::BOLD),
         _ => theme.style(ink),

@@ -329,7 +329,7 @@ pub enum ColorDepth {
     TrueColor,
     /// The 256-colour indexed palette, reached through the quantizer.
     Indexed256,
-    /// The 16 basic ANSI colours, reached through the fixed family table.
+    /// The 16 basic ANSI colours, reached through one fixed table.
     Basic16,
     /// No colour of any kind.
     None,
@@ -434,7 +434,7 @@ impl Theme {
             // keeps this total rather than panicking on an internal mistake.
             ColorDepth::TrueColor | ColorDepth::None => self.rgb(token).into(),
             ColorDepth::Indexed256 => Color::Indexed(quantize_256(self.rgb(token))),
-            ColorDepth::Basic16 => Color::Indexed(basic_16(token, self)),
+            ColorDepth::Basic16 => basic_16(token),
         }
     }
 
@@ -486,8 +486,9 @@ impl Theme {
     ///
     /// With colour disabled, emphasis is carried by modifiers so focus and
     /// selection remain visible in a monochrome terminal. At 16-colour depth
-    /// the foreground comes from the fixed family table and no background is
-    /// painted, so elevation follows the colour-off rules.
+    /// the foreground comes from [`basic_16`] and no background is painted, so
+    /// emphasis and elevation follow the colour-off rules, and a warning is
+    /// bold because no yellow is readable on both black and white.
     #[must_use]
     pub fn style(&self, token: Token) -> Style {
         if !self.color || self.depth == ColorDepth::None {
@@ -498,6 +499,9 @@ impl Theme {
                 // A filled selection background is an elevation-style paint:
                 // at 16 colours selection falls back to reversed text.
                 Token::Selection => modifier_only(token),
+                Token::Warning | Token::TransactionActive => modifier_only(token)
+                    .fg(self.foreground(token))
+                    .add_modifier(Modifier::BOLD),
                 _ => modifier_only(token).fg(self.foreground(token)),
             };
         }
@@ -950,12 +954,12 @@ impl Theme {
                 self.banner_column_rgb(col, width),
             ))),
             ColorDepth::Basic16 => {
-                let index = if col < width / 2 {
-                    basic_16(Token::Focus, self)
+                let token = if col < width / 2 {
+                    Token::Focus
                 } else {
-                    basic_16(Token::Info, self)
+                    Token::Info
                 };
-                Style::default().fg(Color::Indexed(index))
+                Style::default().fg(basic_16(token))
             }
             ColorDepth::None => Style::default(),
         }
@@ -970,85 +974,40 @@ impl Theme {
     }
 }
 
-/// The fixed ANSI family each token belongs to, per `contracts/presentation.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Family {
-    Red,
-    Green,
-    Yellow,
-    Blue,
-    Magenta,
-    Cyan,
-    Grey,
-    Muted,
-}
-
-impl Family {
-    const fn normal(self) -> u8 {
-        match self {
-            Self::Red => 1,
-            Self::Green => 2,
-            Self::Yellow => 3,
-            Self::Blue => 4,
-            Self::Magenta => 5,
-            Self::Cyan => 6,
-            Self::Grey => 7,
-            Self::Muted => 8,
-        }
-    }
-
-    const fn bright(self) -> u8 {
-        match self {
-            Self::Red => 9,
-            Self::Green => 10,
-            Self::Yellow => 11,
-            Self::Blue => 12,
-            Self::Magenta => 13,
-            Self::Cyan => 14,
-            Self::Grey => 15,
-            // The muted family has no bright member.
-            Self::Muted => 8,
-        }
-    }
-
-    const fn has_bright(self) -> bool {
-        !matches!(self, Self::Muted)
-    }
-}
-
-/// The contract's fixed family for a token.
+/// The foreground for a token at 16 colours, the same in every theme.
 ///
-/// Syntax tokens take the family their hue belongs to; the surface tokens are
-/// backgrounds and are never foregrounded, so they take the muted index rather
-/// than ever resolving to a bright value if a caller misuses them.
-fn family(token: Token) -> Family {
+/// No surface is painted at this depth, and the terminal does not say whether
+/// its background is black or white. So ordinary text takes the terminal's own
+/// default foreground, which its owner can read by definition, and only two
+/// inks are used beside it: bright red and bright blue. With xterm's palette
+/// each reaches about 4:1 against black and against white. White, grey, green,
+/// yellow and cyan are not used, because each of them disappears on one of the
+/// two, and neither is dark blue. A token without an ink of its own is told
+/// apart by its modifiers and its words.
+const fn basic_16(token: Token) -> Color {
     match token {
-        Token::Danger | Token::EnvironmentProduction | Token::TransactionFailed => Family::Red,
-        Token::Success | Token::SyntaxLiteral => Family::Green,
-        Token::Warning | Token::TransactionActive | Token::SyntaxNumber => Family::Yellow,
-        Token::Focus | Token::Selection => Family::Blue,
-        Token::SyntaxKeyword => Family::Magenta,
-        Token::Info | Token::SyntaxIdentifier => Family::Cyan,
-        Token::Text | Token::Header | Token::Border => Family::Grey,
-        Token::Muted
+        Token::Danger | Token::EnvironmentProduction | Token::TransactionFailed => {
+            Color::Indexed(9)
+        }
+        Token::Focus | Token::Selection | Token::SyntaxKeyword => Color::Indexed(12),
+        Token::Text
+        | Token::Header
+        | Token::Border
+        | Token::Muted
+        | Token::Success
+        | Token::Warning
+        | Token::Info
         | Token::EnvironmentNonProduction
+        | Token::TransactionActive
         | Token::NullValue
+        | Token::SyntaxLiteral
+        | Token::SyntaxNumber
         | Token::SyntaxComment
+        | Token::SyntaxIdentifier
         | Token::Surface
         | Token::SurfaceAlt
         | Token::SurfacePane
-        | Token::SurfaceOverlay => Family::Muted,
-    }
-}
-
-/// The fixed 16-colour lookup for a token: its contract family, brightened
-/// when the token's truecolour relative luminance is at least 0.5.
-fn basic_16(token: Token, theme: &Theme) -> u8 {
-    let family = family(token);
-    if family.has_bright() && theme.rgb(token).luminance() >= 0.5 {
-        family.bright()
-    } else {
-        family.normal()
+        | Token::SurfaceOverlay => Color::Reset,
     }
 }
 
