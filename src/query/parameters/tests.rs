@@ -141,3 +141,34 @@ fn w03_unicode_dollar_body_hides_colons_while_positional_parameters_remain() {
         "SELECT $café$:hidden; :also_hidden$café$, $1, E'bound-value';"
     );
 }
+
+#[test]
+fn array_slices_with_typed_literals_unicode_and_non_ascii_identifiers_are_not_parameters() {
+    let slice_sql = "SELECT a[1:E'2'::int], a[1:U&\"col\"], a[1:U&'2'], a[1:B'10'], a[1:X'2'], a[1:N'2'], a[1:né], a[1:foo$bar], a[:E'2'::int], a[:U&\"col\"], a[:né], a[:foo$bar], a[x:E'2'::int], a[x:U&\"col\"], a[x:né]";
+    let template = discover(slice_sql).expect("template");
+    assert!(
+        template.names().is_empty(),
+        "unexpected parameters: {:?}",
+        template.names()
+    );
+    assert!(template.occurrences().is_empty());
+    let bound = template
+        .bind(slice_sql, &bindings(&[], &[]))
+        .expect("binds unchanged");
+    assert_eq!(bound, slice_sql);
+
+    let mixed_sql = "SELECT a[:E':hidden'::int], a[1:E':hidden'::int], a[:U&\":hidden\"], a[1:U&\":hidden\"], a[:né], a[1:né], :::ignored, :real, :also_real";
+    let mixed = discover(mixed_sql).expect("mixed template");
+    assert_eq!(mixed.names(), ["real", "also_real"]);
+    assert_eq!(mixed.occurrences().len(), 2);
+    let mixed_bound = mixed
+        .bind(
+            mixed_sql,
+            &bindings(&["real", "also_real"], &["one", "two"]),
+        )
+        .expect("binds only real parameters");
+    assert_eq!(
+        mixed_bound,
+        "SELECT a[:E':hidden'::int], a[1:E':hidden'::int], a[:U&\":hidden\"], a[1:U&\":hidden\"], a[:né], a[1:né], :::ignored, E'one', E'two'"
+    );
+}

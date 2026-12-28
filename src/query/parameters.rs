@@ -6,8 +6,7 @@
 //! immediately before the existing simple-query path sends it.
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
-use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};
-use crate::query::statements;
+use crate::query::lexer;
 use secrecy::{ExposeSecret, SecretString};
 use std::fmt;
 use std::fmt::Write as _;
@@ -109,51 +108,27 @@ pub fn discover(sql: &str) -> Result<ParameterTemplate, ParameterError> {
     let bytes = sql.as_bytes();
     let mut names = Vec::new();
     let mut occurrences = Vec::new();
-    let mut i = 0usize;
     // How many `[` are open, and whether a number, `)` or `]` came last. In
     // `a[1:n]` no value can follow the 1, so the colon belongs to the slice.
     let mut brackets = 0usize;
     let mut after_value = false;
 
-    while i < bytes.len() {
+    for piece in lexer::lexemes(sql) {
         let followed_value = after_value;
-        after_value = false;
-        match bytes[i] {
-            b'\'' => i = statements::skip_single_quoted(sql, i),
-            b'"' => i = statements::skip_double_quoted(sql, i),
-            b'$' => {
-                let after = statements::skip_dollar_quoted(sql, i);
-                i = if after == i { i + 1 } else { after };
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                i = statements::skip_line_comment(sql, i);
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = statements::skip_block_comment(sql, i);
-            }
-            b':' if bytes.get(i.wrapping_sub(1)) == Some(&b':')
-                || bytes.get(i + 1) == Some(&b':') =>
-            {
-                // Both colons are ignored. This also keeps the second colon
-                // from being mistaken for a parameter when the first one was
-                // consumed by the branch above.
-                i += 1;
-            }
-            b':' if brackets > 0 && followed_value => i += 1,
-            b':' => {
-                let Some(&first) = bytes.get(i + 1) else {
-                    i += 1;
-                    continue;
-                };
-                if !is_name_start(first) {
-                    i += 1;
+        match piece.kind {
+            lexer::Kind::Space => continue,
+            lexer::Kind::Parameter if bytes[piece.start] == b':' => {
+                after_value = false;
+                // Keep a third colon in `:::name` from becoming a parameter
+                // after the preceding `::` cast token, and keep array-slice
+                // colons after a lower bound (`a[1:n]`, `a[f(x):n]`) from
+                // starting a parameter name.
+                if (piece.start > 0 && bytes[piece.start - 1] == b':')
+                    || (brackets > 0 && followed_value)
+                {
                     continue;
                 }
-                let mut end = i + 2;
-                while bytes.get(end).is_some_and(|byte| is_name_continue(*byte)) {
-                    end += 1;
-                }
-                let name = &sql[i + 1..end];
+                let name = &sql[piece.start + 1..piece.end];
                 if !names.iter().any(|known| known == name) {
                     if names.len() == MAX_DISTINCT_PARAMETERS {
                         return Err(ParameterError::TooManyNames {
@@ -164,35 +139,25 @@ pub fn discover(sql: &str) -> Result<ParameterTemplate, ParameterError> {
                 }
                 occurrences.push(NamedPlaceholder {
                     name: name.to_owned(),
-                    start: i,
-                    end,
+                    start: piece.start,
+                    end: piece.end,
                 });
-                i = end;
             }
-            byte if is_identifier_start(byte) => i = unquoted_identifier_end(bytes, i),
-            byte => {
-                match byte {
-                    b'[' => brackets += 1,
-                    b']' => brackets = brackets.saturating_sub(1),
+            lexer::Kind::Number => after_value = true,
+            lexer::Kind::Symbol => {
+                let text = &sql[piece.start..piece.end];
+                match text {
+                    "[" => brackets += 1,
+                    "]" => brackets = brackets.saturating_sub(1),
                     _ => {}
                 }
-                after_value = byte.is_ascii_digit()
-                    || matches!(byte, b')' | b']')
-                    || (followed_value && byte.is_ascii_whitespace());
-                i += 1;
+                after_value = matches!(text, ")" | "]");
             }
+            _ => after_value = false,
         }
     }
 
     Ok(ParameterTemplate { names, occurrences })
-}
-
-fn is_name_start(byte: u8) -> bool {
-    byte.is_ascii_alphabetic() || byte == b'_'
-}
-
-fn is_name_continue(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 /// Secret values matched to a template name.
