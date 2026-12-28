@@ -22,7 +22,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Terminal rendering and input. One coherent terminal abstraction (ADR-0002).
-ratatui = "0.30.2"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 # `use-dev-tty` selects the level-triggered Unix reader. The default one can leave
 # a key unread when a resize arrives with it (crossterm issue 1126). It never
 # reads on a zero timeout, so every poll must allow some time.
@@ -75,7 +75,7 @@ zeroize = { version = "1.9.0", features = ["derive"] }
 # Diagnostics and errors.
 thiserror = "2.0.20"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.20", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["std", "fmt", "registry"] }
 
 # Platform-aware paths and text measurement.
 directories = "6.0.0"

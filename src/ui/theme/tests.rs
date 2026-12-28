@@ -275,6 +275,116 @@ fn quantizer_never_produces_a_redefinable_low_index() {
     }
 }
 
+#[test]
+fn quantizer_matches_brute_force_reference_bit_for_bit() {
+    fn brute_force_quantize_256(rgb: Rgb) -> u8 {
+        const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+        let mut best_index = 16u8;
+        let mut best_distance = u32::MAX;
+        for (r, level_r) in LEVELS.iter().enumerate() {
+            for (g, level_g) in LEVELS.iter().enumerate() {
+                for (b, level_b) in LEVELS.iter().enumerate() {
+                    let distance = distance_squared(rgb, Rgb(*level_r, *level_g, *level_b));
+                    if distance < best_distance {
+                        best_distance = distance;
+                        best_index = 16 + (r as u8) * 36 + (g as u8) * 6 + (b as u8);
+                    }
+                }
+            }
+        }
+        for step in 0..24u8 {
+            let value = 8 + 10 * step;
+            let distance = distance_squared(rgb, Rgb(value, value, value));
+            if distance < best_distance {
+                best_distance = distance;
+                best_index = 232 + step;
+            }
+        }
+        best_index
+    }
+
+    // 1. Every critical cube midpoint and endpoint boundary (15^3 = 3,375 triples).
+    const CRITICAL: [u8; 15] = [
+        0, 4, 13, 47, 48, 95, 115, 116, 155, 156, 195, 196, 235, 236, 255,
+    ];
+    for r in CRITICAL {
+        for g in CRITICAL {
+            for b in CRITICAL {
+                let rgb = Rgb(r, g, b);
+                assert_eq!(
+                    quantize_256(rgb),
+                    brute_force_quantize_256(rgb),
+                    "critical boundary mismatch at {rgb:?}"
+                );
+            }
+        }
+    }
+
+    // 2. Every grey-diagonal and near-grey triple across all 256 levels (covers every
+    //    exact grey-ramp midpoint sum = 39 + 30*s and sum = 40 + 30*s transition).
+    for base in 0..=255i16 {
+        for dr in -1..=1i16 {
+            for dg in -1..=1i16 {
+                for db in -1..=1i16 {
+                    let r = (base + dr).clamp(0, 255) as u8;
+                    let g = (base + dg).clamp(0, 255) as u8;
+                    let b = (base + db).clamp(0, 255) as u8;
+                    let rgb = Rgb(r, g, b);
+                    assert_eq!(
+                        quantize_256(rgb),
+                        brute_force_quantize_256(rgb),
+                        "near-grey mismatch at {rgb:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 3. Dense 3D sweep across the full RGB cube (stride 11 is coprime with 10, 30, 40).
+    for r in (0..=255).step_by(11) {
+        for g in (0..=255).step_by(11) {
+            for b in (0..=255).step_by(11) {
+                let rgb = Rgb(r, g, b);
+                assert_eq!(
+                    quantize_256(rgb),
+                    brute_force_quantize_256(rgb),
+                    "dense sweep mismatch at {rgb:?}"
+                );
+            }
+        }
+    }
+
+    // 4. Every token in every built-in theme.
+    for theme in themes() {
+        for &token in Token::ALL {
+            let rgb = theme.rgb(token);
+            assert_eq!(
+                quantize_256(rgb),
+                brute_force_quantize_256(rgb),
+                "theme token mismatch for {:?}/{token:?} ({rgb:?})",
+                theme.selection()
+            );
+        }
+    }
+
+    // 5. Compile-time const evaluation and every exact grey-ramp midpoint sum = 39+30*s / 40+30*s.
+    const COMPILED: u8 = quantize_256(Rgb(0x82, 0xaa, 0xff));
+    assert_eq!(COMPILED, brute_force_quantize_256(Rgb(0x82, 0xaa, 0xff)));
+    for step in 0..23u16 {
+        for sum in [39 + 30 * step, 40 + 30 * step] {
+            let r = (sum / 3) as u8;
+            let g = ((sum - sum / 3) / 2) as u8;
+            let b = (sum - r as u16 - g as u16) as u8;
+            let rgb = Rgb(r, g, b);
+            assert_eq!(
+                quantize_256(rgb),
+                brute_force_quantize_256(rgb),
+                "grey midpoint mismatch for sum={sum} ({rgb:?})"
+            );
+        }
+    }
+}
+
 // ---- Colour depth: the fixed 16-colour table -----------------------------
 
 const BLACK: Rgb = Rgb(0, 0, 0);

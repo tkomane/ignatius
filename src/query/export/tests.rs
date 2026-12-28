@@ -83,6 +83,30 @@ fn w10_injected_finish_flush_failure_keeps_neutral_partial_recovery_guidance() {
 }
 
 #[test]
+fn export_writer_uses_64_kib_buffer_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("buffered.csv");
+    let export = Export::create(&destination, false).unwrap();
+    assert_eq!(export.writer.capacity(), 64 * 1024);
+    export.discard_empty().unwrap();
+}
+
+#[test]
+fn qa_export_flushes_multi_chunk_payload_across_64_kib_boundary_without_data_loss() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("large.csv");
+    let mut export = Export::create(&destination, false).unwrap();
+    let payload: Vec<u8> = (0..(64 * 1024 * 2 + 137))
+        .map(|i| b'a' + (i % 26) as u8)
+        .collect();
+    export.writer().write_all(&payload).unwrap();
+    export.count_row();
+    let finished = export.finish().unwrap();
+    assert_eq!(finished.rows, 1);
+    assert_eq!(std::fs::read(&destination).unwrap(), payload);
+}
+
+#[test]
 fn a_partial_file_is_named_after_its_destination() {
     assert_eq!(
         partial_path(Path::new("/tmp/report.csv")),

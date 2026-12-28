@@ -18,6 +18,8 @@
 //! mapping. It never decides what is sent. See
 //! `docs/support/compatibility.md`.
 
+use std::ops::ControlFlow;
+
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::{
     is_identifier_part_without_dollar, is_identifier_start, unquoted_identifier_end,
@@ -41,13 +43,25 @@ impl Statement {
     /// Whether the statement contains only whitespace and comments.
     #[must_use]
     pub fn is_effectively_empty(&self) -> bool {
-        let text = self.text.trim_start();
-        if text.starts_with("--") || text.starts_with("/*") {
-            strip_comments(text).trim().is_empty()
+        is_effectively_empty_str(&self.text)
+    }
+}
+
+/// Whether `text` contains only whitespace and SQL comments, without allocating.
+fn is_effectively_empty_str(text: &str) -> bool {
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        if rest.starts_with("--") {
+            let next = skip_line_comment(rest, 0);
+            rest = rest[next..].trim_start();
+        } else if rest.starts_with("/*") {
+            let next = skip_block_comment(rest, 0);
+            rest = rest[next..].trim_start();
         } else {
-            text.is_empty()
+            return false;
         }
     }
+    true
 }
 
 /// Splits a buffer into statements, preserving byte offsets.
@@ -77,9 +91,44 @@ pub(crate) struct Scan {
     pub(crate) closed: bool,
 }
 
+/// Byte range and termination flag of one non-empty statement in a buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StatementSpan {
+    start: usize,
+    end: usize,
+    terminated: bool,
+}
+
 pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
     let mut statements = Vec::new();
     let mut segments = Vec::new();
+    let closed = scan_spans(
+        sql,
+        strings,
+        |open, end| segments.push((open, end)),
+        |span| {
+            statements.push(Statement {
+                text: sql[span.start..span.end].to_owned(),
+                start: span.start,
+                end: span.end,
+                terminated: span.terminated,
+            });
+            ControlFlow::Continue(())
+        },
+    );
+    Scan {
+        statements,
+        segments,
+        closed,
+    }
+}
+
+fn scan_spans(
+    sql: &str,
+    strings: Strings,
+    mut on_segment: impl FnMut(usize, usize),
+    mut on_statement: impl FnMut(StatementSpan) -> ControlFlow<()>,
+) -> bool {
     let mut closed = true;
     let bytes = sql.as_bytes();
     let mut start = 0usize;
@@ -99,9 +148,7 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
                 continue;
             }
             b'\'' => {
-                i = end_of(single_quoted(sql, i, strings, |open, end| {
-                    segments.push((open, end));
-                }));
+                i = end_of(single_quoted(sql, i, strings, &mut on_segment));
             }
             b'"' => i = end_of(closed_double_quoted(sql, i)),
             b'$' => {
@@ -120,7 +167,11 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
                 continue;
             }
             b';' if !nesting.holds_statements() => {
-                push_statement(&mut statements, sql, start, i, true);
+                if let Some(span) = statement_span(sql, start, i, true)
+                    && on_statement(span).is_break()
+                {
+                    return closed;
+                }
                 i += 1;
                 start = i;
                 nesting = Nesting::Start;
@@ -131,12 +182,10 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
         }
         nesting = nesting.after(&bytes[token..i]);
     }
-    push_statement(&mut statements, sql, start, bytes.len(), false);
-    Scan {
-        statements,
-        segments,
-        closed,
+    if let Some(span) = statement_span(sql, start, bytes.len(), false) {
+        let _ = on_statement(span);
     }
+    closed
 }
 
 /// How far a statement has got towards a part that holds statements of its own.
@@ -262,32 +311,59 @@ pub(crate) fn legacy_count_refusal(sql: &str, attempted: &'static str) -> Option
     })
 }
 
-fn push_statement(
-    statements: &mut Vec<Statement>,
-    sql: &str,
-    start: usize,
-    end: usize,
-    terminated: bool,
-) {
+fn statement_span(sql: &str, start: usize, end: usize, terminated: bool) -> Option<StatementSpan> {
     let raw = &sql[start..end];
     let leading = raw.len()
         - raw
             .trim_start_matches(|c: char| c.is_ascii() && lexer::is_space(c as u8))
             .len();
     let trimmed = lexer::trim(raw);
-    if trimmed.is_empty() {
-        return;
+    if trimmed.is_empty() || is_effectively_empty_str(trimmed) {
+        return None;
     }
-    let statement = Statement {
-        text: trimmed.to_owned(),
+    Some(StatementSpan {
         start: start + leading,
         end: start + leading + trimmed.len(),
         terminated,
-    };
-    if statement.is_effectively_empty() {
-        return;
-    }
-    statements.push(statement);
+    })
+}
+
+fn statement_span_at(sql: &str, byte_offset: usize) -> Option<StatementSpan> {
+    let mut first = None;
+    let mut preceding = None;
+    let mut containing = None;
+    scan_spans(
+        sql,
+        Strings::Standard,
+        |_, _| {},
+        |span| {
+            if first.is_none() {
+                first = Some(span);
+            }
+            if byte_offset >= span.start && byte_offset <= span.end {
+                containing = Some(span);
+                return ControlFlow::Break(());
+            }
+            if span.end <= byte_offset {
+                preceding = Some(span);
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        },
+    );
+    containing.or(preceding).or(first)
+}
+
+/// Returns the byte range `(start, end)` of the statement containing a byte
+/// offset, without allocating.
+///
+/// Selection rules match [`statement_at`]: when the cursor sits between
+/// statements, the preceding one wins; before the first statement, the first
+/// wins.
+#[must_use]
+pub fn statement_range_at(sql: &str, byte_offset: usize) -> Option<(usize, usize)> {
+    statement_span_at(sql, byte_offset).map(|span| (span.start, span.end))
 }
 
 /// Returns the statement containing a byte offset, for "run the statement at the
@@ -295,13 +371,12 @@ fn push_statement(
 /// which matches where the user's attention is after typing a semicolon.
 #[must_use]
 pub fn statement_at(sql: &str, byte_offset: usize) -> Option<Statement> {
-    let statements = split(sql);
-    statements
-        .iter()
-        .find(|s| byte_offset >= s.start && byte_offset <= s.end)
-        .or_else(|| statements.iter().rev().find(|s| s.end <= byte_offset))
-        .or_else(|| statements.first())
-        .cloned()
+    statement_span_at(sql, byte_offset).map(|span| Statement {
+        text: sql[span.start..span.end].to_owned(),
+        start: span.start,
+        end: span.end,
+        terminated: span.terminated,
+    })
 }
 
 /// Whether the quote at `quote` opens an `E'...'` string. The `e` must be a
@@ -594,20 +669,42 @@ fn next_char_boundary(sql: &str, i: usize) -> usize {
 /// Byte offset of the start of the first statement strictly after `byte_offset`.
 #[must_use]
 pub fn next_statement_start(sql: &str, byte_offset: usize) -> Option<usize> {
-    split(sql)
-        .into_iter()
-        .find(|statement| statement.start > byte_offset)
-        .map(|statement| statement.start)
+    let mut found = None;
+    scan_spans(
+        sql,
+        Strings::Standard,
+        |_, _| {},
+        |span| {
+            if span.start > byte_offset {
+                found = Some(span.start);
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    );
+    found
 }
 
 /// Byte offset of the start of the statement containing the caret (if strictly
 /// before `byte_offset`) or the immediately preceding statement's start.
 #[must_use]
 pub fn prev_statement_start(sql: &str, byte_offset: usize) -> Option<usize> {
-    split(sql)
-        .into_iter()
-        .rfind(|statement| statement.start < byte_offset)
-        .map(|statement| statement.start)
+    let mut found = None;
+    scan_spans(
+        sql,
+        Strings::Standard,
+        |_, _| {},
+        |span| {
+            if span.start < byte_offset {
+                found = Some(span.start);
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        },
+    );
+    found
 }
 
 #[cfg(test)]

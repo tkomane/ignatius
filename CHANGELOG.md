@@ -33,6 +33,9 @@ source can generate user-facing notes.
 - Fixed: In a light terminal with 256 or more colours, three lines of the "Still running" question were black on a dark box. They now use the theme's text colour.
 - Fixed: In a small light terminal with 256 or more colours, "+2 more" beside the counts of a screen such as Server activity was black on dark too, and the terminal's own background showed left and right of the box that asks for a name.
 - Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
+- Improved: Typing in a large SQL buffer takes less time for each key, because the undo steps are no longer copied and the lines no longer counted again.
+- Changed: Undo keeps up to 32 MiB of text besides its 200 steps, and always the newest step. **A large buffer has fewer steps than before**: about 63 at 512 KiB and 32 at 1 MiB.
+- Improved: The program contains 12 fewer third-party packages, because unused parts of two libraries are left out.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
 - Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.

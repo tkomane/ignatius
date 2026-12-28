@@ -15,7 +15,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use tracing::{Event, Metadata, Subscriber};
-use tracing_subscriber::filter::{LevelFilter, Targets, filter_fn};
+use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::prelude::*;
@@ -35,11 +35,10 @@ pub const LOG_ENV: &str = "IGNATIUS_LOG";
 const INTERNAL_TARGET_PREFIX: &str = "ignatius";
 
 fn internal_filter(level: LevelFilter) -> impl Fn(&Metadata<'_>) -> bool + Clone {
-    let levels = Targets::new().with_target(INTERNAL_TARGET_PREFIX, level);
     move |metadata| {
         let target = metadata.target();
         (target == INTERNAL_TARGET_PREFIX || target.starts_with("ignatius::"))
-            && levels.would_enable(target, metadata.level())
+            && *metadata.level() <= level
     }
 }
 

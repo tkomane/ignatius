@@ -1054,3 +1054,468 @@ fn delete_line_handles_lf_crlf_multibyte_undo_and_empty_buffer() {
     assert_eq!(sole.text(), "");
     assert_eq!(sole.cursor(), 0);
 }
+
+#[test]
+fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
+    // 1 MiB base buffer; 35 distinct undo steps would exceed the 32 MiB cap.
+    let chunk = "SELECT 1;\n".repeat(1024 * 1024 / 10);
+    let mut editor = Editor::with_text(chunk);
+    for step in 0..35u8 {
+        editor.insert(char::from(b'a' + (step % 26)));
+        editor.insert(' ');
+    }
+    let expected_bytes: usize = editor.past.iter().map(|snap| snap.text.len()).sum();
+    assert_eq!(editor.past_bytes, expected_bytes);
+    assert!(
+        editor.past_bytes <= HISTORY_MAX_BYTES,
+        "undo byte budget exceeded: {} > {HISTORY_MAX_BYTES}",
+        editor.past_bytes
+    );
+    assert!(
+        editor.past.len() < 35,
+        "oldest snapshots should have been evicted to stay within budget"
+    );
+    assert!(editor.can_undo());
+
+    // Undo and redo stay consistent and keep byte accounting exact.
+    let latest = editor.text().to_owned();
+    editor.undo();
+    assert_ne!(editor.text(), latest);
+    assert_eq!(
+        editor.past_bytes,
+        editor
+            .past
+            .iter()
+            .map(|snap| snap.text.len())
+            .sum::<usize>()
+    );
+    editor.redo();
+    assert_eq!(editor.text(), latest);
+
+    // Even when a single snapshot exceeds HISTORY_MAX_BYTES, the most recent
+    // snapshot is retained so undo still works on oversized buffers.
+    let oversized = Snapshot {
+        text: Arc::from("x".repeat(HISTORY_MAX_BYTES + 1)),
+        cursor: 0,
+        missing_recovery_tail: false,
+    };
+    let mut stack = VecDeque::new();
+    let mut bytes = 0;
+    push_history(&mut stack, &mut bytes, oversized.clone());
+    assert_eq!(stack.len(), 1);
+    assert_eq!(bytes, HISTORY_MAX_BYTES + 1);
+
+    let newer = Snapshot {
+        text: Arc::from("y".repeat(HISTORY_MAX_BYTES + 2)),
+        cursor: 1,
+        missing_recovery_tail: false,
+    };
+    push_history(&mut stack, &mut bytes, newer);
+    assert_eq!(stack.len(), 1);
+    assert_eq!(bytes, HISTORY_MAX_BYTES + 2);
+    assert_eq!(stack[0].cursor, 1);
+}
+
+#[test]
+fn arc_snapshots_share_storage_across_editor_clones_without_aliasing_edits() {
+    let mut editor = Editor::with_text("SELECT 1 FROM orders;");
+    editor.insert(' ');
+    editor.insert('a');
+    editor.insert(' ');
+    editor.insert('b');
+    assert!(editor.past.len() >= 2);
+
+    let mut cloned = editor.clone();
+    assert_eq!(editor.past.len(), cloned.past.len());
+    for (orig, copy) in editor.past.iter().zip(cloned.past.iter()) {
+        assert!(
+            Arc::ptr_eq(&orig.text, &copy.text),
+            "Editor::clone must share snapshot Arc<str> buffers instead of deep copying"
+        );
+    }
+
+    // Mutating and undoing in the clone never alters the original editor.
+    let original_text = editor.text().to_owned();
+    cloned.undo();
+    cloned.insert('Z');
+    assert_eq!(editor.text(), original_text);
+    assert_ne!(cloned.text(), original_text);
+
+    editor.undo();
+    assert_eq!(editor.text(), "SELECT 1 FROM orders; a ");
+    editor.redo();
+    assert_eq!(editor.text(), original_text);
+}
+
+#[test]
+fn line_starts_stays_exact_across_ascii_crlf_multibyte_utf8_and_all_edits() {
+    fn assert_line_index_invariants(editor: &Editor, context: &str) {
+        let text = editor.text();
+        let expected_starts = compute_line_starts(text);
+        assert_eq!(
+            editor.line_starts, expected_starts,
+            "line_starts: {context}"
+        );
+        assert_eq!(
+            editor.line_count(),
+            text.matches('\n').count() + 1,
+            "line_count: {context}"
+        );
+
+        let before = &text[..editor.cursor()];
+        let expected_line = before.matches('\n').count() + 1;
+        let expected_col = before
+            .rsplit_once('\n')
+            .map_or(before, |(_, last)| last)
+            .chars()
+            .count()
+            + 1;
+        assert_eq!(
+            editor.position(),
+            (expected_line, expected_col),
+            "position: {context}"
+        );
+
+        for one_based in 0..=(editor.line_count() + 2) {
+            let expected_start = if one_based <= 1 {
+                0
+            } else {
+                text.match_indices('\n')
+                    .nth(one_based - 2)
+                    .map_or(text.len(), |(idx, _)| idx + 1)
+            };
+            assert_eq!(
+                editor.start_of_line(one_based),
+                expected_start,
+                "start_of_line({one_based}): {context}"
+            );
+        }
+    }
+
+    let mut editor = Editor::default();
+    assert_line_index_invariants(&editor, "default");
+
+    editor = Editor::with_text("SELECT 'café'\r\nFROM 日本語\nWHERE emoji = '🚀'\r\n");
+    assert_line_index_invariants(&editor, "with_text mixed CRLF/LF/UTF-8");
+
+    editor.set_position(2, 6);
+    assert_line_index_invariants(&editor, "set_position");
+
+    editor.insert('é');
+    assert_line_index_invariants(&editor, "insert multibyte in middle");
+
+    editor.insert('\n');
+    assert_line_index_invariants(&editor, "insert raw newline in middle");
+
+    editor.insert_newline();
+    assert_line_index_invariants(&editor, "insert_newline");
+
+    editor.backspace();
+    assert_line_index_invariants(&editor, "backspace");
+
+    editor.delete_forward();
+    assert_line_index_invariants(&editor, "delete_forward");
+
+    editor.delete_word_left();
+    assert_line_index_invariants(&editor, "delete_word_left");
+
+    assert!(editor.insert_paste("line1\r\nline2\rline3"));
+    assert_line_index_invariants(&editor, "insert_paste");
+
+    assert!(editor.toggle_line_comment());
+    assert_line_index_invariants(&editor, "toggle_line_comment add");
+    assert!(editor.toggle_line_comment());
+    assert_line_index_invariants(&editor, "toggle_line_comment remove");
+
+    assert!(editor.duplicate_line());
+    assert_line_index_invariants(&editor, "duplicate_line");
+
+    assert!(editor.move_line_up());
+    assert_line_index_invariants(&editor, "move_line_up");
+
+    assert!(editor.move_line_down());
+    assert_line_index_invariants(&editor, "move_line_down");
+
+    let (matches, _) = editor.find_matches("line", true);
+    assert!(!matches.is_empty());
+    assert!(editor.replace_match(matches[0].clone(), "row\nitem"));
+    assert_line_index_invariants(&editor, "replace_match with newline");
+
+    let replaced = editor.replace_all("line", "x\ny", true);
+    assert!(replaced > 0);
+    assert_line_index_invariants(&editor, "replace_all with newlines");
+
+    assert!(editor.delete_line());
+    assert_line_index_invariants(&editor, "delete_line middle");
+
+    editor.move_buffer_end();
+    assert!(editor.delete_line());
+    assert_line_index_invariants(&editor, "delete_line last");
+
+    editor.undo();
+    assert_line_index_invariants(&editor, "undo");
+    editor.redo();
+    assert_line_index_invariants(&editor, "redo");
+
+    editor.set_text("solo\rline");
+    assert_line_index_invariants(&editor, "set_text with lone CR");
+
+    editor.replace_range(0..4, "a\nb\nc");
+    assert_line_index_invariants(&editor, "replace_range adding lines");
+
+    editor.replace_range(1..4, "");
+    assert_line_index_invariants(&editor, "replace_range removing lines");
+}
+
+#[test]
+fn qa_line_starts_and_history_bytes_survive_deterministic_mutation_fuzz() {
+    fn assert_invariants(editor: &Editor, step: usize, op: &str) {
+        let text = editor.text();
+        assert_eq!(
+            editor.line_starts,
+            compute_line_starts(text),
+            "step {step} ({op}): line_starts mismatch"
+        );
+        assert_eq!(editor.line_starts.first(), Some(&0), "step {step} ({op})");
+        assert!(
+            editor.line_starts.windows(2).all(|w| w[0] < w[1]),
+            "step {step} ({op}): line_starts must be strictly increasing"
+        );
+        assert_eq!(
+            editor.line_count(),
+            text.matches('\n').count() + 1,
+            "step {step} ({op}): line_count mismatch"
+        );
+        let before = &text[..editor.cursor()];
+        let expected_line = before.matches('\n').count() + 1;
+        let expected_col = before
+            .rsplit_once('\n')
+            .map_or(before, |(_, last)| last)
+            .chars()
+            .count()
+            + 1;
+        assert_eq!(
+            editor.position(),
+            (expected_line, expected_col),
+            "step {step} ({op}): position mismatch"
+        );
+        assert_eq!(
+            editor.line_start(),
+            before.rfind('\n').map_or(0, |idx| idx + 1),
+            "step {step} ({op}): line_start mismatch"
+        );
+        assert_eq!(
+            editor.line_feed_after(editor.cursor()),
+            text[editor.cursor()..]
+                .find('\n')
+                .map_or(text.len(), |idx| editor.cursor() + idx),
+            "step {step} ({op}): line_feed_after mismatch"
+        );
+        assert_eq!(
+            editor.past_bytes,
+            editor.past.iter().map(|s| s.text.len()).sum::<usize>(),
+            "step {step} ({op}): past_bytes drift"
+        );
+        if editor.past.len() > 1 {
+            assert!(editor.past_bytes <= HISTORY_MAX_BYTES, "step {step} ({op})");
+        }
+        assert!(editor.past.len() <= HISTORY_LIMIT, "step {step} ({op})");
+        assert!(editor.future.len() <= HISTORY_LIMIT, "step {step} ({op})");
+    }
+
+    let mut editor = Editor::with_text("α\r\nbeta\ngamma\r\nδ\rε\n");
+    let mut seed: u64 = 0x5EED_CAFE_1234_5678;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as usize
+    };
+
+    for step in 0..300 {
+        let choice = next() % 18;
+        let op = match choice {
+            0 => {
+                let ch = ['a', '\n', 'é', '🚀', '\r', ' '][next() % 6];
+                editor.insert(ch);
+                "insert"
+            }
+            1 => {
+                editor.insert_newline();
+                "insert_newline"
+            }
+            2 => {
+                editor.backspace();
+                "backspace"
+            }
+            3 => {
+                editor.delete_forward();
+                "delete_forward"
+            }
+            4 => {
+                editor.delete_word_left();
+                "delete_word_left"
+            }
+            5 => {
+                let paste = ["x\r\ny", "z\rw", "\r", "\n\n", "λ\nµ"][next() % 5];
+                let _ = editor.insert_paste(paste);
+                "insert_paste"
+            }
+            6 => {
+                let _ = editor.toggle_line_comment();
+                "toggle_line_comment"
+            }
+            7 => {
+                let _ = editor.duplicate_line();
+                "duplicate_line"
+            }
+            8 => {
+                let _ = editor.move_line_up();
+                "move_line_up"
+            }
+            9 => {
+                let _ = editor.move_line_down();
+                "move_line_down"
+            }
+            10 => {
+                let _ = editor.delete_line();
+                "delete_line"
+            }
+            11 => {
+                let _ = editor.replace_all("a", "b\nc", false);
+                "replace_all_expand"
+            }
+            12 => {
+                let _ = editor.replace_all("b\nc", "a", true);
+                "replace_all_collapse"
+            }
+            13 => {
+                editor.undo();
+                "undo"
+            }
+            14 => {
+                editor.redo();
+                "redo"
+            }
+            15 => {
+                let offset = next() % (editor.text().len() + 1);
+                editor.set_cursor(offset);
+                "set_cursor"
+            }
+            16 => {
+                let line = next() % (editor.line_count() + 2);
+                let _ = editor.jump_to_line(line);
+                "jump_to_line"
+            }
+            _ => {
+                let len = editor.text().len();
+                let start = editor.clamp_to_boundary(next() % (len + 1));
+                let end = editor.clamp_to_boundary(next() % (len + 1));
+                let (lo, hi) = if start <= end {
+                    (start, end)
+                } else {
+                    (end, start)
+                };
+                if editor.text().is_char_boundary(lo) && editor.text().is_char_boundary(hi) {
+                    editor.replace_range(lo..hi, ["", "\n", "q\r\nr", "Ω"][next() % 4]);
+                }
+                "replace_range"
+            }
+        };
+        assert_invariants(&editor, step, op);
+    }
+}
+
+#[test]
+fn qa_history_byte_budget_exact_boundary_and_branch_clear_keeps_bytes_exact() {
+    let mut stack = VecDeque::new();
+    let mut bytes = 0usize;
+    let half = HISTORY_MAX_BYTES / 2;
+    let snap = |ch: &str, len: usize| Snapshot {
+        text: Arc::from(ch.repeat(len)),
+        cursor: 0,
+        missing_recovery_tail: false,
+    };
+
+    // Exactly HISTORY_MAX_BYTES retains both snapshots without eviction.
+    push_history(&mut stack, &mut bytes, snap("a", half));
+    push_history(&mut stack, &mut bytes, snap("b", HISTORY_MAX_BYTES - half));
+    assert_eq!(stack.len(), 2);
+    assert_eq!(bytes, HISTORY_MAX_BYTES);
+
+    // Adding 1 byte evicts the oldest snapshot while keeping the newest.
+    push_history(&mut stack, &mut bytes, snap("c", 1));
+    assert_eq!(stack.len(), 2);
+    assert_eq!(bytes, (HISTORY_MAX_BYTES - half) + 1);
+    assert!(stack[0].text.starts_with('b'));
+    assert_eq!(stack[1].text.as_ref(), "c");
+
+    // A change after an undo ends the way forward.
+    let mut editor = Editor::with_text("SELECT 1;");
+    editor.insert(' ');
+    editor.insert('a');
+    editor.insert(' ');
+    editor.insert('b');
+    editor.undo();
+    assert_eq!(editor.future.len(), 1);
+    editor.insert('c');
+    assert_eq!(editor.future.len(), 0);
+}
+
+#[test]
+fn qa_move_line_refusal_and_replace_all_noop_preserve_line_starts() {
+    let mut editor = Editor::with_text("a\rb\nc");
+    editor.set_position(2, 1);
+    assert_eq!(editor.line_starts, vec![0, 4]);
+    // Moving line 2 ("b\r") above line 1 ("a") across a lone LF would join CR to LF; must refuse cleanly.
+    let mut cr_editor = Editor::with_text("a\nb\r");
+    let before_starts = cr_editor.line_starts.clone();
+    cr_editor.set_position(2, 1);
+    assert!(!cr_editor.move_line_up());
+    assert_eq!(cr_editor.line_starts, before_starts);
+
+    // No-op replace_all leaves line_starts and history untouched.
+    let rev = editor.revision();
+    assert_eq!(editor.replace_all("nonexistent", "x\ny", true), 0);
+    assert_eq!(editor.revision(), rev);
+    assert_eq!(editor.line_starts, compute_line_starts(editor.text()));
+}
+
+/// Undo and redo never drop a step, so what they may hold together is what undo alone
+/// held at its limit, with the text on screen in place of the oldest one.
+#[test]
+fn qa_moving_steps_between_the_stacks_never_grows_the_history() {
+    let held = |stack: &VecDeque<Snapshot>| stack.iter().map(|s| s.text.len()).sum::<usize>();
+    let mut editor = Editor::default();
+    for index in 0..12 {
+        let line = format!("SELECT {index};\n");
+        assert!(editor.insert_paste(&line.repeat(PASTE_LIMIT_BYTES / line.len())));
+    }
+    let (steps, all) = (editor.past.len(), held(&editor.past) + editor.text().len());
+    assert!(held(&editor.past) <= HISTORY_MAX_BYTES);
+    for _ in 0..2 {
+        while editor.can_undo() {
+            editor.undo();
+            assert_eq!(editor.past_bytes, held(&editor.past));
+            let now = held(&editor.past) + held(&editor.future) + editor.text().len();
+            assert_eq!(now, all);
+        }
+        assert_eq!((editor.past_bytes, editor.future.len()), (0, steps));
+        while editor.can_redo() {
+            editor.redo();
+            assert_eq!(editor.past_bytes, held(&editor.past));
+        }
+        assert_eq!(editor.past.len(), steps);
+    }
+
+    // A new change after every step came back, and one made half way.
+    editor.insert('x');
+    assert_eq!(editor.past_bytes, held(&editor.past));
+    assert!(editor.past_bytes <= HISTORY_MAX_BYTES);
+    editor.undo();
+    editor.undo();
+    editor.insert('y');
+    assert!(editor.future.is_empty());
+    assert_eq!(editor.past_bytes, held(&editor.past));
+    assert!(editor.past_bytes <= HISTORY_MAX_BYTES);
+}
