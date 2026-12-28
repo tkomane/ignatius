@@ -1043,12 +1043,12 @@ from a retained result set and diff it against a later retained result in a
 scrollable `ResultDiff` overlay. Snapshots are bounded at 10,000 rows, 512
 columns, and 64 KiB per cell, never touch disk or crash-recovery journals, and
 clear automatically on connection target switches, profile switches, or quit.
+The result compared with it gets the same bounds. A longer cell is shown by its
+start, its length and a digest of all of it, so a change further on still counts.
 
 Row matching prefers a unique non-NULL shared key column (`Keyed`) and falls
 back explicitly to `Positional { reason }` alignment when no unique non-NULL key
 is available, reporting `SchemaDelta`, `[+]`/`[-]`/`[~]`/`[=]` badges, and
-The result compared with it gets the same bounds. A longer cell is shown by its
-start, its length and a digest of all of it, so a change further on still counts.
 truncation flags truthfully. Offline CLI parity via
 `ignatius result-diff <BASELINE> <CURRENT> [--key <COLUMN>] [--format text|json|markdown] [--output <PATH>] [--force]`
 parses local JSON or NDJSON exports up to 16 MiB (JSON nesting depth 64),
@@ -1188,6 +1188,10 @@ as it found it:
 - **SQL that you type or run from a file** is sent as it is. `SET`, `RESET`, `LISTEN`,
   `PREPARE`, `CREATE TEMP TABLE` and `set_config` can leave something for other
   clients there. Use `SET LOCAL` and `ON COMMIT DROP` in a transaction.
+
+Ignatius does not read the admin console of PgBouncer. `pool-stats` and the
+connection pool screen show the sessions that PostgreSQL itself lists, so connect
+them to a database, and ask the console `SHOW POOLS` with `psql`.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:

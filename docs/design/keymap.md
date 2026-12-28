@@ -367,7 +367,7 @@ queues, server connection saturation, and blocked client forensics. Inside the o
 - `1`, `2`, `3` switch between tabs (`Pool Allocations & Queues`, `Server Connections & Saturation`, `Client Wait Forensics`).
 - `Up` / `Down` or `k` / `j` navigates items in the active view.
 - `c` copies the SQL query of the selected waiting client via OSC 52.
-- `r` refreshes the live telemetry snapshot from the catalog or pooler.
+- `r` refreshes the live telemetry snapshot from the catalog. The admin console of PgBouncer is not read.
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius pool-stats` CLI subcommand provides non-interactive parity.
 
@@ -1437,12 +1437,12 @@ modifiers followed by one key: a single character, `f1` to `f24`, or one of
 `esc`, `tab`, `enter`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`,
 `pagedown`, `up`, `down`, `left`, `right`, `space`.
 
-The bindable action names are the authority in `src/ui/keymap.rs`:
-`run-buffer`, `run-statement`, `refresh-result`, `cancel`, `quit`, `toggle-help`,
 `shift+` alone works with a letter and with the named keys. A terminal sends
 `Shift+1` as the character it types, which depends on the keyboard, so `shift+1` is
 refused: bind that character instead. A bound capital letter no longer types itself.
 
+The bindable action names are the authority in `src/ui/keymap.rs`:
+`run-buffer`, `run-statement`, `refresh-result`, `cancel`, `quit`, `toggle-help`,
 `focus-next`, `format-buffer`, `switch-theme`, `tune-preferences`,
 `toggle-error-detail`, `dismiss`, `toggle-sidebar`, `open-palette`,
 `open-result-grid`, `narrow-column`, `widen-column`,
