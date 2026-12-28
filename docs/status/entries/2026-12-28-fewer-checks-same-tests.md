@@ -18,4 +18,8 @@
 - **Given up**: nothing asks for another Mac any more. If GitHub has no Intel Mac, the check
   is red after 15 minutes and somebody has to press "Re-run failed jobs"
   ([verification](../../operations/verification.md#current-github-actions-coverage)).
+- **Tried and not kept**: two macOS jobs side by side, one for the unit tests and one for
+  the rest. One pair took 12.2 minutes against a median of 15.8 for the single job. In a
+  second pair one half alone took 13.1, and in a third a Mac stood still for 30. It needs two
+  of the five Macs that the account may use at once, so it was not worth the second job.
 - **Verification**: recorded in the pull request.

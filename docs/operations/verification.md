@@ -65,9 +65,9 @@ The macOS tests run in `macos.yml`, whose job is the required check `Test on mac
 Every pull request and every commit of `main` is tested on an Intel Mac
 (`macos-26-intel`), not on Apple silicon. GitHub is short of Apple silicon. It cancels a
 job that found no machine within 15 minutes and reports a failure, which happened to 99 of
-333 jobs from 14 to 24 December 2026. All 136 Intel jobs of 27 and 28 December 2026 got a
-machine, the slowest after five minutes. A run started by hand uses Apple silicon. It is
-called `macOS tests on Apple silicon`, so it never answers for the required check.
+333 jobs from 14 to 24 December 2026. All 136 Intel jobs of the first day after the
+move, 27 to 28 December 2026, got a machine. A run started by hand uses Apple silicon. It
+is called `macOS tests on Apple silicon`, so it never answers for the required check.
 
 If GitHub has no Intel Mac either, `Test on macOS` turns red after 15 minutes and nothing
 was tested. The job then has no steps, and its page says that no runner took it. Nothing
