@@ -665,3 +665,32 @@ fn the_report_escapes_every_server_text() {
         .render_plain(ClusterSection::All, false, None)
     });
 }
+
+#[test]
+fn a_setting_that_is_a_list_keeps_its_items_apart() {
+    for (name, value, expected) in [
+        (
+            "shared_preload_libraries",
+            "pg_stat_statements, auto_explain",
+            "'pg_stat_statements', 'auto_explain'",
+        ),
+        ("search_path", "\"$user\", public", "'$user', 'public'"),
+        (
+            "search_path",
+            "\"a, b\",\"it\"\"s\" , c",
+            "'a, b', 'it\"s', 'c'",
+        ),
+        ("search_path", "Sales, \"Sales\"", "'sales', 'Sales'"),
+        // Not a list for PostgreSQL's quoting: one literal, as before.
+        ("listen_addresses", "a, b", "'a, b'"),
+    ] {
+        assert_eq!(
+            alter_system_sql(name, value),
+            format!("ALTER SYSTEM SET \"{name}\" = {expected};")
+        );
+    }
+    assert!(
+        alter_system_sql("shared_preload_libraries", "")
+            .ends_with("\nALTER SYSTEM RESET \"shared_preload_libraries\";")
+    );
+}

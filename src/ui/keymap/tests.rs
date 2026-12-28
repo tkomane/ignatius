@@ -88,8 +88,8 @@ fn explicit_completion_prefers_the_reachable_chord_or_the_users_direct_key() {
         .iter()
         .filter(|key| key.after_chord)
         .collect();
-    assert_eq!(aliases.len(), 1);
-    assert_eq!(aliases[0].key, "Ctrl+Space");
+    let keys: Vec<_> = aliases.iter().map(|alias| alias.key.as_str()).collect();
+    assert_eq!(keys, ["Ctrl+Shift+F", "Ctrl+Space"]);
 
     let remapped = Keymap::from_config(&configured(&[(
         "begin-prefix",
@@ -106,7 +106,7 @@ fn explicit_completion_prefers_the_reachable_chord_or_the_users_direct_key() {
                 .snapshot()
                 .bindings
                 .iter()
-                .all(|key| !key.after_chord)
+                .all(|key| key.action != Action::Complete || !key.after_chord)
         );
     }
 }
@@ -628,8 +628,58 @@ fn format_has_a_direct_binding_and_safe_chord_without_stealing_printable_f() {
     );
     assert_eq!(
         keymap.contextual_hint(&Action::FormatBuffer),
-        Some(("Ctrl+Shift+F".to_owned(), "Format"))
+        Some(("Ctrl+K q".to_owned(), "Format")),
+        "many terminals keep Ctrl+Shift+F for themselves"
     );
+    // A key that the user chose is the answer, and without a chord prefix the
+    // direct key is all there is.
+    for (name, spec, shown) in [
+        ("format-buffer", KeySpec::One("alt+f".into()), "Alt+F"),
+        (
+            "format-buffer",
+            KeySpec::One("ctrl+shift+f".into()),
+            "Ctrl+Shift+F",
+        ),
+        ("begin-prefix", KeySpec::Many(Vec::new()), "Ctrl+Shift+F"),
+    ] {
+        let configured = Keymap::from_config(&configured(&[(name, spec)])).unwrap();
+        assert_eq!(
+            configured.contextual_hint(&Action::FormatBuffer).unwrap().0,
+            shown
+        );
+    }
+}
+
+#[test]
+fn no_default_key_with_ctrl_and_shift_is_shown_as_if_every_terminal_sends_it() {
+    // A terminal without the Kitty keyboard protocol sends Ctrl+Shift+F as
+    // Ctrl+F. Each of these keys needs another key before it, or its words say
+    // what it needs.
+    let keymap = Keymap::new();
+    let both = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    let mut seen = Vec::new();
+    for binding in keymap.bindings() {
+        if !binding.modifiers.contains(both) {
+            continue;
+        }
+        seen.push(binding.key_label());
+        assert!(!binding.is_hint, "{}", binding.key_label());
+        assert!(
+            binding
+                .description
+                .contains("(enhanced terminal modifiers)"),
+            "{}",
+            binding.key_label()
+        );
+        if let Some((shown, _)) = keymap.contextual_hint(&binding.action)
+            && binding.action != Action::DuplicateLine
+        {
+            assert!(!shown.contains("Ctrl+Shift"), "{shown}");
+        }
+        // The command keeps its plain name when it gets another key.
+        assert!(!description_of(&binding.action).contains("enhanced"));
+    }
+    assert_eq!(seen, ["Ctrl+Shift+R", "Ctrl+Shift+F", "Ctrl+Shift+D"]);
 }
 
 #[test]

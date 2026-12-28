@@ -53,7 +53,7 @@ async fn fixture() -> Option<Session> {
     .expect("synthetic fixture target resolves");
     Some(
         tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(30),
             session::connect(&target, Duration::ZERO),
         )
         .await

@@ -2785,3 +2785,23 @@ fn a_production_write_needs_the_flag_or_a_read_only_session_that_holds_it() {
     let error = check_statistics_reset(&held, true).expect_err("read-only was asked for");
     assert!(error.headline.contains("read-only"), "{}", error.headline);
 }
+
+#[test]
+fn one_captured_plan_shows_the_names_in_it_escaped() {
+    let plan = r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"orders",
+        "Index Name":"i\u001b]0;pwned\u0007\u009b","Startup Cost":0.0,"Total Cost":1.0,"Plan Rows":1},
+        "Settings":{"search_path":"a\u001b[2J"}}]"#;
+    let snapshot =
+        crate::plandiff::parse_extended_explain_json("l\u{1b}[1m", plan).expect("a plan");
+    for rendered in [
+        super::render_plan_snapshot_table(&snapshot),
+        super::render_plan_snapshot_plain(&snapshot),
+        snapshot.render_json(),
+    ] {
+        assert!(rendered.contains("pwned"), "{rendered}");
+        assert!(
+            rendered.chars().all(|c| c == '\n' || !c.is_control()),
+            "{rendered:?}"
+        );
+    }
+}

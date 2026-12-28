@@ -2408,6 +2408,15 @@ fn toggle_statement_not_valid_adds_removes_and_refuses() {
 }
 
 #[test]
+fn toggle_statement_not_valid_reads_a_unicode_escaped_name_as_one_name() {
+    ddl_round_trips(
+        toggle_statement_not_valid_at,
+        "ALTER TABLE t ADD CONSTRAINT U&\"c\" CHECK (a > 0)^",
+        "ALTER TABLE t ADD CONSTRAINT U&\"c\" CHECK (a > 0) NOT VALID^",
+    );
+}
+
+#[test]
 fn toggle_statement_not_valid_refuses_other_shapes() {
     let toggle: DdlToggle = toggle_statement_not_valid_at;
     for sql in [
@@ -2420,7 +2429,6 @@ fn toggle_statement_not_valid_refuses_other_shapes() {
         "ALTER TABLE t ADD COLUMN c int CONSTRAINT add CHECK (c > 0)",
         "ALTER TABLE t ADD c int CONSTRAINT add CHECK (c > 0)",
         "ALTER TABLE t RENAME TO add",
-        "ALTER TABLE t ADD CONSTRAINT U&\"c\" CHECK (a > 0)",
         "ALTER TABLE t VALIDATE CONSTRAINT c",
         "ALTER DOMAIN d ADD CHECK (VALUE > 0)",
         "ALTER FOREIGN TABLE t ADD CHECK (a > 0)",

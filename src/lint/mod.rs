@@ -760,11 +760,11 @@ fn leading_wildcard_findings(
                 continue;
             }
             let literal = &local[token.start..token.end];
+            // What follows the first quote, whatever the prefix: `E'`, `N'` or `U&'`.
             let content = literal
-                .strip_prefix('E')
-                .or_else(|| literal.strip_prefix('e'))
-                .unwrap_or(literal);
-            let content = content.trim_matches('\'');
+                .split_once('\'')
+                .filter(|_| !literal.starts_with('$'))
+                .map_or("", |(_, content)| content);
             if content.starts_with('%') || content.starts_with('_') {
                 let before = &upper[..token.start.min(upper.len())];
                 if has_word(before, "LIKE") || has_word(before, "ILIKE") {

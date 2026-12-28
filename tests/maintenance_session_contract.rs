@@ -27,6 +27,10 @@ use std::time::{Duration, Instant};
 /// sleeps once.
 const REBUILD: Duration = Duration::from_millis(12 * 50);
 
+/// Makes every row sleep so long that a rebuild takes a minute. A test that cuts
+/// one short then has time to do it, on a slow machine too.
+const SLOWER: &str = "SET ignatius_test.nap = '5'";
+
 fn target() -> Option<ConnectionTarget> {
     let uri = std::env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
     if uri.is_empty() {
@@ -46,7 +50,7 @@ fn target() -> Option<ConnectionTarget> {
 
 async fn open(target: &ConnectionTarget) -> Session {
     tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(60),
         session::connect(target, Duration::ZERO),
     )
     .await
@@ -71,9 +75,12 @@ async fn slow_fixture() -> Option<Session> {
     let session = open(&target()?).await;
     run(
         &session,
-        "CREATE FUNCTION pg_temp.slow_key(value integer) RETURNS integer \
-         LANGUAGE plpgsql IMMUTABLE AS \
-         $$ BEGIN PERFORM pg_catalog.pg_sleep(0.05); RETURN value; END $$; \
+        "SET ignatius_test.nap = '0.05'; \
+         CREATE FUNCTION pg_temp.slow_key(value integer) RETURNS integer \
+         LANGUAGE plpgsql IMMUTABLE AS $$ BEGIN \
+         PERFORM pg_catalog.pg_sleep( \
+             pg_catalog.current_setting('ignatius_test.nap')::double precision); \
+         RETURN value; END $$; \
          CREATE TEMP TABLE slow_maintenance (id integer); \
          INSERT INTO slow_maintenance SELECT generate_series(1, 12); \
          CREATE INDEX slow_maintenance_key ON slow_maintenance (pg_temp.slow_key(id))",
@@ -111,16 +118,17 @@ async fn maintenance_runs_for_as_long_as_its_own_session_allows() {
     let before = index_file(&session).await;
 
     // A limit shorter than the rebuild ends it, and is reported beforehand.
+    run(&session, SLOWER).await;
     session
-        .set_session_timeout(SessionTimeoutKind::Statement, Duration::from_millis(200))
+        .set_session_timeout(SessionTimeoutKind::Statement, Duration::from_secs(2))
         .await
         .expect("the limit is set");
     let limits = session.maintenance_limits().await.expect("limits are read");
-    assert_eq!(limits.statement_timeout, "200ms");
+    assert_eq!(limits.statement_timeout, "2s");
     let stopped = session
         .execute_maintenance_cancellable(&reindex(), &never)
         .await
-        .expect_err("the rebuild outlasts 200 ms");
+        .expect_err("the rebuild outlasts two seconds");
     assert_eq!(stopped.kind, DiagnosticKind::Cancelled);
     assert!(
         stopped.headline.contains("statement timeout"),
@@ -134,6 +142,7 @@ async fn maintenance_runs_for_as_long_as_its_own_session_allows() {
         .set_session_timeout(SessionTimeoutKind::Statement, Duration::ZERO)
         .await
         .expect("the limit is lifted");
+    run(&session, "SET ignatius_test.nap = '0.05'").await;
     let started = Instant::now();
     session
         .execute_maintenance_cancellable(&reindex(), &never)
@@ -202,8 +211,10 @@ async fn running_and_waiting_maintenance_can_both_be_cancelled() {
     let Some(session) = slow_fixture().await else {
         return;
     };
+    let observer = open(&target().expect("the fixture has a target")).await;
     let session = Arc::new(session);
     let before = index_file(&session).await;
+    run(&session, SLOWER).await;
     let start = |cancellation: &StatementCancellation| {
         let (session, cancellation) = (Arc::clone(&session), cancellation.clone());
         tokio::spawn(async move {
@@ -215,7 +226,15 @@ async fn running_and_waiting_maintenance_can_both_be_cancelled() {
 
     let running = StatementCancellation::new();
     let first = start(&running);
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    let rebuilding = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE pid = {} AND wait_event = 'PgSleep'",
+        session.info().backend_pid
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while run(&observer, &rebuilding).await.as_deref() != Some("1") {
+        assert!(Instant::now() < deadline, "the rebuild never started");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     // The session is busy, so the limits are not guessed at.
     assert_eq!(
         session.maintenance_limits().await,

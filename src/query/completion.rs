@@ -581,7 +581,12 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
         while token_index < syntax.len() && syntax[token_index].end <= i {
             token_index += 1;
         }
-        if let Some(token) = syntax.get(token_index).filter(|token| token.start == i) {
+        // The name of a `:name` is read by itself: after the colon of a slice
+        // such as `a[1:n]` it is a column.
+        if let Some(token) = syntax
+            .get(token_index)
+            .filter(|token| token.start == i && bytes[i] != b':')
+        {
             let kind = match token.kind {
                 TokenKind::Literal | TokenKind::Comment => LexemeKind::Protected,
                 TokenKind::Identifier if !sql[token.start..token.end].starts_with('$') => {

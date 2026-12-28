@@ -69,8 +69,9 @@ then, and `null` in JSON, never zero.
 - **Other databases.** `wal-stats` names the oldest table, and `maintain progress`
   the table it works on, only in the connected database.
 - **Objects dropped while a report reads them.** They are left out. When PostgreSQL
-  raises an error instead of giving no answer, the report ends with that error.
-  Running it again works.
+  raises an error instead of giving no answer, the catalogue is read again, up to 10
+  times. An object that is missing twice in a row is damage to the catalogue, and the
+  report ends with the error. Your own statements are never sent again.
 - **A part that failed.** When one of the queries behind `index-advisor`,
   `wal-stats` or `pool-stats` fails, the rest is still shown. That part reads
   `Not available` with the reason. In JSON it is `null`, and `not_available`
@@ -106,6 +107,14 @@ then, and `null` in JSON, never zero.
   page. `--after` takes the key of the last row, and with `--sort` that row must
   still exist. Paging is refused when `extra_float_digits` or `DateStyle` makes
   the session round a value it would continue from.
+  A table with inheritance children can hold one key several times. Its cursor also
+  has `tableoid` and `ctid`, and `--after` takes all of them, as in
+  `--after '2,16400,(0,1)'`. The key alone is refused when several rows have it. Before
+  PostgreSQL 18 a child row can have no key: write it as `null`. A role with `SELECT`
+  on the columns but not on the table cannot read `tableoid` and `ctid`. It pages by
+  the key, and gets no cursor where several rows share it or it is `NULL`. An `UPDATE` moves a row to
+  another `ctid`. In a foreign child whose rows have no `ctid`
+  of their own, rows with the same key can still be missed.
 - **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a
   view, with only a warning. If you named it, the exit code is `7`. For the whole
   database it is `0`, and the message says that tables were skipped.
@@ -689,8 +698,12 @@ Deliberate differences:
 
 ## SQL buffer formatting
 
-The full-screen editor exposes local formatting through `Ctrl+Shift+F`,
-`Ctrl+K q`, and the command palette. Plain mode exposes the same operation as
+The full-screen editor exposes local formatting through `Ctrl+K q`, the command
+palette, and `Ctrl+Shift+F` where the terminal sends it. GNOME Terminal, Xfce
+Terminal and Konsole keep that key for their own search, and a terminal without the
+Kitty keyboard protocol sends it as `Ctrl+F`, which opens Find. `Ctrl+Shift+D` for
+Duplicate line also needs that protocol; without it use the command palette or bind
+`duplicate-line` to another key. Plain mode exposes the same operation as
 `\format` before the pending statement is terminated. The formatter is
 PostgreSQL-aware but intentionally lexical and conservative: major clauses,
 boolean predicates and eligible top-level lists receive deterministic,
@@ -1047,7 +1060,8 @@ that backend's physical temporary schema. PostgreSQL metadata supplies the
 relation kind, read and update privileges, columns and primary-key membership.
 Only ordinary and partitioned tables with all primary-key columns
 projected and non-NULL in the selected row are eligible; a primary-key cell is
-not an editable target.
+not an editable target. A table with inheritance children is refused, because a
+child can hold the same key; a partitioned table is not.
 
 Joins, subqueries, CTEs, expressions, set operations, views, missing keys,
 read-only sessions and production-classified connections are refused. The
@@ -1350,23 +1364,45 @@ cancel the command, then waits for its answer:
 - `runbook` still writes its report, with the remaining cells as skipped. What
   earlier cells changed stays.
 - `export --output` leaves the rows it received in the `.partial` file.
-- After `export` starts to print, `Ctrl+C` ends the printing, also with exit `8`.
+- `export` to standard output prints nothing more. When some of the result is
+  printed already, the message says so.
 
-`Ctrl+C` during `restore-drill` ends the client, and PostgreSQL finishes the
-statement that is running. The scratch database can stay behind.
+`Ctrl+C` during `restore-drill` ends `pg_restore` and drops the scratch database,
+then exits `8`. It drops only the database that this run created, which it knows
+by its identity and not only by its name. When another session renamed that
+database, it stays and the message gives its new name. With `--keep` it stays, half
+restored.
+A second `Ctrl+C` stops waiting for the drop. When the drop is not confirmed, the
+message names the database and the statement that drops it. A client that is
+killed, or that loses its terminal, can still leave the database behind.
 
-`ignatius listen` waits for `--timeout` seconds, 10 by default, and then writes
-what arrived. It does that however the wait ended, and the exit code says how:
+`ignatius listen` waits for `--timeout` seconds, 10 by default, and writes each
+notification as it arrives, to standard output or to the `--output` file. The exit
+code says how the wait ended:
 
 - **Exit `0`**: it listened for the whole time.
 - **Exit `8`**: `Ctrl+C` ended the wait early.
 - **Exit `4`**: the server closed the connection, or did not answer within the
   connect timeout when the wait ended. Notifications may be missing, and
   PostgreSQL does not repeat them.
+- **Exit `9`**: some are missing, because the program that reads the output was
+  slower than the sender. Up to 10000 wait for it. Beyond that the oldest are
+  dropped, and a warning says how many and where.
 
-It keeps only the newest 500 notifications and does not say when it dropped older
-ones. The table escapes control characters in a payload. `jsonl` and `plain` give
+A path that cannot be written is refused with exit `2` before it connects. The table escapes control characters in a payload. `jsonl` and `plain` give
 the payload exactly, so read them with a program rather than in a terminal.
+
+Quitting the workbench does not stop work on the server. While your own work runs
+there, the first quit therefore stays, says what still runs and how to cancel it,
+and says that the server may still finish it. A second quit in a row always leaves
+at once, also when the connection hangs. `Esc` or a click only closes the question.
+Any other key closes it and does its usual work, and the end of the work closes it
+too. A terminal sends a held key as many presses, so holding `Ctrl+Q` leaves. The
+question covers a statement, a plan, a benchmark, a maintenance command, an import
+and a transaction command. It also covers a routine call, a page of the data browser
+and an analyzed plan comparison while their screen is open. It does not cover the
+client's own reads, such as the object tree and completion. A closed terminal window and `SIGTERM` leave
+without a question, and plain mode does not ask.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. A statement that is not a read
@@ -1388,7 +1424,7 @@ executes `ROLLBACK` before releasing the session so nothing commits. Failed
 cancel delivery keeps cancellation pending so `Ctrl+C` can be retried; the
 benchmark overlay stays open (`Esc` waits) until the run reports (or the
 connection is lost), so no benchmark can be left running unseen behind a closed
-overlay. Quitting Ignatius stops later runs, but a statement already executing
+overlay. Quitting Ignatius, which asks first, stops later runs, but a statement already executing
 may still finish on the server. An analysed plan comparison (`EXPLAIN ANALYZE` in plan
 diff) takes the session the same way and refuses to start inside a transaction
 for the same reason. On a production connection it is refused for a statement that
@@ -1568,10 +1604,13 @@ preview.
 `ignatius import` reads a file as it sends it, so the size of the file is not
 limited by memory. Two reads do hold everything in memory: an import from a pipe,
 and the preview of the import wizard. `ignatius export --output` writes as it
-receives. An export to standard output holds the whole result first, so that a
-script never reads half of one as if it were complete: use `--output` for a
-large one. When the program reading an export stops early, as `head` does, the
-exit code is `0`.
+receives, and so does an export to standard output. **A script that reads one from
+a pipe must check the exit code**: an export that fails after it began to print
+leaves a part of the result there, and says so. A result under 64 KiB is printed
+whole or not at all, and `--output` gives its file the final name only when it is
+complete. A slow reader keeps the query open on the server, where
+`statement_timeout` counts that time too. When the program reading an export stops
+early, as `head` does, the query still runs to its end and the exit code is `0`.
 
 `ignatius export` takes one query or one table. Text that opens with `SELECT`,
 `WITH`, `VALUES (` or `TABLE name`, in any case and behind comments or
@@ -1869,10 +1908,10 @@ exclusively owned partial as they arrive. A zero-byte result reserves the
 file on confirmed success. The final name is published after PostgreSQL
 confirms the same request's command completion and readiness, and the
 file is flushed and synced. Individual COPY frames and buffers use memory.
-The stdout route buffers the payload until the same confirmation.
+The stdout route prints as it receives and holds back the last part, up
+to 64 KiB, until the same confirmation.
 
-A server failure keeps stdout empty and preserves any existing final
-file. After data has arrived, the named route retains the partial and
+A server failure preserves any existing final file. After data has arrived, the named route retains the partial and
 reports its path for inspection. The diagnostic retains SQLSTATE when
 available and omits server-controlled text that could contain result
 values or query inputs.
@@ -2229,8 +2268,8 @@ ASCII separators when colour or Unicode styling is unavailable.
 
 ## SQL buffer formatting
 
-The interactive editor supports local formatting through `Ctrl+Shift+F`,
-`Ctrl+K q`, and the command palette. Plain mode exposes the same operation as
+The interactive editor supports local formatting through `Ctrl+K q`,
+`Ctrl+Shift+F`, and the command palette. Plain mode exposes the same operation as
 `\\format` while a statement is pending. The formatter is lexical and
 conservative: it lays out major clauses, predicates, joins, and eligible lists,
 but never changes keyword case, literal bytes, quoted identifiers, dollar-body
@@ -2353,11 +2392,13 @@ The presentation layer paints surfaces across a three-level elevation ladder:
 `Surface` (base canvas), `SurfacePane` (pane interior) and `SurfaceOverlay`
 (dialogs, prompts, palette and completion popups). Four colour depths are
 supported: `TrueColor` (24-bit direct RGB), `Indexed256` (quantized 256-colour
-cube and grayscale), `Basic16` (standard ANSI 16-colour table) and `None`
+cube and grayscale), `Basic16` (the terminal's own foreground, red and blue) and `None`
 (monochrome / modifier-only). Depth can be selected via `--color-depth` or
 `[ui] color-depth`. At `Basic16` and `None`, background surfaces remain
 unpainted so cells inherit the terminal's own background, with semantic meaning
-carried through borders, text modifiers and words.
+carried through borders, text modifiers and words. `Basic16` is the same in every
+theme and readable on black and on white. It was looked at in xterm 390 on Ubuntu
+24.04 with both backgrounds, under Xvfb; a light Windows console was not.
 
 The Session / Switch theme palette entry cycles the validated catalog without
 writing files or changing connection/query state. Direct bindings preserve input
@@ -2478,6 +2519,14 @@ read/write safety contract:
   `snapshot check --fail-on <breaking|warning|any|never>`, `runbook` write-guard
   refusal or `@expect-rows` mismatch) return exit code `1` (`ExitCode::Findings`)
   alongside structured `table`, `plain`, `json`, or `markdown` output.
+- **Snapshot limits.** A snapshot keeps at most 500 tables, views, sequences and
+  enum types each, 5000 columns, 5000 constraints, 2000 indexes and 1000 policies.
+  A comparison with a snapshot that reached a limit is incomplete: the report says
+  so (`incomplete` in `plain` and `json`), and `snapshot check` exits with `1`
+  unless `--fail-on never` is given. An object beyond the limit is not compared and
+  can look dropped or added. For a larger database, make a baseline for each schema
+  with `snapshot capture --schema` and check against that. The workbench overlay has
+  no schema filter.
 
 ## Structured values, plan history and fleet health
 
@@ -2500,7 +2549,8 @@ read/write safety contract:
 
 | Platform | Status |
 | --- | --- |
-| macOS on Apple silicon | Hosted tests and the source-built Warp renderer passed. Two exact archived builds replaced one another and rolled back in an isolated install path. Signed Warp hand use remains open. |
+| macOS on Apple silicon | Hosted tests and the source-built Warp renderer passed. Two exact archived builds replaced one another and rolled back in an isolated install path. Since 27 December 2026 the hosted tests run here only when started by hand, before a release. Signed Warp hand use remains open. |
+| macOS on Intel, GitHub `macos-26-intel` runner | The tests of every pull request and every commit of `main` run here since 27 December 2026. No archive is built for it, but the one for Apple silicon is built on it. |
 | Windows, GitHub `windows-latest` runner | Windows Server 2025 build/tests/startup/refusal passed. Native Windows Terminal and ConPTY restoration passed all 24 Guard cases. Windows 11 hand use remains open. |
 | Linux, GitHub-hosted runners | Platform tests use `ubuntu-24.04`. PostgreSQL 14-18 and the Unix-socket contract run on `ubuntu-latest`. The archived x64 client passed automated install and rollback. Desktop hand use remains open. |
 | Linux arm64, local containers | Clean `871db73` passed pinned Rust 1.97.1 library/socket/PTY checks and Rust 1.90 compilation; later CLI/export/help changes and native hand use remain open. |
@@ -2514,8 +2564,8 @@ assertion remains in the explicit-dispatch ConPTY diagnostic workflow; product
 CI passing does not close native restoration acceptance.
 
 Claims are stated by runner rather than by target triple, because the runner is
-what was actually exercised. Cross-architecture builds are release work, and the
-test version `0.1.0-rc.1` is the only one published. The target matrix below is
+what was actually exercised. Cross-architecture builds are release work, and only
+test versions are published so far. The target matrix below is
 the separate packaging contract; its rows are not runtime or installation
 evidence until a workflow run and the relevant platform checks are retained.
 
@@ -2525,12 +2575,12 @@ The non-publishing release workflow defines the first archive targets. A target
 is not inferred from the host that verifies it, and a target outside this table
 has no release artefact claim.
 
-The published archives of `0.1.0-rc.1` are build `ci/51764200261-1`. On hosted
+The published archives of `0.1.0-rc.2` are build `ci/52169787512-1`. On hosted
 runners they passed the installation and rollback checks for all three targets,
 and their repeat builds matched byte for byte. The published Linux archive also
 passed 21 spot checks against PostgreSQL 18.7 and 14.25.
-[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1) and
-[evidence](../../release-evidence/runs/0.1.0-rc.1/51764200261-1/release-record.json).
+[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2) and
+[evidence](../../release-evidence/runs/0.1.0-rc.2/52169787512-1/release-record.json).
 Hand use on the three systems is still open, as the table says.
 
 The 20 November rehearsal bound source `5e5712a` and build `ci/44721590021-1`.
@@ -2543,7 +2593,7 @@ and [exact rehearsal](https://github.com/tkomane/ignatius/actions/runs/447215900
 
 | Target triple | Archive format | Workflow runner | Evidence class | Current state |
 | --- | --- | --- | --- | --- |
-| `aarch64-apple-darwin` | `tar.gz` | `macos-latest` | Hosted packaging and runtime, native archive checks | macOS 27.2.1 arm64 verified TLS, cancellation recovery, and installed Warp OSC 11/`--plain`/mode restoration against PostgreSQL 18.7. A separate hosted Warp source renderer displayed a live result and restored the shell. Human hand use in installed Warp and VoiceOver auditory review remain open |
+| `aarch64-apple-darwin` | `tar.gz` | Built on `macos-26-intel`, run on `macos-latest` | Hosted packaging and runtime, native archive checks | macOS 27.2.1 arm64 verified TLS, cancellation recovery, and installed Warp OSC 11/`--plain`/mode restoration against PostgreSQL 18.7. A separate hosted Warp source renderer displayed a live result and restored the shell. Human hand use in installed Warp and VoiceOver auditory review remain open |
 | `x86_64-pc-windows-msvc` | `zip` | `windows-latest` | Hosted packaging, runtime and live archive checks | Windows Server 2025 x64 verified TLS against PostgreSQL 17.12. Native Windows 11 Terminal restored its cursor and console modes after running the same x64 archive under emulation. Windows Terminal hand use remains open |
 | `x86_64-unknown-linux-gnu` | `tar.gz` | `ubuntu-24.04` | Hosted packaging and runtime, emulated live archive checks | Ubuntu 24.04.5 x86-64 under emulation verified TLS, consecutive cancellations and PTY restoration against PostgreSQL 18.7. The archive requires `GLIBC_2.39` symbols. Linux desktop hand use remains open |
 

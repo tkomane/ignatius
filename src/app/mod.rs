@@ -21,6 +21,7 @@ pub mod discovery;
 pub mod editor;
 pub mod grid;
 pub mod inspect;
+pub mod list_window;
 pub mod message;
 pub mod model;
 pub mod palette;

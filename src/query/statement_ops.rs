@@ -2,10 +2,10 @@
 
 use crate::query::format::{MAX_FORMAT_BYTES, format_sql};
 use crate::query::highlight::{TokenKind, is_word_byte, tokens};
-use crate::query::identifiers::{is_identifier_start, unquoted_identifier_end};
+use crate::query::identifiers::unquoted_identifier_end;
+use crate::query::lexer;
 use crate::query::statements::{
-    Statement, ends_in_line_comment, legacy_reading, skip_block_comment, skip_dollar_quoted,
-    skip_double_quoted, skip_line_comment, skip_single_quoted, statement_at, terminated,
+    Statement, ends_in_line_comment, legacy_reading, statement_at, terminated,
 };
 use std::ops::Range;
 
@@ -499,6 +499,57 @@ impl StatementOpError {
     }
 }
 
+/// `text` with every line break between its pieces written as `eol` followed by
+/// `indent`, and no white space left at the end of those lines. A break inside a
+/// string, a quoted name, a dollar body or a comment is part of it and stays as
+/// it was typed: adding to it would change what the server is sent.
+///
+/// Returns the text and, for the offset `at` in `text`, the offset in it.
+fn relined(text: &str, eol: &str, indent: &str, at: usize) -> (String, usize) {
+    let mut out = String::with_capacity(text.len() + indent.len());
+    out.push_str(indent);
+    let mut mapped = None;
+    for piece in lexer::lexemes(text) {
+        let raw = &text[piece.start..piece.end];
+        if piece.kind != lexer::Kind::Space {
+            if (piece.start..piece.end).contains(&at) {
+                mapped = Some(out.len() + (at - piece.start));
+            }
+            out.push_str(raw);
+            continue;
+        }
+        for (offset, c) in raw.char_indices() {
+            if c == '\n' {
+                out.truncate(out.trim_end_matches([' ', '\t', '\r']).len());
+            }
+            // Taken before the break is written, so that a caret at the end of
+            // a line stays in front of the whole of `eol`, never inside it.
+            if piece.start + offset == at {
+                mapped = Some(out.len());
+            }
+            if c == '\n' {
+                out.push_str(eol);
+                out.push_str(indent);
+            } else {
+                out.push(c);
+            }
+        }
+    }
+    let mapped = mapped.unwrap_or(out.len()).min(out.len());
+    (out, mapped)
+}
+
+/// The offset `at` in the text a rewrite left, moved back where it would split
+/// a character or a Windows line break.
+fn kept_caret(at: usize, text: &str) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) || (text[..at].ends_with('\r') && text[at..].starts_with('\n'))
+    {
+        at -= 1;
+    }
+    at
+}
+
 /// Formats only the statement under `cursor`, leaving neighbors untouched.
 pub fn format_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES.min(MAX_FORMAT_BYTES) {
@@ -512,12 +563,7 @@ pub fn format_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, St
 
     let (replacement, mapped_rel_cursor) =
         if original_slice.contains("\r\n") || sql.contains("\r\n") {
-            let crlf_text = formatted.text.replace('\n', "\r\n");
-            let extra_cr = formatted.text[..formatted.cursor.min(formatted.text.len())]
-                .bytes()
-                .filter(|&b| b == b'\n')
-                .count();
-            (crlf_text, formatted.cursor + extra_cr)
+            relined(&formatted.text, "\r\n", "", formatted.cursor)
         } else {
             (formatted.text, formatted.cursor)
         };
@@ -970,19 +1016,8 @@ fn wrap_query_statement_at(
         _ => {}
     }
 
-    let trimmed_body = body.trim();
-    let indented_body = trimmed_body
-        .lines()
-        .map(|line| {
-            let line = line.trim_end_matches('\r');
-            if line.trim().is_empty() {
-                String::new()
-            } else {
-                format!("  {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(eol);
+    let trimmed_body = lexer::trim(body);
+    let (indented_body, _) = relined(trimmed_body, eol, "  ", 0);
 
     let (replacement, relative_cursor) = match kind {
         WrapKind::Cte => (
@@ -1761,39 +1796,10 @@ fn split_leading_line_comments(slice: &str) -> (&str, &str) {
 }
 
 fn first_sql_keyword(body: &str) -> Option<&str> {
-    let bytes = body.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else if bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-') {
-            i = skip_line_comment(body, i);
-        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i += 2;
-            let mut depth = 1usize;
-            while i < bytes.len() && depth > 0 {
-                if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i] == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-        } else if bytes[i] == b'(' {
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    let start = i;
-    if start >= bytes.len() {
-        return None;
-    }
-    let end = unquoted_identifier_end(bytes, start);
-    (end > start).then(|| &body[start..end])
+    lexer::lexemes(body)
+        .find(|piece| !is_trivia(piece.kind) && &body[piece.start..piece.end] != "(")
+        .filter(|piece| piece.kind == lexer::Kind::Word)
+        .map(|piece| &body[piece.start..piece.end])
 }
 
 /// Extracts the active statement under `cursor` for value-free OSC 52 confirmation.
@@ -1835,93 +1841,25 @@ struct TopToken<'a> {
 }
 
 fn scan_top_level_tokens(slice: &str) -> Vec<TopToken<'_>> {
-    let bytes = slice.as_bytes();
     let mut out = Vec::new();
     let mut depth = 0usize;
-    let mut i = 0usize;
 
-    while i < bytes.len() {
-        let b = bytes[i];
-        match b {
-            b'\'' => i = skip_single_quoted(slice, i),
-            b'e' | b'E'
-                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
-            {
-                i = skip_single_quoted(slice, i + 1);
-            }
-            b'"' => i = skip_double_quoted(slice, i),
-            b'$' => {
-                let after = skip_dollar_quoted(slice, i);
-                if after > i {
-                    i = after;
-                } else {
-                    let mut j = i + 1;
-                    while j < bytes.len() && bytes[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    if depth == 0 {
-                        let end = j.max(i + 1);
-                        out.push(TopToken {
-                            start: i,
-                            end,
-                            text: &slice[i..end],
-                        });
-                    }
-                    i = j.max(i + 1);
-                }
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(slice, i),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(slice, i),
-            b'(' | b'[' => {
-                depth += 1;
-                i += 1;
-            }
-            b')' | b']' => {
-                depth = depth.saturating_sub(1);
-                i += 1;
-            }
-            c if c.is_ascii_whitespace() => i += 1,
-            c if c.is_ascii_digit() => {
-                let mut j = i;
-                while j < bytes.len()
-                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'.' || bytes[j] == b'_')
-                {
-                    j += 1;
-                }
-                if depth == 0 {
-                    out.push(TopToken {
-                        start: i,
-                        end: j,
-                        text: &slice[i..j],
-                    });
-                }
-                i = j;
-            }
-            c if is_word_byte(c) => {
-                let end = unquoted_identifier_end(bytes, i);
-                if depth == 0 && end > i {
-                    out.push(TopToken {
-                        start: i,
-                        end,
-                        text: &slice[i..end],
-                    });
-                }
-                i = end.max(i + 1);
-            }
-            _ => {
-                let mut next = i + 1;
-                while next < bytes.len() && !slice.is_char_boundary(next) {
-                    next += 1;
-                }
-                if depth == 0 {
-                    out.push(TopToken {
-                        start: i,
-                        end: next,
-                        text: &slice[i..next],
-                    });
-                }
-                i = next;
-            }
+    for piece in lexer::lexemes(slice) {
+        let text = &slice[piece.start..piece.end];
+        match (piece.kind, text) {
+            (kind, _) if is_trivia(kind) => {}
+            (
+                lexer::Kind::String | lexer::Kind::QuotedIdentifier | lexer::Kind::DollarQuoted,
+                _,
+            ) => {}
+            (_, "(" | "[") => depth += 1,
+            (_, ")" | "]") => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(TopToken {
+                start: piece.start,
+                end: piece.end,
+                text,
+            }),
+            _ => {}
         }
     }
     out
@@ -2035,7 +1973,7 @@ pub fn toggle_statement_limit_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -2110,7 +2048,7 @@ pub fn wrap_statement_in_transaction_at(
         stmt.end
     };
 
-    let trimmed_body = body.trim();
+    let trimmed_body = lexer::trim(body);
     let closed_body = terminated(trimmed_body, eol);
     let replacement = format!("{leading_comments}BEGIN;{eol}{closed_body}{eol}ROLLBACK;");
     ensure_post_edit_within_limit(sql.len(), range_end - stmt.start, replacement.len())?;
@@ -2123,20 +2061,15 @@ pub fn wrap_statement_in_transaction_at(
     })
 }
 
-fn should_insert_space_around_block_comment(prev: Option<u8>, next: Option<u8>) -> bool {
-    let (Some(p), Some(n)) = (prev, next) else {
-        return false;
-    };
-    if p.is_ascii_whitespace() || n.is_ascii_whitespace() {
-        return false;
-    }
-    ((is_word_byte(p) || p.is_ascii_digit()) && (is_word_byte(n) || n.is_ascii_digit()))
-        || (p == b'-' && n == b'-')
-        || (p == b'/' && n == b'*')
+/// Whether two characters that were held apart by a comment must stay apart.
+fn needs_space(prev: Option<char>, next: Option<char>) -> bool {
+    let apart = |c: char| (c.is_ascii() && lexer::is_space(c as u8)) || "(),;[]".contains(c);
+    matches!((prev, next), (Some(p), Some(n)) if !apart(p) && !apart(n))
 }
 
 /// Removes `--` line comments and nested `/* ... */` block comments from the
 /// active SQL statement while preserving strings, identifiers, and dollar quotes.
+/// A line that held nothing but comments goes with them.
 pub fn strip_statement_comments_at(
     sql: &str,
     cursor: usize,
@@ -2146,127 +2079,65 @@ pub fn strip_statement_comments_at(
     }
     let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
     let slice = &sql[stmt.start..stmt.end];
-    let eol = if slice.contains("\r\n") || sql.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
 
-    let bytes = slice.as_bytes();
-    let mut lines: Vec<String> = Vec::new();
-    let mut cur_line = String::new();
-    let mut line_had_comment = false;
-    let mut line_had_non_ws = false;
-    let mut i = 0usize;
+    let mut out = String::with_capacity(slice.len());
+    // The line being written: where it starts, and what it has held.
+    let mut line_start = 0usize;
+    let mut had_comment = false;
+    let mut had_code = false;
 
-    let flush_line = |lines: &mut Vec<String>,
-                      cur: &mut String,
-                      had_comment: &mut bool,
-                      had_non_ws: &mut bool| {
-        if *had_comment {
-            while cur.ends_with([' ', '\t', '\r']) {
-                cur.pop();
-            }
-            if !*had_non_ws && cur.is_empty() {
-                cur.clear();
-                *had_comment = false;
-                *had_non_ws = false;
-                return;
-            }
-        } else if cur.ends_with('\r') {
-            cur.pop();
-        }
-        lines.push(std::mem::take(cur));
-        *had_comment = false;
-        *had_non_ws = false;
-    };
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' => {
-                let end = skip_single_quoted(slice, i);
-                let seg = &slice[i..end];
-                push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
-                i = end;
-            }
-            b'e' | b'E'
-                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
-            {
-                let end = skip_single_quoted(slice, i + 1);
-                let seg = &slice[i..end];
-                push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
-                i = end;
-            }
-            b'"' => {
-                let end = skip_double_quoted(slice, i);
-                let seg = &slice[i..end];
-                push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
-                i = end;
-            }
-            b'$' => {
-                let after = skip_dollar_quoted(slice, i);
-                if after > i {
-                    let seg = &slice[i..after];
-                    push_multiline_literal(&mut lines, &mut cur_line, seg, &mut line_had_non_ws);
-                    i = after;
-                } else {
-                    cur_line.push('$');
-                    line_had_non_ws = true;
-                    i += 1;
+    for piece in lexer::lexemes(slice) {
+        let text = &slice[piece.start..piece.end];
+        match piece.kind {
+            lexer::Kind::Space => {
+                for (offset, c) in text.char_indices() {
+                    let ends_line = c == '\n'
+                        || (c == '\r'
+                            && slice.as_bytes().get(piece.start + offset + 1) != Some(&b'\n'));
+                    if !ends_line {
+                        out.push(c);
+                        continue;
+                    }
+                    if had_comment && !had_code {
+                        out.truncate(line_start);
+                    } else {
+                        if had_comment {
+                            let cr = out.ends_with('\r');
+                            out.truncate(out.trim_end_matches([' ', '\t', '\r']).len());
+                            if cr {
+                                out.push('\r');
+                            }
+                        }
+                        out.push(c);
+                        line_start = out.len();
+                    }
+                    had_comment = false;
+                    had_code = false;
                 }
             }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                line_had_comment = true;
-                while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
-                    i += 1;
+            lexer::Kind::LineComment => had_comment = true,
+            lexer::Kind::BlockComment => {
+                had_comment = true;
+                if needs_space(out.chars().next_back(), slice[piece.end..].chars().next()) {
+                    out.push(' ');
                 }
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                line_had_comment = true;
-                let end = skip_block_comment(slice, i);
-                let prev_byte = cur_line.as_bytes().last().copied();
-                let next_byte = bytes.get(end).copied();
-                if should_insert_space_around_block_comment(prev_byte, next_byte) {
-                    cur_line.push(' ');
-                }
-                i = end;
-            }
-            b @ (b'\n' | b'\r') if b == b'\n' || bytes.get(i + 1) != Some(&b'\n') => {
-                flush_line(
-                    &mut lines,
-                    &mut cur_line,
-                    &mut line_had_comment,
-                    &mut line_had_non_ws,
-                );
-                i += 1;
             }
             _ => {
-                let mut next = i + 1;
-                while next < bytes.len() && !slice.is_char_boundary(next) {
-                    next += 1;
-                }
-                let ch_str = &slice[i..next];
-                if !ch_str.trim().is_empty() {
-                    line_had_non_ws = true;
-                }
-                cur_line.push_str(ch_str);
-                i = next;
+                out.push_str(text);
+                had_code = true;
             }
         }
     }
-    flush_line(
-        &mut lines,
-        &mut cur_line,
-        &mut line_had_comment,
-        &mut line_had_non_ws,
-    );
+    if had_comment && !had_code {
+        out.truncate(line_start);
+    }
 
-    let replacement = lines.join(eol).trim().to_owned();
+    let replacement = lexer::trim(&out).to_owned();
     if replacement.is_empty() {
         return Err(StatementOpError::NoStatement);
     }
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(StatementEdit {
         range: stmt.start..stmt.end,
         replacement,
@@ -2275,130 +2146,42 @@ pub fn strip_statement_comments_at(
     })
 }
 
-fn push_multiline_literal(
-    lines: &mut Vec<String>,
-    cur_line: &mut String,
-    seg: &str,
-    line_had_non_ws: &mut bool,
-) {
-    *line_had_non_ws = true;
-    let parts: Vec<&str> = seg.split('\n').collect();
-    if parts.len() == 1 {
-        cur_line.push_str(seg);
-        return;
-    }
-    for (idx, part) in parts.iter().enumerate() {
-        let cleaned = part.trim_end_matches('\r');
-        if idx == 0 {
-            cur_line.push_str(cleaned);
-            lines.push(std::mem::take(cur_line));
-        } else if idx + 1 == parts.len() {
-            cur_line.push_str(cleaned);
-        } else {
-            lines.push(cleaned.to_owned());
-        }
-    }
-}
-
 /// Collapses whitespace outside literals and inline block comments onto one line.
 ///
 /// Refuses `--` line comments and any multi-line literal, identifier, or block
-/// comment that would be corrupted by flattening.
+/// comment that would be corrupted by flattening. A string continued onto a
+/// second line is one of those.
 pub fn minify_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES {
         return Err(StatementOpError::TooLarge);
     }
     let stmt = statement_at(sql, cursor).ok_or(StatementOpError::NoStatement)?;
     let slice = &sql[stmt.start..stmt.end];
-    let bytes = slice.as_bytes();
     let mut out = String::with_capacity(slice.len());
     let mut pending_space = false;
-    let mut i = 0usize;
 
-    let push_protected = |out: &mut String, pending: &mut bool, seg: &str| {
-        if *pending && !out.is_empty() {
-            out.push(' ');
-        }
-        *pending = false;
-        out.push_str(seg);
-    };
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' => {
-                let end = skip_single_quoted(slice, i);
-                let seg = &slice[i..end];
-                if seg.contains('\n') || seg.contains('\r') {
-                    return Err(StatementOpError::CannotMinifyMultilineToken);
-                }
-                push_protected(&mut out, &mut pending_space, seg);
-                i = end;
-            }
-            b'e' | b'E'
-                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
-            {
-                let end = skip_single_quoted(slice, i + 1);
-                let seg = &slice[i..end];
-                if seg.contains('\n') || seg.contains('\r') {
-                    return Err(StatementOpError::CannotMinifyMultilineToken);
-                }
-                push_protected(&mut out, &mut pending_space, seg);
-                i = end;
-            }
-            b'"' => {
-                let end = skip_double_quoted(slice, i);
-                let seg = &slice[i..end];
-                if seg.contains('\n') || seg.contains('\r') {
-                    return Err(StatementOpError::CannotMinifyMultilineToken);
-                }
-                push_protected(&mut out, &mut pending_space, seg);
-                i = end;
-            }
-            b'$' => {
-                let after = skip_dollar_quoted(slice, i);
-                if after > i {
-                    let seg = &slice[i..after];
-                    if seg.contains('\n') || seg.contains('\r') {
-                        return Err(StatementOpError::CannotMinifyMultilineToken);
-                    }
-                    push_protected(&mut out, &mut pending_space, seg);
-                    i = after;
-                } else {
-                    push_protected(&mut out, &mut pending_space, "$");
-                    i += 1;
-                }
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+    for piece in lexer::lexemes(slice) {
+        let text = &slice[piece.start..piece.end];
+        match piece.kind {
+            lexer::Kind::Space => pending_space = !out.is_empty(),
+            lexer::Kind::LineComment => {
                 return Err(StatementOpError::CannotMinifyWithLineComment);
             }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let end = skip_block_comment(slice, i);
-                let seg = &slice[i..end];
-                if seg.contains('\n') || seg.contains('\r') {
+            _ => {
+                if text.contains(['\n', '\r']) {
                     return Err(StatementOpError::CannotMinifyMultilineToken);
                 }
-                push_protected(&mut out, &mut pending_space, seg);
-                i = end;
-            }
-            b if b.is_ascii_whitespace() => {
-                if !out.is_empty() {
-                    pending_space = true;
+                if pending_space {
+                    out.push(' ');
                 }
-                i += 1;
-            }
-            _ => {
-                let mut next = i + 1;
-                while next < bytes.len() && !slice.is_char_boundary(next) {
-                    next += 1;
-                }
-                push_protected(&mut out, &mut pending_space, &slice[i..next]);
-                i = next;
+                pending_space = false;
+                out.push_str(text);
             }
         }
     }
 
     let changed = out != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(out.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &out);
     Ok(StatementEdit {
         range: stmt.start..stmt.end,
         replacement: out,
@@ -2407,56 +2190,41 @@ pub fn minify_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, St
     })
 }
 
+/// Whether a piece is one the server skips between words.
+fn is_trivia(kind: lexer::Kind) -> bool {
+    matches!(
+        kind,
+        lexer::Kind::Space | lexer::Kind::LineComment | lexer::Kind::BlockComment
+    )
+}
+
 fn skip_ws_and_comments(text: &str, mut i: usize) -> usize {
-    let bytes = text.as_bytes();
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else if bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-') {
-            i = skip_line_comment(text, i);
-        } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_block_comment(text, i);
-        } else {
+    while i < text.len() {
+        let piece = lexer::lexeme(text, i);
+        if !is_trivia(piece.kind) {
             break;
         }
+        i = piece.end;
     }
     i
 }
 
 fn skip_balanced_parens(text: &str, start: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    if bytes.get(start) != Some(&b'(') {
+    if text.as_bytes().get(start) != Some(&b'(') {
         return None;
     }
+    let rest = &text[start..];
     let mut depth = 0usize;
-    let mut i = start;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' => i = skip_single_quoted(text, i),
-            b'e' | b'E'
-                if bytes.get(i + 1) == Some(&b'\'') && (i == 0 || !is_word_byte(bytes[i - 1])) =>
-            {
-                i = skip_single_quoted(text, i + 1);
-            }
-            b'"' => i = skip_double_quoted(text, i),
-            b'$' => {
-                let after = skip_dollar_quoted(text, i);
-                i = if after > i { after } else { i + 1 };
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(text, i),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(text, i),
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
-            b')' => {
+    for piece in lexer::lexemes(rest) {
+        match &rest[piece.start..piece.end] {
+            "(" => depth += 1,
+            ")" => {
                 depth -= 1;
-                i += 1;
                 if depth == 0 {
-                    return Some(i);
+                    return Some(start + piece.end);
                 }
             }
-            _ => i += 1,
+            _ => {}
         }
     }
     None
@@ -2670,7 +2438,7 @@ pub fn toggle_statement_distinct_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -2746,7 +2514,7 @@ pub fn toggle_statement_returning_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -2796,7 +2564,7 @@ pub fn wrap_statement_in_do_block_at(
         return Err(StatementOpError::NotWrappableInDoBlock);
     }
 
-    let trimmed_body = body.trim();
+    let trimmed_body = lexer::trim(body);
     if trimmed_body.is_empty() {
         return Err(StatementOpError::NotWrappableInDoBlock);
     }
@@ -2816,18 +2584,7 @@ pub fn wrap_statement_in_do_block_at(
         }
     };
 
-    let mut indented_body = trimmed_body
-        .lines()
-        .map(|line| {
-            let line = line.trim_end_matches('\r');
-            if line.trim().is_empty() {
-                String::new()
-            } else {
-                format!("  {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(eol);
+    let (mut indented_body, _) = relined(trimmed_body, eol, "  ", 0);
     if ends_in_line_comment(trimmed_body) {
         indented_body.push_str(eol);
         indented_body.push_str("  ;");
@@ -2854,112 +2611,26 @@ struct DepthZeroToken {
 }
 
 fn scan_depth_zero_tokens(statement: &str) -> Vec<DepthZeroToken> {
-    let bytes = statement.as_bytes();
     let mut out = Vec::new();
     let mut depth = 0usize;
-    let mut i = 0usize;
 
-    while i < bytes.len() {
-        match bytes[i] {
-            b if b.is_ascii_whitespace() => {
-                i += 1;
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                i = skip_line_comment(statement, i);
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = skip_block_comment(statement, i);
-            }
-            b'\'' => {
-                let end = skip_single_quoted(statement, i);
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end,
-                        word: None,
-                    });
-                }
-                i = end;
-            }
-            b'"' => {
-                let end = skip_double_quoted(statement, i);
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end,
-                        word: None,
-                    });
-                }
-                i = end;
-            }
-            b'$' => {
-                let after = skip_dollar_quoted(statement, i);
-                let end = if after == i { i + 1 } else { after };
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end,
-                        word: None,
-                    });
-                }
-                i = end;
-            }
-            b'(' => {
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end: i + 1,
-                        word: None,
-                    });
-                }
-                depth += 1;
-                i += 1;
-            }
-            b')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end: i + 1,
-                        word: None,
-                    });
-                }
-                i += 1;
-            }
-            b if (b == b'e' || b == b'E') && bytes.get(i + 1) == Some(&b'\'') => {
-                let end = skip_single_quoted(statement, i + 1);
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end,
-                        word: None,
-                    });
-                }
-                i = end;
-            }
-            b if is_identifier_start(b) => {
-                let end = unquoted_identifier_end(bytes, i);
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end,
-                        word: Some(statement[i..end].to_ascii_uppercase()),
-                    });
-                }
-                i = end;
-            }
-            _ => {
-                let ch_len = statement[i..].chars().next().map_or(1, char::len_utf8);
-                let end = i + ch_len;
-                if depth == 0 {
-                    out.push(DepthZeroToken {
-                        start: i,
-                        end,
-                        word: None,
-                    });
-                }
-                i = end;
-            }
+    for piece in lexer::lexemes(statement) {
+        if is_trivia(piece.kind) {
+            continue;
+        }
+        let text = &statement[piece.start..piece.end];
+        if text == ")" {
+            depth = depth.saturating_sub(1);
+        }
+        if depth == 0 {
+            out.push(DepthZeroToken {
+                start: piece.start,
+                end: piece.end,
+                word: (piece.kind == lexer::Kind::Word).then(|| text.to_ascii_uppercase()),
+            });
+        }
+        if text == "(" {
+            depth += 1;
         }
     }
 
@@ -3490,7 +3161,7 @@ pub fn toggle_statement_fetch_first_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -3609,7 +3280,7 @@ pub fn toggle_statement_offset_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {

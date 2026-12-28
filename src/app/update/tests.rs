@@ -7945,7 +7945,10 @@ fn unavailable_palette_searches_explain_their_prerequisite() {
         palette.push(ch);
     }
     let entry = palette.selected_entry().expect("inspect explanation");
-    assert!(entry.detail.contains("retained result rows"), "{entry:?}");
+    assert!(
+        entry.detail.contains("run a query that returns rows"),
+        "{entry:?}"
+    );
 }
 
 #[test]
@@ -8296,8 +8299,7 @@ fn result_grid_controls_are_safe_without_rows_or_without_results_focus() {
     assert!(model.palette.is_none());
     assert!(
         model
-            .result_grid
-            .note
+            .buffer_notice
             .as_deref()
             .is_some_and(|note| note.contains("Run a query"))
     );
@@ -13411,7 +13413,7 @@ fn schema_diagram_requires_usable_connection_or_catalog() {
         "diagram overlay remains closed"
     );
     assert!(
-        model.schema_diagram_notice.is_some(),
+        model.buffer_notice.is_some(),
         "guidance notice informs the operator"
     );
 }
@@ -20126,6 +20128,7 @@ fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
             sort: None,
         }),
         prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
     };
     let mut browse_rs = crate::query::result::ResultSet::new(vec!["id".into()], 50);
     browse_rs.push(vec![crate::query::value::Cell::Text("101".into())]);
@@ -20183,6 +20186,7 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
                 has_prev: false,
                 next_cursor: next.clone(),
                 prev_cursor: None,
+                key_reach: crate::crud::KeyReach::OneRow,
             },
             result_set: crate::query::result::ResultSet::new(columns, 50),
             sql: String::new(),
@@ -20228,13 +20232,26 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
     assert!(next.cursor.is_some());
 
     // Without a key there is nothing to continue from, and the screen says so.
-    let request = model.data_browser_request;
-    answer(&mut model, request, Ok(page(None)));
-    assert!(press(&mut model, 'n').is_none());
-    let status = model
-        .data_browser
-        .and_then(|browser| browser.status_message);
-    assert!(status.is_some_and(|status| status.contains("primary key")));
+    // So it does where rows share a key that the role cannot tell apart, both ways.
+    for (keyed, reason) in [(false, "primary key"), (true, "shared or NULL")] {
+        for (key, side) in [('n', "No next page"), ('p', "No previous page")] {
+            let request = model.data_browser_request;
+            let mut result = page(None);
+            result.page.has_prev = true;
+            if !keyed {
+                result.page.pk_columns.clear();
+            }
+            answer(&mut model, request, Ok(result));
+            assert!(press(&mut model, key).is_none());
+            let status = model
+                .data_browser
+                .as_ref()
+                .and_then(|browser| browser.status_message.clone())
+                .expect("a reason");
+            assert!(status.starts_with(side), "{status}");
+            assert!(status.contains(reason), "{status}");
+        }
+    }
 }
 
 #[test]
@@ -34558,6 +34575,61 @@ fn a_cell_update_refuses_a_primary_key_rounded_by_extra_float_digits() {
 }
 
 #[test]
+fn the_data_browser_drafts_nothing_by_a_key_that_a_child_table_can_repeat() {
+    use crate::crud::KeyReach;
+    for (reach, drafted) in [
+        (KeyReach::OneRow, true),
+        (
+            KeyReach::Shared {
+                nullable: false,
+                addressed: true,
+            },
+            false,
+        ),
+    ] {
+        for (key, refusal) in [
+            (
+                'g',
+                "Cannot draft UPDATE: a child table can hold the same key;",
+            ),
+            (
+                'd',
+                "Cannot draft DELETE: a child table can hold the same key;",
+            ),
+        ] {
+            let mut model = connected();
+            update(&mut model, Message::Action(Action::DataBrowser));
+            let browser = model.data_browser.as_mut().expect("an open browser");
+            browser.loading = false;
+            browser.page = Some(crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns: vec!["id".into()],
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![Some("2".into())]],
+                page_size: 50,
+                has_more: false,
+                has_prev: false,
+                next_cursor: None,
+                prev_cursor: None,
+                key_reach: reach,
+            });
+            update(&mut model, Message::Action(Action::Insert(key)));
+            assert_eq!(model.data_browser.is_none(), drafted, "{key} {reach:?}");
+            assert_eq!(
+                model.editor.text().contains("WHERE \"id\" = '2'"),
+                drafted,
+                "{key} {reach:?}"
+            );
+            if let Some(browser) = &model.data_browser {
+                let status = browser.status_message.as_deref().expect("a reason");
+                assert!(status.starts_with(refusal), "{status}");
+            }
+        }
+    }
+}
+
+#[test]
 fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
     use crate::app::model::MetadataLink;
 
@@ -34585,6 +34657,7 @@ fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
                 has_prev: false,
                 next_cursor: None,
                 prev_cursor: None,
+                key_reach: crate::crud::KeyReach::OneRow,
             },
             result_set,
             sql: String::new(),
@@ -34730,4 +34803,329 @@ fn a_refused_copy_gives_its_real_reason_and_no_invented_size() {
         );
         assert!(!message.contains("bytes"), "{action:?}: {message}");
     }
+}
+
+/// Runs a write from the editor and leaves it in flight.
+fn running_write() -> (Model, JobId) {
+    let mut model = connected();
+    model.keymap_snapshot = crate::ui::Keymap::new().snapshot();
+    model
+        .editor
+        .set_text("INSERT INTO t SELECT 1 FROM pg_sleep(8);");
+    update(&mut model, Message::Action(Action::RunBuffer));
+    let job = model.phase.job().expect("the write is running");
+    (model, job)
+}
+
+fn asked_to_quit(model: &mut Model) {
+    assert!(update(model, Message::Action(Action::Quit)).is_empty());
+    assert!(!model.should_quit, "the first quit left");
+    assert_eq!(model.quit_question, QuitQuestion::Asked);
+}
+
+#[test]
+fn quitting_during_a_statement_asks_once_and_the_second_quit_leaves() {
+    let (mut model, job) = running_write();
+    asked_to_quit(&mut model);
+    let frame = split_frame(&model);
+    for words in [
+        "A statement is still running.",
+        "Press Ctrl+C to cancel it.",
+        "quit again with Ctrl+Q",
+        "The server may still finish it.",
+    ] {
+        assert!(frame.contains(words), "{words}: {frame}");
+    }
+    assert_eq!(model.phase.job(), Some(job), "the statement was touched");
+
+    // What the runtime reports by itself is no answer.
+    update(
+        &mut model,
+        Message::Tick {
+            running_for: Some(Duration::from_millis(90)),
+        },
+    );
+    assert_eq!(model.quit_question, QuitQuestion::Asked);
+
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+    assert!(model.should_quit);
+}
+
+#[test]
+fn the_quit_question_goes_away_when_the_statement_ends() {
+    let (mut model, job) = running_write();
+    asked_to_quit(&mut model);
+    update(
+        &mut model,
+        Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"])),
+    );
+    assert_eq!(model.quit_question, QuitQuestion::Outrun);
+    assert!(!split_frame(&model).contains("still running"));
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit],
+        "nothing runs, so nothing is asked"
+    );
+}
+
+#[test]
+fn another_key_takes_the_quit_question_away_and_still_does_its_work() {
+    let click = Message::Mouse {
+        kind: crate::app::message::MouseKind::Down(crate::app::message::MouseButton::Left),
+        column: 40,
+        row: 4,
+        modifiers: crate::app::message::MouseModifiers::default(),
+        observed_at: None,
+    };
+    for other in [
+        Message::Action(Action::Insert('x')),
+        Message::InputAtSize {
+            action: Action::Insert('x'),
+            columns: 100,
+            rows: 30,
+        },
+        Message::Pasted("x".into()),
+        click,
+    ] {
+        let (mut model, _) = running_write();
+        model.size = (100, 30);
+        let before = model.editor.text().len();
+        asked_to_quit(&mut model);
+        let typed = !matches!(other, Message::Mouse { .. });
+        update(&mut model, other);
+        assert_eq!(model.quit_question, QuitQuestion::Unasked);
+        assert_eq!(model.editor.text().len(), before + usize::from(typed));
+        assert!(!split_frame(&model).contains("still running"));
+        asked_to_quit(&mut model);
+    }
+}
+
+#[test]
+fn cancel_does_what_the_quit_question_says_even_under_another_screen() {
+    for under_help in [false, true] {
+        let (mut model, job) = running_write();
+        model.help_open = under_help;
+        asked_to_quit(&mut model);
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Cancel)),
+            vec![Effect::Cancel { job }]
+        );
+        // The server has not answered, so the statement may still be running.
+        asked_to_quit(&mut model);
+        let frame = split_frame(&model);
+        assert!(frame.contains("Cancellation was requested"), "{frame}");
+        assert!(!frame.contains("to cancel it"), "{frame}");
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Quit)),
+            vec![Effect::Quit]
+        );
+    }
+}
+
+#[test]
+fn a_disconnected_session_never_holds_a_quit() {
+    // The runtime reported the loss: nothing of the user's is in flight.
+    let (mut model, _) = running_write();
+    asked_to_quit(&mut model);
+    update(&mut model, Message::ConnectionLost);
+    assert_eq!(model.quit_question, QuitQuestion::Outrun);
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+
+    // The connection hangs and no report ever comes: the second quit leaves.
+    let (mut model, job) = running_write();
+    let info = model.connection.info().expect("session").clone();
+    model.connection = ConnectionState::Lost {
+        info: Box::new(info),
+    };
+    model.phase = QueryPhase::CancellationRequested { job };
+    asked_to_quit(&mut model);
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+
+    let mut never_connected = Model::new(100);
+    assert_eq!(
+        update(&mut never_connected, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+}
+
+#[test]
+fn every_way_to_quit_asks_and_choosing_it_again_leaves() {
+    use crate::app::palette::{Palette, PaletteCommand};
+
+    // From the palette, which stays open so that Enter answers.
+    let (mut model, _) = running_write();
+    let entry = palette_entries(&model)
+        .into_iter()
+        .find(|entry| entry.command == PaletteCommand::Run(Action::Quit))
+        .expect("Quit is in the palette");
+    model.palette = Some(Palette::new(vec![entry]));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert_eq!(model.quit_question, QuitQuestion::Asked);
+    assert!(split_frame(&model).contains("A statement is still running."));
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::Quit]
+    );
+
+    // While the key guide waits for the second key, and over open screens.
+    let opens: [fn(&mut Model); 4] = [
+        |model| {
+            update(model, Message::Action(Action::BeginPrefix));
+        },
+        |model| {
+            update(model, Message::Action(Action::FindInBuffer));
+        },
+        |model| {
+            update(model, Message::Action(Action::ToggleHelp));
+        },
+        |model| {
+            update(model, Message::Action(Action::SqlRunbook));
+        },
+    ];
+    for open in opens {
+        let (mut model, _) = running_write();
+        open(&mut model);
+        asked_to_quit(&mut model);
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Quit)),
+            vec![Effect::Quit]
+        );
+    }
+}
+
+#[test]
+fn the_quit_question_names_each_kind_of_work_and_only_a_cancel_that_exists() {
+    let none = "It cannot be cancelled from here.";
+    let press = "Press Ctrl+C to cancel it.";
+    let requested = "Cancellation was requested";
+    let bench = || {
+        let mut model = connected();
+        model.editor.set_text("SELECT 1;");
+        update(&mut model, Message::Action(Action::QueryBench));
+        model
+    };
+    let maintenance = || {
+        let mut model = maintenance_review_model(Environment::Local, vacuum(true));
+        run_maintenance(&mut model);
+        model
+    };
+    let routine = |rollback| {
+        let mut model = routine_review_model(Environment::Local, rollback);
+        run_routine(&mut model);
+        model
+    };
+    let cancelled = |mut model: Model| {
+        update(&mut model, Message::Action(Action::Cancel));
+        model
+    };
+    let mut import = connected();
+    import.import_in_flight = Some(3);
+    let mut commit = connected();
+    commit.tx_control_in_flight = Some(crate::query::tx::TxOperation::Commit);
+
+    for (mut model, subject, cancel) in [
+        (bench(), "A benchmark", press),
+        (cancelled(bench()), "A benchmark", requested),
+        (maintenance(), "A maintenance command", press),
+        (cancelled(maintenance()), "A maintenance command", requested),
+        (routine(false), "A routine", press),
+        (cancelled(routine(false)), "A routine", requested),
+        (routine(true), "The last routine request", none),
+        (import, "An import", none),
+        (commit, "A transaction command", none),
+    ] {
+        model.size = (100, 30);
+        asked_to_quit(&mut model);
+        let frame = split_frame(&model);
+        assert!(
+            frame.contains(&format!("{subject} is still running.")),
+            "{subject}: {frame}"
+        );
+        assert!(frame.contains(cancel), "{subject}: {frame}");
+        assert!(frame.contains("server may still finish"), "{frame}");
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Quit)),
+            vec![Effect::Quit]
+        );
+    }
+}
+
+#[test]
+fn the_clients_own_reads_never_hold_a_quit() {
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::ReloadObjects));
+    for open in [Action::ServerActivity, Action::SecurityAudit] {
+        let mut model = model.clone();
+        assert!(!update(&mut model, Message::Action(open)).is_empty());
+        assert_eq!(
+            update(&mut model, Message::Action(Action::Quit)),
+            vec![Effect::Quit]
+        );
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+}
+
+#[test]
+fn a_signal_leaves_without_a_question() {
+    let (mut model, _) = running_write();
+    assert_eq!(
+        update(&mut model, Message::InterruptSignal),
+        vec![Effect::Quit]
+    );
+    assert!(model.should_quit);
+    #[cfg(unix)]
+    {
+        let (mut model, _) = running_write();
+        assert_eq!(
+            update(&mut model, Message::TerminalTermination),
+            vec![Effect::ShutdownAfterSignal]
+        );
+    }
+}
+
+#[test]
+fn the_quit_question_is_whole_at_80_by_24_and_names_the_configured_keys() {
+    use crate::config::schema::KeySpec;
+    use crate::ui::layout::render_to_string;
+
+    let (mut model, _) = running_write();
+    asked_to_quit(&mut model);
+    for (width, height) in [(80, 24), (40, 12)] {
+        let frame = render_to_string(
+            &model,
+            &crate::ui::Keymap::new(),
+            &model.presentation,
+            width,
+            height,
+        );
+        let words = crate::ui::layout::tests::boxed_words(&frame, "Still running");
+        assert!(
+            words.contains(
+                "A statement is still running. Press Ctrl+C to cancel it. To leave anyway, \
+                 quit again with Ctrl+Q. The server may still finish it."
+            ),
+            "{width}x{height}: {words}\n{frame}"
+        );
+    }
+
+    let keymap = crate::ui::Keymap::from_config(&BTreeMap::from([
+        ("quit".to_owned(), KeySpec::One("ctrl+x".into())),
+        ("cancel".to_owned(), KeySpec::Many(Vec::new())),
+    ]))
+    .expect("valid keys");
+    let frame = render_to_string(&model, &keymap, &model.presentation, 80, 24);
+    assert!(frame.contains("quit again with Ctrl+X"), "{frame}");
+    assert!(!frame.contains("Press Ctrl+C"), "{frame}");
 }

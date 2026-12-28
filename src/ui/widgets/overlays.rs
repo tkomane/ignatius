@@ -535,6 +535,62 @@ pub(crate) fn render_parameter_prompt(
     );
 }
 
+/// Says what still runs when the user quits, how to cancel it, and that
+/// quitting again leaves without waiting for the server.
+pub(crate) fn render_quit_question(
+    work: crate::app::model::UnfinishedWork,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    use crate::app::model::CancelRoute;
+
+    let theme = &presentation.theme;
+    let key = |action| sanitize_for_display(&action_key_label(keymap, action));
+    let cancel = match work.cancel {
+        CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
+        CancelRoute::Requested => {
+            "Cancellation was requested, and the server has not confirmed it.".to_owned()
+        }
+        CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
+    };
+    let lines = vec![
+        Line::from(Span::styled(
+            format!("{} is still running.", work.subject),
+            theme.style(Token::Warning),
+        )),
+        Line::from(cancel),
+        Line::from(format!(
+            "To leave anyway, quit again with {}.",
+            key(&Action::Quit)
+        )),
+        Line::from(work.after),
+    ];
+    let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
+        let key = sanitize_for_display(&key);
+        format!(" Still running  {key} to stay ")
+    });
+    let title = stay.unwrap_or_else(|| " Still running ".to_owned());
+    let block = overlay_block(title, presentation);
+    let widest = prompt_box(area, presentation, (72, 5));
+    let rows = wrapped_line_count(&lines, block.inner(widest).width);
+    // It may use every row, so that the way out shows in the smallest terminal.
+    let height = rows.saturating_add(2).min(area.height);
+    let box_area = overlay_box(
+        area,
+        presentation,
+        (72, height),
+        height,
+        OverlayAnchor::Center,
+    );
+    ratatui::widgets::Clear.render(box_area, buf);
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .block(block)
+        .render(box_area, buf);
+}
+
 /// Asks for a password the server has demanded.
 ///
 /// The field shows how many characters have been typed and nothing else: no
@@ -547,25 +603,28 @@ pub(crate) fn render_password_prompt(
     buf: &mut Buffer,
 ) {
     let theme = &presentation.theme;
-    let box_area = prompt_box(area, presentation, (72, 9));
-    ratatui::widgets::Clear.render(box_area, buf);
+    let usual = prompt_box(area, presentation, (72, 9));
     let full_title = format!(
         " {}Password  Enter to try again, Esc to cancel ",
         presentation.icon(Icon::Role)
     );
     let title_width = display_width(&full_title).saturating_sub(2)
         + usize::from(presentation.spacing().title_padding) * 2;
+    let title = if title_width > usize::from(usual.width.saturating_sub(2)) {
+        " Password Enter try, Esc cancel ".to_owned()
+    } else {
+        full_title
+    };
+    let block = overlay_block(title, presentation);
 
     let dot = if presentation.glyphs.is_ascii() {
         "*"
     } else {
         "\u{2022}"
     };
-    let lines = vec![
-        Line::from(Span::styled(
-            sanitize_for_display(&prompt.reason),
-            theme.style(Token::Danger),
-        )),
+    let reason = sanitize_for_display(&prompt.reason);
+    let mut lines = vec![
+        Line::from(Span::styled(reason.clone(), theme.style(Token::Danger))),
         Line::from(Span::styled(
             sanitize_for_display(&prompt.target),
             theme.style(Token::Muted),
@@ -584,16 +643,24 @@ pub(crate) fn render_password_prompt(
         )),
     ];
 
+    // A long reason from the server makes the box taller, so that it never
+    // pushes the end of the promise out of sight. One that is longer than the
+    // terminal is shortened: the error behind the box has all of it.
+    let width = block.inner(usual).width;
+    let most = area.height.saturating_sub(4);
+    let mut shown = usize::from(width) * usize::from(most);
+    while wrapped_line_count(&lines, width) > most && shown > usize::from(width) {
+        shown -= usize::from(width);
+        let unicode = !presentation.glyphs.is_ascii();
+        let short = crate::query::value::truncate_to_width(&reason, shown, unicode);
+        lines[0] = Line::from(Span::styled(short, theme.style(Token::Danger)));
+    }
+    let rows = wrapped_line_count(&lines, width).saturating_add(2);
+    let box_area = prompt_box(area, presentation, (72, rows.max(9)));
+    ratatui::widgets::Clear.render(box_area, buf);
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
-        .block(overlay_block(
-            if title_width > usize::from(box_area.width.saturating_sub(2)) {
-                " Password Enter try, Esc cancel ".to_owned()
-            } else {
-                full_title
-            },
-            presentation,
-        ))
+        .block(block)
         .render(box_area, buf);
 }
 
@@ -1635,6 +1702,83 @@ fn allocate_column_widths(needed: &[usize], avail: usize) -> Vec<usize> {
     widths
 }
 
+/// How the chord guide divides its keys over the rows that a terminal has.
+///
+/// Drawing and scrolling both ask here, so neither can count other rows than the
+/// other.
+pub(crate) struct ChordGuideRows {
+    columns: usize,
+    total: usize,
+    visible: usize,
+}
+
+impl ChordGuideRows {
+    /// The first row to show, which never leaves a gap at the end.
+    fn offset(&self, scroll: usize) -> usize {
+        scroll.min(self.total.saturating_sub(self.visible))
+    }
+
+    /// Where a key scrolls the guide to, or `None` when it has nothing to scroll
+    /// or the key does not scroll.
+    pub(crate) fn navigate(&self, scroll: usize, action: &crate::app::Action) -> Option<usize> {
+        use crate::app::Action;
+        use crate::app::message::Direction;
+
+        if self.total <= self.visible {
+            return None;
+        }
+        let from = self.offset(scroll);
+        let to = match action {
+            Action::Move(Direction::Up) => from.saturating_sub(1),
+            Action::Move(Direction::Down) => from + 1,
+            Action::MovePage(Direction::Up) => from.saturating_sub(self.visible),
+            Action::MovePage(Direction::Down) => from + self.visible,
+            Action::MoveLineStart | Action::MoveBufferStart => 0,
+            Action::MoveLineEnd | Action::MoveBufferEnd => self.total,
+            _ => return None,
+        };
+        Some(self.offset(to))
+    }
+}
+
+/// Fits the keys of the chord guide into `area`.
+pub(crate) fn chord_guide_rows(
+    chords: usize,
+    presentation: &Presentation,
+    area: Rect,
+) -> ChordGuideRows {
+    let fits = |rows: usize| rows.saturating_add(2) <= usize::from(area.height);
+    let columns = if fits(chords) {
+        1
+    } else if fits(chords.div_ceil(2)) && area.width >= 90 {
+        2
+    } else if area.width >= 114 {
+        3
+    } else if area.width >= 90 {
+        2
+    } else {
+        1
+    };
+    let total = chords.div_ceil(columns);
+    let height = chord_guide_area(total, area.width, presentation, area).height;
+    ChordGuideRows {
+        columns,
+        total,
+        visible: total.min(usize::from(height.saturating_sub(2))),
+    }
+}
+
+fn chord_guide_area(rows: usize, width: u16, presentation: &Presentation, area: Rect) -> Rect {
+    let height = u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(2);
+    overlay_box(
+        area,
+        presentation,
+        (width, height),
+        height.min(area.height),
+        OverlayAnchor::Bottom,
+    )
+}
+
 /// The popup that appears while a chord is waiting for its second key.
 ///
 /// Nothing here is on a timer: the reducer reads no clock, and a popup that
@@ -1642,6 +1786,7 @@ fn allocate_column_widths(needed: &[usize], avail: usize) -> Vec<usize> {
 pub(crate) fn render_chords(
     keymap: &Keymap,
     presentation: &Presentation,
+    scroll: usize,
     area: Rect,
     buf: &mut Buffer,
 ) {
@@ -1654,13 +1799,6 @@ pub(crate) fn render_chords(
         .chords()
         .map(|(key, _, description)| (crate::ui::keymap::chord_key_label(*key), *description))
         .collect();
-    let single_col_height = u16::try_from(chords.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let two_col_height = u16::try_from(chords.len().div_ceil(2))
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-
     let title_line = Line::from(vec![
         Span::styled(
             presentation.icon(Icon::Key).to_owned(),
@@ -1688,23 +1826,9 @@ pub(crate) fn render_chords(
         }
     };
 
-    let cols = if single_col_height <= area.height {
-        1
-    } else if two_col_height <= area.height && area.width >= 90 {
-        2
-    } else if area.width >= 114 {
-        3
-    } else if area.width >= 90 {
-        2
-    } else {
-        1
-    };
-
+    let guide = chord_guide_rows(chords.len(), presentation, area);
+    let cols = guide.columns;
     let columns = split_chord_columns(&chords, cols);
-    let row_count = columns.iter().map(|col| col.len()).max().unwrap_or(0);
-    let height = u16::try_from(row_count)
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
     let divider_str = format!(" {} ", presentation.glyphs.column_rule());
     let divider_width = display_width(&divider_str);
     let col_needed: Vec<usize> = columns
@@ -1731,13 +1855,7 @@ pub(crate) fn render_chords(
         }
     };
 
-    let chord_area = overlay_box(
-        area,
-        presentation,
-        (max_width, height),
-        height.min(area.height),
-        OverlayAnchor::Bottom,
-    );
+    let chord_area = chord_guide_area(guide.total, max_width, presentation, area);
     if chord_area.width < 4 || chord_area.height < 3 {
         return;
     }
@@ -1746,10 +1864,10 @@ pub(crate) fn render_chords(
     let inner_width = usize::from(chord_area.width.saturating_sub(2));
     let avail_col_width = inner_width.saturating_sub(divider_width * cols.saturating_sub(1));
     let col_widths = allocate_column_widths(&col_needed, avail_col_width);
-    let visible_rows = row_count.min(usize::from(chord_area.height.saturating_sub(2)));
+    let offset = guide.offset(scroll);
 
-    let mut lines = Vec::with_capacity(visible_rows);
-    for i in 0..visible_rows {
+    let mut lines = Vec::with_capacity(guide.visible);
+    for i in offset..offset + guide.visible {
         let mut spans = Vec::new();
         for (col_idx, col) in columns.iter().enumerate() {
             if col_idx > 0 {
@@ -1778,9 +1896,30 @@ pub(crate) fn render_chords(
         lines.push(Line::from(spans));
     }
 
-    Paragraph::new(lines)
-        .block(overlay_block_line(title_line, presentation))
-        .render(chord_area, buf);
+    let mut block = overlay_block_line(title_line, presentation);
+    if guide.visible < guide.total {
+        let position = format!(
+            " Rows {}-{} of {}",
+            offset + 1,
+            offset + guide.visible,
+            guide.total
+        );
+        let dash = if unicode { "\u{00b7}" } else { "-" };
+        let keys = keymap.scroll_keys();
+        let wordings = [
+            format!("{position} {dash} {keys} for more keys "),
+            format!("{position} {dash} {keys} "),
+            format!("{position} "),
+        ];
+        // The rows are counted at every size. How to move is said where it fits.
+        let wording = wordings
+            .iter()
+            .find(|wording| display_width(wording) <= inner_width)
+            .unwrap_or(&wordings[2]);
+        block = block.title_bottom(Line::styled(wording.clone(), theme.style(Token::Focus)));
+    }
+
+    Paragraph::new(lines).block(block).render(chord_area, buf);
 }
 pub(crate) fn render_help(
     model: &crate::app::Model,
@@ -12651,6 +12790,8 @@ fn render_schema_snapshot_overview(
     if let Some(diff) = &state.diff {
         let (status_label, status_tok) = if diff.has_drift() {
             ("DRIFT DETECTED", Token::Warning)
+        } else if diff.incomplete {
+            ("INCOMPLETE", Token::Warning)
         } else {
             ("NO DRIFT", Token::Success)
         };
@@ -12678,12 +12819,19 @@ fn render_schema_snapshot_overview(
         ));
 
         if diff.findings.is_empty() {
+            let (text, token) = if diff.incomplete {
+                (
+                    "  Not everything was compared. The `snapshot` command takes one --schema.",
+                    Token::Warning,
+                )
+            } else {
+                (
+                    "  No schema drift findings between pinned baseline and current snapshot.",
+                    Token::Success,
+                )
+            };
             lines.push(bounded_row(
-                vec![(
-                    "  No schema drift findings between pinned baseline and current snapshot."
-                        .to_owned(),
-                    theme.style(Token::Success),
-                )],
+                vec![(text.to_owned(), theme.style(token))],
                 body_width,
                 unicode,
                 None,

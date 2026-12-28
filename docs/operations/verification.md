@@ -59,10 +59,22 @@ list:
   actionlint 1.7.12 gate does not yet parse GitHub's `$/` syntax.
 
 The macOS tests run in `macos.yml`, and the required `Test on macOS` check comes
-from `macos-gate.yml`. GitHub cancels a macOS job that found no machine within
-15 minutes, which happened to 99 of 333 macOS jobs from 14 to 24 December 2026
-and was nearly always the only red check. The gate waits on a Linux machine and
-asks again, so the check has three meanings:
+from `macos-gate.yml`. Every pull request and every commit of `main` is tested on an
+Intel Mac (`macos-26-intel`), not on Apple silicon. GitHub is short of Apple silicon.
+It cancels a job that found no machine within 15 minutes and reports a failure, which
+happened to 99 of 333 jobs from 14 to 24 December 2026. In a trial on 27 December
+2026 the Intel jobs started within seconds, while six for Apple silicon still waited.
+
+What this gives up: a fault that only Apple silicon shows is not found with the
+change. So start `macos.yml` by hand on the commit that is to be tagged. A run started
+by hand uses Apple silicon, and a local `cargo xtask verify` on an Apple silicon Mac
+runs the same tests. The [check on the owner's Mac](mac-check.md) is to run them after
+merges, once it is set up. The release archive for Apple silicon is
+[built on an Intel Mac](release.md#where-the-apple-silicon-archive-is-built) too. Only
+the runtime check of the release starts it on Apple silicon.
+
+The gate waits on a Linux machine and asks again when GitHub had no Mac at all, so the
+check has three meanings:
 
 - **Passed**: the tests passed on a Mac.
 - **Failed**: they failed on a Mac, or a newer push replaced them.
@@ -70,8 +82,26 @@ asks again, so the check has three meanings:
   hours, or refused to try again. Re-run the macOS workflow by hand.
 
 A pull request from a fork gets a token that cannot re-run jobs, so there the
-gate can only report. The weekly CI run no longer includes macOS; start
-`macos.yml` by hand to repeat it on an unchanged commit.
+gate can only report. The weekly CI run no longer includes macOS.
+
+A newer push cancels the running checks of the same pull request. On `main` each
+commit keeps its own, so a merge never shows the one before it as cancelled. A
+version tag on that commit has checks of its own too.
+
+What can still turn a check red while the code is fine:
+
+- The weekly fixture check fails when Docker Hub has a newer PostgreSQL image than the
+  reviewed one. That asks for a review.
+- `Dependency advisories and licences` fails when somebody publishes an advisory for a
+  crate that is in use. That asks for an update.
+- An update by Dependabot fails for the licence texts from the commit that starts a
+  version until that version is recorded as published. Run
+  `python3 scripts/third-party-licenses.py` on it.
+- The machine stands still: for half a minute in the middle of a test, or for 0.4
+  seconds between two clicks that a test sends as a double click. Run the job again.
+- A download from GitHub, crates.io or a container registry fails, a job takes longer
+  than its limit, or GitHub withdraws a runner label. Run the job again, or change the
+  label.
 
 `macos.yml` restores the compiled dependencies that `main` saved. On a version tag
 it restores and saves none, so it needs no `cache-poisoning` exception, and
@@ -3080,3 +3110,8 @@ without them reading the test body.
 Assert meaning, not pixels. A layout test checks that the production marker and
 the row count are present, not that a 3 KB buffer is byte-identical, because the
 second kind passes while the interface silently loses its meaning.
+
+Where the input is text the client does not control, generate it. See
+`tests/support/sql_fuzz.rs`: a fixed seed, a fixed budget and no dependency, so
+it runs with every other test. `IGNATIUS_FUZZ_SEED` moves a run to other cases,
+and a failure names the seed that reproduces it.

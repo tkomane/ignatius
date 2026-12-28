@@ -212,7 +212,7 @@ fn wait_for_editor_frame_at_size(
     expected: &str,
     mut ready: impl FnMut(&str) -> bool,
 ) -> io::Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(status) = child.try_wait()? {
             return Err(io::Error::other(format!(
@@ -249,7 +249,7 @@ fn wait_for_editor_frame_at_size(
 #[cfg(unix)]
 fn quit_editor_in_pty(child: &mut Child) -> io::Result<ExitStatus> {
     send_editor_keys(child, b"\x11")?;
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);

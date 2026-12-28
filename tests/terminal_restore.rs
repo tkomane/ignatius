@@ -228,7 +228,7 @@ fn a_completed_child_and_large_capture_finish_without_pipe_backpressure() {
         .stderr(stderr.try_clone().expect("child stderr capture"))
         .spawn()
         .expect("spawn owned output probe");
-    let (status, timed_out) = wait_for_owned_child(&mut child, Duration::from_secs(5));
+    let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
     assert!(!timed_out, "large output must not block child completion");
     assert!(status.success());
     assert_eq!(captured_bytes(&mut stdout), b"owned-output-".repeat(10000));
@@ -237,6 +237,15 @@ fn a_completed_child_and_large_capture_finish_without_pipe_backpressure() {
         child.try_wait().expect("completed owned child"),
         Some(status)
     );
+}
+
+/// A client that never got its keys has nothing left to wait for.
+fn limit_after(drive: &io::Result<()>) -> Duration {
+    if drive.is_ok() {
+        PTY_STEP_LIMIT
+    } else {
+        Duration::ZERO
+    }
 }
 
 /// Runs the client under a pty and returns everything it wrote.
@@ -269,28 +278,24 @@ fn run_in_pty(extra_args: &[&str], input: &'static [u8]) -> Option<String> {
     let _state = isolate_terminal_command(&mut command);
     // Private regular files cannot fill a pipe while the parent polls exit.
     // They also avoid output-reader threads that could outlive a failed test.
-    let mut stdout = tempfile::tempfile().expect("private PTY stdout capture");
+    let stdout = tempfile::NamedTempFile::new().expect("private PTY stdout capture");
     let mut stderr = tempfile::tempfile().expect("private PTY stderr capture");
     let mut child = command
         .stdin(Stdio::piped())
-        .stdout(stdout.try_clone().expect("PTY stdout capture"))
+        .stdout(stdout.reopen().expect("PTY stdout capture"))
         .stderr(stderr.try_clone().expect("PTY stderr capture"))
         .spawn()
         .expect("spawn under a pty");
 
-    let mut stdin = child.stdin.take().expect("stdin");
-    let writer = std::thread::spawn(move || {
-        // Let the client take the terminal and draw at least one frame first.
-        std::thread::sleep(Duration::from_secs(3));
-        let _ = stdin.write_all(input);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_secs(1));
-    });
-
-    let (status, timed_out) = wait_for_owned_child(&mut child, Duration::from_secs(25));
-    writer.join().expect("join bounded PTY input writer");
-    let stdout = captured_bytes(&mut stdout);
+    // Let the client take the terminal and draw its frame first. A key typed
+    // before that belongs to the shell's terminal and never reaches it.
+    let drive = wait_for_pty_screen(&mut child, stdout.path(), &["Ctrl+Q"])
+        .and_then(|_| send_pty_input(&mut child, input));
+    let (status, timed_out) = wait_for_owned_child(&mut child, limit_after(&drive));
+    let stdout = std::fs::read(stdout.path()).expect("read owned PTY display");
     let stderr = captured_bytes(&mut stderr);
+
+    drive.expect("the client drew its frame and took the key");
 
     assert!(
         !timed_out,
@@ -377,7 +382,8 @@ fn assert_clean_terminal_restoration(session: &str) {
 const SIGTERM_PROBE_ROOT: &str = "IGNATIUS_TEST_SIGTERM_PTY_ROOT";
 const SIGTERM_PROBE_TEST: &str = "sigterm_restores_after_the_client_draws";
 const COOKED_READY: &str = "SIGTERM_COOKED_INPUT_READY";
-const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
+/// Only a step that never comes reaches this. A slow machine can take many seconds.
+const PTY_STEP_LIMIT: Duration = Duration::from_secs(60);
 
 fn workbench_pty_mode_check() -> String {
     tty_attributes::script(
@@ -600,12 +606,11 @@ fn resolve_live_uri(env_var: &str) -> Option<String> {
     })
 }
 
+/// Runs the client against a server, drives it, and quits.
 fn run_live_pty(
-    cols: u16,
-    rows: u16,
+    (cols, rows): (u16, u16),
     uri: &str,
-    extra_args: &[&str],
-    input_fn: impl FnOnce(&mut std::process::ChildStdin) + Send + 'static,
+    drive: impl FnOnce(&mut Child, &Path) -> io::Result<()>,
 ) -> Option<String> {
     if Command::new("script").arg("--version").output().is_err()
         && Command::new("script").arg("-h").output().is_err()
@@ -615,8 +620,7 @@ fn run_live_pty(
     }
 
     let binary = env!("CARGO_BIN_EXE_ignatius");
-    let args_str = extra_args.join(" ");
-    let inner = format!("stty rows {rows} cols {cols}; exec {binary} {args_str} connect '{uri}'");
+    let inner = format!("stty rows {rows} cols {cols}; exec {binary} connect '{uri}'");
 
     let mut command = Command::new("script");
     if cfg!(target_os = "linux") {
@@ -627,24 +631,21 @@ fn run_live_pty(
     command.current_dir(env!("CARGO_MANIFEST_DIR"));
 
     let _state = isolate_terminal_command(&mut command);
-    let mut stdout = tempfile::tempfile().expect("private PTY stdout capture");
+    let stdout = tempfile::NamedTempFile::new().expect("private PTY stdout capture");
     let mut stderr = tempfile::tempfile().expect("private PTY stderr capture");
     let mut child = command
         .stdin(Stdio::piped())
-        .stdout(stdout.try_clone().expect("PTY stdout capture"))
+        .stdout(stdout.reopen().expect("PTY stdout capture"))
         .stderr(stderr.try_clone().expect("PTY stderr capture"))
         .spawn()
         .expect("spawn live client under a pty");
 
-    let mut stdin = child.stdin.take().expect("stdin");
-    let writer = std::thread::spawn(move || {
-        input_fn(&mut stdin);
-    });
-
-    let (status, timed_out) = wait_for_owned_child(&mut child, Duration::from_secs(25));
-    writer.join().expect("join live PTY input writer");
-    let stdout = captured_bytes(&mut stdout);
+    let drive = drive(&mut child, stdout.path()).and_then(|()| send_pty_input(&mut child, QUIT));
+    let (status, timed_out) = wait_for_owned_child(&mut child, limit_after(&drive));
+    let stdout = std::fs::read(stdout.path()).expect("read owned PTY display");
     let stderr = captured_bytes(&mut stderr);
+
+    drive.expect("drive the live client");
 
     assert!(
         !timed_out,
@@ -667,30 +668,23 @@ fn live_postgres_pty_workbench_connects_queries_and_restores_across_viewport_mat
     };
 
     // 1. Full layout (100x30): connects, runs query buffer with Ctrl+R, verifies output, restores
-    let full = run_live_pty(100, 30, &uri, &[], |stdin| {
-        std::thread::sleep(Duration::from_secs(3));
-        let _ = stdin.write_all(b"\x12"); // Ctrl+R: run buffer
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(1500));
-        let _ = stdin.write_all(QUIT);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(500));
+    let full = run_live_pty((100, 30), &uri, |child, display| {
+        wait_for_pty_screen(child, display, &["current_database()", "public", "Ready"])?;
+        send_pty_input(child, b"\x12")?; // Ctrl+R: run buffer
+        wait_for_pty_screen(child, display, &["1 row"]).map(drop)
     });
     if let Some(session) = full {
         assert!(session.contains("Ignatius"), "interface rendered in 100x30");
         assert!(
-            session.contains("1 row") || session.contains("Ready") || session.contains("SELECT"),
-            "query executed or status updated: {session}"
+            session.contains("1 row"),
+            "the query ran and showed its row: {session}"
         );
         assert_clean_terminal_restoration(&session);
     }
 
     // 2. Standard VT100 viewport (80x24): connects, renders workbench, restores cleanly
-    let vt100 = run_live_pty(80, 24, &uri, &[], |stdin| {
-        std::thread::sleep(Duration::from_secs(3));
-        let _ = stdin.write_all(QUIT);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(500));
+    let vt100 = run_live_pty((80, 24), &uri, |child, display| {
+        wait_for_pty_screen_at(child, display, (80, 24), &["Ignatius", "Ready"]).map(drop)
     });
     if let Some(session) = vt100 {
         assert!(session.contains("Ignatius"), "interface rendered in 80x24");
@@ -698,11 +692,8 @@ fn live_postgres_pty_workbench_connects_queries_and_restores_across_viewport_mat
     }
 
     // 3. Compact viewport (60x20): connects, renders compact layout, restores cleanly
-    let compact = run_live_pty(60, 20, &uri, &[], |stdin| {
-        std::thread::sleep(Duration::from_secs(3));
-        let _ = stdin.write_all(QUIT);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(500));
+    let compact = run_live_pty((60, 20), &uri, |child, display| {
+        wait_for_pty_screen_at(child, display, (60, 20), &["ignatius_demo"]).map(drop)
     });
     if let Some(session) = compact {
         assert!(
@@ -713,11 +704,8 @@ fn live_postgres_pty_workbench_connects_queries_and_restores_across_viewport_mat
     }
 
     // 4. Sub-minimum viewport (30x6): renders too-small notification, restores cleanly
-    let too_small = run_live_pty(30, 6, &uri, &[], |stdin| {
-        std::thread::sleep(Duration::from_secs(2));
-        let _ = stdin.write_all(QUIT);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(500));
+    let too_small = run_live_pty((30, 6), &uri, |child, display| {
+        wait_for_pty_screen_at(child, display, (30, 6), &["30x6"]).map(drop)
     });
     if let Some(session) = too_small {
         assert!(
@@ -735,20 +723,12 @@ fn live_postgres_tls_verify_full_pty_renders_trust_badge_and_restores_cleanly() 
         return;
     };
 
-    let session = run_live_pty(100, 30, &tls_uri, &[], |stdin| {
-        std::thread::sleep(Duration::from_secs(3));
-        // Open command palette (Ctrl+P)
-        let _ = stdin.write_all(b"\x10");
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(800));
-        // Activate "Connection and auth details" (Enter) to open trust surface
-        let _ = stdin.write_all(b"\r");
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(800));
-        // Quit cleanly (Ctrl+Q)
-        let _ = stdin.write_all(QUIT);
-        let _ = stdin.flush();
-        std::thread::sleep(Duration::from_millis(500));
+    let session = run_live_pty((100, 30), &tls_uri, |child, display| {
+        wait_for_pty_screen(child, display, &["public", "Ready"])?;
+        send_pty_input(child, b"\x10")?; // Ctrl+P: the command palette
+        wait_for_pty_screen(child, display, &["Connection and auth details"])?;
+        send_pty_input(child, b"\r")?; // The first entry opens the trust surface.
+        wait_for_pty_screen(child, display, &["verify-full"]).map(drop)
     });
 
     if let Some(transcript) = session {
@@ -762,13 +742,27 @@ fn live_postgres_tls_verify_full_pty_renders_trust_badge_and_restores_cleanly() 
 }
 
 fn wait_for_pty_screen(child: &mut Child, display: &Path, markers: &[&str]) -> io::Result<String> {
+    wait_for_pty_screen_at(child, display, (100, 30), markers)
+}
+
+fn wait_for_pty_screen_at(
+    child: &mut Child,
+    display: &Path,
+    (columns, rows): (u16, u16),
+    markers: &[&str],
+) -> io::Result<String> {
     let mut screen = String::new();
     if wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
         let Ok(bytes) = std::fs::read(display) else {
             return false;
         };
-        screen = pty_screen::rendered_screen(&String::from_utf8_lossy(&bytes), 100, 30, false)
-            .join("\n");
+        screen = pty_screen::rendered_screen(
+            &String::from_utf8_lossy(&bytes),
+            usize::from(columns),
+            usize::from(rows),
+            false,
+        )
+        .join("\n");
         markers.iter().all(|&marker| screen.contains(marker))
     }) {
         return Ok(screen);
@@ -823,12 +817,7 @@ fn run_screen_pty(
     let drive = wait_for_pty_screen(&mut child, stdout.path(), &[ready])
         .and_then(|screen| after_ready(&mut child, stdout.path(), &screen))
         .and_then(|()| send_pty_input(&mut child, QUIT));
-    let timeout = if drive.is_ok() {
-        PTY_STEP_LIMIT
-    } else {
-        Duration::ZERO
-    };
-    let (status, timed_out) = wait_for_owned_child(&mut child, timeout);
+    let (status, timed_out) = wait_for_owned_child(&mut child, limit_after(&drive));
     let out = std::fs::read(stdout.path()).expect("read owned PTY display");
     let transcript = String::from_utf8_lossy(&out).into_owned();
     let errors = captured_bytes(&mut stderr);
@@ -1168,7 +1157,7 @@ fn live_postgres_pty_routine_runner_keeps_a_write_only_with_rollback_off() {
     let session = runtime
         .block_on(ignatius::postgres::session::connect(
             &target,
-            Duration::from_secs(5),
+            Duration::from_secs(60),
         ))
         .expect("fixture connects");
     let sql = |sql: &str| {
@@ -1368,7 +1357,7 @@ fn live_postgres_pty_maintenance_outlasts_the_object_tree_limits() {
              WHERE query LIKE 'VACUUM%{table}%' AND pid <> pg_backend_pid()"
         );
         let mut seen = None;
-        while seen.as_deref() != Some("ignatius Lock") && sent.elapsed() < Duration::from_secs(3) {
+        while seen.as_deref() != Some("ignatius Lock") && sent.elapsed() < PTY_STEP_LIMIT {
             std::thread::sleep(Duration::from_millis(100));
             seen = run(&watcher, &waiting);
         }

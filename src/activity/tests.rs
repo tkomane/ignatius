@@ -246,3 +246,34 @@ fn a_hidden_session_has_an_unknown_age_and_the_report_says_why() {
     assert!(json["backends"][0]["query_age_ms"].is_null(), "{json}");
     assert_eq!(json["backends"][1]["query_age_ms"], 0, "{json}");
 }
+
+#[test]
+fn a_long_queue_on_one_lock_is_listed_once_per_session() {
+    // PostgreSQL names everyone ahead in the queue, so each waiter waits for the
+    // holder and for all earlier waiters.
+    let backends = (0..200)
+        .map(|n| {
+            sample_backend(
+                1000 + n,
+                "app",
+                "active",
+                1000,
+                (1000..1000 + n).collect(),
+                "SELECT 1",
+            )
+        })
+        .collect();
+    let snapshot = ServerActivitySnapshot {
+        backends,
+        ..ServerActivitySnapshot::default()
+    };
+    let tree = snapshot.lock_blocker_tree();
+    assert_eq!(tree.len(), 200);
+    assert_eq!(
+        (tree[0].backend.pid, tree[0].blocking_pids.len()),
+        (1000, 199)
+    );
+    let text = snapshot.render_text(ActivityViewMode::LocksTree, false);
+    assert!(text.contains("(200 process(es) involved)"), "{text}");
+    assert!(text.contains("blocks=199"), "{text}");
+}

@@ -219,3 +219,37 @@ fn mapped_parts_expose_only_safe_slices_and_merged_mask_extents() {
     );
     assert_eq!(redact_text(input), safe);
 }
+
+#[test]
+fn an_unquoted_password_is_hidden_to_its_real_end() {
+    for (input, visible) in [
+        // As libpq reads them: a backslash keeps the space in the value.
+        (
+            r"host=db password=first\ SECOND dbname=orders",
+            "host=db password=[redacted] dbname=orders",
+        ),
+        (
+            "password=first&SECOND host=db",
+            "password=[redacted] host=db",
+        ),
+        (
+            "password=first\"SECOND host=db",
+            "password=[redacted] host=db",
+        ),
+        (
+            "PGPASSWORD=\"first SECOND\" psql",
+            "PGPASSWORD=[redacted] psql",
+        ),
+        // The ends that were right stay.
+        (
+            "postgres://h/db?password=SECOND&sslmode=require",
+            "postgres://h/db?password=[redacted]&sslmode=require",
+        ),
+        (
+            "{\"dsn\":\"host=db password=SECOND\",\"port\":5432}",
+            "{\"dsn\":\"host=db password=[redacted]\",\"port\":5432}",
+        ),
+    ] {
+        assert_eq!(redact_text(input), visible, "{input}");
+    }
+}

@@ -514,7 +514,7 @@ fn render_overlays(
     }
     if model.prefix_pending && layout_mode(area) != LayoutMode::TooSmall {
         render_layer(false, &mut |b| {
-            render_chords(keymap, presentation, area, b);
+            render_chords(keymap, presentation, model.prefix_scroll, area, b);
         });
     }
     if model.pending_import.is_some() {
@@ -592,6 +592,14 @@ fn render_overlays(
     if let Some(prompt) = &model.password_prompt {
         render_layer(false, &mut |b| {
             render_password_prompt(prompt, presentation, area, b);
+        });
+    }
+    // Above everything: the next key answers this question.
+    if model.quit_question == crate::app::model::QuitQuestion::Asked
+        && let Some(work) = model.unfinished_work()
+    {
+        render_layer(false, &mut |b| {
+            crate::ui::widgets::overlays::render_quit_question(work, keymap, presentation, area, b);
         });
     }
 }
@@ -1240,4 +1248,4 @@ pub fn render_to_string(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

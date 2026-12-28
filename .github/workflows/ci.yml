@@ -33,10 +33,11 @@ on:
 permissions:
   contents: read
 
-# Supersede stale runs within the same event and ref. Keep the weekly registry
-# check and manual rehearsals independent of ordinary pushes.
+# Supersede stale runs of the same pull request. Every commit of main keeps its own
+# run, so that neither the next merge nor a version tag on it cancels it. Keep the
+# weekly registry check and manual rehearsals independent of ordinary pushes.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
@@ -295,6 +296,10 @@ jobs:
           --test retained_result_contract
           --test plan_history_contract
           --test fleet_contract
+          --test sql_rewrite_server_contract
+          --test qa_editor_rewrites_contract
+          --test plain_ctrl_c_contract
+          --test qa_plain_ctrl_c_contract
       - name: Session and notice lifecycle guards over plain PostgreSQL
         env:
           IGNATIUS_TEST_PG_URI: postgres://ignatius_test:not-a-real-password-disposable-container@127.0.0.1:55432/ignatius_demo

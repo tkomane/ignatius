@@ -21,9 +21,11 @@
 //! PostgreSQL lists objects as they were when the statement began, but functions
 //! such as `pg_get_indexdef`, `pg_relation_size` and `has_schema_privilege` look
 //! at the present. They return NULL for an object that was dropped in between,
-//! and such an object is left out.
+//! and such an object is left out. Where one raises an error instead, the session
+//! reads again (`read_past_drops`).
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::postgres::dropped::read_past_drops;
 use crate::postgres::error::from_query_error;
 use std::collections::BTreeMap;
 use tokio_postgres::Client;
@@ -419,7 +421,9 @@ pub async fn update_relation(
     const RELATION: &str = "SELECT n.nspname::text AS schema, \
          c.relname::text AS relation, c.relkind::text AS relkind, \
          COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable, \
-         COALESCE(has_table_privilege(c.oid, 'UPDATE'), false) AS writable \
+         COALESCE(has_table_privilege(c.oid, 'UPDATE'), false) AS writable, \
+         c.relkind <> 'p' AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i \
+           WHERE i.inhparent = c.oid) AS shares_keys \
          FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
          WHERE c.relname = $1 \
@@ -470,6 +474,17 @@ pub async fn update_relation(
     })?;
     let resolved_schema: String = row.get("schema");
     let resolved_relation: String = row.get("relation");
+    // A primary key covers one table, and an UPDATE by key also reaches the
+    // children. The shown row can be a child's, so ONLY would not be right either.
+    if row.get("shares_keys") {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Query,
+            "child tables share keys",
+            "reading update target metadata",
+        )
+        .likely_cause("the table has inheritance children, and its primary key does not cover them")
+        .next_action("write UPDATE ONLY yourself, or query the child and edit the cell there"));
+    }
     let columns = columns(client, &resolved_schema, &resolved_relation).await?;
 
     Ok(UpdateRelation {
@@ -1581,7 +1596,7 @@ pub async fn security_audit(
              ELSE p.polcmd::text \
          END AS command, \
          CASE \
-             WHEN p.polroles = ARRAY[0::oid] THEN ARRAY['PUBLIC'::text] \
+             WHEN p.polroles = ARRAY[0::oid] THEN ARRAY[]::text[] \
              ELSE ARRAY( \
                  SELECT r.rolname::text \
                  FROM unnest(p.polroles) AS roid \
@@ -2727,16 +2742,24 @@ pub async fn analyze_indexes(
         ..AdvisorReport::default()
     };
 
-    let indexes: Vec<_> = client
-        .query(ADVISOR_INDEXES_SQL, &[])
-        .await
-        .map_err(|e| from_query_error(&e, 1))?
+    // A failed part is left out below, so each one is read past drops by itself.
+    let read = |sql: &'static str| {
+        read_past_drops(move || async move {
+            client
+                .query(sql, &[])
+                .await
+                .map_err(|error| from_query_error(&error, 1))
+        })
+    };
+
+    let indexes: Vec<_> = read(ADVISOR_INDEXES_SQL)
+        .await?
         .iter()
         .filter_map(index_facts)
         .collect();
     report.redundant_indexes = redundant_indexes(&indexes, min_size_bytes);
 
-    match client.query(ADVISOR_BLOAT_SQL, &[]).await {
+    match read(ADVISOR_BLOAT_SQL).await {
         Ok(rows) => {
             for estimate in rows
                 .iter()
@@ -2749,13 +2772,12 @@ pub async fn analyze_indexes(
                 }
             }
         }
-        Err(error) => report.not_available.push(MissingPart::new(
-            "bloated_indexes",
-            from_query_error(&error, 1).headline,
-        )),
+        Err(error) => report
+            .not_available
+            .push(MissingPart::new("bloated_indexes", error.headline)),
     }
 
-    match client.query(ADVISOR_FOREIGN_KEYS_SQL, &[]).await {
+    match read(ADVISOR_FOREIGN_KEYS_SQL).await {
         Ok(rows) => {
             report.unindexed_foreign_keys = rows
                 .iter()
@@ -2768,10 +2790,9 @@ pub async fn analyze_indexes(
                 })
                 .collect();
         }
-        Err(error) => report.not_available.push(MissingPart::new(
-            "unindexed_foreign_keys",
-            from_query_error(&error, 1).headline,
-        )),
+        Err(error) => report
+            .not_available
+            .push(MissingPart::new("unindexed_foreign_keys", error.headline)),
     }
 
     Ok(report)

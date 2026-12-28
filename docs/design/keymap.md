@@ -51,7 +51,8 @@ available while a save is pending.
 | `Ctrl+T` | Run the statement at the cursor | Yes |
 | `F6` | Refresh the retained result | Yes |
 | `Ctrl+Shift+R` | Refresh the retained result in terminals with enhanced modifier reporting | No |
-| `Ctrl+Shift+F` | Format the SQL buffer | Yes |
+| `Ctrl+K`, then `q` | Format the SQL buffer | Yes |
+| `Ctrl+Shift+F` | Format the SQL buffer in terminals with enhanced modifier reporting that do not keep the key for their own search | No |
 | `Ctrl+C` | Cancel the running statement | Yes |
 | `Ctrl+Q` | Quit | Yes |
 | `F1` | Show or hide help | Yes |
@@ -83,7 +84,7 @@ available while a save is pending.
 | `F3` | Jump to next find match | No |
 | `Shift+F3` | Jump to previous find match | No |
 | `Ctrl+/` | Toggle `--` line comment | No |
-| `Ctrl+Shift+D` | Duplicate the current line | No |
+| `Ctrl+Shift+D` | Duplicate the current line in terminals with enhanced modifier reporting. Elsewhere use the command palette, or bind `duplicate-line` | No |
 | `Alt+Up` `Alt+Down` | Move the current line up or down | No |
 | `Ctrl+L` | Jump to a line number | No |
 | `Backspace` | Delete the character or line break before the cursor | No |
@@ -123,6 +124,14 @@ or choosing no match returns to the same help/notice position.
 timer: a popup that disappears while being read is worse than one that waits.
 `Esc` closes the guide. The configured quit key, `Ctrl+Q` by default, exits
 while the guide is open.
+
+In a terminal that is too short for every key, the lower border says which rows are
+shown, such as `Rows 1-22 of 59`. `Up`, `Down`, `PageUp`, `PageDown`, `Home` and `End`
+scroll the guide, and every second key still works at once, shown or not.
+
+A key whose prerequisite is missing says in the footer what it needs, such as
+`Select an object in the tree first.` These are the words that the command palette
+shows beside the same command.
 Shrinking below 40 columns or 8 rows clears the chord and shows the minimum
 size. The quit key works on that warning. Resize to open another chord.
 
@@ -559,7 +568,7 @@ With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginate
 - `j`, `k`, `Up`, `Down`, `h`, `l`, `Left`, `Right` navigate rows and columns on the current page.
 - `n` / `]` advances forward and `p` / `[` steps backward. Each row is on exactly one page, under every sort, while the table does not change. A view or a table without a primary key has no next page, and the screen says so.
 - `s` sorts by the selected column the first time and then toggles the direction; `r` reloads the current page.
-- `Enter` / `g` loads a reviewed, primary-key-guarded `BEGIN; UPDATE ...; COMMIT;` (or `INSERT` on empty tables) into the SQL editor without executing automatically; `d` loads a primary-key-guarded `DELETE`. Keyless tables refuse batch `UPDATE`/`DELETE`.
+- `Enter` / `g` loads a reviewed, primary-key-guarded `BEGIN; UPDATE ...; COMMIT;` (or `INSERT` on empty tables) into the SQL editor without executing automatically; `d` loads a primary-key-guarded `DELETE`. Keyless tables refuse batch `UPDATE`/`DELETE`. So does a table with inheritance children, because a child can hold the same key: write `UPDATE ONLY` or `DELETE FROM ONLY` yourself, or open the child.
 - `Esc` closes the overlay without modifying rows or the editor.
 The scriptable `ignatius browse` CLI subcommand provides non-interactive parity.
 
@@ -598,7 +607,8 @@ The scriptable `ignatius runbook` CLI subcommand provides non-interactive Markdo
 
 When Results has focus, `Ctrl+K u` starts the guarded cell-to-`UPDATE` flow. The
 first slice accepts only a direct single-table `SELECT` with a primary key in
-the projection. It resolves the relation in the session's search path, refuses
+the projection, and refuses a table with inheritance children, because a child
+can hold the same key: write `UPDATE ONLY` yourself, or query the child. It resolves the relation in the session's search path, refuses
 production-classified and server read-only sessions, asks for a literal
 replacement, then shows the exact bound statement. Enter on that review sends
 one parameterized update; Esc sends nothing, and the prior result is never
@@ -615,7 +625,7 @@ the complete command rail, enlarge the terminal or cancel. Esc and Ctrl+C
 remain available. Reaching the last page establishes visibility, not that the
 user read the text.
 
-With the editor focused, `Ctrl+Shift+F` or `Ctrl+K q` formats the complete SQL
+With the editor focused, `Ctrl+K q` or `Ctrl+Shift+F` formats the complete SQL
 buffer locally. It changes only whitespace and layout outside strings, quoted
 identifiers, dollar bodies, and comments; it is deterministic and one Undo
 returns the whole previous buffer. An ambiguous or over-limit buffer stays
@@ -717,10 +727,12 @@ If the workbench shares the query connection, press `Ctrl+K r` to retry a
 deferred reload once the session is idle. With Objects focused, `r` also
 reloads the catalogue. The previous snapshot remains available for completion.
 
-`Ctrl+Shift+F` formats the complete editor buffer as one local edit. The footer
+`Ctrl+K q` formats the complete editor buffer as one local edit. The footer
 reports whether it changed, did nothing, or refused safely, and `Ctrl+Z` undoes
-the complete formatting edit. `Ctrl+K q` reaches the same action when a
-terminal or personal preference makes the direct shortcut inconvenient.
+the complete formatting edit. `Ctrl+Shift+F` does the same where the terminal
+sends it. GNOME Terminal, Xfce Terminal and Konsole open their own search instead,
+and a terminal without the Kitty keyboard protocol sends it as `Ctrl+F`, which
+opens Find. The hints therefore show `Ctrl+K q`.
 
 With the editor focused, `Ctrl+/` (`toggle-comment`) toggles a `-- ` line
 comment while preserving leading indentation, `Ctrl+Shift+D` (`duplicate-line`)
@@ -1313,6 +1325,11 @@ untrustworthy.
 **`Ctrl+C` cancels rather than quits.** In a database client the statement is the
 thing you urgently need to stop, and `Ctrl+C` is the reflex for that everywhere
 else. Quitting is `Ctrl+Q`, which is deliberate rather than reflexive.
+
+**Quitting while work runs asks once.** The server goes on with a statement after
+the client is gone, so the first quit names the work and the key that cancels it.
+The second always leaves, whatever the server does. From the command palette, press
+`Enter` on Quit a second time. `Esc` stays and does nothing else.
 
 **Chords for execution, with a direct refresh key.** Function keys are routinely
 claimed before a terminal program ever sees them: an operating system shortcut,

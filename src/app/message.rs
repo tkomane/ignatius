@@ -1683,6 +1683,9 @@ pub enum Message {
     /// The operating system requested termination of the Unix workbench.
     #[cfg(unix)]
     TerminalTermination,
+    /// Another program interrupted a client without Unix signals. It is not a
+    /// key, so it leaves without asking.
+    InterruptSignal,
     /// A user intent accompanied by the runtime's fresh terminal dimensions.
     InputAtSize {
         /// The existing intent resolved by the active keymap.

@@ -111,6 +111,35 @@ To exercise first-run setup, omit `--no-setup`, leave `IGNATIUS_NO_SETUP` unset,
 and point `--config-dir` at an empty directory. To reopen the tuner against a
 chosen configuration without connecting, run `cargo run -- --config-dir PATH setup`.
 
+## What a build leaves on disk
+
+`[profile.dev]` in `Cargo.toml` keeps a build small, because about ninety test programs
+are linked one by one, and a third of them contain Ignatius. Measured on 28 December 2026
+on an Apple silicon Mac with Rust 1.101.0, from nothing through every build step of
+`cargo xtask verify`:
+
+| | Folder | Time |
+| --- | --- | --- |
+| Cargo's defaults | 4,885 MB | 306 s |
+| This profile | 1,486 MB | 181 s |
+
+Three things are given up, and each comes back when you ask for it:
+
+- **Quick rebuilds.** After an edit, `cargo check` takes about 10 s instead of 3 s, and
+  the unit tests take about 31 s to build instead of 12 s. For a long session of small
+  edits, run `export CARGO_INCREMENTAL=1` first. It adds about 2.5 GB to the folder.
+- **Line numbers in a backtrace.** The panic names its file and line, but the steps below
+  it name only their functions. To see the lines, run the failing test again with
+  `CARGO_PROFILE_DEV_DEBUG=line-tables-only cargo test`.
+- **A debugger.** `cargo build --profile debugging` builds with full debug information,
+  into `target/debugging/`.
+
+Cargo never removes what it no longer needs. Run `cargo clean` in a worktree after such a
+session, after a new Rust version, and **before you delete the worktree**. When the build
+folder is outside the worktree, nothing else removes it.
+`cargo clean` also deletes `target/verify/`: copy the screens that you need, and run
+`.claude/skills/verify/tui.sh down` first if `tui.sh up` started a server.
+
 ## Trying schema completion
 
 The full-screen client loads one schema snapshot alongside the object tree and
@@ -156,8 +185,8 @@ fixtures can be run without a database:
 cargo test --locked query::format --lib
 ```
 
-In the full-screen client, type a compact query and press `Ctrl+Shift+F`,
-`Ctrl+K q`, or choose Format SQL from the command palette. The footer reports
+In the full-screen client, type a compact query and press `Ctrl+K q`,
+`Ctrl+Shift+F`, or choose Format SQL from the command palette. The footer reports
 whether it changed, had nothing to do, or refused safely. `Ctrl+Z` undoes one
 complete formatting edit. An unterminated or over-limit buffer remains
 untouched. Formatting is local and does not run SQL, load metadata, write

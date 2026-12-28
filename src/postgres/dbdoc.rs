@@ -5,6 +5,7 @@ use crate::dbdoc::{
     RelationKind, SchemaDocument,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::postgres::dropped::read_past_drops;
 use crate::postgres::error::from_query_error;
 use crate::postgres::session::Session;
 
@@ -24,6 +25,10 @@ impl Session {
     /// Returns a usage diagnostic when the schema is absent or a catalog query
     /// fails for a reason other than absence.
     pub async fn schema_documentation(&self, schema: &str) -> Result<SchemaDocument, Diagnostic> {
+        read_past_drops(|| self.read_documentation(schema)).await
+    }
+
+    async fn read_documentation(&self, schema: &str) -> Result<SchemaDocument, Diagnostic> {
         let exists = self
             .client()
             .query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&schema])

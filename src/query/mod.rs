@@ -11,6 +11,7 @@ pub mod export;
 pub mod format;
 pub mod highlight;
 pub mod identifiers;
+pub(crate) mod lexer;
 pub mod object_sql;
 pub mod outline;
 pub mod parameters;

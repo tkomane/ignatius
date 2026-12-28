@@ -15,6 +15,7 @@
 
 use crate::connection::{ConnectionTarget, Endpoint, Host, SslMode, TargetSessionAttrs};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::postgres::dropped::read_past_drops;
 use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
@@ -97,6 +98,35 @@ impl SessionInfo {
     }
 }
 
+/// How many notifications wait to be taken before the oldest is dropped.
+pub const KEPT_NOTIFICATIONS: usize = 500;
+
+/// How much an export hands to its sink before it lets another task run.
+const EXPORT_YIELD_BYTES: usize = 64 * 1024;
+
+/// Where the connection task leaves notifications for whoever reads them.
+#[derive(Debug)]
+pub(super) struct NotificationInbox {
+    queue: std::sync::Mutex<crate::ops::NotificationQueue>,
+    /// Something arrived, or nothing more will.
+    changed: tokio::sync::Notify,
+}
+
+impl NotificationInbox {
+    fn new() -> Self {
+        Self {
+            queue: std::sync::Mutex::new(crate::ops::NotificationQueue::new(KEPT_NOTIFICATIONS)),
+            changed: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn queue(&self) -> std::sync::MutexGuard<'_, crate::ops::NotificationQueue> {
+        self.queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A live connection to PostgreSQL.
 #[derive(Debug)]
 pub struct Session {
@@ -107,7 +137,7 @@ pub struct Session {
     connected_endpoint: Endpoint,
     tls: crate::postgres::tls::TlsOptions,
     notices: Arc<Notices>,
-    notifications: Arc<tokio::sync::Mutex<Vec<crate::ops::PubSubNotification>>>,
+    notifications: Arc<NotificationInbox>,
     notice_privacy: Arc<AtomicBool>,
     connection_lost: Arc<AtomicBool>,
     /// What was not sent, because a proxy lends the server session to others.
@@ -1192,7 +1222,7 @@ impl Session {
     pub async fn schemas(
         &self,
     ) -> Result<Vec<crate::postgres::metadata::SchemaSummary>, Diagnostic> {
-        crate::postgres::metadata::schemas(&self.client).await
+        read_past_drops(|| crate::postgres::metadata::schemas(&self.client)).await
     }
 
     /// Objects of one kind inside one schema.
@@ -1201,7 +1231,7 @@ impl Session {
         schema: &str,
         kind: crate::postgres::metadata::ObjectKind,
     ) -> Result<Vec<crate::postgres::metadata::ObjectSummary>, Diagnostic> {
-        crate::postgres::metadata::objects(&self.client, schema, kind).await
+        read_past_drops(|| crate::postgres::metadata::objects(&self.client, schema, kind)).await
     }
 
     /// Columns of a relation.
@@ -1210,7 +1240,7 @@ impl Session {
         schema: &str,
         relation: &str,
     ) -> Result<Vec<crate::postgres::metadata::ColumnInfo>, Diagnostic> {
-        crate::postgres::metadata::columns(&self.client, schema, relation).await
+        read_past_drops(|| crate::postgres::metadata::columns(&self.client, schema, relation)).await
     }
 
     /// Resolves a result source and reads the live facts required for a cell update.
@@ -1345,7 +1375,7 @@ impl Session {
         schema: Option<&str>,
     ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
         self.refuse_in_open_transaction("the diagram").await?;
-        crate::postgres::metadata::schema_graph(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::schema_graph(&self.client, schema)).await
     }
 
     /// Generates a deterministic DDL bundle for a single object or an entire schema.
@@ -1354,11 +1384,9 @@ impl Session {
         schema: &str,
         object: Option<&str>,
     ) -> Result<crate::ddl::DdlBundle, Diagnostic> {
-        self.read_catalogue(
-            "the DDL script",
-            "generating DDL",
-            crate::postgres::metadata::generate_ddl(&self.client, schema, object),
-        )
+        self.read_catalogue("the DDL script", "generating DDL", || {
+            crate::postgres::metadata::generate_ddl(&self.client, schema, object)
+        })
         .await
     }
 
@@ -1376,7 +1404,7 @@ impl Session {
     ) -> Result<crate::audit::SecurityAuditSnapshot, Diagnostic> {
         self.refuse_in_open_transaction("the security audit")
             .await?;
-        crate::postgres::metadata::security_audit(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::security_audit(&self.client, schema)).await
     }
 
     /// Reads the bounded retention and growth audit from catalog statistics.
@@ -1384,7 +1412,7 @@ impl Session {
         &self,
         options: &crate::growth::GrowthOptions,
     ) -> Result<crate::growth::GrowthSnapshot, Diagnostic> {
-        crate::postgres::growth::growth_snapshot(&self.client, options).await
+        read_past_drops(|| crate::postgres::growth::growth_snapshot(&self.client, options)).await
     }
 
     /// Reads the bounded partition tree for a schema.
@@ -1392,7 +1420,8 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::partition::PartitionSnapshot, Diagnostic> {
-        crate::postgres::partition::partition_snapshot(&self.client, schema).await
+        read_past_drops(|| crate::postgres::partition::partition_snapshot(&self.client, schema))
+            .await
     }
 
     /// Reads the bounded logical replication and slot safety overview.
@@ -1623,7 +1652,8 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::snapshot::SchemaSnapshot, Diagnostic> {
-        crate::postgres::snapshot::capture_schema_snapshot(&self.client, schema).await
+        read_past_drops(|| crate::postgres::snapshot::capture_schema_snapshot(&self.client, schema))
+            .await
     }
 
     /// Reads the bounded read-only fleet observation through a fresh session.
@@ -1650,9 +1680,19 @@ impl Session {
         crate::postgres::drill::create_database(&self.client, name).await
     }
 
-    /// Terminates connections to a scratch database and drops it.
-    pub async fn drill_drop_database(&self, name: &str) -> Result<(), Diagnostic> {
-        crate::postgres::drill::drop_database(&self.client, name).await
+    /// The identity of a database, which its name alone does not prove.
+    pub async fn drill_database_oid(&self, name: &str) -> Result<Option<u32>, Diagnostic> {
+        crate::postgres::drill::database_oid(&self.client, name).await
+    }
+
+    /// Terminates connections to a scratch database and drops it, if the name
+    /// still belongs to the database with this identity.
+    pub async fn drill_drop_database(
+        &self,
+        name: &str,
+        oid: u32,
+    ) -> Result<crate::postgres::drill::ScratchDrop, Diagnostic> {
+        crate::postgres::drill::drop_database(&self.client, name, oid).await
     }
 
     /// Counts user relations in the connected database.
@@ -1670,11 +1710,9 @@ impl Session {
         &self,
         schema: &str,
     ) -> Result<crate::migration::SchemaSnapshot, Diagnostic> {
-        self.read_catalogue(
-            "the schema comparison",
-            "comparing schemas",
-            crate::postgres::metadata::schema_snapshot(&self.client, schema, None),
-        )
+        self.read_catalogue("the schema comparison", "comparing schemas", || {
+            crate::postgres::metadata::schema_snapshot(&self.client, schema, None)
+        })
         .await
     }
 
@@ -1684,35 +1722,39 @@ impl Session {
         source_schema: &str,
         target_schema: &str,
     ) -> Result<crate::migration::SchemaDiff, Diagnostic> {
-        self.read_catalogue(
-            "the schema comparison",
-            "comparing schemas",
-            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema),
-        )
+        self.read_catalogue("the schema comparison", "comparing schemas", || {
+            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema)
+        })
         .await
     }
 
     /// Runs catalogue reads in one read-only transaction of their own: they see
     /// one state of the catalogue, and the `search_path` they set ends with it.
-    async fn read_catalogue<T>(
+    async fn read_catalogue<T, F>(
         &self,
         what: &str,
         task: &str,
-        reads: impl Future<Output = Result<T, Diagnostic>>,
-    ) -> Result<T, Diagnostic> {
+        reads: impl Fn() -> F,
+    ) -> Result<T, Diagnostic>
+    where
+        F: Future<Output = Result<T, Diagnostic>>,
+    {
         let _gate = self.user_sql_gate.lock().await;
         self.require_autocommit(what, task, "catalogue query")
             .await?;
-        self.client
-            .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .await
-            .map_err(|error| from_query_error(&error, 1))?;
-        let result = reads.await;
-        self.client
-            .batch_execute("ROLLBACK")
-            .await
-            .map_err(|error| from_query_error(&error, 1))?;
-        result
+        read_past_drops(|| async {
+            self.client
+                .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                .await
+                .map_err(|error| from_query_error(&error, 1))?;
+            let result = reads().await;
+            self.client
+                .batch_execute("ROLLBACK")
+                .await
+                .map_err(|error| from_query_error(&error, 1))?;
+            result
+        })
+        .await
     }
 
     /// Reads live query execution statistics from pg_stat_statements.
@@ -1790,7 +1832,8 @@ impl Session {
     ) -> Result<crate::mask::MaskReport, Diagnostic> {
         self.refuse_in_open_transaction("the masking report")
             .await?;
-        crate::postgres::metadata::analyze_data_masking(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::analyze_data_masking(&self.client, schema))
+            .await
     }
 
     /// Discovers table dependencies (foreign keys) and constructs a topological graph.
@@ -1800,7 +1843,10 @@ impl Session {
     ) -> Result<crate::sync::DependencyGraph, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
         self.refuse_in_users_transaction("the sync plan").await?;
-        crate::postgres::metadata::discover_table_dependencies(&self.client, schema).await
+        read_past_drops(|| {
+            crate::postgres::metadata::discover_table_dependencies(&self.client, schema)
+        })
+        .await
     }
 
     /// Discovers exactly the tables that `schema` and `names` stand for, and
@@ -1821,7 +1867,7 @@ impl Session {
     ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
         self.refuse_in_users_transaction("the seed plan").await?;
-        crate::postgres::metadata::analyze_seed_plan(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::analyze_seed_plan(&self.client, schema)).await
     }
 
     /// Makes a seed plan fit for a direct insert: refuses columns it has no
@@ -2333,7 +2379,10 @@ impl Session {
         routine_name: Option<&str>,
     ) -> Result<Vec<crate::routine::RoutineSignature>, Diagnostic> {
         self.refuse_in_open_transaction("the routine list").await?;
-        crate::postgres::metadata::discover_routines(&self.client, schema, routine_name).await
+        read_past_drops(|| {
+            crate::postgres::metadata::discover_routines(&self.client, schema, routine_name)
+        })
+        .await
     }
 
     /// Finds the one routine that `readings` of a typed name stand for.
@@ -2725,15 +2774,28 @@ impl Session {
     }
 
     /// Returns the captured asynchronous notifications received since the connection opened (`033-listen-notify-and-maintenance-ops`).
+    ///
+    /// Only the newest [`KEPT_NOTIFICATIONS`] are kept until they are taken.
     pub async fn notifications(&self) -> Vec<crate::ops::PubSubNotification> {
-        let lock = self.notifications.lock().await;
-        lock.clone()
+        self.notifications.queue().waiting()
     }
 
-    /// Clears the captured notifications log (`033-listen-notify-and-maintenance-ops`).
-    pub async fn clear_notifications(&self) {
-        let mut lock = self.notifications.lock().await;
-        lock.clear();
+    /// Takes the notifications that arrived since the last call, with a count of
+    /// those that were dropped because too many were waiting.
+    pub fn take_notifications(&self) -> crate::ops::TakenNotifications {
+        self.notifications.queue().take()
+    }
+
+    /// Changes how many notifications wait to be taken before the oldest is
+    /// dropped.
+    pub fn keep_notifications(&self, limit: usize) {
+        self.notifications.queue().set_limit(limit);
+    }
+
+    /// Returns once a notification arrived or the connection ended, also when
+    /// that happened after the last call.
+    pub async fn notification_arrived(&self) {
+        self.notifications.changed.notified().await;
     }
 
     /// Executes a database maintenance operation (VACUUM, ANALYZE, REINDEX, CLUSTER) with notice and duration telemetry (`033-listen-notify-and-maintenance-ops`).
@@ -3136,6 +3198,7 @@ impl Session {
 
         let mut stream = std::pin::pin!(stream.with_completion());
         let mut bytes_written = 0;
+        let mut unyielded = 0;
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res.map_err(|e| {
@@ -3144,6 +3207,14 @@ impl Session {
             if !chunk.is_empty() {
                 write(&chunk)?;
                 bytes_written += chunk.len() as u64;
+                // A server that is never slower than the sink would otherwise
+                // keep whoever polls this from seeing anything else, such as
+                // Ctrl+C.
+                unyielded += chunk.len();
+                if unyielded >= EXPORT_YIELD_BYTES {
+                    unyielded = 0;
+                    tokio::task::yield_now().await;
+                }
             }
         }
 
@@ -3156,7 +3227,7 @@ impl Session {
         schema: &str,
         relation: &str,
     ) -> Result<Vec<crate::postgres::metadata::ObjectSummary>, Diagnostic> {
-        crate::postgres::metadata::indexes(&self.client, schema, relation).await
+        read_past_drops(|| crate::postgres::metadata::indexes(&self.client, schema, relation)).await
     }
 
     /// The definition of one object, as text.
@@ -3164,7 +3235,7 @@ impl Session {
         &self,
         object: &crate::postgres::metadata::ObjectSummary,
     ) -> Result<crate::postgres::metadata::Definition, Diagnostic> {
-        crate::postgres::metadata::definition(&self.client, object).await
+        read_past_drops(|| crate::postgres::metadata::definition(&self.client, object)).await
     }
 
     /// What an object depends on, and what depends on it.
@@ -3172,7 +3243,7 @@ impl Session {
         &self,
         object: &crate::postgres::metadata::ObjectSummary,
     ) -> Result<crate::postgres::metadata::Dependencies, Diagnostic> {
-        crate::postgres::metadata::dependencies(&self.client, object).await
+        read_past_drops(|| crate::postgres::metadata::dependencies(&self.client, object)).await
     }
 
     /// Reads one statement's structured PostgreSQL plan (payload-only compatibility).
@@ -3294,7 +3365,7 @@ impl Session {
     pub async fn extensions(
         &self,
     ) -> Result<Vec<crate::postgres::metadata::ObjectSummary>, Diagnostic> {
-        crate::postgres::metadata::extensions(&self.client).await
+        read_past_drops(|| crate::postgres::metadata::extensions(&self.client)).await
     }
 
     /// Reads ReadyForQuery using an empty Query on this backend.
@@ -4876,7 +4947,7 @@ fn multi_host_failure_diagnostic(
 type Established = (
     Client,
     Arc<Notices>,
-    Arc<tokio::sync::Mutex<Vec<crate::ops::PubSubNotification>>>,
+    Arc<NotificationInbox>,
     Arc<AtomicBool>,
 );
 
@@ -4993,7 +5064,7 @@ where
     };
 
     let notices = Arc::new(Notices::default());
-    let notifications = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let notifications = Arc::new(NotificationInbox::new());
     let connection_lost = Arc::new(AtomicBool::new(false));
     let task_notices = Arc::clone(&notices);
     let task_notifications = Arc::clone(&notifications);
@@ -5029,17 +5100,15 @@ where
                         sender_pid: n.process_id() as u32,
                         payload: n.payload().to_string(),
                     };
-                    let mut lock = task_notifications.lock().await;
-                    if lock.len() >= 500 {
-                        lock.remove(0);
-                    }
-                    lock.push(event);
+                    task_notifications.queue().push(event);
+                    task_notifications.changed.notify_one();
                 }
                 Ok(_) => {}
                 Err(_) => break,
             }
         }
         task_lost.store(true, Ordering::SeqCst);
+        task_notifications.changed.notify_one();
     });
 
     Ok((client, notices, notifications, connection_lost))
