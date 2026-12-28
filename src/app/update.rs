@@ -12,6 +12,7 @@
 //! - Nothing is ever re-run automatically.
 
 use crate::app::grid::GridCommand;
+use crate::app::list_window;
 use crate::app::message::{Action, Direction, Effect, ImportFailure, Message};
 use crate::app::palette::Purpose;
 mod guided_commands;
@@ -192,6 +193,7 @@ fn connection_lost_cleanup(model: &mut Model) {
 pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     if settles_motion(&message) {
         model.motion.settle();
+        list_window::settle(model);
     }
     let effects = reduce(model, message);
     if !model.allows_motion() || model.holds_motion_still() {
@@ -10052,8 +10054,7 @@ fn handle_mouse(
             if model.focus != previous_focus && model.allows_motion() {
                 model.motion.begin_focus_pulse();
             }
-            let max = model.tree.rows().len().saturating_sub(1);
-            model.tree.selected = index.min(max);
+            list_window::select_object_row(model, area, index);
             if is_double {
                 model.tree.filtering = false;
                 return apply_action(model, Action::Activate);
@@ -10117,15 +10118,7 @@ fn handle_mouse(
             if model.focus != previous_focus && model.allows_motion() {
                 model.motion.begin_focus_pulse();
             }
-            let max_row = model.displayed_rows().len().saturating_sub(1);
-            model.selected_row = cell_row.min(max_row);
-            if let Some(set) = model.visible_result() {
-                let columns = model.result_grid.visible_columns(set.columns.len());
-                if let Some(pos) = columns.iter().position(|&c| c == cell_col) {
-                    model.selected_column = cell_col;
-                    model.result_grid.horizontal_start = pos;
-                }
-            }
+            list_window::select_result_cell(model, area, cell_row, cell_col);
             if is_double {
                 model.result_filtering = false;
                 return apply_action(model, Action::ToggleInspector);
@@ -16372,6 +16365,7 @@ fn move_selection(model: &mut Model, direction: Direction) {
 /// Moves through the visible source columns, keeping the selected column's
 /// source identity intact when hidden columns create gaps.
 fn move_result_column(model: &mut Model, columns: &[usize], delta: isize) {
+    model.result_grid.held_column = None;
     if columns.is_empty() {
         model.selected_column = 0;
         model.result_grid.horizontal_start = 0;

@@ -7,6 +7,7 @@
 //! Keeping those facts separate is what makes reset, export, inspection, and a
 //! new execution unsurprising.
 
+use crate::app::list_window::ListWindow;
 use crate::query::result::ResultSet;
 use crate::query::value::{Cell, display_width, sanitize_for_display, truncate_to_width};
 use std::cmp::Ordering;
@@ -358,6 +359,10 @@ pub struct ResultGridState {
     pub freeze_first: bool,
     /// Start position in the visible source-column sequence.
     pub horizontal_start: usize,
+    /// Which rows are on screen.
+    pub(crate) window: ListWindow,
+    /// The first movable source column that a click left in place.
+    pub(crate) held_column: Option<usize>,
     /// Header labels belonging to the result this state was created for.
     pub columns_signature: Vec<String>,
     /// A short limitation or recovery note for the current result view.
@@ -374,6 +379,8 @@ impl Default for ResultGridState {
             show_quick_stats: true,
             freeze_first: false,
             horizontal_start: 0,
+            window: ListWindow::default(),
+            held_column: None,
             columns_signature: Vec::new(),
             note: None,
         }
@@ -409,6 +416,7 @@ impl ResultGridState {
         self.hidden_columns.clear();
         self.widths.clear();
         self.horizontal_start = 0;
+        self.held_column = None;
         self.note = None;
     }
 
@@ -531,6 +539,51 @@ impl ResultGridState {
         ordered
             .sort_by(|left, right| compare_rows(*left, *right, set, sort.column, sort.direction));
         ordered
+    }
+
+    /// The source columns on screen, in the order they are drawn.
+    ///
+    /// A click holds the columns where they are for as long as the selected
+    /// one is among them. Otherwise [`column_window`] decides.
+    #[must_use]
+    pub(crate) fn column_window(
+        &self,
+        visible_columns: &[usize],
+        selected_column: usize,
+        widths: &[usize],
+        available: usize,
+    ) -> Vec<usize> {
+        if let Some(start) = self
+            .held_column
+            .and_then(|held| visible_columns.iter().position(|index| *index == held))
+        {
+            let mut held = Vec::new();
+            let mut budget = available;
+            if self.freeze_first && start > 0 {
+                let frozen = visible_columns[0];
+                held.push(frozen);
+                budget = budget.saturating_sub(column_cost(width_at(widths, frozen), true));
+            }
+            let first_in_grid = held.is_empty();
+            held.extend(fit_window(
+                visible_columns,
+                start,
+                widths,
+                budget,
+                first_in_grid,
+            ));
+            if held.contains(&selected_column) {
+                return held;
+            }
+        }
+        column_window(
+            visible_columns,
+            selected_column,
+            widths,
+            available,
+            self.freeze_first,
+            self.horizontal_start,
+        )
     }
 }
 
