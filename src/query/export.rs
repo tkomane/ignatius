@@ -111,14 +111,16 @@ impl Export {
     /// path would lose. It makes the partial file, and folders that are missing,
     /// and removes them again.
     pub(crate) fn check_writable(destination: &Path, force: bool) -> Result<(), Diagnostic> {
-        let missing: Vec<&Path> = destination
-            .ancestors()
-            .skip(1)
-            .take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists())
+        let mut folders: Vec<&Path> = destination.ancestors().skip(1).collect();
+        folders.reverse();
+        // Only a folder that this made goes again, and only while it is empty. A
+        // path such as `new/../reports` can name one that was there before.
+        let made: Vec<&Path> = folders
+            .into_iter()
+            .filter(|folder| fs::create_dir(folder).is_ok())
             .collect();
         let checked = Self::create(destination, force).and_then(Self::discard_empty);
-        for folder in missing {
-            // Only an empty folder goes. One that somebody uses by now stays.
+        for folder in made.into_iter().rev() {
             let _ = fs::remove_dir(folder);
         }
         checked

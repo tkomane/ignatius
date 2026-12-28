@@ -28,7 +28,7 @@
   - `r` on the workbench's pub/sub screen adds everything received so far again on each
     press, and that screen does not say when it dropped notifications beyond 500.
   - `DROP DATABASE` takes a name, not an `oid`. A swap in the moment between the check and
-    the drop would not be seen.
+    the drop, or between the creation and the reading of the `oid`, would not be seen.
   - A client that is killed, or loses its terminal, can still leave the scratch database.
   - While a stalled reader blocks the output, `Ctrl+C` is noticed when it reads again.
 - **Verification**: recorded in the pull request.
