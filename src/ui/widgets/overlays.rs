@@ -4284,6 +4284,19 @@ pub(crate) fn render_routine_runner(
                     };
                     lines.push(Line::from(Span::styled(note, theme.style(token))));
                 }
+                // The values it was made with are still set: changing one clears
+                // the profile. The report's own SQL has the rollback around it.
+                if prof.invocation_sql.is_some() {
+                    let call_sql = crate::routine::build_routine_call_sql(r, &state.args);
+                    let room = (usize::from(body_area.width) * 4).saturating_sub(13);
+                    lines.push(Line::from(vec![
+                        Span::styled("Sample call: ", theme.style(Token::Muted)),
+                        Span::styled(
+                            truncate_to_width(&sanitize_for_display(&call_sql), room, unicode),
+                            theme.style(Token::Text),
+                        ),
+                    ]));
+                }
                 if let Some(error) = &prof.sample_call_error {
                     lines.push(Line::from(Span::styled(
                         format!("Sample call failed: {error}"),

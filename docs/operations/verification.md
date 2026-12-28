@@ -69,7 +69,7 @@ What this gives up: a fault that only Apple silicon shows is not found with the
 change. So start `macos.yml` by hand on the commit that is to be tagged. A run started
 by hand uses Apple silicon, and a local `cargo xtask verify` on an Apple silicon Mac
 runs the same tests. The [check on the owner's Mac](mac-check.md) is to run them after
-merges, once it is set up. The release archive for Apple silicon is
+merges. It is installed and has no result yet. The release archive for Apple silicon is
 [built on an Intel Mac](release.md#where-the-apple-silicon-archive-is-built) too. Only
 the runtime check of the release starts it on Apple silicon.
 

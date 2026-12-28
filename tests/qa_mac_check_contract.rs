@@ -12,6 +12,7 @@
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -101,6 +102,8 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        // A test may have closed the folder on the disk, and then nobody can empty it.
+        let _ = fs::set_permissions(self.path(FOLDER), fs::Permissions::from_mode(0o755));
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -131,10 +134,19 @@ fn jq(input: &str, arguments: &[&str]) -> String {
 /// needs a running machine and lasts until the output closes, and a machine that is
 /// stopped under it ends with a message of Tart's own. Whatever it is asked, it first makes
 /// each missing part of TART_HOME. On another disk the machines are there.
+/// `list` names an image that was pulled by its digest with that digest. A disk that macOS
+/// refuses to Tart has no images, and that is not an error (VMStorageOCI.swift). Anything
+/// else fails there. The real tools serve it, because macOS judges Tart by itself.
 const TART: &str = r#"
 printf '%s\n' "$*" >>"$QA/tart.calls"
 env >>"$QA/tart.env"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
 name="${!#}"
+if [[ -e "$QA/tart-refused" && "$TART_HOME" != "$QA/root/tart" ]]; then
+  [[ "$*" != "list --source oci --quiet" ]] || exit 0
+  echo "Error: Operation not permitted" >&2
+  exit 1
+fi
 mkdir -p "$TART_HOME/cache" "$TART_HOME/tmp" || exit 1
 vms="$QA/vms"
 [[ "$TART_HOME" == "$QA/root/tart" ]] || vms="$TART_HOME/vms"
@@ -184,8 +196,19 @@ case "$1" in
     [[ ! -e "$QA/no-delete" ]] || exit 1
     mkdir -p "$QA/deleted"
     mv "$vms/$2" "$QA/deleted/$2.$$" ;;
-  list) ls "$vms" ;;
-  pull) ;;
+  list)
+    case "$*" in
+      "list --source local --quiet") ls "$vms" ;;
+      "list --source oci --quiet")
+        # macOS asks the owner, and Tart stands still until there is an answer.
+        if [[ -e "$QA/asks" ]]; then
+          : >"$QA/asked"
+          while [[ ! -e "$QA/answered" ]]; do /bin/sleep 0.02; done
+        fi
+        cat "$TART_HOME/cache/images" 2>/dev/null || true ;;
+      *) echo "unexpected: $*" >&2; exit 64 ;;
+    esac ;;
+  pull) printf '%s\n' "$2" >>"$TART_HOME/cache/images" ;;
   *) echo "unexpected: $*" >&2; exit 64 ;;
 esac"#;
 
@@ -1224,27 +1247,220 @@ fn a_disk_that_is_pulled_out_during_a_test_is_not_a_result() {
     }
 }
 
-/// macOS can show the disk to the schedule and refuse to open it. Only the owner can
-/// change that, so the owner hears of it, once a day.
+/// The tools of macOS that could read, list or change something on a disk. `df`, `stat`
+/// and `readlink` are left out: they ask about a file and do not open it.
+const TOOLS: [&str; 27] = [
+    "awk", "cat", "chmod", "cmp", "cp", "cut", "dd", "diff", "du", "file", "find", "grep", "head",
+    "ln", "ls", "mkdir", "mv", "paste", "rm", "rmdir", "sed", "sort", "tail", "tar", "tee",
+    "touch", "wc",
+];
+
+/// The disk as macOS shows it to a schedule: that a file is there can be seen, and nothing
+/// can be opened, listed or written, by bash or by what it starts. Tart is judged by itself.
+///
+/// Three things stand in for that. The mark becomes a socket, which nobody can open, not
+/// even root. The folder can be passed through but not listed, which holds for an ordinary
+/// user. And each tool refuses the disk and writes down that it was asked.
+fn refuse_the_disk(mac: &Mac) {
+    let mark = mac.0.path(&format!("{FOLDER}/.ignatius-mac-check"));
+    // The path of a socket has to be short.
+    let short = mac.0.path("s");
+    drop(UnixListener::bind(&short).expect("a socket"));
+    fs::rename(short, mark).expect("the mark");
+    fs::set_permissions(mac.0.path(FOLDER), fs::Permissions::from_mode(0o111)).expect("mode");
+    for name in TOOLS {
+        mac.0.tool(
+            name,
+            r#"for argument in "$PWD" "$@"; do
+  case "$argument" in
+    *Volumes*)
+      printf '%s %s\n' "${0##*/}" "$*" >>"$QA/refused"
+      echo "${0##*/}: $argument: Operation not permitted" >&2
+      exit 1 ;;
+  esac
+done
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+exec "${0##*/}" "$@""#,
+        );
+    }
+    // It refuses what macOS refused, and lets through what macOS let through.
+    mac.0.write(
+        "probe.sh",
+        r#"mark="$1/.ignatius-mac-check"
+[[ -e "$mark" ]] || echo "it is hidden"
+cat "$mark" && echo "cat read it"
+/bin/cat "$mark" && echo "the real cat read it"
+(: <"$mark") && echo "bash read it"
+(: >"$mark") && echo "bash wrote it"
+ls "$1" && echo "ls read it"
+(cd "$1" && ls) && echo "ls read it from inside"
+exit 0"#,
+    );
+    let mut probe = mac.0.command(&mac.0.path("probe.sh"));
+    let output = probe.arg(folder(mac)).output().expect("the probe");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    mac.0.remove("refused");
+}
+
+fn tries(mac: &Mac) -> usize {
+    fs::read_dir(mac.0.path("root/tries")).map_or(0, Iterator::count)
+}
+
+/// What happened on the owner's Mac: macOS lets Tart use the disk, and refuses everything
+/// else there without a question. The whole round has to work like that, with a pass, with
+/// two failures, and with a machine that a lost round left behind.
 #[test]
-fn a_disk_that_macos_does_not_let_it_read_is_told_and_is_not_a_result() {
+fn a_round_tests_and_reports_when_only_tart_may_open_the_disk() {
     let mac = mac_with_disk();
     install_on_disk(&mac);
-    mac.0.tool(
-        "cat",
-        r#"case "${1:-}" in *Volumes*.ignatius-mac-check) echo "cat: $1: Operation not permitted" >&2; exit 1 ;; esac
-exec /bin/cat "$@""#,
+    mac.0
+        .write(&format!("{FOLDER}/tart/vms/ignatius-1/disk"), "");
+    refuse_the_disk(&mac);
+    let said = mac.round();
+    assert_eq!(
+        mac.reported(),
+        [(NEW.into(), "success".into(), "42 tests passed".into())],
+        "{said}"
     );
-    for _ in 0..3 {
-        let said = mac.round();
-        assert!(said.contains("Files & Folders"), "{said}");
-    }
-    assert_eq!(mac.0.read("notifications").lines().count(), 1);
-    let tries = fs::read_dir(mac.0.path("root/tries")).expect("tries");
-    assert_eq!((tries.count(), mac.tested()), (0, 0));
-    mac.0.remove("bin/cat");
+    assert_eq!(machines_on_disk(&mac), 0, "{said}");
+
+    mac.0.write("newest", THIRD);
+    mac.0.write("says", FAILED);
     mac.round();
-    assert_eq!(mac.reported().len(), 1);
+    let reported = mac.reported();
+    assert_eq!((reported.len(), mac.tested()), (2, 3));
+    assert_eq!(reported[1].1, "failure");
+    assert_eq!(machines_on_disk(&mac), 0);
+
+    let (code, said) = finish(&mut mac.command(&["status"]));
+    assert!(code == 0 && !said.contains("not connected"), "{said}");
+    assert_eq!(mac.0.read("refused"), "", "something else used the disk");
+    assert_eq!(mac.0.read("notifications"), "");
+}
+
+/// The owner said no, or not yet. Only the owner can change that, so the owner hears of it
+/// once a day, and the check goes on by itself afterwards.
+#[test]
+fn a_disk_that_macos_refuses_to_tart_is_told_once_a_day_and_is_not_a_result() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    refuse_the_disk(&mac);
+    mac.0.write("tart-refused", "");
+    let shown = || mac.0.read("notifications").lines().count();
+    for _ in 0..4 {
+        let said = mac.round();
+        assert!(said.contains("11111111 waits. Allow tart in"), "{said}");
+    }
+    assert_eq!(shown(), 1);
+    mac.date("root/notified-access", "202601010000");
+    mac.round();
+    mac.round();
+    assert_eq!(shown(), 2, "the next day");
+    assert_eq!((tries(&mac), mac.tested()), (0, 0), "it counted as a try");
+    assert!(mac.reported().is_empty());
+
+    mac.0.remove("tart-refused");
+    let said = mac.round();
+    assert_eq!(mac.reported().len(), 1, "{said}");
+    assert_eq!((shown(), mac.0.read("refused").as_str()), (2, ""));
+}
+
+/// Tart would fetch 27 GB in the middle of a round. Another image does not count, however
+/// much its name looks like the one that was reviewed.
+#[test]
+fn an_image_that_is_not_there_is_told_and_install_brings_it_back() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    let images = format!("{FOLDER}/tart/cache/images");
+    let image = mac.0.read(&images);
+    let (name, digest) = image.trim_end().split_once('@').expect("a digest");
+    let other = "0".repeat(64);
+    for there in [
+        String::new(),
+        format!("{name}:latest\n{name}@sha256:{other}\n"),
+        format!("localhost/{name}@{digest}\n{name}@{digest}0\n"),
+    ] {
+        mac.0.write(&images, &there);
+        let said = mac.round();
+        assert!(said.contains("run install again"), "{there}: {said}");
+    }
+    assert_eq!((tries(&mac), mac.tested()), (0, 0));
+    assert!(!mac.0.read("tart.calls").contains("clone "));
+    assert_eq!(mac.0.read("notifications").lines().count(), 1);
+
+    install(&mac);
+    let said = mac.round();
+    assert_eq!(mac.reported().len(), 1, "{said}");
+}
+
+/// macOS asks about Tart, and nobody is there for hours. Then the round goes on, or the
+/// disk is gone by then, which is no reason to tell the owner about a permission.
+#[test]
+fn a_round_waits_for_the_answer_of_the_owner() {
+    for pulled in [false, true] {
+        let mac = mac_with_disk();
+        install_on_disk(&mac);
+        mac.0.write("asks", "");
+        let mut first = mac
+            .command(&["check"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("a round");
+        while !mac.0.path("asked").exists() {
+            assert!(first.try_wait().expect("state").is_none(), "it ended");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Free the second round too, so that a broken lock fails here instead of hanging.
+        mac.0.remove("asks");
+        let (code, second) = finish(&mut mac.command(&["check"]));
+        if pulled {
+            pull_out(&mac);
+        }
+        mac.0.write("answered", "");
+        let output = first.wait_with_output().expect("the round");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{said}");
+        assert!(
+            code == 0 && second.contains("another round is running"),
+            "{second}"
+        );
+        assert_eq!(mac.0.read("notifications"), "", "{said}");
+        if pulled {
+            assert!(said.contains("is not connected. 11111111 waits"), "{said}");
+            assert_eq!((tries(&mac), mac.tested()), (0, 0));
+            assert!(!mac.0.path("Volumes/My Disk").exists());
+            put_back(&mac);
+            mac.round();
+        }
+        assert_eq!((mac.tested(), mac.reported().len()), (1, 1), "{said}");
+    }
+}
+
+/// `install` and `uninstall` write on the disk themselves, from a terminal that may. In one
+/// that may not, they must not say that it is done, and the same command works later.
+#[test]
+fn a_terminal_that_may_not_use_the_disk_does_not_say_done() {
+    let mac = mac_with_disk();
+    install_on_disk(&mac);
+    refuse_the_disk(&mac);
+    let (code, said) = try_install_to(&mac, &[&folder(&mac)]);
+    assert!(code != 0 && !said.contains("the Mac now asks"), "{said}");
+    let (code, said) = finish(&mut mac.command(&["uninstall"]));
+    assert!(
+        code != 0 && !said.contains("removed the schedule"),
+        "{said}"
+    );
+    assert!(said.contains("Operation not permitted"), "{said}");
+
+    // The owner lets the terminal use the disk.
+    fs::set_permissions(mac.0.path(FOLDER), fs::Permissions::from_mode(0o755)).expect("mode");
+    for name in TOOLS {
+        mac.0.remove(&format!("bin/{name}"));
+    }
+    let (code, said) = finish(&mut mac.command(&["uninstall"]));
+    assert_eq!(code, 0, "{said}");
+    assert!(!mac.0.path(FOLDER).exists() && !mac.0.path("root").exists());
 }
 
 #[test]

@@ -7390,13 +7390,10 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('p' | 'P') => {
-            if let Some(routine) = model
-                .routine_runner
-                .as_ref()
-                .and_then(|runner| runner.selected_routine())
-                .cloned()
-                .map(Box::new)
-            {
+            if let Some((routine, args)) = model.routine_runner.as_ref().and_then(|runner| {
+                let routine = runner.selected_routine()?.clone();
+                Some((Box::new(routine), runner.args.clone()))
+            }) {
                 // Profiling calls the routine with rollback on.
                 if let Some(reason) = routine_refusal(model, true) {
                     refuse_screen_operation(model, reason);
@@ -7409,7 +7406,11 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
                 let request = model.routine_runner_request;
-                return vec![Effect::ProfileRoutine { request, routine }];
+                return vec![Effect::ProfileRoutine {
+                    request,
+                    routine,
+                    args,
+                }];
             }
         }
         Action::Insert('e' | 'E') => {
