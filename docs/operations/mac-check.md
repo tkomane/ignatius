@@ -5,8 +5,9 @@ GitHub is short of Apple silicon Macs, so it tests every change on an Intel one
 Apple silicon. This check closes the gap: a Mac of the owner tests what was merged, and
 reports it on the commit as `Tests on Apple silicon`.
 
-**State on 27 December 2026:** written and tested against stand-ins for Tart, GitHub and
-the keychain. It is not installed on a Mac yet and has never tested a real commit.
+**State on 28 December 2026:** installed on the owner's Mac, with its machines on an external
+SSD. It has not tested a real commit yet. macOS stopped every round of the first night,
+because the script read a file on that disk itself.
 
 ## How it works
 
@@ -124,8 +125,9 @@ priority.
    scripts/mac-check/mac-check.sh install /Volumes/DISK/ignatius-mac-check
    ```
 
-   macOS can ask whether the schedule may use a removable disk, or refuse it without a
-   question. Then allow it in System Settings, Privacy & Security, Files & Folders.
+   On a removable disk, macOS asks once whether "tart" may use it. Choose Allow: the round
+   waits for the answer. Without it nothing is tested, and the Mac shows a notification.
+   "bash" needs no access of its own, and must not get Full Disk Access.
 
 The Mac's owner has to be signed in, because the keychain and the virtual machine need it. A
 locked screen is fine.
