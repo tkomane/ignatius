@@ -1055,6 +1055,7 @@ pub(crate) fn render_palette(
         palette_area
     };
     ratatui::widgets::Clear.render(clear_area, buf);
+    buf.set_style(clear_area, theme.surface(Token::Surface));
 
     let matches = palette.matches();
     render_palette_frame(

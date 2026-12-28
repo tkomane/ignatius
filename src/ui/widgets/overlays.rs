@@ -156,6 +156,7 @@ pub(crate) fn render_name_prompt(
             box_area
         };
     ratatui::widgets::Clear.render(clear_area, buf);
+    buf.set_style(clear_area, theme.surface(Token::Surface));
     let width = box_area.width.saturating_sub(2);
     let height = box_area.height.saturating_sub(2);
     let input_label = name_input_label(prompt);
@@ -11694,10 +11695,10 @@ impl CapsuleBar {
         loop {
             let left_out = self.capsules.len() - shown.len();
             let count = (left_out > 0).then(|| {
-                Line::styled(
+                Line::from(Span::styled(
                     format!("+{left_out} more"),
                     presentation.theme.style(Token::Muted),
-                )
+                ))
             });
             // The last capsule makes room for the count beside it, so that a long
             // name is shortened and not left out.
