@@ -1,4 +1,4 @@
-use super::{Leaves, SessionSettings, left_behind_note, probe_for_left};
+use super::{Doubt, Leaves, SessionSettings, left_behind_note, probe_for_left};
 use crate::query::session_state::Left;
 use std::time::Duration;
 
@@ -173,19 +173,27 @@ fn a_note_names_what_was_left_and_advice_that_fits_it() {
              Use SET LOCAL in a transaction.",
         ),
     ] {
-        assert_eq!(left_behind_note(&left, true, false), expected);
+        assert_eq!(left_behind_note(&left, None, false), expected);
     }
 }
 
 #[test]
 fn a_note_claims_and_shows_no_more_than_it_may() {
     // Not known, so not claimed.
-    let unknown = left_behind_note(&[setting("work_mem")], false, false);
-    assert!(unknown.contains("may reach"), "{unknown}");
+    for (doubt, why) in [
+        (Doubt::Unasked, "got no answer in time"),
+        (Doubt::Unfinished, "had not finished"),
+    ] {
+        let unknown = left_behind_note(&[setting("work_mem")], Some(doubt), false);
+        assert!(
+            unknown.contains("may reach") && unknown.contains(why),
+            "{unknown}"
+        );
+    }
     // The name can be the value of a parameter.
-    let private = left_behind_note(&[setting("s3cret"), setting("other")], true, true);
+    let private = left_behind_note(&[setting("s3cret"), setting("other")], None, true);
     assert!(private.starts_with("a setting can reach"), "{private}");
-    let hostile = left_behind_note(&[setting("a\u{1b}[2J")], true, false);
+    let hostile = left_behind_note(&[setting("a\u{1b}[2J")], None, false);
     assert!(!hostile.contains('\u{1b}'), "{hostile}");
 }
 

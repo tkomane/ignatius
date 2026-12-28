@@ -209,11 +209,19 @@ pub(super) fn probe_for_left(left: &Left) -> Option<Probe> {
 /// How many things a note names. A script can leave any number.
 const NAMED_IN_NOTE: usize = 3;
 
+/// Why it is not known whether other clients get it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Doubt {
+    /// The proxy could not be asked.
+    Unasked,
+    /// The server may still take it back.
+    Unfinished,
+}
+
 /// Says what typed SQL left on a server session that other clients get too.
 ///
-/// `known` is false if it could not be found out whether they do. `private` leaves
-/// out the names, for SQL that holds values of parameters.
-pub(super) fn left_behind_note(left: &[Left], known: bool, private: bool) -> String {
+/// `private` leaves out the names, for SQL that holds values of parameters.
+pub(super) fn left_behind_note(left: &[Left], doubt: Option<Doubt>, private: bool) -> String {
     let mut names: Vec<String> = Vec::new();
     for one in left {
         let name = match one {
@@ -240,14 +248,18 @@ pub(super) fn left_behind_note(left: &[Left], known: bool, private: bool) -> Str
     } else {
         "Connect directly or through a pool in session mode."
     };
-    if known {
-        format!("{subject} can reach other clients of the proxy or be missing here. {advice}")
-    } else {
-        format!(
-            "{subject} may reach other clients or be missing here: a proxy answers, and a \
-             second connection to check it got no answer in time. {advice}"
-        )
-    }
+    let Some(doubt) = doubt else {
+        return format!(
+            "{subject} can reach other clients of the proxy or be missing here. {advice}"
+        );
+    };
+    let why = match doubt {
+        Doubt::Unasked => {
+            "a proxy answers, and a second connection to check it got no answer in time"
+        }
+        Doubt::Unfinished => "the server had not finished the rest of the SQL in time",
+    };
+    format!("{subject} may reach other clients or be missing here: {why}. {advice}")
 }
 
 /// Something that stays on the server session after the request that made it.

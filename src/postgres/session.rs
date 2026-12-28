@@ -21,7 +21,7 @@ use crate::postgres::error::{
 };
 use crate::postgres::notices::{Notices, Operation};
 use crate::postgres::settings::{
-    Leaves, Probe, READ_ONLY_PROBE, SessionSettings, left_behind_note, probe_for_left,
+    Doubt, Leaves, Probe, READ_ONLY_PROBE, SessionSettings, left_behind_note, probe_for_left,
 };
 use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
@@ -907,7 +907,14 @@ impl Session {
             }
             left.push(one);
         }
-        (!left.is_empty()).then(|| left_behind_note(&left, known && !traced.unsure, traced.private))
+        let doubt = if !known {
+            Some(Doubt::Unasked)
+        } else if traced.unsure {
+            Some(Doubt::Unfinished)
+        } else {
+            None
+        };
+        (!left.is_empty()).then(|| left_behind_note(&left, doubt, traced.private))
     }
 
     /// As [`Self::lock_to_leave`], for a control of the client.
