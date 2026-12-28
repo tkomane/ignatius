@@ -206,12 +206,25 @@ fn push(tokens: &mut Vec<Token>, start: usize, end: usize, kind: TokenKind) {
     }
 }
 
+/// Stack buffer ceiling for case-folding candidate SQL keywords without heap allocation.
+const MAX_KEYWORD_LEN: usize = 20;
+
 pub(crate) fn is_keyword(word: &str) -> bool {
-    if !word.is_ascii() {
+    let bytes = word.as_bytes();
+    if bytes.len() > MAX_KEYWORD_LEN {
         return false;
     }
-    let lower = word.to_ascii_lowercase();
-    KEYWORDS.binary_search(&lower.as_str()).is_ok()
+    let mut buf = [0u8; MAX_KEYWORD_LEN];
+    for (slot, &byte) in buf.iter_mut().zip(bytes) {
+        if !byte.is_ascii() {
+            return false;
+        }
+        *slot = byte.to_ascii_lowercase();
+    }
+    let lower = &buf[..bytes.len()];
+    KEYWORDS
+        .binary_search_by(|keyword| keyword.as_bytes().cmp(lower))
+        .is_ok()
 }
 
 /// Words coloured as keywords.

@@ -77,10 +77,10 @@ What remains:
   runs where the tests run. The same is true on GitHub.
 - An escape from the virtual machine would reach the Mac. That takes a fault in Apple's
   virtualisation.
-- The token can set any commit status of this repository. The rules of `main` accept a
-  status with the name of a required check from anyone who can set one, so a stolen token
-  could make a check look green. It cannot merge, push or read anything private. Requiring
-  those checks to come from GitHub Actions closes that, and is a setting for the owner.
+- The token can set any commit status of this repository, so a stolen one could fake
+  `Tests on Apple silicon`. It cannot merge, push or read anything private, and since
+  28 December 2026 it cannot fake a required check: `main` accepts those only from GitHub's
+  own apps.
 - The image comes from Cirrus Labs, the makers of Tart, which OpenAI maintains since 2026.
   Its digest is fixed, so it cannot change unseen.
 

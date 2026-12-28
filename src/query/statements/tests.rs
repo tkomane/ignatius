@@ -470,3 +470,147 @@ fn bit_and_hex_strings_keep_their_backslashes_in_the_legacy_reading() {
     // Only a `b` or `x` of its own opens one: `max'...'` is a typed literal.
     assert_eq!(legacy_texts(r"SELECT max'\', 1"), None);
 }
+
+#[test]
+fn create_rule_with_parenthesized_actions_handles_edge_cases() {
+    let next = "SELECT 'after'";
+    for rule in [
+        r#"CREATE OR REPLACE RULE r AS ON INSERT TO "my;table" WHERE (a > 0) DO INSTEAD (NOTIFY ch; DELETE FROM t WHERE id = NEW.id)"#,
+        "CREATE RULE r AS ON INSERT TO t DO ( ; )",
+        "CREATE RULE r AS ON INSERT TO t DO ()",
+        "CREATE RULE r AS ON INSERT TO t WHERE EXISTS (SELECT 1 DO) DO INSTEAD (INSERT INTO a VALUES (1); UPDATE b SET x = 1)",
+        "CREATE RULE r AS ON INSERT TO t WHERE a = ')' AND b = 'do' DO ALSO (INSERT INTO log VALUES (');', E'\\');', $$);$$, $tag$);$tag$); /* ); */ -- );\n UPDATE \"t);1\" SET c = 1)",
+        r#"CREATE RULE "do" AS ON INSERT TO "do" DO ALSO (SELECT 1; SELECT 2)"#,
+    ] {
+        assert_eq!(texts(&format!("{rule}; {next};")), [rule, next], "{rule}");
+    }
+    let legacy =
+        r"CREATE RULE r AS ON INSERT TO t DO (SELECT 1; SELECT '\''); DELETE FROM t; --' )";
+    assert_eq!(split(legacy).len(), 1);
+    assert_eq!(
+        legacy_texts(legacy),
+        Some(vec![
+            r"CREATE RULE r AS ON INSERT TO t DO (SELECT 1; SELECT '\'')".to_owned(),
+            "DELETE FROM t".to_owned(),
+        ])
+    );
+    assert!(single_statement(legacy).is_none());
+}
+
+#[test]
+fn statement_range_at_and_navigation_match_split_at_every_byte_offset() {
+    let sql = "  -- leading comment\n  SELECT 'héllo;1';\n\n  CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO log VALUES (NEW.id); UPDATE stats SET n = n + 1;);\n  /* trailing */ SELECT 3  ";
+    let statements = split(sql);
+    assert_eq!(statements.len(), 3, "{statements:#?}");
+
+    for offset in 0..=sql.len() {
+        let expected_stmt = statements
+            .iter()
+            .find(|s| offset >= s.start && offset <= s.end)
+            .or_else(|| statements.iter().rev().find(|s| s.end <= offset))
+            .or_else(|| statements.first())
+            .cloned();
+        assert_eq!(statement_at(sql, offset), expected_stmt, "offset={offset}");
+        assert_eq!(
+            statement_range_at(sql, offset),
+            expected_stmt.as_ref().map(|s| (s.start, s.end)),
+            "offset={offset}"
+        );
+        assert_eq!(
+            next_statement_start(sql, offset),
+            statements
+                .iter()
+                .find(|s| s.start > offset)
+                .map(|s| s.start),
+            "next offset={offset}"
+        );
+        assert_eq!(
+            prev_statement_start(sql, offset),
+            statements
+                .iter()
+                .rfind(|s| s.start < offset)
+                .map(|s| s.start),
+            "prev offset={offset}"
+        );
+    }
+
+    assert_eq!(
+        statement_range_at(sql, usize::MAX),
+        statements.last().map(|s| (s.start, s.end))
+    );
+
+    for empty in ["", "   \n\t ", "-- only comment\n", "/* block */ ; ; "] {
+        assert_eq!(statement_range_at(empty, 0), None, "{empty:?}");
+        assert_eq!(statement_at(empty, 0), None, "{empty:?}");
+        assert_eq!(next_statement_start(empty, 0), None, "{empty:?}");
+        assert_eq!(prev_statement_start(empty, 0), None, "{empty:?}");
+    }
+}
+
+#[test]
+fn qa_is_effectively_empty_and_span_lookup_match_reference_on_adversarial_inputs() {
+    for sample in [
+        "",
+        "   \t\r\n  ",
+        "\u{00A0}-- comment\n/* c */",
+        "/* outer /* inner */ still outer */",
+        "/* unclosed comment with SELECT 1",
+        "-- cr comment\r-- second\r\n/* third */",
+        "-- cr comment\rSELECT 1",
+        "/",
+        "-",
+        "/* c */ 'x'",
+        "/* /* nested */ */ -- line\nSELECT 'ok'",
+    ] {
+        let reference = strip_comments(sample).trim().is_empty();
+        assert_eq!(
+            is_effectively_empty_str(sample),
+            reference,
+            "sample={sample:?}"
+        );
+    }
+
+    for sql in [
+        "/* lead */ CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC CASE WHEN true THEN RETURN 1; END; END; SELECT 'é';",
+        "CREATE RULE r AS ON INSERT TO t DO (SELECT 'a;b'; INSERT INTO log VALUES (1)); SELECT 2",
+        "SELECT $tag$body; with 'quotes' and /* comment */$tag$; -- unclosed tail\n/* open",
+        "SELECT 'unterminated string; still inside",
+        "-- only comment\r/* nested /* c */ */ ; ;",
+    ] {
+        let statements = split(sql);
+        for offset in (0..=sql.len()).chain([usize::MAX]) {
+            let expected = statements
+                .iter()
+                .find(|s| offset >= s.start && offset <= s.end)
+                .or_else(|| statements.iter().rev().find(|s| s.end <= offset))
+                .or_else(|| statements.first())
+                .cloned();
+            assert_eq!(
+                statement_at(sql, offset),
+                expected,
+                "sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                statement_range_at(sql, offset),
+                expected.as_ref().map(|s| (s.start, s.end)),
+                "sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                next_statement_start(sql, offset),
+                statements
+                    .iter()
+                    .find(|s| s.start > offset)
+                    .map(|s| s.start),
+                "next sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                prev_statement_start(sql, offset),
+                statements
+                    .iter()
+                    .rfind(|s| s.start < offset)
+                    .map(|s| s.start),
+                "prev sql={sql:?} offset={offset}"
+            );
+        }
+    }
+}

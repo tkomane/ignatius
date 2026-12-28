@@ -1026,37 +1026,60 @@ const fn basic_16(token: Token) -> Color {
 /// distance; ties resolve to the lower index. Indices 0-15 are never produced
 /// because they are terminal-redefinable and unpredictable.
 #[must_use]
-pub fn quantize_256(rgb: Rgb) -> u8 {
+pub const fn quantize_256(rgb: Rgb) -> u8 {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let mut best_index = 16u8;
-    let mut best_distance = u32::MAX;
-    for (r, level_r) in LEVELS.iter().enumerate() {
-        for (g, level_g) in LEVELS.iter().enumerate() {
-            for (b, level_b) in LEVELS.iter().enumerate() {
-                let distance = distance_squared(rgb, Rgb(*level_r, *level_g, *level_b));
-                if distance < best_distance {
-                    best_distance = distance;
-                    best_index = 16 + (r as u8) * 36 + (g as u8) * 6 + (b as u8);
-                }
-            }
-        }
+
+    // Squared RGB distance is separable across channels, so the nearest cube
+    // point minimizes each channel independently with ties resolved downward.
+    let r = cube_channel(rgb.0);
+    let g = cube_channel(rgb.1);
+    let b = cube_channel(rgb.2);
+    let cube_index = 16 + r * 36 + g * 6 + b;
+    let cube_distance = distance_squared(
+        rgb,
+        Rgb(LEVELS[r as usize], LEVELS[g as usize], LEVELS[b as usize]),
+    );
+
+    // Along the grey diagonal (v, v, v), squared distance to (r, g, b) is a
+    // symmetric parabola centered at (r + g + b) / 3. For v(s) = 8 + 10*s,
+    // step s beats or ties s + 1 iff r + g + b <= 39 + 30*s.
+    let sum = rgb.0 as u16 + rgb.1 as u16 + rgb.2 as u16;
+    let grey_step = match sum.saturating_sub(10) / 30 {
+        step if step < 23 => step as u8,
+        _ => 23,
+    };
+    let grey_value = 8 + 10 * grey_step;
+    let grey_distance = distance_squared(rgb, Rgb(grey_value, grey_value, grey_value));
+
+    if grey_distance < cube_distance {
+        232 + grey_step
+    } else {
+        cube_index
     }
-    for step in 0..24u8 {
-        let value = 8 + 10 * step;
-        let distance = distance_squared(rgb, Rgb(value, value, value));
-        if distance < best_distance {
-            best_distance = distance;
-            best_index = 232 + step;
-        }
+}
+
+/// Nearest 6-level xterm cube index for one channel, breaking exact ties downward.
+const fn cube_channel(value: u8) -> u8 {
+    if value <= 47 {
+        0
+    } else if value <= 115 {
+        1
+    } else if value <= 155 {
+        2
+    } else if value <= 195 {
+        3
+    } else if value <= 235 {
+        4
+    } else {
+        5
     }
-    best_index
 }
 
 /// Squared Euclidean distance between two RGB colours.
-fn distance_squared(a: Rgb, b: Rgb) -> u32 {
-    let dr = i32::from(a.0) - i32::from(b.0);
-    let dg = i32::from(a.1) - i32::from(b.1);
-    let db = i32::from(a.2) - i32::from(b.2);
+const fn distance_squared(a: Rgb, b: Rgb) -> u32 {
+    let dr = a.0 as i32 - b.0 as i32;
+    let dg = a.1 as i32 - b.1 as i32;
+    let db = a.2 as i32 - b.2 as i32;
     (dr * dr + dg * dg + db * db) as u32
 }
 

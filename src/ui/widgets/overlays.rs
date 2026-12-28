@@ -156,6 +156,7 @@ pub(crate) fn render_name_prompt(
             box_area
         };
     ratatui::widgets::Clear.render(clear_area, buf);
+    buf.set_style(clear_area, theme.surface(Token::Surface));
     let width = box_area.width.saturating_sub(2);
     let height = box_area.height.saturating_sub(2);
     let input_label = name_input_label(prompt);
@@ -555,17 +556,18 @@ pub(crate) fn render_quit_question(
         }
         CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
     };
+    let text = theme.style(Token::Text);
     let lines = vec![
         Line::from(Span::styled(
             format!("{} is still running.", work.subject),
             theme.style(Token::Warning),
         )),
-        Line::from(cancel),
-        Line::from(format!(
-            "To leave anyway, quit again with {}.",
-            key(&Action::Quit)
-        )),
-        Line::from(work.after),
+        Line::styled(cancel, text),
+        Line::styled(
+            format!("To leave anyway, quit again with {}.", key(&Action::Quit)),
+            text,
+        ),
+        Line::styled(work.after, text),
     ];
     let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
         let key = sanitize_for_display(&key);
@@ -11702,10 +11704,10 @@ impl CapsuleBar {
         loop {
             let left_out = self.capsules.len() - shown.len();
             let count = (left_out > 0).then(|| {
-                Line::styled(
+                Line::from(Span::styled(
                     format!("+{left_out} more"),
                     presentation.theme.style(Token::Muted),
-                )
+                ))
             });
             // The last capsule makes room for the count beside it, so that a long
             // name is shortened and not left out.

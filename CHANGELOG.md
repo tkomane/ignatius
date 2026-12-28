@@ -16,17 +16,6 @@ source can generate user-facing notes.
 - Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
 - Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
 - Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
-- Fixed: `partition`, `growth`, `diagram` and `audit` match a schema name exactly. With `App` and `app` in one database they mixed the two. **A script that writes the name in another case**, such as `--schema PUBLIC`, now gets exit `2`.
-- Fixed: These four commands refuse a schema that does not exist. They gave an empty report with exit `0`, so a check in CI passed without checking anything.
-- Fixed: `diagram` no longer draws a one-to-one relation from an invalid unique index, and does not mark a column as unique for a partial one.
-- Fixed: `docs` keeps every foreign key of a column that has several, reads quoted names with a dot, and removes characters that reverse the reading direction from Markdown and Mermaid. `references` in its JSON then lists the targets with a comma between them, and quotes a name that needs it.
-- Fixed: `wal-stats`, `pool-stats` and `cluster` say when they show only the first databases, pools, waiting clients or foreign servers. Their JSON has `truncated_databases`, `truncated_pools`, `truncated_waiting_clients` and `truncated_foreign_servers`, and the screens show `50+`.
-- Improved: Completion reads at most 25,000 relations and functions together, relations first, and 100,000 columns. The workbench and plain mode say so when the database has more.
-- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
-- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
-- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
-- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
-- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 - Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
 - Improved: Reviews break lines between words, and their keys look like the keys elsewhere.
 - Improved: First-run setup says everywhere that `Esc` writes the defaults, and no longer lists the keys of its last step twice.
@@ -35,6 +24,23 @@ source can generate user-facing notes.
 - Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
 - Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
 - Improved: Row numbers with several digits and error messages have space at the left.
+- Fixed: `partition`, `growth`, `diagram` and `audit` match a schema name exactly. With `App` and `app` in one database they mixed the two. **A script that writes the name in another case**, such as `--schema PUBLIC`, now gets exit `2`.
+- Fixed: These four commands refuse a schema that does not exist. They gave an empty report with exit `0`, so a check in CI passed without checking anything.
+- Fixed: `diagram` no longer draws a one-to-one relation from an invalid unique index, and does not mark a column as unique for a partial one.
+- Fixed: `docs` keeps every foreign key of a column that has several, reads quoted names with a dot, and removes characters that reverse the reading direction from Markdown and Mermaid. `references` in its JSON then lists the targets with a comma between them, and quotes a name that needs it.
+- Fixed: `wal-stats`, `pool-stats` and `cluster` say when they show only the first databases, pools, waiting clients or foreign servers. Their JSON has `truncated_databases`, `truncated_pools`, `truncated_waiting_clients` and `truncated_foreign_servers`, and the screens show `50+`.
+- Improved: Completion reads at most 25,000 relations and functions together, relations first, and 100,000 columns. The workbench and plain mode say so when the database has more.
+- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
+- Fixed: In a light terminal with 256 or more colours, three lines of the "Still running" question were black on a dark box. They now use the theme's text colour.
+- Fixed: In a small light terminal with 256 or more colours, "+2 more" beside the counts of a screen such as Server activity was black on dark too, and the terminal's own background showed left and right of the box that asks for a name.
+- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
+- Improved: Typing in a large SQL buffer takes less time for each key, because the undo steps are no longer copied and the lines no longer counted again.
+- Changed: Undo keeps up to 32 MiB of text besides its 200 steps, and always the newest step. **A large buffer has fewer steps than before**: about 63 at 512 KiB and 32 at 1 MiB.
+- Improved: The program contains 12 fewer third-party packages, because unused parts of two libraries are left out.
+- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
+- Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 
 ## [0.1.0-rc.3]
 
