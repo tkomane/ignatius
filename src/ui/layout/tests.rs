@@ -6149,11 +6149,11 @@ fn a_size_key_and_a_copy_answer_in_the_smallest_results_pane() {
             assert_ne!(screen(&asked), before, "{action:?}");
         }
     }
-    assert!(screen(&model).contains("This pane is as large as it gets."));
+    assert!(screen(&model).contains("The editor is as large as it gets."));
     for _ in 0..24 {
         update(&mut model, Message::Action(Action::ShrinkPane));
     }
-    assert!(screen(&model).contains("This pane is as small as it gets."));
+    assert!(screen(&model).contains("The editor is as small as it gets."));
 }
 
 /// An open screen keeps the keys that are not its own, and has to say so.

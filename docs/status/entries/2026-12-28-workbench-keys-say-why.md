@@ -13,8 +13,8 @@
   - A column at its narrowest or widest says so. Width keys beside expanded rows ask for the table first.
   - A notice that belongs above the result grid goes to the footer when the Results pane does not draw it. `shows_notice` in `src/ui/widgets/results.rs` decides, from the same function that draws it. A command without rows now shows a copy notice in the pane.
   - `say_new_answers` in `src/app/update.rs` does the same for an answer that arrives later, such as the refusal or the outcome of a cell update.
-  - The pane size keys say when the pane is as large or as small as it gets.
-- **Found by QA** in five rounds: states that the first version missed (a plan, an error, a running `COMMIT`, an open screen, a zoomed pane), and wrong reasons while a plan loads, while a `COMMIT` or `ROLLBACK` runs after a key that did leave an open screen, and for a copy over a failed transaction.
+  - The pane size keys say when the sidebar or the editor is as large or as small as it gets.
+- **Found by QA** in six rounds: states that the first version missed (a plan, an error, a running `COMMIT`, an open screen, a zoomed pane), and wrong reasons while a plan loads, while a `COMMIT` or `ROLLBACK` runs after a key that did leave an open screen, and for a copy over a failed transaction.
 - **Kept as it was**: a second key that is not in the guide still only closes it. A key that edits or moves, pressed where there is nothing to edit, still does nothing.
 - **Known limits**: in a terminal of about 42 columns the footer cuts the words at their end.
 - **Verification**: `no_chord_leaves_the_screen_as_it_was` in `src/ui/layout/tests.rs` and `tests/qa_silent_keys_contract.rs` press every key in the states above and compare the screens, so a key that is added later is covered. Full suite, screens and QA: recorded in the pull request.

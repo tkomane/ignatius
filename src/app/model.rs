@@ -4475,7 +4475,7 @@ impl ClipboardNotice {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Unavailable => "Focus Results on a retained text cell to copy a value.".into(),
+            Self::Unavailable => "Copying needs Results in focus, on a retained text cell.".into(),
             Self::Disabled => {
                 "Copy is off; set `[clipboard] osc52 = true` if this terminal path may carry the value."
                     .into()

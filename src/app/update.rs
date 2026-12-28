@@ -4184,26 +4184,22 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::PlanJumpFilterDiscard => plan_jump_filter_discard(model),
         Action::PlanExpandAll => plan_expand_all(model),
         Action::PlanCollapseAll => plan_collapse_all(model),
-        Action::CopyPlanSummary => begin_copy_plan_summary(model),
-        Action::CopyPlanNode => begin_copy_plan_node(model),
-        Action::CopyPlanMarkdown => begin_copy_plan_markdown(model),
-        Action::CopyPlanJson => begin_copy_plan_json(model),
-        Action::CopyPlanCsv => begin_copy_plan_csv(model),
-        Action::CopyPlanTsv => begin_copy_plan_tsv(model),
-        Action::CopyPlanYaml => begin_copy_plan_yaml(model),
-        Action::CopyPlanNdjson => begin_copy_plan_ndjson(model),
-        Action::CopyPlanMermaid => begin_copy_plan_mermaid(model),
-        Action::CopyPlanDot => begin_copy_plan_dot(model),
-        Action::CopyPlanToml => begin_copy_plan_toml(model),
-        Action::CopyPlanXml => begin_copy_plan_xml(model),
-        Action::CopyPlanHtml => begin_copy_plan_html(model),
-        Action::CopyPlanAscii => begin_copy_plan_ascii(model),
-        Action::CopyPlanTree => begin_copy_plan_tree(model),
-        Action::CopyValue => {
-            let effects = begin_copy(model);
-            say_unseen_copy_notice(model);
-            effects
-        }
+        Action::CopyPlanSummary => answer_copy(model, begin_copy_plan_summary),
+        Action::CopyPlanNode => answer_copy(model, begin_copy_plan_node),
+        Action::CopyPlanMarkdown => answer_copy(model, begin_copy_plan_markdown),
+        Action::CopyPlanJson => answer_copy(model, begin_copy_plan_json),
+        Action::CopyPlanCsv => answer_copy(model, begin_copy_plan_csv),
+        Action::CopyPlanTsv => answer_copy(model, begin_copy_plan_tsv),
+        Action::CopyPlanYaml => answer_copy(model, begin_copy_plan_yaml),
+        Action::CopyPlanNdjson => answer_copy(model, begin_copy_plan_ndjson),
+        Action::CopyPlanMermaid => answer_copy(model, begin_copy_plan_mermaid),
+        Action::CopyPlanDot => answer_copy(model, begin_copy_plan_dot),
+        Action::CopyPlanToml => answer_copy(model, begin_copy_plan_toml),
+        Action::CopyPlanXml => answer_copy(model, begin_copy_plan_xml),
+        Action::CopyPlanHtml => answer_copy(model, begin_copy_plan_html),
+        Action::CopyPlanAscii => answer_copy(model, begin_copy_plan_ascii),
+        Action::CopyPlanTree => answer_copy(model, begin_copy_plan_tree),
+        Action::CopyValue => answer_copy(model, begin_copy),
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
         Action::CopyRowAsCsv => begin_copy_retained(model, crate::app::model::CopyKind::RowCsv),
@@ -4603,7 +4599,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ObjectInsertQualifiedName => {
             insert_object_quick_sql(model, ObjectQuickSqlKind::QualifiedName)
         }
-        Action::ObjectCopyQualifiedName => begin_copy_object_qualified_name(model),
+        Action::ObjectCopyQualifiedName => answer_copy(model, begin_copy_object_qualified_name),
         Action::GenerateCellUpdate => {
             let effects = begin_cell_update(model);
             say_unseen(model, model.cell_update_notice.clone());
@@ -4811,7 +4807,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::DuplicateStatement => {
             apply_statement_transform(model, StatementTransformKind::Duplicate)
         }
-        Action::CopyStatementSql => begin_copy_statement_sql(model),
+        Action::CopyStatementSql => answer_copy(model, begin_copy_statement_sql),
         Action::RunBuffer => {
             let sql = model.editor.text().to_owned();
             run(model, sql, None)
@@ -9951,10 +9947,12 @@ fn adjust_panes(model: &mut Model, action: &Action) {
     if !zoomed && (after.objects, after.editor) == (geometry.objects, geometry.editor) {
         say(
             model,
-            if grow {
-                "this pane is as large as it gets"
-            } else {
-                "this pane is as small as it gets"
+            // The keys move the edge of the editor also when Results has the focus.
+            match (model.focus == Focus::Objects, grow) {
+                (true, true) => "the sidebar is as large as it gets",
+                (true, false) => "the sidebar is as small as it gets",
+                (false, true) => "the editor is as large as it gets",
+                (false, false) => "the editor is as small as it gets",
             },
         );
     }
@@ -11316,6 +11314,13 @@ fn say_unseen(model: &mut Model, notice: Option<String>) {
     {
         say(model, &notice);
     }
+}
+
+/// Starts a copy, and says in the footer what its own notice cannot show.
+fn answer_copy(model: &mut Model, copy: fn(&mut Model) -> Vec<Effect>) -> Vec<Effect> {
+    let effects = copy(model);
+    say_unseen_copy_notice(model);
+    effects
 }
 
 /// Says a copy notice in the footer when its own place above the grid does not show it.
@@ -15874,13 +15879,21 @@ fn begin_cell_update_with_patch(
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
-    if model.focus != Focus::Results
-        || model.phase.is_busy()
-        || model.plan.is_visible()
-        || model.visible_result().is_none()
-    {
-        model.cell_update_notice =
-            Some("Focus Results on a retained cell before generating an UPDATE.".to_owned());
+    let first = if model.phase.is_busy() {
+        Some("Wait for the current query")
+    } else if model.plan.is_loading() {
+        Some("Wait for the query plan")
+    } else if model.plan.is_visible() {
+        Some("Close the query plan")
+    } else if model.visible_result().is_none() {
+        Some("Run a query that returns rows")
+    } else if model.focus != Focus::Results {
+        Some("Focus Results on a retained cell")
+    } else {
+        None
+    };
+    if let Some(first) = first {
+        model.cell_update_notice = Some(format!("{first} before generating an UPDATE."));
         return Vec::new();
     }
     if model.environment().is_production() {
