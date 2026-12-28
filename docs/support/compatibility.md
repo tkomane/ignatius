@@ -898,6 +898,10 @@ such as `value::text` and existing `$1` text remain unchanged. Up to 64 distinct
 names are accepted, in first-use order, and repeated occurrences share one
 answer.
 
+In an array slice a name right after a number, `)` or `]`, as in `a[1:n]`, is a
+column and not a placeholder. After a word the two look alike: write `a[low : high]`
+with a space after the colon for columns.
+
 The full-screen prompt and plain mode ask for hidden values after any required
 production confirmation. Empty text is valid, values are treated as literal
 text data, and NUL is refused before the statement is sent. Values are escaped
