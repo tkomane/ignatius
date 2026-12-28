@@ -21105,7 +21105,7 @@ fn worker_stopped(place: String, rolled_back: bool) -> crate::diagnostics::Diagn
     crate::diagnostics::Diagnostic::new(
         crate::diagnostics::DiagnosticKind::Internal,
         if rolled_back {
-            "a background task of the client stopped; the connection was closed and the open transaction rolled back"
+            "a background task stopped, so the connection was closed and the open transaction rolled back"
         } else {
             "a background task of the client stopped, so the outcome of what it did is unknown"
         },

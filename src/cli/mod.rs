@@ -7031,7 +7031,7 @@ fn run_sync(
                 "sync --read-only covers the source only, and this sync would write to the destination",
                 "checking whether sync can write to the destination",
             )
-            .likely_cause("sync never writes to its source, so the option was meant for the destination")
+            .likely_cause("sync never writes to its source, so the option may have been meant for the destination")
             .next_action("pass --dry-run to write nothing, or leave out --read-only"));
         }
         if !args.dry_run
