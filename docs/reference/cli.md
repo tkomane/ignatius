@@ -51,7 +51,7 @@ A notice has its `Detail:` and `Hint:` on the lines under it. The JSON also has 
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
-`profile-routine` also calls the routine once, rolled back. It takes values for that call with `-a`, as `run-routine` does, and uses the default or NULL for each parameter without one. An argument that the routine does not take ends the command with exit `2`. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
+`profile-routine` also calls the routine once, rolled back. It takes values for that call with `-a`, as `run-routine` does, and uses the default or NULL for each parameter without one. An argument that the routine does not take ends the command with exit `2`. The report shows the call with its values. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
 
 | Sample call | Table | JSON |
 | --- | --- | --- |

@@ -8,4 +8,5 @@
   - The profile tab shows the sample call. A changed value clears the profile, as it already cleared the result, so a report never stands beside values it was not made with.
   - `profile-routine` has `-a`, read by the same code as that of `run-routine`.
 - **Kept as it was**: the workbench makes the sample call on its read-only session, so a routine that writes still fails there. The command keeps its limit of 30 seconds.
+- **Off the status page**: this gap, and the one about the detail and hint of a notice that [the change before this one](2026-12-28-notice-detail-and-hint.md) closed.
 - **Verification**: recorded in the pull request.

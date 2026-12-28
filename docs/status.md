@@ -63,16 +63,12 @@ that found it.
 - A `CREATE RULE` with several actions in parentheses is split at their semicolons and
   fails.
   [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
-- The detail and hint of a notice never reach the result of a routine.
-  [Entry](status/archive/2026-12.md#the-routine-tables-escape-what-the-server-sends---22-december-2026)
 
 **Workbench**
 
 - At 80x24 the tab names of three report screens are cut, and long maintenance notices
   do not scroll.
   [Entry](status/archive/2026-12.md#every-workbench-screen-shows-its-keys-at-80x24-and-a-sweep-of-the-client---24-december-2026)
-- Profiling a routine uses its defaults or `NULL`, not the values that were typed.
-  [Entry](status/archive/2026-12.md#the-routine-runner-takes-argument-values---22-december-2026)
 
 **Connection poolers**
 
