@@ -814,3 +814,54 @@ fn a_refused_paste_is_said_and_stays_until_there_is_a_newer_answer() {
         assert!(!shown.contains(refusal), "{shown}");
     }
 }
+
+/// The size keys move the border of the sidebar or of the editor, also while Results has
+/// the focus. "This pane" is the focused pane, so the words have to be true of that one.
+#[test]
+fn a_size_key_at_its_limit_tells_the_truth_about_the_focused_pane() {
+    let mut wrong = Vec::new();
+    for focus in FOCUSES {
+        let at_limit = |action: Action| {
+            let mut model = with_rows();
+            model.focus = focus;
+            for _ in 0..40 {
+                press(&mut model, action.clone());
+            }
+            assert!(
+                model.buffer_notice.is_some(),
+                "{focus:?}, {action:?}: silent"
+            );
+            screen(&model)
+        };
+        let extent = |shown: &str| {
+            let row = |title: &str| {
+                shown
+                    .lines()
+                    .position(|line| line.contains(title))
+                    .expect(title)
+            };
+            match focus {
+                Focus::Results => shown.lines().count() - row(" Results "),
+                Focus::Editor => row(" Results "),
+                Focus::Objects => shown
+                    .lines()
+                    .find_map(|line| line.find(" Editor "))
+                    .expect("an editor"),
+            }
+        };
+        let (grown, shrunk) = (at_limit(Action::GrowPane), at_limit(Action::ShrinkPane));
+        for (shown, other, words, larger) in [
+            (&grown, &shrunk, "This pane is as large as it gets", true),
+            (&shrunk, &grown, "This pane is as small as it gets", false),
+        ] {
+            if shown.contains(words) && (extent(shown) > extent(other)) != larger {
+                wrong.push(format!(
+                    "{focus:?} says {words:?} at {} cells, and has {} at the other limit",
+                    extent(shown),
+                    extent(other)
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "not true:\n{}", wrong.join("\n"));
+}
