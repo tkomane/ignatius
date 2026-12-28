@@ -637,7 +637,111 @@ fn the_evidence_of_every_published_version_is_what_was_published() {
     }
 }
 
-/// The comparison above must see every single file, whatever is wrong with it.
+/// A page with single spaces, so that a line can end anywhere.
+fn page(path: &str) -> String {
+    let text = std::fs::read_to_string(repository().join(path))
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `2026-12-28T19:36:37Z` as the pages say it, in South Africa.
+fn published_words(observed_at: &str) -> String {
+    let zone = chrono::FixedOffset::east_opt(2 * 3600).expect("a zone");
+    let time = chrono::DateTime::parse_from_rfc3339(observed_at).expect("a time");
+    let time = time.with_timezone(&zone);
+    time.format("on %-d %B %Y** at %H:%M SAST").to_string()
+}
+
+/// What the release guide says of a published version and its record does not.
+fn differences(guide: &str, record: &Value, evidence: &str) -> Vec<String> {
+    let version = text(record, "product_version");
+    let tag = format!("the tag `v{version}` on");
+    let parts: Vec<&str> = guide.split("**Published ").collect();
+    let part = parts.iter().find(|part| part.contains(&tag));
+    let Some(part) = part.and_then(|part| part.split(" ### ").next()) else {
+        return vec![format!("no passage of {version}")];
+    };
+    let runs = "https://github.com/tkomane/ignatius/actions/runs";
+    let summary = parse(
+        &repository()
+            .join(evidence)
+            .join("trust-verification-summary.json"),
+    );
+    let mut expected = vec![
+        format!("{tag} `{}`", text(record, "source_revision")),
+        format!("`{}`", text(record, "build_identity")),
+        format!("[build]({runs}/{})", text(&summary, "candidate_run")),
+        format!("[signing]({runs}/{})", text(&summary, "signing_run_id")),
+        format!("ignatius/releases/tag/v{version})"),
+        format!("(../../{evidence}/release-record.json)"),
+    ];
+    if version != RC1 {
+        // The passage of the first one says "the same day".
+        let observed = text(&record["publication_evidence"], "observed_at");
+        expected.push(published_words(observed));
+    }
+    let artefacts = record["artefacts"].as_array().expect("artefacts");
+    let rows = artefacts.iter().map(|item| {
+        let (target, checksum) = (text(item, "target"), text(item, "checksum"));
+        format!("| `{target}` | `{checksum}` |")
+    });
+    expected.extend(rows);
+    let part = part.replace("[Build]", "[build]");
+    expected.retain(|words| !part.contains(words.as_str()));
+    expected
+}
+
+/// A person copies the runs, the time and the checksums into the pages by hand.
+#[test]
+fn the_pages_say_of_every_published_version_what_its_record_says() {
+    let catalogue = parse(&repository().join("release-notes/catalog.json"));
+    let evidence = published_evidence(&catalogue);
+    let records = catalogue["records"].as_array().expect("records");
+    let find = |version: &str| {
+        let mut all = records.iter();
+        all.find(|record| record["product_version"] == version)
+            .expect("a record")
+    };
+    let guide = page("docs/operations/release.md");
+    for (version, _) in PUBLISHED {
+        let found = differences(&guide, find(version), &evidence[version]);
+        assert_eq!(found, Vec::<String>::new(), "{version}");
+    }
+
+    // The pages that name one version name the newest.
+    let (newest, _) = PUBLISHED[PUBLISHED.len() - 1];
+    let record = find(newest);
+    assert!(guide.contains(&format!(" the newest `{newest}` since ")));
+    let build = text(record, "build_identity");
+    let compatibility = page("docs/support/compatibility.md");
+    let words = format!("The published archives of `{newest}` are build `{build}`.");
+    assert!(compatibility.contains(&words), "{words}");
+    assert!(compatibility.contains(&format!("{}/release-record.json", evidence[newest])));
+    let status = page("docs/status.md");
+    let words = format!("- `{newest}` has been a public test version since ");
+    assert!(status.contains(&words), "{words}");
+    let pipeline = page("docs/operations/pipeline.md");
+    assert!(pipeline.contains(&format!(" version={newest} ")));
+
+    // Every one of these facts is compared: a wrong one is noticed.
+    for (pointer, wrong) in [
+        ("/source_revision", json!("a".repeat(40))),
+        ("/build_identity", json!("ci/1-1")),
+        ("/artefacts/0/checksum", json!("0".repeat(64))),
+        ("/artefacts/2/checksum", json!("0".repeat(64))),
+        (
+            "/publication_evidence/observed_at",
+            json!("2026-12-28T19:37:36Z"),
+        ),
+    ] {
+        let mut record = record.clone();
+        *record.pointer_mut(pointer).expect("field") = wrong;
+        let found = differences(&guide, &record, &evidence[newest]);
+        assert_eq!(found.len(), 1, "{pointer}: {found:?}");
+    }
+}
+
+/// The comparison of the evidence must see every single file, whatever is wrong with it.
 #[test]
 fn one_changed_missing_or_added_file_is_noticed_in_every_version() {
     let copy = Copy::new();

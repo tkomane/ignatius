@@ -16,9 +16,10 @@
   say so now, and that a published release cannot be corrected any more.
 - **Before the tag**: the tests passed on Apple silicon, and both release workflows were
   rehearsed on the same commit. It was the first run at GitHub of the signing in three jobs.
-  A job of the rehearsal lost its Mac at GitHub, and GitHub had no Mac in time for two more,
-  for the test on Apple silicon and for one job of the tag's own build. **Re-run failed jobs**
-  completed each: three times for the rehearsal, once for the test and once for the build.
+  One job of the rehearsal lost its Mac at GitHub. After that GitHub had no Mac in time for
+  the same job and then for another, and at first none for the test on Apple silicon and for
+  one job of the tag's own build. **Re-run failed jobs** completed each: three times for the
+  rehearsal, once for the test and once for the build.
 - **Published** on 28 December 2026 at 21:36 SAST as a pre-release with 23 files,
   the first that GitHub locks
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
@@ -33,7 +34,9 @@
   `SELECT 1 "`, or in an unclosed name whose last letter is not plain ASCII, such as
   `SELECT "é`, stays at "Running" and never reaches the server. `Ctrl+C` does not help.
   Quitting with `Ctrl+Q` loses the text, and the program does not end. Closing the terminal
-  window instead keeps the text for the next start, although the old process has to be ended
-  by hand. `main` no longer has it ([entry](2026-12-28-unclosed-quotes-and-shared-lexer.md)).
+  window instead keeps the text for the next start. Either way the old process stays, and an
+  ordinary `kill` does not end it, only `kill -9`. The cause was a slice in `lex` in
+  `src/query/update.rs`. `main` no longer has it
+  ([entry](2026-12-28-unclosed-quotes-and-shared-lexer.md)).
 - **Smaller fault of the same version**: in a light terminal with 256 or more colours and the
   default theme, three lines of the "Still running" question are black on a dark box.
