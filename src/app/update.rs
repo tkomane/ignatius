@@ -1470,9 +1470,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.executing = false;
-                for notification in notifications {
-                    ops.notifications.push(notification);
-                }
+                ops.show_notifications(notifications);
             }
             Vec::new()
         }
@@ -7080,6 +7078,7 @@ fn start_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<
             ops.executing = true;
             // The last result would read as this run's while it is in flight.
             ops.last_result = None;
+            ops.scroll_y = 0;
             ops.status_message =
                 Some("Running. Press Ctrl+C to ask PostgreSQL to cancel it.".to_owned());
             ops.run = Some(crate::app::model::MaintenanceRun {
@@ -7485,6 +7484,7 @@ fn show_maintenance_step(
         return Vec::new();
     };
     ops.step = step;
+    ops.scroll_y = 0;
     if step != crate::app::model::MaintenanceOpsStep::Maintain
         || ops.run.is_some()
         || !model.connection.is_ready()
@@ -7518,9 +7518,44 @@ fn submit_maintenance_target(model: &mut Model) -> Vec<Effect> {
     model.name_prompt = None;
     if let Some(ops) = &mut model.maintenance_ops {
         ops.target = target;
+        ops.scroll_y = 0;
         ops.status_message = None;
     }
     Vec::new()
+}
+
+/// The rows of the maintenance runner that this screen has room for.
+///
+/// The renderer wraps the text, so it is asked, on a page that is thrown away.
+fn maintenance_rows(model: &Model) -> crate::ui::widgets::overlays::RowWindow {
+    let mut window = crate::ui::widgets::overlays::RowWindow::default();
+    if let Some(ops) = &model.maintenance_ops {
+        let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+        crate::ui::widgets::overlays::render_maintenance_ops(
+            ops,
+            model.environment().is_production(),
+            &model.presentation,
+            area,
+            &mut ratatui::buffer::Buffer::empty(area),
+            &mut window,
+        );
+    }
+    window
+}
+
+/// Whether an action moves through the maintenance runner tab, and how.
+fn maintenance_scroll(action: &Action) -> Option<Action> {
+    match action {
+        Action::Insert('k' | 'K') => Some(Action::Move(Direction::Up)),
+        Action::Insert('j' | 'J') => Some(Action::Move(Direction::Down)),
+        Action::Move(_)
+        | Action::MovePage(_)
+        | Action::MoveLineStart
+        | Action::MoveLineEnd
+        | Action::MoveBufferStart
+        | Action::MoveBufferEnd => Some(action.clone()),
+        _ => None,
+    }
 }
 
 /// Handles input while the maintenance operations and pub/sub monitor overlay is on screen.
@@ -7531,6 +7566,15 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
         .maintenance_ops
         .as_ref()
         .is_some_and(|ops| ops.step == MaintenanceOpsStep::Maintain);
+    if maintaining && let Some(movement) = maintenance_scroll(&action) {
+        let window = maintenance_rows(model);
+        if let Some(ops) = &mut model.maintenance_ops
+            && let Some(row) = window.navigate(ops.scroll_y, &movement)
+        {
+            ops.scroll_y = row;
+        }
+        return Vec::new();
+    }
     match action {
         Action::Cancel => {
             if let Some(ops) = &mut model.maintenance_ops
@@ -7580,6 +7624,7 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('d' | 'D') if maintaining => {
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.target = crate::ops::MaintenanceTarget::Database;
+                ops.scroll_y = 0;
                 ops.status_message = None;
             }
         }
@@ -7609,13 +7654,20 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Insert('v' | 'V') => {
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.cycle_maintenance_kind();
+                ops.scroll_y = 0;
             }
         }
         Action::Insert('c' | 'C') => {
             if let Some(ops) = &mut model.maintenance_ops {
-                ops.notifications.clear();
+                let received = ops.notifications.received();
+                ops.notifications = crate::ops::TakenNotifications::default();
                 ops.selected_idx = 0;
                 ops.status_message = Some("Notifications cleared".to_owned());
+                model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
+                return vec![Effect::ClearNotifications {
+                    request: model.maintenance_ops_request,
+                    received,
+                }];
             }
         }
         Action::Insert('l' | 'L') => {
@@ -7671,6 +7723,7 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.executing = true;
+                ops.status_message = None;
                 model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
                 let request = model.maintenance_ops_request;
                 return vec![if ops.step == MaintenanceOpsStep::Progress {
@@ -17256,7 +17309,7 @@ fn resolve_prefix(model: &mut Model, action: Action) -> Vec<Effect> {
         model.keymap_snapshot.chords.len()
     };
     let guide = crate::ui::widgets::overlays::chord_guide_rows(chords, &model.presentation, area);
-    if let Some(scroll) = guide.navigate(model.prefix_scroll, &action) {
+    if let Some(scroll) = guide.window.navigate(model.prefix_scroll, &action) {
         model.prefix_scroll = scroll;
         return Vec::new();
     }

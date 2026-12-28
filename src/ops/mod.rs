@@ -34,13 +34,22 @@ pub struct NotificationQueue {
     dropped: u64,
 }
 
-/// What [`NotificationQueue::take`] hands over.
+/// Notifications that waited in a [`NotificationQueue`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TakenNotifications {
     /// The notifications, oldest first.
     pub events: Vec<PubSubNotification>,
     /// How many arrived before these and were dropped since the last take.
     pub dropped: u64,
+}
+
+impl TakenNotifications {
+    /// How many arrived, with those that were dropped.
+    #[must_use]
+    pub fn received(&self) -> u64 {
+        self.dropped
+            .saturating_add(u64::try_from(self.events.len()).unwrap_or(u64::MAX))
+    }
 }
 
 impl NotificationQueue {
@@ -75,8 +84,20 @@ impl NotificationQueue {
 
     /// A copy of what is waiting, which stays in the queue.
     #[must_use]
-    pub fn waiting(&self) -> Vec<PubSubNotification> {
-        self.waiting.iter().cloned().collect()
+    pub fn waiting(&self) -> TakenNotifications {
+        TakenNotifications {
+            events: self.waiting.iter().cloned().collect(),
+            dropped: self.dropped,
+        }
+    }
+
+    /// Forgets the oldest `received` since the last take, dropped or waiting,
+    /// and leaves what arrived after them.
+    pub fn forget(&mut self, received: u64) {
+        let dropped = self.dropped.min(received);
+        self.dropped -= dropped;
+        let waiting = usize::try_from(received - dropped).unwrap_or(usize::MAX);
+        self.waiting.drain(..waiting.min(self.waiting.len()));
     }
 
     /// Empties the queue and starts a new count of what was dropped.
