@@ -17,5 +17,6 @@
 - **Not proven yet**: the signing workflow in three jobs and the builds without a cache have
   not run at GitHub, and nothing has been published since immutable releases are on.
 - **Next**: tests on Apple silicon and a rehearsal of both release workflows on this commit.
-  Then the owner's yes to the tag, the signatures and the pre-release. The release record
-  follows after it is published.
+  The signing rehearsal writes to a public log, so it needs the owner's yes first. The tag
+  needs one of its own, and the signatures and the pre-release come after it. The release
+  record follows after it is published.

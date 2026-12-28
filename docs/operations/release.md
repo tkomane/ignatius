@@ -1357,7 +1357,7 @@ When an advisory is reported:
    cargo xtask verify
    ```
 4. Run the non-publishing release rehearsal on `main` while the patch is its newest
-   commit. The workflow takes no other source.
+   commit. The workflow takes no commit, and only a rehearsal on `main` can be signed.
    It produces archives and CycloneDX inventories for macOS, Windows, and Linux.
 5. Obtain the owner's authorization for the exact tag and release actions.
    The tag-triggered workflow also stops at candidate preparation. Follow
@@ -1428,7 +1428,8 @@ ensure compromised identities cannot publish or validate releases:
    gh workflow run release.yml --ref main
    ~~~
 
-   When it has passed, start `release-sign.yml` with `--ref main` as in
+   When it has passed and the owner has said yes to the public log entry, start
+   `release-sign.yml` with `--ref main` as in
    [step 4 of the checklist](#owner-release-decision-checklist-adr-0008). No release
    workflow uses a build cache, so the builds on Intel Macs take 12 to 20 minutes longer
    than they did for `0.1.0-rc.2`.
