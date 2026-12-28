@@ -36,6 +36,7 @@ source can generate user-facing notes.
 - Fixed: The import wizard's column list, and the lists of the Data Masking, Data Sync, Synthetic Seed and Connection Pool screens, keep the selected row on screen. `Space` could skip a column, or change a masking rule, that was not shown. The preview of the masking SQL says when there is more of it.
 - Fixed: Connection details scroll in a terminal too short for them, and the border says which rows are shown. At 80x24 the TLS and authentication facts were cut off without a sign.
 - Fixed: `a[1:n]` is an array slice again. Ignatius asked for a parameter `:n`.
+- Fixed: `cargo xtask install` installs the binary that Cargo just built, also with another target directory. It could install an older one from `target/`.
 - Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Fixed: The status bar, the command palette and help show `Ctrl+K q` first for formatting. They led with `Ctrl+Shift+F`, which GNOME Terminal, Xfce Terminal and Konsole keep for their own search and others send as `Ctrl+F`. It still works where the terminal sends it. Help says the same of `Ctrl+Shift+D`, which duplicates a line.
 - Fixed: `Ctrl+/` toggles the line comment in terminals without the Kitty keyboard protocol too. They send it as another byte, and it did nothing.
