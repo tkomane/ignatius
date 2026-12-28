@@ -7226,6 +7226,15 @@ fn run_seed(
             )
             .map_err(io_diagnostic)?;
         }
+        let fk_issues = crate::seed::unsupported_composite_fks(&tables);
+        if !fk_issues.is_empty() {
+            writeln!(
+                err,
+                "Notice: seed cannot satisfy these composite foreign keys: {}",
+                crate::query::value::sanitize_for_display(&fk_issues.join("; "))
+            )
+            .map_err(io_diagnostic)?;
+        }
     }
     let report = crate::seed::generate_fixtures(&tables, args.rows, args.seed);
 

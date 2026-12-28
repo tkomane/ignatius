@@ -102,6 +102,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
     let authors_table = TableGenerator {
         key: TableKey::new("public", "authors"),
         has_identity: false,
+        composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -133,6 +134,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
     let books_table = TableGenerator {
         key: TableKey::new("public", "books"),
         has_identity: false,
+        composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -198,6 +200,7 @@ fn fixture_report_formatters() {
     let users_table = TableGenerator {
         key: TableKey::new("public", "users"),
         has_identity: false,
+        composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -390,6 +393,7 @@ fn an_insert_names_the_columns_it_cannot_fill() {
     let table = |data_type: &str| TableGenerator {
         key: TableKey::new("app", "events"),
         has_identity: false,
+        composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator::infer("id", "integer", true, false, None, None),
             ColumnGenerator::infer("payload", data_type, false, true, None, None),
@@ -411,6 +415,7 @@ fn an_identity_column_is_overridden_and_a_table_can_refer_to_itself() {
     let table = TableGenerator {
         key: key.clone(),
         has_identity: true,
+        composite_foreign_keys: Vec::new(),
         columns: vec![
             id,
             ColumnGenerator::infer("boss", "integer", false, true, Some((&key, "id")), None),
@@ -442,6 +447,7 @@ fn a_foreign_key_gets_values_of_the_column_it_references() {
         key: key.clone(),
         columns,
         has_identity: false,
+        composite_foreign_keys: Vec::new(),
     };
     let tables = [
         table(
@@ -520,6 +526,7 @@ fn a_choice_of_two_takes_both_values_in_a_table_of_two_columns() {
         key: TableKey::new("public", "answers"),
         columns: vec![choice("first"), choice("second")],
         has_identity: false,
+        composite_foreign_keys: Vec::new(),
     };
     let report = generate_fixtures(&[table], 100, 42);
     for column in 0..2 {
@@ -529,5 +536,546 @@ fn a_choice_of_two_takes_both_values_in_a_table_of_two_columns() {
             .filter(|row| row[column] == "'yes'")
             .count();
         assert!((25..=75).contains(&yes), "column {column}: {yes} of 100");
+    }
+}
+
+fn plain_col(name: &str, data_type: &str, is_pk: bool, is_nullable: bool) -> ColumnGenerator {
+    ColumnGenerator::infer(name, data_type, is_pk, is_nullable, None, None)
+}
+
+#[test]
+fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
+    let users_key = TableKey::new("public", "users");
+    let users = TableGenerator {
+        key: users_key.clone(),
+        has_identity: false,
+        composite_foreign_keys: Vec::new(),
+        columns: vec![
+            ColumnGenerator {
+                name: "tenant_id".to_owned(),
+                data_type: "integer".to_owned(),
+                is_nullable: false,
+                is_primary_key: true,
+                strategy: SeedStrategy::IntegerSequence { start: 10, step: 1 },
+            },
+            ColumnGenerator {
+                name: "id".to_owned(),
+                data_type: "integer".to_owned(),
+                is_nullable: false,
+                is_primary_key: true,
+                strategy: SeedStrategy::IntegerSequence {
+                    start: 1000,
+                    step: 7,
+                },
+            },
+        ],
+    };
+    let orders = TableGenerator {
+        key: TableKey::new("public", "orders"),
+        has_identity: false,
+        composite_foreign_keys: vec![CompositeForeignKey {
+            name: "orders_user_fk".to_owned(),
+            columns: vec!["tenant_id".to_owned(), "user_id".to_owned()],
+            parent_table: users_key.clone(),
+            parent_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
+        }],
+        columns: vec![
+            plain_col("order_id", "integer", true, false),
+            plain_col("tenant_id", "integer", false, false),
+            plain_col("user_id", "integer", false, false),
+        ],
+    };
+
+    let items_key = TableKey::new("public", "items");
+    let items = TableGenerator {
+        key: items_key.clone(),
+        has_identity: false,
+        composite_foreign_keys: Vec::new(),
+        columns: vec![
+            plain_col("org_id", "integer", true, false),
+            plain_col("tenant_id", "integer", true, false),
+            plain_col("code", "uuid", true, false),
+        ],
+    };
+    let line_items = TableGenerator {
+        key: TableKey::new("public", "line_items"),
+        has_identity: false,
+        composite_foreign_keys: vec![CompositeForeignKey {
+            name: "line_items_item_fk".to_owned(),
+            columns: vec![
+                "org_id".to_owned(),
+                "tenant_id".to_owned(),
+                "item_code".to_owned(),
+            ],
+            parent_table: items_key,
+            parent_columns: vec![
+                "org_id".to_owned(),
+                "tenant_id".to_owned(),
+                "code".to_owned(),
+            ],
+        }],
+        columns: vec![
+            plain_col("id", "integer", true, false),
+            plain_col("org_id", "integer", false, false),
+            plain_col("tenant_id", "integer", false, false),
+            plain_col("item_code", "uuid", false, false),
+        ],
+    };
+
+    let plan = [users, orders, items, line_items];
+    assert!(refuse_unsupported_composite_fks(&plan).is_ok());
+    let report = generate_fixtures(&plan, 25, 42);
+
+    let user_tuples: std::collections::HashSet<(String, String)> = report.tables[0]
+        .rows
+        .iter()
+        .map(|row| (row[0].clone(), row[1].clone()))
+        .collect();
+    for row in &report.tables[1].rows {
+        assert!(
+            user_tuples.contains(&(row[1].clone(), row[2].clone())),
+            "child order tuple ({}, {}) not in parent users",
+            row[1],
+            row[2]
+        );
+    }
+
+    let item_tuples: std::collections::HashSet<(String, String, String)> = report.tables[2]
+        .rows
+        .iter()
+        .map(|row| (row[0].clone(), row[1].clone(), row[2].clone()))
+        .collect();
+    for row in &report.tables[3].rows {
+        assert!(
+            item_tuples.contains(&(row[1].clone(), row[2].clone(), row[3].clone())),
+            "child line_item tuple not in parent items: {row:?}"
+        );
+    }
+}
+
+#[test]
+fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
+    let gp_key = TableKey::new("public", "accounts");
+    let p_key = TableKey::new("public", "projects");
+    let c_key = TableKey::new("public", "tasks");
+    let tables = [
+        TableGenerator {
+            key: gp_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![
+                plain_col("region", "uuid", true, false),
+                plain_col("account_id", "integer", true, false),
+            ],
+        },
+        TableGenerator {
+            key: p_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "projects_account_fk".to_owned(),
+                columns: vec!["acct".to_owned(), "reg".to_owned()],
+                parent_table: gp_key,
+                parent_columns: vec!["account_id".to_owned(), "region".to_owned()],
+            }],
+            columns: vec![
+                plain_col("reg", "uuid", true, false),
+                plain_col("acct", "integer", true, false),
+                plain_col("project_id", "integer", true, false),
+            ],
+        },
+        TableGenerator {
+            key: c_key,
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "tasks_project_fk".to_owned(),
+                columns: vec!["proj".to_owned(), "reg".to_owned()],
+                parent_table: p_key,
+                parent_columns: vec!["project_id".to_owned(), "reg".to_owned()],
+            }],
+            columns: vec![
+                plain_col("reg", "uuid", false, false),
+                plain_col("proj", "integer", false, false),
+            ],
+        },
+    ];
+    assert!(refuse_unsupported_composite_fks(&tables).is_ok());
+    let report = generate_fixtures(&tables, 12, 7);
+
+    let gp_tuples: std::collections::HashSet<(String, String)> = report.tables[0]
+        .rows
+        .iter()
+        .map(|row| (row[0].clone(), row[1].clone()))
+        .collect();
+    let p_tuples: std::collections::HashSet<(String, String)> = report.tables[1]
+        .rows
+        .iter()
+        .map(|row| {
+            assert!(gp_tuples.contains(&(row[0].clone(), row[1].clone())));
+            (row[0].clone(), row[2].clone())
+        })
+        .collect();
+    for row in &report.tables[2].rows {
+        assert!(p_tuples.contains(&(row[0].clone(), row[1].clone())));
+    }
+}
+
+#[test]
+fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
+    let parent_key = TableKey::new("My.Schema", "Parent \"Rows\"");
+    let child_key = TableKey::new("My.Schema", "Child \"Rows\"");
+    let tables = [
+        TableGenerator {
+            key: parent_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![
+                plain_col("TenantId", "integer", true, false),
+                plain_col("Item\"Code", "uuid", true, false),
+            ],
+        },
+        TableGenerator {
+            key: child_key,
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "Child_Parent_FK".to_owned(),
+                columns: vec!["TenantRef".to_owned(), "Item\"Ref".to_owned()],
+                parent_table: parent_key,
+                parent_columns: vec!["TenantId".to_owned(), "Item\"Code".to_owned()],
+            }],
+            columns: vec![
+                plain_col("TenantRef", "integer", false, true),
+                plain_col("Item\"Ref", "uuid", false, true),
+            ],
+        },
+    ];
+    assert!(refuse_unsupported_composite_fks(&tables).is_ok());
+    let report = generate_fixtures(&tables, 5, 19);
+    let sql = report.render_sql();
+    assert!(
+        sql.contains("INSERT INTO \"My.Schema\".\"Child \"\"Rows\"\"\" (\"TenantRef\", \"Item\"\"Ref\") VALUES"),
+        "{sql}"
+    );
+
+    // When parent has 0 rows and all child FK columns are nullable, emit NULL tuples.
+    let empty_parent = generate_fixtures(&tables, 0, 19);
+    assert!(empty_parent.tables[1].rows.is_empty());
+
+    let parent_only_null = [
+        TableGenerator {
+            key: TableKey::new("public", "p"),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![
+                ColumnGenerator {
+                    name: "a".to_owned(),
+                    data_type: "text".to_owned(),
+                    is_nullable: true,
+                    is_primary_key: false,
+                    strategy: SeedStrategy::ConstantText {
+                        text: "x".to_owned(),
+                    },
+                },
+                ColumnGenerator {
+                    name: "b".to_owned(),
+                    data_type: "text".to_owned(),
+                    is_nullable: true,
+                    is_primary_key: false,
+                    strategy: SeedStrategy::ConstantText {
+                        text: "y".to_owned(),
+                    },
+                },
+            ],
+        },
+        TableGenerator {
+            key: TableKey::new("public", "c"),
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "fk_missing_pool".to_owned(),
+                columns: vec!["a".to_owned(), "b".to_owned()],
+                parent_table: TableKey::new("public", "absent"),
+                parent_columns: vec!["a".to_owned(), "b".to_owned()],
+            }],
+            columns: vec![
+                plain_col("a", "integer", false, true),
+                plain_col("b", "integer", false, true),
+            ],
+        },
+    ];
+    let nullable_report = generate_fixtures(&parent_only_null, 2, 1);
+    assert_eq!(
+        nullable_report.tables[1].rows,
+        vec![vec!["NULL", "NULL"], vec!["NULL", "NULL"]]
+    );
+}
+
+#[test]
+fn composite_fk_generation_is_deterministic_across_runs() {
+    let p_key = TableKey::new("public", "p");
+    let tables = [
+        TableGenerator {
+            key: p_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![
+                plain_col("k1", "integer", true, false),
+                plain_col("k2", "uuid", true, false),
+            ],
+        },
+        TableGenerator {
+            key: TableKey::new("public", "c"),
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "c_p_fk".to_owned(),
+                columns: vec!["k1".to_owned(), "k2".to_owned()],
+                parent_table: p_key,
+                parent_columns: vec!["k1".to_owned(), "k2".to_owned()],
+            }],
+            columns: vec![
+                plain_col("k1", "integer", false, false),
+                plain_col("k2", "uuid", false, false),
+            ],
+        },
+    ];
+    let r1 = generate_fixtures(&tables, 10, 1234);
+    let r2 = generate_fixtures(&tables, 10, 1234);
+    let r3 = generate_fixtures(&tables, 10, 5678);
+    assert_eq!(r1.render_sql(), r2.render_sql());
+    assert_ne!(r1.render_sql(), r3.render_sql());
+}
+
+#[test]
+fn composite_fk_refuses_cycles_self_refs_missing_parents_and_overlaps() {
+    let p_key = TableKey::new("public", "p");
+    let c_key = TableKey::new("public", "c");
+    let make_table = |key: TableKey, cols: &[&str], fks: Vec<CompositeForeignKey>| TableGenerator {
+        key,
+        has_identity: false,
+        composite_foreign_keys: fks,
+        columns: cols
+            .iter()
+            .map(|name| plain_col(name, "integer", false, false))
+            .collect(),
+    };
+    let fk = |name: &str, cols: &[&str], parent: &TableKey, pcols: &[&str]| CompositeForeignKey {
+        name: name.to_owned(),
+        columns: cols.iter().map(|s| (*s).to_owned()).collect(),
+        parent_table: parent.clone(),
+        parent_columns: pcols.iter().map(|s| (*s).to_owned()).collect(),
+    };
+
+    // Self-reference
+    let self_ref = [make_table(
+        p_key.clone(),
+        &["a", "b"],
+        vec![fk("self_fk", &["a", "b"], &p_key, &["a", "b"])],
+    )];
+    let err = refuse_unsupported_composite_fks(&self_ref)
+        .unwrap_err()
+        .render_plain(false);
+    assert!(
+        err.contains("self_fk") && err.contains("self-referential"),
+        "{err}"
+    );
+
+    // Forward reference / multi-table cycle
+    let forward = [
+        make_table(
+            c_key.clone(),
+            &["a", "b"],
+            vec![fk("forward_fk", &["a", "b"], &p_key, &["a", "b"])],
+        ),
+        make_table(p_key.clone(), &["a", "b"], Vec::new()),
+    ];
+    let err = refuse_unsupported_composite_fks(&forward)
+        .unwrap_err()
+        .render_plain(false);
+    assert!(
+        err.contains("forward_fk") && err.contains("seeded after"),
+        "{err}"
+    );
+
+    // Missing parent table
+    let missing_parent = [make_table(
+        c_key.clone(),
+        &["a", "b"],
+        vec![fk("missing_fk", &["a", "b"], &p_key, &["a", "b"])],
+    )];
+    let err = refuse_unsupported_composite_fks(&missing_parent)
+        .unwrap_err()
+        .render_plain(false);
+    assert!(err.contains("not in the seed plan"), "{err}");
+
+    // Overlapping composite FKs
+    let overlap = [
+        make_table(p_key.clone(), &["a", "b", "c"], Vec::new()),
+        make_table(
+            c_key.clone(),
+            &["a", "b", "c"],
+            vec![
+                fk("fk1", &["a", "b"], &p_key, &["a", "b"]),
+                fk("fk2", &["b", "c"], &p_key, &["b", "c"]),
+            ],
+        ),
+    ];
+    let err = refuse_unsupported_composite_fks(&overlap)
+        .unwrap_err()
+        .render_plain(false);
+    assert!(err.contains("overlaps"), "{err}");
+
+    // Arity mismatch
+    let arity = [
+        make_table(p_key.clone(), &["a", "b"], Vec::new()),
+        make_table(
+            c_key,
+            &["a", "b"],
+            vec![fk("arity_fk", &["a", "b"], &p_key, &["a"])],
+        ),
+    ];
+    let err = refuse_unsupported_composite_fks(&arity)
+        .unwrap_err()
+        .render_plain(false);
+    assert!(err.contains("must match"), "{err}");
+}
+
+#[test]
+fn composite_fk_skips_parent_tuples_with_null_for_not_null_child_column() {
+    let p_key = TableKey::new("public", "p");
+    let c_key = TableKey::new("public", "c");
+    let tables = [
+        TableGenerator {
+            key: p_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![
+                ColumnGenerator {
+                    name: "a".to_owned(),
+                    data_type: "integer".to_owned(),
+                    is_nullable: true,
+                    is_primary_key: false,
+                    strategy: SeedStrategy::EnumChoice {
+                        choices: vec!["1".to_owned()],
+                    },
+                },
+                ColumnGenerator {
+                    name: "b".to_owned(),
+                    data_type: "integer".to_owned(),
+                    is_nullable: false,
+                    is_primary_key: false,
+                    strategy: SeedStrategy::ConstantText {
+                        text: "ok".to_owned(),
+                    },
+                },
+            ],
+        },
+        TableGenerator {
+            key: c_key,
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "c_p_fk".to_owned(),
+                columns: vec!["a".to_owned(), "b".to_owned()],
+                parent_table: p_key.clone(),
+                parent_columns: vec!["a".to_owned(), "b".to_owned()],
+            }],
+            columns: vec![
+                plain_col("a", "integer", false, false),
+                plain_col("b", "text", false, false),
+            ],
+        },
+    ];
+    let mut prng = DeterministicPrng::new(1);
+    let pool = vec![
+        vec!["NULL".to_owned(), "'bad'".to_owned()],
+        vec!["42".to_owned(), "'good'".to_owned()],
+    ];
+    let picked = choose_composite_tuple(&pool, &tables[1].columns, &[0, 1], &mut prng);
+    assert_eq!(picked, Some(vec!["42".to_owned(), "'good'".to_owned()]));
+    assert_eq!(
+        choose_composite_tuple(&pool[..1], &tables[1].columns, &[0, 1], &mut prng),
+        None
+    );
+}
+
+#[test]
+fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
+    let tenants_key = TableKey::new("public", "tenants");
+    let users_key = TableKey::new("public", "users");
+    let orders_key = TableKey::new("public", "orders");
+    let items_key = TableKey::new("public", "order_items");
+    let tables = [
+        TableGenerator {
+            key: tenants_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![plain_col("id", "integer", true, false)],
+        },
+        TableGenerator {
+            key: users_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![
+                ColumnGenerator::infer(
+                    "tenant_id",
+                    "integer",
+                    true,
+                    false,
+                    Some((&tenants_key, "id")),
+                    None,
+                ),
+                plain_col("id", "integer", true, false),
+            ],
+        },
+        TableGenerator {
+            key: orders_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "orders_user_fk".to_owned(),
+                columns: vec!["tenant_id".to_owned(), "user_id".to_owned()],
+                parent_table: users_key,
+                parent_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
+            }],
+            columns: vec![
+                ColumnGenerator::infer(
+                    "tenant_id",
+                    "integer",
+                    false,
+                    false,
+                    Some((&tenants_key, "id")),
+                    None,
+                ),
+                plain_col("user_id", "integer", false, false),
+                plain_col("order_id", "integer", true, false),
+            ],
+        },
+        TableGenerator {
+            key: items_key,
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![ColumnGenerator::infer(
+                "order_tenant",
+                "integer",
+                false,
+                false,
+                Some((&orders_key, "tenant_id")),
+                None,
+            )],
+        },
+    ];
+    assert!(refuse_unsupported_composite_fks(&tables).is_ok());
+    let report = generate_fixtures(&tables, 15, 99);
+    let user_pairs: std::collections::HashSet<(String, String)> = report.tables[1]
+        .rows
+        .iter()
+        .map(|row| (row[0].clone(), row[1].clone()))
+        .collect();
+    let order_tenants: std::collections::HashSet<String> = report.tables[2]
+        .rows
+        .iter()
+        .map(|row| {
+            assert!(user_pairs.contains(&(row[0].clone(), row[1].clone())));
+            row[0].clone()
+        })
+        .collect();
+    for row in &report.tables[3].rows {
+        assert!(order_tenants.contains(&row[0]));
     }
 }

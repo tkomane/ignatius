@@ -3758,9 +3758,72 @@ pub async fn analyze_seed_plan(
                 key,
                 columns: Vec::new(),
                 has_identity: false,
+                composite_foreign_keys: Vec::new(),
             });
         table.has_identity |= is_identity;
         table.columns.push(col);
+    }
+
+    // Discover multi-column foreign keys in exact constraint ordinality order.
+    let composite_fks_sql = r#"
+        SELECT
+            con.conname::text AS constraint_name,
+            src_ns.nspname::text AS child_schema,
+            src_cls.relname::text AS child_table,
+            ARRAY(
+                SELECT att.attname::text
+                FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+                JOIN pg_catalog.pg_attribute att
+                  ON att.attrelid = con.conrelid AND att.attnum = k.attnum
+                ORDER BY k.ord
+            ) AS child_columns,
+            tgt_ns.nspname::text AS parent_schema,
+            tgt_cls.relname::text AS parent_table,
+            ARRAY(
+                SELECT att.attname::text
+                FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+                JOIN pg_catalog.pg_attribute att
+                  ON att.attrelid = con.confrelid AND att.attnum = k.attnum
+                ORDER BY k.ord
+            ) AS parent_columns
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace
+        JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid
+        JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace
+        WHERE con.contype = 'f'
+          AND array_length(con.conkey, 1) > 1
+          AND con.conparentid = 0
+          AND src_cls.relkind IN ('r', 'p')
+          AND NOT src_cls.relispartition
+          AND src_cls.relpersistence IN ('p', 'u')
+          AND tgt_cls.relpersistence IN ('p', 'u')
+          AND ($1::text IS NULL OR src_ns.nspname = $1)
+          AND src_ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+        ORDER BY src_ns.nspname, src_cls.relname, con.conname;
+    "#;
+    let fk_rows = client
+        .query(composite_fks_sql, &[&schema])
+        .await
+        .map_err(|e| from_query_error(&e, 0))?;
+    for row in fk_rows {
+        let child_key = TableKey::new(
+            row.get::<_, String>("child_schema"),
+            row.get::<_, String>("child_table"),
+        );
+        if let Some(table) = table_cols.get_mut(&child_key) {
+            table
+                .composite_foreign_keys
+                .push(crate::seed::CompositeForeignKey {
+                    name: row.get("constraint_name"),
+                    columns: row.get("child_columns"),
+                    parent_table: TableKey::new(
+                        row.get::<_, String>("parent_schema"),
+                        row.get::<_, String>("parent_table"),
+                    ),
+                    parent_columns: row.get("parent_columns"),
+                });
+        }
     }
 
     // Assemble in topological insertion order (parents first)
