@@ -269,3 +269,39 @@ fn a_part_that_could_not_be_read_is_not_shown_as_none() {
     assert!(json["wal"]["archived_count"].is_null(), "{json}");
     assert!(json["wal"]["current_lsn"].is_string(), "{json}");
 }
+
+#[test]
+fn truncated_databases_are_disclosed_in_text_and_json() {
+    let report = TelemetryReport {
+        databases: vec![DatabaseXactStats {
+            database_name: "app".to_owned(),
+            xact_commit: 10,
+            ..Default::default()
+        }],
+        truncated_databases: true,
+        ..Default::default()
+    };
+
+    let text = report.render_table(TelemetrySection::All);
+    assert!(
+        text.contains("Database transaction metrics truncated at 1 databases"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Showing top 1 databases (truncated at catalog bound)."),
+        "{text}"
+    );
+
+    let json: serde_json::Value = serde_json::from_str(&report.render_json()).expect("JSON");
+    assert_eq!(json["truncated_databases"], true);
+
+    let legacy_json = r#"{
+        "checkpointer": {"timed_checkpoints":0,"requested_checkpoints":0,"write_time_ms":0.0,"sync_time_ms":0.0,"buffers_checkpoint":0,"buffers_clean":0,"buffers_backend":null,"buffers_backend_fsync":null,"buffers_alloc":0},
+        "wal": {"current_lsn":"0/0","wal_records":null,"wal_fpi":null,"wal_bytes":null,"wal_buffers_full":null,"wal_write_time_ms":null,"wal_sync_time_ms":null,"archived_count":null,"failed_count":null,"last_archived_wal":null,"last_failed_wal":null},
+        "databases": [],
+        "xid_freeze": [],
+        "standbys": []
+    }"#;
+    let parsed: TelemetryReport = serde_json::from_str(legacy_json).expect("legacy json");
+    assert!(!parsed.truncated_databases);
+}

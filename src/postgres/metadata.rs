@@ -497,60 +497,87 @@ pub async fn update_relation(
     })
 }
 
+pub(crate) const COMPLETION_RELATIONS_SQL: &str = "SELECT n.nspname::text AS schema, \
+     c.relname::text AS name, c.relkind::text AS relkind, \
+     COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND c.relkind::text = ANY($1) \
+     ORDER BY n.nspname, c.relname, c.relkind \
+     LIMIT $2";
+
+pub(crate) const COMPLETION_FUNCTIONS_SQL: &str = "SELECT n.nspname::text AS schema, \
+     p.proname::text AS name, pg_get_function_result(p.oid)::text AS returns, \
+     COALESCE(has_function_privilege(p.oid, 'EXECUTE'), false) AS readable \
+     FROM pg_catalog.pg_proc p \
+     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+     ORDER BY n.nspname, p.proname, p.oid \
+     LIMIT $1";
+
+pub(crate) const COMPLETION_COLUMNS_SQL: &str = "SELECT n.nspname::text AS schema, c.relname::text AS relation, \
+     a.attname::text AS name, format_type(a.atttypid, a.atttypmod)::text AS data_type, \
+     a.attnum::int4 AS position \
+     FROM pg_catalog.pg_attribute a \
+     JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND c.relkind::text = ANY($1) \
+       AND a.attnum > 0 AND NOT a.attisdropped \
+     ORDER BY n.nspname, c.relname, a.attnum \
+     LIMIT $2";
+
 /// Reads the relation and function names used by local completion in one
-/// snapshot. The query shapes are fixed and every value that comes from the
-/// server is returned as data; no identifier is interpolated into catalogue
-/// SQL. This is intentionally a separate read from the tree counts: the tree
-/// can remain useful if a server role permits one metadata query but not the
-/// other, and completion can say which snapshot it actually has.
+/// bounded snapshot. The query shapes are fixed and every value
+/// that comes from the server is returned as data; no identifier is
+/// interpolated into catalogue SQL. This is intentionally a separate read from
+/// the tree counts: the tree can remain useful if a server role permits one
+/// metadata query but not the other, and completion can say which snapshot it
+/// actually has.
 pub async fn completion_catalog(
     client: &Client,
 ) -> Result<crate::query::completion::CompletionCatalog, Diagnostic> {
     use crate::query::completion::{
-        CatalogColumn, CatalogObject, CatalogObjectKind, CatalogRelation,
+        CatalogColumn, CatalogObject, CatalogObjectKind, CatalogRelation, MAX_CATALOG_COLUMNS,
+        MAX_CATALOG_OBJECTS,
     };
-    use futures_util::StreamExt;
     use std::collections::HashMap;
-
-    const RELATIONS: &str = "SELECT n.nspname::text AS schema, \
-         c.relname::text AS name, c.relkind::text AS relkind, \
-         COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND c.relkind::text = ANY($1) \
-         ORDER BY n.nspname, c.relname, c.relkind";
-    const FUNCTIONS: &str = "SELECT n.nspname::text AS schema, \
-         p.proname::text AS name, pg_get_function_result(p.oid)::text AS returns, \
-         COALESCE(has_function_privilege(p.oid, 'EXECUTE'), false) AS readable \
-         FROM pg_catalog.pg_proc p \
-         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-         ORDER BY n.nspname, p.proname, p.oid";
-    const COLUMNS: &str = "SELECT n.nspname::text AS schema, c.relname::text AS relation, \
-         a.attname::text AS name, format_type(a.atttypid, a.atttypmod)::text AS data_type, \
-         a.attnum::int4 AS position \
-         FROM pg_catalog.pg_attribute a \
-         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND c.relkind::text = ANY($1) \
-           AND a.attnum > 0 AND NOT a.attisdropped \
-         ORDER BY n.nspname, c.relname, a.attnum";
 
     let relkinds = ["r", "v", "m", "S", "f", "p"]
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
+    let object_limit = (MAX_CATALOG_OBJECTS + 1) as i64;
+    let column_limit = (MAX_CATALOG_COLUMNS + 1) as i64;
 
-    let mut objects = Vec::new();
+    // Run the three catalog queries sequentially on the single connection so a
+    // cancel request (`Ctrl+C`) stops the snapshot at the waiting query instead
+    // of leaving pipelined sibling queries queued to block behind the same lock.
     let relation_rows = client
-        .query_raw(RELATIONS, [&relkinds])
+        .query(COMPLETION_RELATIONS_SQL, &[&relkinds, &object_limit])
         .await
         .map_err(|err| from_query_error(&err, 0))?;
-    tokio::pin!(relation_rows);
-    while let Some(row) = relation_rows.next().await {
-        let row = row.map_err(|err| from_query_error(&err, 0))?;
+    let function_rows = client
+        .query(COMPLETION_FUNCTIONS_SQL, &[&object_limit])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    let column_rows = client
+        .query(COMPLETION_COLUMNS_SQL, &[&relkinds, &column_limit])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+
+    let mut truncated = relation_rows.len() > MAX_CATALOG_OBJECTS
+        || function_rows.len() > MAX_CATALOG_OBJECTS
+        || column_rows.len() > MAX_CATALOG_COLUMNS;
+
+    let mut objects = Vec::with_capacity(
+        relation_rows
+            .len()
+            .saturating_add(function_rows.len())
+            .min(MAX_CATALOG_OBJECTS),
+    );
+    for row in relation_rows.into_iter().take(MAX_CATALOG_OBJECTS) {
         let Some(kind) = CatalogObjectKind::from_relkind(row.get::<_, &str>("relkind")) else {
             continue;
         };
@@ -563,16 +590,11 @@ pub async fn completion_catalog(
         });
     }
 
-    let function_rows = client
-        .query_raw(
-            FUNCTIONS,
-            std::iter::empty::<&(dyn tokio_postgres::types::ToSql + Sync)>(),
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    tokio::pin!(function_rows);
-    while let Some(row) = function_rows.next().await {
-        let row = row.map_err(|err| from_query_error(&err, 0))?;
+    for row in function_rows {
+        if objects.len() >= MAX_CATALOG_OBJECTS {
+            truncated = true;
+            break;
+        }
         objects.push(CatalogObject {
             kind: CatalogObjectKind::Function,
             schema: row.get("schema"),
@@ -584,16 +606,9 @@ pub async fn completion_catalog(
         });
     }
 
-    let column_rows = client
-        .query_raw(COLUMNS, [&relkinds])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    tokio::pin!(column_rows);
-
     let mut relations = Vec::new();
     let mut relation_positions: HashMap<String, HashMap<String, usize>> = HashMap::new();
-    while let Some(row) = column_rows.next().await {
-        let row = row.map_err(|err| from_query_error(&err, 0))?;
+    for row in column_rows.into_iter().take(MAX_CATALOG_COLUMNS) {
         let schema: &str = row.get("schema");
         let name: &str = row.get("relation");
         let position = if let Some(position) = relation_positions
@@ -620,7 +635,11 @@ pub async fn completion_catalog(
         });
     }
 
-    Ok(crate::query::completion::CompletionCatalog { objects, relations })
+    Ok(crate::query::completion::CompletionCatalog {
+        objects,
+        relations,
+        truncated,
+    })
 }
 
 /// Resolves catalogue names and the query backend's temporary names in one
@@ -1280,71 +1299,13 @@ pub async fn schema_graph(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
+    if let Some(name) = schema {
+        require_schema(client, name, "reading a schema for its diagram").await?;
+    }
     use crate::diagram::{Cardinality, DiagramColumn, DiagramTable, ForeignKeyEdge, SchemaGraph};
 
-    const COLUMNS_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         a.attname::text AS column_name, \
-         pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
-         NOT a.attnotnull AS nullable, \
-         COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
-         COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary), false) AS is_unique \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         LEFT JOIN pg_catalog.pg_attribute a \
-           ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
-         LEFT JOIN pg_catalog.pg_index i \
-           ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
-         WHERE c.relkind IN ('r', 'p') \
-           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         GROUP BY n.nspname, c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull \
-         ORDER BY n.nspname, c.relname, a.attnum";
-
-    const FK_QUERY: &str = "SELECT \
-         con.conname::text AS constraint_name, \
-         src_ns.nspname::text AS source_schema, \
-         src_cls.relname::text AS source_table, \
-         ARRAY( \
-             SELECT att.attname::text \
-             FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) \
-             JOIN pg_catalog.pg_attribute att \
-               ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
-             ORDER BY k.ord \
-         ) AS source_columns, \
-         tgt_ns.nspname::text AS target_schema, \
-         tgt_cls.relname::text AS target_table, \
-         ARRAY( \
-             SELECT att.attname::text \
-             FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) \
-             JOIN pg_catalog.pg_attribute att \
-               ON att.attrelid = con.confrelid AND att.attnum = k.attnum \
-             ORDER BY k.ord \
-         ) AS target_columns, \
-         EXISTS( \
-             SELECT 1 FROM pg_catalog.pg_index idx \
-             WHERE idx.indrelid = con.conrelid \
-               AND idx.indisunique AND idx.indpred IS NULL \
-               AND idx.indkey::smallint[] @> con.conkey \
-               AND con.conkey @> idx.indkey::smallint[] \
-         ) AS is_one_to_one, \
-         EXISTS( \
-             SELECT 1 FROM unnest(con.conkey) AS k(attnum) \
-             JOIN pg_catalog.pg_attribute att \
-               ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
-             WHERE NOT att.attnotnull \
-         ) AS is_nullable \
-         FROM pg_catalog.pg_constraint con \
-         JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid \
-         JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace \
-         JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid \
-         JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace \
-         WHERE con.contype = 'f' \
-           AND src_ns.nspname !~ '^pg_' AND src_ns.nspname <> 'information_schema' \
-           AND tgt_ns.nspname !~ '^pg_' AND tgt_ns.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(src_ns.nspname::text) = lower($1::text) OR lower(tgt_ns.nspname::text) = lower($1::text)) \
-         ORDER BY src_ns.nspname, src_cls.relname, con.conname";
+    const COLUMNS_QUERY: &str = DIAGRAM_COLUMNS_QUERY;
+    const FK_QUERY: &str = DIAGRAM_FK_QUERY;
 
     let col_rows = client
         .query(COLUMNS_QUERY, &[&schema])
@@ -1600,6 +1561,9 @@ pub async fn security_audit(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<crate::audit::SecurityAuditSnapshot, Diagnostic> {
+    if let Some(name) = schema {
+        require_schema(client, name, "auditing a schema").await?;
+    }
     use crate::audit::{
         RlsPolicyEntry, RoleAuditEntry, SecurityAuditSnapshot, TableGrantEntry, TableRlsAudit,
     };
@@ -1624,74 +1588,9 @@ pub async fn security_audit(
          WHERE r.rolname !~ '^pg_' \
          ORDER BY r.rolname";
 
-    const TABLES_RLS_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         pg_catalog.pg_get_userbyid(c.relowner)::text AS owner, \
-         c.relrowsecurity AS rls_enabled, \
-         c.relforcerowsecurity AS rls_forced \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE c.relkind IN ('r', 'p') \
-           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         ORDER BY n.nspname, c.relname";
-
-    const POLICIES_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         p.polname::text AS policy_name, \
-         p.polpermissive AS permissive, \
-         CASE p.polcmd \
-             WHEN '*' THEN 'ALL' \
-             WHEN 'r' THEN 'SELECT' \
-             WHEN 'a' THEN 'INSERT' \
-             WHEN 'w' THEN 'UPDATE' \
-             WHEN 'd' THEN 'DELETE' \
-             ELSE p.polcmd::text \
-         END AS command, \
-         CASE \
-             WHEN p.polroles = ARRAY[0::oid] THEN ARRAY[]::text[] \
-             ELSE ARRAY( \
-                 SELECT r.rolname::text \
-                 FROM unnest(p.polroles) AS roid \
-                 JOIN pg_catalog.pg_roles r ON r.oid = roid \
-                 ORDER BY r.rolname \
-             ) \
-         END AS roles, \
-         pg_catalog.pg_get_expr(p.polqual, p.polrelid)::text AS using_expr, \
-         pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)::text AS with_check_expr \
-         FROM pg_catalog.pg_policy p \
-         JOIN pg_catalog.pg_class c ON c.oid = p.polrelid \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         ORDER BY n.nspname, c.relname, p.polname";
-
-    // What `information_schema.role_table_grants` shows a superuser. To any other
-    // role that view shows only the grants which the role gave or got.
-    const GRANTS_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         COALESCE(r.rolname, 'PUBLIC')::text AS grantee, \
-         ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) AS privileges, \
-         COALESCE(ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) \
-             FILTER (WHERE a.is_grantable \
-                        OR pg_catalog.pg_has_role(a.grantee, c.relowner, 'USAGE')), \
-             ARRAY[]::text[]) AS grantable \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         CROSS JOIN LATERAL pg_catalog.aclexplode( \
-             COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a \
-         LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee \
-         WHERE c.relkind IN ('r', 'v', 'f', 'p') \
-           AND (a.grantee = 0 OR r.oid IS NOT NULL) \
-           AND a.privilege_type IN ('INSERT', 'SELECT', 'UPDATE', 'DELETE', 'TRUNCATE', \
-                                    'REFERENCES', 'TRIGGER') \
-           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
-         ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
+    const TABLES_RLS_QUERY: &str = AUDIT_TABLES_RLS_QUERY;
+    const POLICIES_QUERY: &str = AUDIT_POLICIES_QUERY;
+    const GRANTS_QUERY: &str = AUDIT_GRANTS_QUERY;
 
     let role_rows = client
         .query(ROLES_QUERY, &[])
@@ -1782,9 +1681,13 @@ pub async fn security_audit(
     .bounded())
 }
 
-/// Refuses a schema that does not exist: read as empty, it would make every
-/// object of the other side a difference.
-async fn require_schema(client: &Client, schema: &str, attempted: &str) -> Result<(), Diagnostic> {
+/// Refuses a schema that does not exist. Read as empty, it would make every object
+/// of the other side a difference, and a report on it would look like a clean one.
+pub(super) async fn require_schema(
+    client: &Client,
+    schema: &str,
+    attempted: &str,
+) -> Result<(), Diagnostic> {
     let row = client
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1), \
@@ -3173,20 +3076,17 @@ pub async fn wal_and_transaction_telemetry(
 
     // 3. Database Transaction Telemetry
     let db_rows = client
-        .query(
-            "SELECT datname::text, xact_commit::bigint, xact_rollback::bigint, \
-             deadlocks::bigint, conflicts::bigint, temp_files::bigint, \
-             temp_bytes::bigint \
-             FROM pg_catalog.pg_stat_database \
-             WHERE datname IS NOT NULL \
-             ORDER BY (xact_commit + xact_rollback) DESC LIMIT 50;",
-            &[],
-        )
+        .query(TELEMETRY_DATABASES_SQL, &[])
         .await
         .map_err(|e| from_query_error(&e, 1))?;
 
-    let mut databases = Vec::with_capacity(db_rows.len());
-    for r in db_rows {
+    let truncated_databases = db_rows.len() > crate::telemetry::MAX_TELEMETRY_DATABASES;
+    let mut databases =
+        Vec::with_capacity(db_rows.len().min(crate::telemetry::MAX_TELEMETRY_DATABASES));
+    for r in db_rows
+        .into_iter()
+        .take(crate::telemetry::MAX_TELEMETRY_DATABASES)
+    {
         databases.push(DatabaseXactStats {
             database_name: r.get::<_, String>(0),
             xact_commit: r.get::<_, i64>(1).max(0) as u64,
@@ -3294,6 +3194,7 @@ pub async fn wal_and_transaction_telemetry(
         databases,
         xid_freeze,
         standbys,
+        truncated_databases,
         not_available,
     })
 }
@@ -3312,20 +3213,21 @@ pub async fn connection_pool_telemetry(
     // PgBouncer console responds to SHOW POOLS and SHOW STATS.
     let pgbouncer_pools_res = client.query("SHOW POOLS;", &[]).await;
 
-    let (is_pgbouncer, pools) = match pgbouncer_pools_res {
+    let (is_pgbouncer, pools, truncated_pools) = match pgbouncer_pools_res {
         Ok(rows) => {
-            let mut pools = Vec::with_capacity(rows.len());
-            for r in rows {
+            let truncated = rows.len() > crate::pool::MAX_POOL_ROWS;
+            let mut pools = Vec::with_capacity(rows.len().min(crate::pool::MAX_POOL_ROWS));
+            for r in rows.into_iter().take(crate::pool::MAX_POOL_ROWS) {
                 let db_name: String = r.try_get("database").unwrap_or_else(|_| "-".to_string());
                 let user_name: String = r.try_get("user").unwrap_or_else(|_| "-".to_string());
-                let cl_active: i64 = r.try_get("cl_active").unwrap_or(0);
-                let cl_waiting: i64 = r.try_get("cl_waiting").unwrap_or(0);
-                let sv_active: i64 = r.try_get("sv_active").unwrap_or(0);
-                let sv_idle: i64 = r.try_get("sv_idle").unwrap_or(0);
-                let sv_used: i64 = r.try_get("sv_used").unwrap_or(0);
-                let sv_tested: i64 = r.try_get("sv_tested").unwrap_or(0);
-                let sv_login: i64 = r.try_get("sv_login").unwrap_or(0);
-                let maxwait: i64 = r.try_get("maxwait").unwrap_or(0);
+                let cl_active = decode_pgbouncer_i64(&r, "cl_active");
+                let cl_waiting = decode_pgbouncer_i64(&r, "cl_waiting");
+                let sv_active = decode_pgbouncer_i64(&r, "sv_active");
+                let sv_idle = decode_pgbouncer_i64(&r, "sv_idle");
+                let sv_used = decode_pgbouncer_i64(&r, "sv_used");
+                let sv_tested = decode_pgbouncer_i64(&r, "sv_tested");
+                let sv_login = decode_pgbouncer_i64(&r, "sv_login");
+                let maxwait = decode_pgbouncer_i64(&r, "maxwait");
                 let pool_mode: String = r
                     .try_get("pool_mode")
                     .unwrap_or_else(|_| "transaction".to_string());
@@ -3345,35 +3247,18 @@ pub async fn connection_pool_telemetry(
                     pool_mode,
                 });
             }
-            (true, pools)
+            (true, pools, truncated)
         }
         Err(_) => {
             // Native PostgreSQL fallback: group pg_stat_activity by datname, usename
-            let group_query = "SELECT \
-                COALESCE(datname::text, '[global]') AS database, \
-                COALESCE(usename::text, '[unknown]') AS username, \
-                COUNT(*) FILTER (WHERE state = 'active')::bigint AS cl_active, \
-                COUNT(*) FILTER (WHERE wait_event_type IS NOT NULL AND state = 'active')::bigint AS cl_waiting, \
-                COUNT(*) FILTER (WHERE state = 'active')::bigint AS sv_active, \
-                COUNT(*) FILTER (WHERE state = 'idle')::bigint AS sv_idle, \
-                COUNT(*) FILTER (WHERE state = 'idle in transaction')::bigint AS sv_used, \
-                0::bigint AS sv_tested, \
-                0::bigint AS sv_login, \
-                COALESCE(MAX(EXTRACT(EPOCH FROM (clock_timestamp() - state_change))) FILTER (WHERE state = 'active' AND wait_event_type IS NOT NULL), 0.0)::float8 AS maxwait, \
-                0.0::float8 AS avg_query, \
-                'direct'::text AS pool_mode \
-                FROM pg_catalog.pg_stat_activity \
-                WHERE backend_type = 'client backend' \
-                GROUP BY datname, usename \
-                ORDER BY cl_active DESC, sv_idle DESC LIMIT 50;";
-
             let rows = client
-                .query(group_query, &[])
+                .query(POOL_GROUPS_SQL, &[])
                 .await
                 .map_err(|e| from_query_error(&e, 1))?;
 
-            let mut pools = Vec::with_capacity(rows.len());
-            for r in rows {
+            let truncated = rows.len() > crate::pool::MAX_POOL_ROWS;
+            let mut pools = Vec::with_capacity(rows.len().min(crate::pool::MAX_POOL_ROWS));
+            for r in rows.into_iter().take(crate::pool::MAX_POOL_ROWS) {
                 pools.push(PgBouncerPool {
                     database: r.get::<_, String>(0),
                     user: r.get::<_, String>(1),
@@ -3389,7 +3274,7 @@ pub async fn connection_pool_telemetry(
                     pool_mode: r.get::<_, String>(11),
                 });
             }
-            (false, pools)
+            (false, pools, truncated)
         }
     };
 
@@ -3436,36 +3321,21 @@ pub async fn connection_pool_telemetry(
     };
 
     // 3. Waiting or lock-blocked client forensics
-    let waiting_clients = {
-        let wait_query = "SELECT \
-            pid::int4, \
-            COALESCE(datname::text, '-') AS database, \
-            COALESCE(usename::text, 'unknown') AS username, \
-            COALESCE(application_name::text, '') AS application_name, \
-            COALESCE(host(client_addr)::text, 'local') AS client_addr, \
-            wait_event_type::text AS wait_event_type, \
-            wait_event::text AS wait_event, \
-            COALESCE(query::text, '') AS query, \
-            COALESCE(state::text, 'unknown') AS state, \
-            GREATEST(0.0, EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(query_start, state_change)))::float8) AS duration_seconds \
-            FROM pg_catalog.pg_stat_activity \
-            WHERE backend_type = 'client backend' \
-              AND wait_event_type IS NOT NULL \
-              AND wait_event_type != 'Activity' \
-              AND wait_event_type != 'Client' \
-            ORDER BY duration_seconds DESC \
-            LIMIT 50;";
+    let (waiting_clients, truncated_waiting_clients) = {
+        let rows = client
+            .query(POOL_WAITING_CLIENTS_SQL, &[])
+            .await
+            .unwrap_or_else(|error| {
+                not_available.push(MissingPart::new(
+                    "waiting_clients",
+                    from_query_error(&error, 1).headline,
+                ));
+                Vec::new()
+            });
 
-        let rows = client.query(wait_query, &[]).await.unwrap_or_else(|error| {
-            not_available.push(MissingPart::new(
-                "waiting_clients",
-                from_query_error(&error, 1).headline,
-            ));
-            Vec::new()
-        });
-
-        let mut metrics = Vec::with_capacity(rows.len());
-        for r in rows {
+        let truncated = rows.len() > crate::pool::MAX_WAITING_CLIENTS;
+        let mut metrics = Vec::with_capacity(rows.len().min(crate::pool::MAX_WAITING_CLIENTS));
+        for r in rows.into_iter().take(crate::pool::MAX_WAITING_CLIENTS) {
             metrics.push(ClientWaitMetric {
                 pid: r.get::<_, i32>(0).max(0) as u32,
                 database: r.get::<_, String>(1),
@@ -3479,7 +3349,7 @@ pub async fn connection_pool_telemetry(
                 duration_seconds: r.get::<_, f64>(9).max(0.0),
             });
         }
-        metrics
+        (metrics, truncated)
     };
 
     Ok(PoolReport {
@@ -3487,6 +3357,8 @@ pub async fn connection_pool_telemetry(
         server_stats,
         pools,
         waiting_clients,
+        truncated_pools,
+        truncated_waiting_clients,
         not_available,
     })
 }
@@ -3901,6 +3773,232 @@ pub async fn analyze_seed_plan(
     result.extend(table_cols.into_values());
 
     Ok(result)
+}
+
+pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     a.attname::text AS column_name, \
+     pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
+     NOT a.attnotnull AS nullable, \
+     COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
+     COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL AND i.indisvalid), false) AS is_unique \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     LEFT JOIN pg_catalog.pg_attribute a \
+       ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+     LEFT JOIN pg_catalog.pg_index i \
+       ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
+     WHERE c.relkind IN ('r', 'p') \
+       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     GROUP BY n.nspname, c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull \
+     ORDER BY n.nspname, c.relname, a.attnum";
+
+pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
+     con.conname::text AS constraint_name, \
+     src_ns.nspname::text AS source_schema, \
+     src_cls.relname::text AS source_table, \
+     ARRAY( \
+         SELECT att.attname::text \
+         FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) \
+         JOIN pg_catalog.pg_attribute att \
+           ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
+         ORDER BY k.ord \
+     ) AS source_columns, \
+     tgt_ns.nspname::text AS target_schema, \
+     tgt_cls.relname::text AS target_table, \
+     ARRAY( \
+         SELECT att.attname::text \
+         FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) \
+         JOIN pg_catalog.pg_attribute att \
+           ON att.attrelid = con.confrelid AND att.attnum = k.attnum \
+         ORDER BY k.ord \
+     ) AS target_columns, \
+     EXISTS( \
+         SELECT 1 FROM pg_catalog.pg_index idx \
+         WHERE idx.indrelid = con.conrelid \
+           AND idx.indisunique \
+           AND idx.indpred IS NULL \
+           AND idx.indisvalid \
+           AND idx.indkey::smallint[] @> con.conkey \
+           AND con.conkey @> idx.indkey::smallint[] \
+     ) AS is_one_to_one, \
+     EXISTS( \
+         SELECT 1 FROM unnest(con.conkey) AS k(attnum) \
+         JOIN pg_catalog.pg_attribute att \
+           ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
+         WHERE NOT att.attnotnull \
+     ) AS is_nullable \
+     FROM pg_catalog.pg_constraint con \
+     JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid \
+     JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace \
+     JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid \
+     JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace \
+     WHERE con.contype = 'f' \
+       AND src_ns.nspname !~ '^pg_' AND src_ns.nspname <> 'information_schema' \
+       AND tgt_ns.nspname !~ '^pg_' AND tgt_ns.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR src_ns.nspname = $1 OR tgt_ns.nspname = $1) \
+     ORDER BY src_ns.nspname, src_cls.relname, con.conname";
+
+pub(crate) const AUDIT_TABLES_RLS_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     pg_catalog.pg_get_userbyid(c.relowner)::text AS owner, \
+     c.relrowsecurity AS rls_enabled, \
+     c.relforcerowsecurity AS rls_forced \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE c.relkind IN ('r', 'p') \
+       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     ORDER BY n.nspname, c.relname";
+
+pub(crate) const AUDIT_POLICIES_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     p.polname::text AS policy_name, \
+     p.polpermissive AS permissive, \
+     CASE p.polcmd \
+         WHEN '*' THEN 'ALL' \
+         WHEN 'r' THEN 'SELECT' \
+         WHEN 'a' THEN 'INSERT' \
+         WHEN 'w' THEN 'UPDATE' \
+         WHEN 'd' THEN 'DELETE' \
+         ELSE p.polcmd::text \
+     END AS command, \
+     CASE \
+         WHEN p.polroles = ARRAY[0::oid] THEN ARRAY[]::text[] \
+         ELSE ARRAY( \
+             SELECT r.rolname::text \
+             FROM unnest(p.polroles) AS roid \
+             JOIN pg_catalog.pg_roles r ON r.oid = roid \
+             ORDER BY r.rolname \
+         ) \
+     END AS roles, \
+     pg_catalog.pg_get_expr(p.polqual, p.polrelid)::text AS using_expr, \
+     pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)::text AS with_check_expr \
+     FROM pg_catalog.pg_policy p \
+     JOIN pg_catalog.pg_class c ON c.oid = p.polrelid \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     ORDER BY n.nspname, c.relname, p.polname";
+
+// What `information_schema.role_table_grants` shows a superuser. To any other
+// role that view shows only the grants which the role gave or got.
+pub(crate) const AUDIT_GRANTS_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     COALESCE(r.rolname, 'PUBLIC')::text AS grantee, \
+     ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) AS privileges, \
+     COALESCE(ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) \
+         FILTER (WHERE a.is_grantable \
+                    OR pg_catalog.pg_has_role(a.grantee, c.relowner, 'USAGE')), \
+         ARRAY[]::text[]) AS grantable \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     CROSS JOIN LATERAL pg_catalog.aclexplode( \
+         COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a \
+     LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee \
+     WHERE c.relkind IN ('r', 'v', 'f', 'p') \
+       AND (a.grantee = 0 OR r.oid IS NOT NULL) \
+       AND a.privilege_type IN ('INSERT', 'SELECT', 'UPDATE', 'DELETE', 'TRUNCATE', \
+                                'REFERENCES', 'TRIGGER') \
+       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
+     ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
+
+pub(crate) const TELEMETRY_DATABASES_SQL: &str = "SELECT datname::text, xact_commit::bigint, xact_rollback::bigint, \
+     deadlocks::bigint, conflicts::bigint, temp_files::bigint, \
+     temp_bytes::bigint \
+     FROM pg_catalog.pg_stat_database \
+     WHERE datname IS NOT NULL \
+     ORDER BY (xact_commit + xact_rollback) DESC LIMIT 51;";
+
+pub(crate) const POOL_GROUPS_SQL: &str = "SELECT \
+    COALESCE(datname::text, '[global]') AS database, \
+    COALESCE(usename::text, '[unknown]') AS username, \
+    COUNT(*) FILTER (WHERE state = 'active')::bigint AS cl_active, \
+    COUNT(*) FILTER (WHERE wait_event_type IS NOT NULL AND state = 'active')::bigint AS cl_waiting, \
+    COUNT(*) FILTER (WHERE state = 'active')::bigint AS sv_active, \
+    COUNT(*) FILTER (WHERE state = 'idle')::bigint AS sv_idle, \
+    COUNT(*) FILTER (WHERE state = 'idle in transaction')::bigint AS sv_used, \
+    0::bigint AS sv_tested, \
+    0::bigint AS sv_login, \
+    COALESCE(MAX(EXTRACT(EPOCH FROM (clock_timestamp() - state_change))) FILTER (WHERE state = 'active' AND wait_event_type IS NOT NULL), 0.0)::float8 AS maxwait, \
+    0.0::float8 AS avg_query, \
+    'direct'::text AS pool_mode \
+    FROM pg_catalog.pg_stat_activity \
+    WHERE backend_type = 'client backend' \
+    GROUP BY datname, usename \
+    ORDER BY cl_active DESC, sv_idle DESC LIMIT 51;";
+
+pub(crate) const POOL_WAITING_CLIENTS_SQL: &str = "SELECT \
+    pid::int4, \
+    COALESCE(datname::text, '-') AS database, \
+    COALESCE(usename::text, 'unknown') AS username, \
+    COALESCE(application_name::text, '') AS application_name, \
+    COALESCE(host(client_addr)::text, 'local') AS client_addr, \
+    wait_event_type::text AS wait_event_type, \
+    wait_event::text AS wait_event, \
+    COALESCE(query::text, '') AS query, \
+    COALESCE(state::text, 'unknown') AS state, \
+    GREATEST(0.0, EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(query_start, state_change)))::float8) AS duration_seconds \
+    FROM pg_catalog.pg_stat_activity \
+    WHERE backend_type = 'client backend' \
+      AND wait_event_type IS NOT NULL \
+      AND wait_event_type != 'Activity' \
+      AND wait_event_type != 'Client' \
+    ORDER BY duration_seconds DESC \
+    LIMIT 51;";
+
+/// Row accessor for integer metrics emitted by PgBouncer's `SHOW POOLS` console,
+/// which may type counters as `INT8`, `INT4`, `INT2`, or `TEXT` across versions.
+pub(crate) trait PgBouncerIntSource {
+    fn try_get_i64(&self, column: &str) -> Option<i64>;
+    fn try_get_i32(&self, column: &str) -> Option<i32>;
+    fn try_get_i16(&self, column: &str) -> Option<i16>;
+    fn try_get_str(&self, column: &str) -> Option<&str>;
+}
+
+impl PgBouncerIntSource for tokio_postgres::Row {
+    fn try_get_i64(&self, column: &str) -> Option<i64> {
+        self.try_get::<_, Option<i64>>(column).ok().flatten()
+    }
+
+    fn try_get_i32(&self, column: &str) -> Option<i32> {
+        self.try_get::<_, Option<i32>>(column).ok().flatten()
+    }
+
+    fn try_get_i16(&self, column: &str) -> Option<i16> {
+        self.try_get::<_, Option<i16>>(column).ok().flatten()
+    }
+
+    fn try_get_str(&self, column: &str) -> Option<&str> {
+        self.try_get::<_, Option<&str>>(column).ok().flatten()
+    }
+}
+
+/// Decodes a PgBouncer integer metric regardless of wire type (`INT8`, `INT4`,
+/// `INT2`, or `TEXT`), returning `0` for `NULL`, missing columns, or non-integer text.
+pub(crate) fn decode_pgbouncer_i64(source: &impl PgBouncerIntSource, column: &str) -> i64 {
+    if let Some(value) = source.try_get_i64(column) {
+        return value;
+    }
+    if let Some(value) = source.try_get_i32(column) {
+        return i64::from(value);
+    }
+    if let Some(value) = source.try_get_i16(column) {
+        return i64::from(value);
+    }
+    if let Some(text) = source.try_get_str(column)
+        && let Ok(value) = text.trim().parse::<i64>()
+    {
+        return value;
+    }
+    0
 }
 
 #[cfg(test)]

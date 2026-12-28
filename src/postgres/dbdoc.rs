@@ -291,7 +291,7 @@ impl Session {
                  JOIN pg_attribute fa ON fa.attrelid = fc.oid AND fa.attnum = k.fattnum \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE con.contype = 'f' AND n.nspname = $1 \
-                 ORDER BY c.relname, a.attnum LIMIT 5001",
+                 ORDER BY c.relname, a.attnum, fn.nspname, fc.relname, fa.attname LIMIT 5001",
                 &[&schema],
             )
             .await
@@ -306,7 +306,12 @@ impl Session {
             if let Some(table) = document.relations.iter_mut().find(|r| r.name == relation)
                 && let Some(found) = table.columns.iter_mut().find(|c| c.name == column)
             {
-                found.references = Some(format!("{target_schema}.{target_table}.{target_column}"));
+                crate::dbdoc::append_reference(
+                    &mut found.references,
+                    &target_schema,
+                    &target_table,
+                    &target_column,
+                );
             }
         }
         Ok(())

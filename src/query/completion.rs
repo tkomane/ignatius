@@ -18,6 +18,14 @@ mod joins;
 /// The maximum number of candidates drawn or printed at once.
 pub const MAX_VISIBLE_CANDIDATES: usize = 12;
 
+/// Maximum number of catalog objects (relations and functions) retained in one
+/// completion snapshot before truncation is disclosed.
+pub const MAX_CATALOG_OBJECTS: usize = 25_000;
+
+/// Maximum number of relation columns retained in one completion snapshot
+/// before truncation is disclosed.
+pub const MAX_CATALOG_COLUMNS: usize = 100_000;
+
 /// A PostgreSQL object represented in a catalogue snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CatalogObjectKind {
@@ -121,6 +129,9 @@ pub struct CompletionCatalog {
     pub objects: Vec<CatalogObject>,
     /// Relations and their columns.
     pub relations: Vec<CatalogRelation>,
+    /// Whether the snapshot hit [`MAX_CATALOG_OBJECTS`] or [`MAX_CATALOG_COLUMNS`]
+    /// and is incomplete.
+    pub truncated: bool,
 }
 
 /// Server-observed namespace winners for unqualified relation names.

@@ -153,7 +153,11 @@ fn populate_synthetic_catalog() -> CompletionCatalog {
         }
     }
 
-    CompletionCatalog { objects, relations }
+    CompletionCatalog {
+        objects,
+        relations,
+        ..CompletionCatalog::default()
+    }
 }
 
 #[test]
