@@ -76,6 +76,7 @@ fn every_way_to_leave_something_is_recognised() {
             "a temporary object",
         ),
         ("SELECT set_config('a.b', '1', current_user = 't')", "a.b"),
+        ("CREATE TYPE pg_temp.t AS (a int)", "a temporary object"),
         (
             "CREATE TABLE t AS SELECT set_config('a.b', '1', false)",
             "a.b",
@@ -139,6 +140,10 @@ fn what_leaves_nothing_is_not_mentioned() {
         "SELECT set_config('work_mem', '1MB', true::boolean)",
         "DROP TABLE t",
         "SET transaction_read_only = on",
+        "CREATE INDEX ON pg_temp.t (a)",
+        "CREATE TABLE t AS TABLE pg_temp.s",
+        "CREATE TABLE t (LIKE pg_temp.s)",
+        "SELECT * INTO t FROM pg_temp.s",
         "SET transaction_isolation TO 'serializable'",
         "DEALLOCATE p",
         "CLOSE ALL",
@@ -298,6 +303,7 @@ fn a_set_back_to_the_start_is_a_reset() {
         ("SET work_mem = '1MB'", "SET work_mem TO DEFAULT"),
         ("SET work_mem = '1MB'", "SET SESSION work_mem = DEFAULT"),
         ("SET ROLE a", "SET ROLE NONE"),
+        ("SET ROLE a", "SET ROLE 'none'"),
         ("SET ROLE a", "RESET ROLE"),
         (
             "SET SESSION AUTHORIZATION a",

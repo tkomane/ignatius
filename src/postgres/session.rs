@@ -907,7 +907,7 @@ impl Session {
             }
             left.push(one);
         }
-        (!left.is_empty()).then(|| left_behind_note(&left, known, traced.private))
+        (!left.is_empty()).then(|| left_behind_note(&left, known && !traced.unsure, traced.private))
     }
 
     /// As [`Self::lock_to_leave`], for a control of the client.
@@ -3586,13 +3586,15 @@ impl Session {
         let mut rows = 0u64;
         let mut seen_columns = false;
         let mut completed = 0usize;
-        let mut unread = false;
+        let mut failed = false;
 
         let ended = loop {
             let message = match stream.next().await {
                 None => break Ok(rows),
                 Some(Ok(message)) => message,
                 Some(Err(err)) => {
+                    // The driver also refuses a COPY, which the server carries out.
+                    failed = err.as_db_error().is_some();
                     break Err(StreamStop::Server(Box::new(privacy.diagnostic(&err, 1))));
                 }
             };
@@ -3601,7 +3603,6 @@ impl Session {
                     if seen_columns {
                         // A second result set cannot be appended to the first
                         // without inventing a meaning for the join.
-                        unread = true;
                         break Err(StreamStop::Server(Box::new(
                             Diagnostic::new(
                                 DiagnosticKind::Usage,
@@ -3615,7 +3616,6 @@ impl Session {
                     seen_columns = true;
                     let names = columns.iter().map(|c| c.name().to_owned()).collect();
                     if let Err(error) = sink(StreamEvent::Columns(names)) {
-                        unread = true;
                         break Err(StreamStop::Sink(error));
                     }
                 }
@@ -3624,7 +3624,6 @@ impl Session {
                         .map(|i| Cell::from_option(row.get(i)))
                         .collect();
                     if let Err(error) = sink(StreamEvent::Row(cells)) {
-                        unread = true;
                         break Err(StreamStop::Sink(error));
                     }
                     rows += 1;
@@ -3636,43 +3635,36 @@ impl Session {
 
         if self.lent_by.is_some() && crate::query::session_state::leaves_something(sql) {
             let private = matches!(privacy, QueryPrivacy::Parameterized);
-            let mut failed = ended.is_err() && !unread;
-            let mut finished = !unread;
-            if unread {
-                // The server goes on with what this client no longer reads, and its
-                // end decides what stays.
-                let rest = async {
-                    while let Some(message) = stream.next().await {
-                        match message {
-                            Ok(tokio_postgres::SimpleQueryMessage::CommandComplete(_)) => {
-                                completed += 1;
-                            }
-                            Ok(_) => {}
-                            Err(_) => return true,
+            // The server goes on with what this client no longer reads, and its end
+            // decides what stays. Nothing else can be asked before that is read. After
+            // the end there is one closed error.
+            let rest = async {
+                while let Some(message) = stream.next().await {
+                    match message {
+                        Ok(tokio_postgres::SimpleQueryMessage::CommandComplete(_)) => {
+                            completed += 1;
                         }
+                        Ok(_) => {}
+                        Err(err) if err.is_closed() => break,
+                        Err(err) => failed |= err.as_db_error().is_some(),
                     }
-                    false
-                };
-                let limit = SECOND_CONNECTION_LIMIT;
-                if let Ok(stopped) = tokio::time::timeout(limit, rest).await {
-                    failed = stopped;
-                    finished = true;
                 }
-            }
-            if finished {
-                let transaction = self.transaction_state().await;
-                let idle = transaction == crate::query::result::TransactionState::Autocommit;
-                let ran = if failed { completed } else { usize::MAX };
-                self.trace()
-                    .ran_together(sql, ran, idle && !failed, private);
-                if failed {
-                    self.trace_failure(transaction);
-                }
-            } else {
+            };
+            let read = tokio::time::timeout(SECOND_CONNECTION_LIMIT, rest).await;
+            let mut trace = self.trace();
+            if read.is_err() {
                 // Still running, so this is only what may stay.
-                let mut trace = self.trace();
                 let idle = !trace.is_open();
                 trace.ran_together(sql, usize::MAX, idle, private);
+                trace.is_unsure();
+            } else {
+                let idle =
+                    stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle);
+                let ran = if failed { completed } else { usize::MAX };
+                trace.ran_together(sql, ran, idle && !failed, private);
+                if failed && idle {
+                    trace.failed_and_idle();
+                }
             }
         }
         ended

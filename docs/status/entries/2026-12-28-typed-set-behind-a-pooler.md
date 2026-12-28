@@ -8,9 +8,10 @@
 - **The same fault beside it**: `RESET`, `set_config`, `SET ROLE`, `LISTEN`, `PREPARE`,
   `CREATE TEMP TABLE` and `pg_advisory_lock` left something in the same way.
 - **What changed**: `query::session_state` reads each statement that ran and follows the
-  transaction it ran in. Once something is certain to stay, the session asks the proxy, as
+  transaction it ran in. Once something stays, the session asks the proxy, as
   it does for the client's own controls, and warns if other clients share the session. The
-  workbench, plain mode, `query`, `analytics` and `runbook` show it, `query --output` included. In the JSON on stderr
+  workbench, plain mode, `query`, `analytics` and `runbook` show it, and so does
+  `query --output`, also when the export stops early. In the JSON on stderr
   it is `shared_session_warning`. Nothing is refused, and the SQL is sent as before.
 - **Why not false alarms**: there is no warning on a direct connection or a pool in session
   mode, after a rollback, for `SET LOCAL`, or for a setting that the proxy keeps for each

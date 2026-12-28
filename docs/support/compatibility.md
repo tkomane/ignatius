@@ -1186,15 +1186,17 @@ as it found it:
   exit `4`. So is a subscription in the client.
 - **SQL that you type or run from a file** is sent as it is. When it leaves something
   that other clients can get, the client, plain mode, `query`, `analytics` and
-  `runbook` say so once it is certain to stay: at once, or when the transaction
+  `runbook` say so once it stays: at once, or when the transaction
   commits. The warning covers `SET`, `RESET`, `set_config`, `SET ROLE`,
   `DISCARD ALL`, `LISTEN`, `PREPARE`, temporary objects, session advisory locks and
   cursors `WITH HOLD`. There is none for `SET LOCAL`, `ON COMMIT DROP`, a transaction
   that was rolled back, or a setting that the proxy shows it keeps for each client.
   The warning reads the SQL, so it does not see what `EXECUTE`, a function, a procedure
   or a `DO` block does inside. To find out about the proxy it needs a second connection
-  for a moment, and a full pool can hold back the result for up to 5 seconds, also after `Ctrl+C`. The warning
-  then says that the session may be shared.
+  for a moment, and a full pool can hold back the result for up to 5 seconds, also
+  after `Ctrl+C`. The warning then says "may". So it does when `query --output` gives
+  up early, as at a second result set or a full disk, and the server is not done 5
+  seconds later. The two waits can follow each other.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:

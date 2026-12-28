@@ -268,7 +268,7 @@ fn dropped_objects(rest: &[Piece<'_>]) -> Vec<Act> {
     let Some((kind, names)) = rest.split_first() else {
         return Vec::new();
     };
-    if !kind.is_any(&["table", "view", "sequence"]) {
+    if !kind.is_any(TEMPORARY_KINDS) {
         return Vec::new();
     }
     names
@@ -341,7 +341,8 @@ fn changed_setting(rest: &[Piece<'_>]) -> Option<Left> {
 fn back_to_the_start(left: &Left, rest: &[Piece<'_>]) -> bool {
     rest.last().is_some_and(|value| {
         value.is("default")
-            || *left == Left::Role && value.is("none")
+            || *left == Left::Role
+                && (value.is("none") || value.literal().is_some_and(|role| role == "none"))
             || value.is("local") && has(rest, &["time", "zone"])
     })
 }
@@ -363,30 +364,35 @@ const BEFORE_TABLE: &[&str] = &[
     "unlogged",
 ];
 
-/// `CREATE [OR REPLACE] [GLOBAL | LOCAL] { TEMP | TEMPORARY } ...`
+/// What can be made in `pg_temp`, and is gone with the session.
+const TEMPORARY_KINDS: &[&str] = &[
+    "table",
+    "view",
+    "sequence",
+    "function",
+    "procedure",
+    "aggregate",
+    "type",
+    "domain",
+];
+
+/// `CREATE [OR REPLACE] [GLOBAL | LOCAL] { TEMP | TEMPORARY } ...`, or a name in
+/// `pg_temp`.
 fn temporary_object(rest: &[Piece<'_>]) -> Option<Left> {
     let kind = rest.iter().position(|piece| !piece.is_any(BEFORE_TABLE))?;
+    // After INTO the name comes at once.
+    let name = rest[kind..].iter().position(|piece| {
+        !piece.is_any(TEMPORARY_KINDS) && !piece.is_any(&["recursive", "if", "not", "exists"])
+    })?;
+    let name = &rest[kind + name..];
     let temporary = rest[..kind]
         .iter()
         .any(|piece| piece.is_any(&["temp", "temporary"]))
-        // CREATE TABLE [IF NOT EXISTS] pg_temp.name
-        || rest[kind..]
-            .windows(2)
-            .take(5)
-            .any(|pair| in_pg_temp(pair[0]) && pair[1].is("."));
+        || matches!(name, [schema, dot, ..] if in_pg_temp(*schema) && dot.is("."));
     if !temporary || has(rest, &["on", "commit", "drop"]) {
         return None;
     }
-    let skipped = [
-        "recursive",
-        "table",
-        "view",
-        "sequence",
-        "if",
-        "not",
-        "exists",
-    ];
-    Some(Left::TemporaryObject(first_name(&rest[kind..], &skipped)))
+    Some(Left::TemporaryObject(first_name(name, &[])))
 }
 
 /// What the functions that a statement calls do, and `SELECT INTO TEMP`.
@@ -502,14 +508,18 @@ pub(crate) struct SessionTrace {
     private: bool,
     /// Whether a transaction is open.
     busy: bool,
+    /// Whether some of it had not ended when it was noted.
+    unsure: bool,
 }
 
-/// What is certain to stay.
+/// What stays.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Traced {
     pub(crate) left: Vec<Left>,
     /// Whether a name in it can be the value of a parameter.
     pub(crate) private: bool,
+    /// Whether the server may still take some of it back.
+    pub(crate) unsure: bool,
 }
 
 impl SessionTrace {
@@ -540,6 +550,11 @@ impl SessionTrace {
     /// Whether a transaction is open.
     pub(crate) const fn is_open(&self) -> bool {
         self.busy
+    }
+
+    /// Notes that the server had not ended what was noted last.
+    pub(crate) const fn is_unsure(&mut self) {
+        self.unsure = true;
     }
 
     /// Notes the first `ran` of the statements that were sent as one request. They
@@ -576,8 +591,13 @@ impl SessionTrace {
             return None;
         }
         let private = std::mem::take(&mut self.private);
+        let unsure = std::mem::take(&mut self.unsure);
         let left = std::mem::take(&mut self.stays);
-        (!left.is_empty()).then_some(Traced { left, private })
+        (!left.is_empty()).then_some(Traced {
+            left,
+            private,
+            unsure,
+        })
     }
 
     fn savepoint(&self, name: &str) -> Option<usize> {
