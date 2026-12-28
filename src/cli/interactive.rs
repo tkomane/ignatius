@@ -875,10 +875,20 @@ async fn event_loop(
 
     loop {
         // The notice tick comes by four times a second, so this is never late.
-        if let Some(place) = crate::ui::terminal::take_worker_panic() {
+        if let Some(panic) = crate::ui::terminal::take_worker_panic() {
+            let place = panic.place;
             tracing::error!(target: "ignatius::interactive", "a background task stopped at {place}");
-            crate::app::update(&mut model, Message::WorkerStopped { place });
-            draw(&mut terminal, &mut model, &keymap)?;
+            if !panic.reported {
+                crate::app::update(&mut model, Message::WorkerStopped { place });
+                // The screen says that the connection is lost. Left open, it would
+                // keep a transaction and its locks until the next connect.
+                for slot in [&session, &metadata] {
+                    if let Some(opened) = slot.read().await.as_ref() {
+                        opened.disconnect();
+                    }
+                }
+                draw(&mut terminal, &mut model, &keymap)?;
+            }
         }
         for (index,pending) in pending_installs.iter_mut().enumerate() {
             if let Some(install)=pending.take() {
@@ -951,6 +961,9 @@ async fn event_loop(
             },
             message=rx.recv()=>match message {Some(message)=>message,None=>break},
         };
+        if matches!(message, Message::InputStopped) {
+            return Err(input_stopped(recovery.is_some()));
+        }
         let motion_frame = matches!(message, Message::MotionFrame { .. });
         poll_notice_sources(&mut model,&session,&metadata).await;
         let namespace_epoch = namespace_observer
@@ -1781,7 +1794,7 @@ async fn event_loop(
                 Effect::ExportRows { path, format } => {
                     match prepare_visible_rows_export(&model, format) {
                         Ok(visible) => {
-                            let export = tokio::task::spawn_blocking(move || {
+                            let export = spawn_file_work(move || {
                                 write_visible_rows_export(visible, &path, format)
                             });
                             let tx = tx.clone();
@@ -1804,7 +1817,7 @@ async fn event_loop(
                 }
                 Effect::ListQueries(request) => {
                     let library = library.clone();
-                    let listing = tokio::task::spawn_blocking(move || library.list());
+                    let listing = spawn_file_work(move || library.list());
                     let tx = tx.clone();
                     tokio::spawn(async move {
                         let result = listing.await.unwrap_or_else(|error| {
@@ -1824,7 +1837,7 @@ async fn event_loop(
                 Effect::SaveQuery { name, sql, source, request, intent } => {
                     let library = library.clone();
                     let save_name = name.clone();
-                    let saving = tokio::task::spawn_blocking(move || {
+                    let saving = spawn_file_work(move || {
                         library.save_with_intent(&save_name, &sql, &intent)
                     });
                     let tx = tx.clone();
@@ -1849,7 +1862,7 @@ async fn event_loop(
                     let library = library.clone();
                     let load_name = name.clone();
                     let load_path = path.clone();
-                    let loading = tokio::task::spawn_blocking(move || {
+                    let loading = spawn_file_work(move || {
                         library.load_reviewed(&load_name, &load_path, version)
                     });
                     let tx = tx.clone();
@@ -1873,7 +1886,7 @@ async fn event_loop(
                 }
                 Effect::RemoveSavedQuery { name, path, version } => {
                     let library = library.clone();
-                    let removing = tokio::task::spawn_blocking(move || {
+                    let removing = spawn_file_work(move || {
                         library.remove_reviewed(&name, &path, version)
                     });
                     let tx = tx.clone();
@@ -1891,7 +1904,7 @@ async fn event_loop(
                 }
                 Effect::ListSnippets(request) => {
                     let directory = paths.config_dir.join("snippets");
-                    let listing = tokio::task::spawn_blocking(move || {
+                    let listing = spawn_file_work(move || {
                         let mut library = crate::snippet::SnippetLibrary::new();
                         library.load_user_directory(&directory);
                         library
@@ -1909,7 +1922,7 @@ async fn event_loop(
                 }
                 Effect::CaptureSnippet { request, sql } => {
                     let directory = paths.config_dir.join("snippets");
-                    let capturing = tokio::task::spawn_blocking(move || {
+                    let capturing = spawn_file_work(move || {
                         crate::snippet::capture_editor(&directory, &sql)
                     });
                     let tx = tx.clone();
@@ -1931,7 +1944,7 @@ async fn event_loop(
                 Effect::RemoveSnippet { request, id, path, version } => {
                     let directory = paths.config_dir.join("snippets");
                     let reviewed_id = id.clone();
-                    let removal = tokio::task::spawn_blocking(move || {
+                    let removal = spawn_file_work(move || {
                         crate::snippet::remove_reviewed(&directory, &reviewed_id, &path, version)
                     });
                     let tx = tx.clone();
@@ -1971,7 +1984,7 @@ async fn event_loop(
                 Effect::InstallNerdFontSymbols => {
                     let setup_tx = tx.clone();
                     file_work.spawn(async move {
-                        let result = tokio::task::spawn_blocking(
+                        let result = spawn_file_work(
                             crate::platform::font::install_symbols_font,
                         )
                         .await
@@ -1991,7 +2004,7 @@ async fn event_loop(
                     let setup_tx = tx.clone();
                     file_work.spawn(async move {
                         let path = save_paths.config_file.clone();
-                        let result = tokio::task::spawn_blocking(move || {
+                        let result = spawn_file_work(move || {
                             if skipped && !save_paths.config_file.exists() {
                                 crate::config::store::write_template(&save_paths)
                             } else {
@@ -2143,6 +2156,42 @@ fn copy_to_terminal<W: Write>(
     }
 }
 
+/// Runs work on files on a thread of its own.
+///
+/// It never uses the session, and whoever awaits it reports a panic, so the
+/// connection is not given up for one.
+fn spawn_file_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    tokio::task::spawn_blocking(move || crate::ui::terminal::reports_its_own_panic(work))
+}
+
+/// Without its keys the client can do nothing more, not even quit.
+fn input_stopped(recovery: bool) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Internal,
+        "the client stopped reading the keyboard, so it ended",
+        "reading the keyboard",
+    )
+    .likely_cause("a fault in the client")
+    .next_action(if recovery {
+        "start it again; it offers the text that was in the editor"
+    } else {
+        "start it again; the text in the editor is lost, because this session keeps no recovery copy"
+    })
+}
+
+/// Tells the event loop when the thread that reads the keys panics.
+struct InputWatch(mpsc::UnboundedSender<Message>);
+
+impl Drop for InputWatch {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.send(Message::InputStopped);
+        }
+    }
+}
+
 /// Serialized local history disk work dispatched off the interactive UI thread.
 enum HistoryWork {
     Load(crate::history::History),
@@ -2164,7 +2213,7 @@ fn spawn_history_worker(
         while let Some(work) = work_rx.recv().await {
             match work {
                 HistoryWork::Load(history) => {
-                    let entries = tokio::task::spawn_blocking(move || {
+                    let entries = spawn_file_work(move || {
                         history
                             .recent(crate::history::IN_MEMORY_LIMIT)
                             .unwrap_or_default()
@@ -2175,7 +2224,7 @@ fn spawn_history_worker(
                 }
                 HistoryWork::Record { history, entry } => {
                     let (entry, recorded) =
-                        tokio::task::spawn_blocking(move || record_history_entry(&history, entry))
+                        spawn_file_work(move || record_history_entry(&history, entry))
                             .await
                             .unwrap_or((None, crate::history::Recorded::Empty));
                     let _ = tx.send(Message::HistoryRecorded {
@@ -2198,8 +2247,17 @@ fn schedule_recovery_checkpoint(
 ) {
     if let Some(pending) = recovery.prepare_checkpoint(buffers, false) {
         let error_tx = error_tx.clone();
-        tokio::task::spawn_blocking(move || {
-            if let Err(error) = pending.write() {
+        let writing = spawn_file_work(move || pending.write());
+        tokio::spawn(async move {
+            let written = writing.await.unwrap_or_else(|_| {
+                Err(Diagnostic::new(
+                    DiagnosticKind::Internal,
+                    "Could not write the recovery copy of your text.",
+                    "keeping the drafts for the next start",
+                )
+                .likely_cause("a fault in the client"))
+            });
+            if let Err(error) = written {
                 let _ = error_tx.send(error);
             }
         });
@@ -2566,85 +2624,98 @@ fn spawn_input_thread(
     filter_late_osc11: bool,
 ) {
     let keymap = keymap.clone();
+    let watch = InputWatch(tx.clone());
     std::thread::spawn(move || {
-        let mouse_clock = std::time::Instant::now();
-        let mut filter = crate::ui::terminal::Osc11LateReplyFilter::new(filter_late_osc11);
-        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-            match event::poll(INPUT_POLL) {
-                Ok(true) => match event::read() {
-                    Ok(Event::Key(key)) => {
-                        for k in filter.process_key(key) {
-                            if let Some(action) = keymap.resolve(&k)
-                                && tx.send(Message::Action(action)).is_err()
-                            {
-                                return;
-                            }
-                        }
-                    }
-                    Ok(Event::Resize(columns, rows)) => {
-                        for k in filter.flush() {
-                            if let Some(action) = keymap.resolve(&k)
-                                && tx.send(Message::Action(action)).is_err()
-                            {
-                                return;
-                            }
-                        }
-                        if tx.send(Message::Resized(columns, rows)).is_err() {
+        let _watch = watch;
+        crate::ui::terminal::reports_its_own_panic(|| {
+            read_input(&tx, &stop, &keymap, filter_late_osc11);
+        });
+    });
+}
+
+fn read_input(
+    tx: &mpsc::UnboundedSender<Message>,
+    stop: &std::sync::atomic::AtomicBool,
+    keymap: &Keymap,
+    filter_late_osc11: bool,
+) {
+    let mouse_clock = std::time::Instant::now();
+    let mut filter = crate::ui::terminal::Osc11LateReplyFilter::new(filter_late_osc11);
+    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+        match event::poll(INPUT_POLL) {
+            Ok(true) => match event::read() {
+                Ok(Event::Key(key)) => {
+                    for k in filter.process_key(key) {
+                        if let Some(action) = keymap.resolve(&k)
+                            && tx.send(Message::Action(action)).is_err()
+                        {
                             return;
-                        }
-                    }
-                    // Record when the terminal reported the pointer event.
-                    // A busy renderer may consume the report later.
-                    Ok(Event::Mouse(mouse)) => {
-                        let observed_at = mouse_clock.elapsed();
-                        for k in filter.flush() {
-                            if let Some(action) = keymap.resolve(&k)
-                                && tx.send(Message::Action(action)).is_err()
-                            {
-                                return;
-                            }
-                        }
-                        let message = Message::Mouse {
-                            kind: mouse_kind(mouse.kind),
-                            column: mouse.column,
-                            row: mouse.row,
-                            modifiers: mouse_modifiers(mouse.modifiers),
-                            observed_at: Some(observed_at),
-                        };
-                        if tx.send(message).is_err() {
-                            return;
-                        }
-                    }
-                    Ok(Event::Paste(text)) => {
-                        for k in filter.flush() {
-                            if let Some(action) = keymap.resolve(&k)
-                                && tx.send(Message::Action(action)).is_err()
-                            {
-                                return;
-                            }
-                        }
-                        if tx.send(Message::Pasted(text)).is_err() {
-                            return;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => return,
-                },
-                Ok(false) => {
-                    if filter.is_buffering() {
-                        for k in filter.flush() {
-                            if let Some(action) = keymap.resolve(&k)
-                                && tx.send(Message::Action(action)).is_err()
-                            {
-                                return;
-                            }
                         }
                     }
                 }
+                Ok(Event::Resize(columns, rows)) => {
+                    for k in filter.flush() {
+                        if let Some(action) = keymap.resolve(&k)
+                            && tx.send(Message::Action(action)).is_err()
+                        {
+                            return;
+                        }
+                    }
+                    if tx.send(Message::Resized(columns, rows)).is_err() {
+                        return;
+                    }
+                }
+                // Record when the terminal reported the pointer event.
+                // A busy renderer may consume the report later.
+                Ok(Event::Mouse(mouse)) => {
+                    let observed_at = mouse_clock.elapsed();
+                    for k in filter.flush() {
+                        if let Some(action) = keymap.resolve(&k)
+                            && tx.send(Message::Action(action)).is_err()
+                        {
+                            return;
+                        }
+                    }
+                    let message = Message::Mouse {
+                        kind: mouse_kind(mouse.kind),
+                        column: mouse.column,
+                        row: mouse.row,
+                        modifiers: mouse_modifiers(mouse.modifiers),
+                        observed_at: Some(observed_at),
+                    };
+                    if tx.send(message).is_err() {
+                        return;
+                    }
+                }
+                Ok(Event::Paste(text)) => {
+                    for k in filter.flush() {
+                        if let Some(action) = keymap.resolve(&k)
+                            && tx.send(Message::Action(action)).is_err()
+                        {
+                            return;
+                        }
+                    }
+                    if tx.send(Message::Pasted(text)).is_err() {
+                        return;
+                    }
+                }
+                Ok(_) => {}
                 Err(_) => return,
+            },
+            Ok(false) => {
+                if filter.is_buffering() {
+                    for k in filter.flush() {
+                        if let Some(action) = keymap.resolve(&k)
+                            && tx.send(Message::Action(action)).is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
             }
+            Err(_) => return,
         }
-    });
+    }
 }
 
 /// Translates a terminal mouse action into the application's vocabulary.

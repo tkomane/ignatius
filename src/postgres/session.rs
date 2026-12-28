@@ -145,6 +145,8 @@ pub struct Session {
     notifications: Arc<NotificationInbox>,
     notice_privacy: Arc<AtomicBool>,
     connection_lost: Arc<AtomicBool>,
+    /// The task that carries every message between the client and the server.
+    driver: tokio::task::AbortHandle,
     /// What was not sent, because a proxy lends the server session to others.
     held_back: SessionSettings,
     /// Where to open a second connection to the proxy that answers this one. `None`
@@ -830,6 +832,14 @@ impl Session {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.client.is_closed() || self.connection_lost.load(Ordering::SeqCst)
+    }
+
+    /// Ends the connection as if the network had. The server rolls back a
+    /// transaction that is open on it, and later requests get an error.
+    pub(crate) fn disconnect(&self) {
+        self.connection_lost.store(true, Ordering::SeqCst);
+        self.driver.abort();
+        self.notifications.changed.notify_one();
     }
 
     /// Takes the gate for a change that stays on the server session.
@@ -2294,6 +2304,17 @@ impl Session {
             .await
             .map_err(|e| TransferOperation::Sync.error(&e, "destination begin"))?;
         let copy = async {
+            // A role, a database or a standby can make the session read-only.
+            let read_only: String = transaction
+                .query_one("SELECT current_setting('transaction_read_only')", &[])
+                .await
+                .and_then(|row| row.try_get(0))
+                .map_err(|e| TransferOperation::Sync.error(&e, "destination access mode"))?;
+            if !options.dry_run && read_only == "on" {
+                return Err(crate::sync::read_only_destination(
+                    "the server opens its sessions read-only, as a standby does, or a role or database with default_transaction_read_only",
+                ));
+            }
             let session_local = source.iter().all(|table| table.key.schema == "pg_temp");
             if !session_local && self.same_sync_database(&transaction).await? {
                 return Err(Diagnostic::new(
@@ -5053,7 +5074,7 @@ async fn connect_candidate(
         client_key: target.client_key.clone(),
     };
     let notice_privacy = Arc::new(AtomicBool::new(false));
-    let ((client, notices, notifications, connection_lost), key_exchange) =
+    let ((client, notices, notifications, connection_lost, driver), key_exchange) =
         open(target, &tls, &notice_privacy, None).await?;
 
     *observed = Some(Arc::clone(&notices));
@@ -5127,6 +5148,7 @@ async fn connect_candidate(
         notifications,
         notice_privacy,
         connection_lost,
+        driver,
         held_back,
         trace: std::sync::Mutex::default(),
     })
@@ -5318,6 +5340,7 @@ type Established = (
     Arc<Notices>,
     Arc<NotificationInbox>,
     Arc<AtomicBool>,
+    tokio::task::AbortHandle,
 );
 
 fn connect_diagnostic_specificity(kind: DiagnosticKind) -> u8 {
@@ -5439,7 +5462,7 @@ where
     let task_notifications = Arc::clone(&notifications);
     let task_lost = Arc::clone(&connection_lost);
 
-    tokio::spawn(async move {
+    let driver = tokio::spawn(async move {
         // Polling the connection directly, rather than awaiting it as a future,
         // is what makes server notices visible to the interface.
         let mut stream = futures_util::stream::poll_fn(move |cx| connection.poll_message(cx));
@@ -5474,7 +5497,8 @@ where
         task_notifications.changed.notify_one();
     });
 
-    Ok((client, notices, notifications, connection_lost))
+    let driver = driver.abort_handle();
+    Ok((client, notices, notifications, connection_lost, driver))
 }
 
 /// Builds the driver configuration from a resolved target.

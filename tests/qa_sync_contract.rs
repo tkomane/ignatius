@@ -372,26 +372,49 @@ fn a_report_reaches_the_reader_of_a_named_pipe() {
 }
 
 /// A database or a role can make every session read-only. Sync once asked for a
-/// transaction that writes, and got it.
+/// transaction that writes, and got it. The refusal says why, and a dry run or a
+/// session that may write goes on as before.
 #[test]
 fn a_destination_that_opens_read_only_is_not_written_to() {
     let Some(pair) = Pair::new("ro") else { return };
     let table = "CREATE TABLE t (id int PRIMARY KEY)";
     pair.sql(&pair.source, &format!("{table}; INSERT INTO t VALUES (1)"));
-    pair.sql(&pair.destination, table);
     pair.sql(
-        &pair.admin,
-        &format!(
-            "ALTER DATABASE {} SET default_transaction_read_only = on",
-            pair.names[1]
+        &pair.destination,
+        &format!("{table}; INSERT INTO t VALUES (7)"),
+    );
+    let name = &pair.names[1];
+    let read_only = "SET default_transaction_read_only = on";
+    let held = || pair.rows(&pair.destination, "SELECT string_agg(id::text, ' ') FROM t");
+    for (on, off) in [
+        (
+            format!("ALTER DATABASE {name} {read_only}"),
+            format!("ALTER DATABASE {name} RESET ALL"),
         ),
-    );
-    let output = pair.sync(&["--table", "t"]).output().expect("run sync");
-    assert_ne!(code(&output), 0, "{}", stdout(&output));
-    assert_eq!(
-        pair.rows(&pair.destination, "SELECT count(*) FROM t"),
-        "0",
-        "nothing is written: {}",
-        stderr(&output)
-    );
+        (
+            format!("ALTER ROLE CURRENT_USER IN DATABASE {name} {read_only}"),
+            format!("ALTER ROLE CURRENT_USER IN DATABASE {name} RESET ALL"),
+        ),
+    ] {
+        pair.sql(&pair.admin, &on);
+        for truncate in [&["--table", "t"][..], &["--table", "t", "--truncate"][..]] {
+            let refused = pair.sync(truncate).output().expect("run sync");
+            let message = stderr(&refused);
+            assert_eq!(code(&refused), 2, "{message}");
+            assert!(message.contains("read-only destination"), "{message}");
+            assert!(message.contains("--dry-run"), "{message}");
+            assert!(refused.stdout.is_empty(), "{}", stdout(&refused));
+            assert_eq!(held(), "7", "nothing is written: {on}");
+        }
+        let dry = pair
+            .sync(&["--table", "t", "--dry-run"])
+            .output()
+            .expect("run a dry run");
+        assert_eq!(code(&dry), 0, "{}", stderr(&dry));
+        assert_eq!(held(), "7", "a dry run writes nothing");
+        pair.sql(&pair.admin, &off);
+    }
+    let written = pair.sync(&["--table", "t"]).output().expect("run sync");
+    assert_eq!(code(&written), 0, "{}", stderr(&written));
+    assert_eq!(held(), "7 1");
 }

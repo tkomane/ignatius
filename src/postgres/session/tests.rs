@@ -201,7 +201,7 @@ async fn live_session(startup_setting: Option<&str>) -> Option<Session> {
         client_key: target.client_key.clone(),
     };
     let notice_privacy = Arc::new(AtomicBool::new(false));
-    let (client, notices, notifications, connection_lost) =
+    let (client, notices, notifications, connection_lost, driver) =
         match client_config(&tls).expect("fixture TLS") {
             None => {
                 establish(
@@ -244,6 +244,7 @@ async fn live_session(startup_setting: Option<&str>) -> Option<Session> {
         notifications,
         notice_privacy,
         connection_lost,
+        driver,
         held_back: SessionSettings::default(),
         lent_by: None,
         trace: std::sync::Mutex::default(),
@@ -1478,4 +1479,46 @@ fn call_routine_timeout_semantics_refuses_non_rollback_timed_procedures() {
     assert!(check_routine_timeout_semantics(&proc, &opts(true, Some(5_000))).is_ok());
     assert!(check_routine_timeout_semantics(&proc, &opts(false, None)).is_ok());
     assert!(check_routine_timeout_semantics(&func, &opts(false, Some(5_000))).is_ok());
+}
+
+/// The workbench gives up a session when a background task stopped. The server has
+/// to roll back what was open on it, or its locks stay.
+#[tokio::test]
+async fn a_disconnected_session_leaves_no_transaction_on_the_server() {
+    let Some(given_up) = live_session(None).await else {
+        return;
+    };
+    let watcher = live_session(None).await.expect("a second session");
+    given_up
+        .client
+        .batch_execute("BEGIN; LOCK TABLE pg_catalog.pg_largeobject IN ACCESS SHARE MODE")
+        .await
+        .expect("open a transaction");
+    given_up.disconnect();
+    assert!(given_up.is_closed());
+    assert!(
+        given_up.client.batch_execute("SELECT 1").await.is_err(),
+        "nothing more is sent on it"
+    );
+    let pid = &given_up.info.backend_pid;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let left: i64 = watcher
+            .client
+            .query_one(
+                "SELECT count(*) FROM pg_stat_activity WHERE pid::text = $1",
+                &[pid],
+            )
+            .await
+            .expect("read the backends")
+            .get(0);
+        if left == 0 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server still has it"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
