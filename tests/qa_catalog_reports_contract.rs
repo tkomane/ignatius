@@ -1,0 +1,359 @@
+//! QA contract for the catalogue reports, from the user's side: a schema name is
+//! exact, a report never passes off a part or nothing as the whole, and keys that
+//! share a column are all there.
+//!
+//! Set `IGNATIUS_TEST_PG_URI` for the tests that ask a server. Without it they skip.
+
+#![allow(clippy::print_stderr)]
+
+use ignatius::app::Model;
+use ignatius::app::model::{ConnectionPoolState, WalObservabilityState};
+use ignatius::cluster::MAX_FOREIGN_SERVERS;
+use ignatius::config::Config;
+use ignatius::connection::{ConnectionArgs, EnvSnapshot, resolve};
+use ignatius::pool::{ClientWaitMetric, MAX_POOL_ROWS, PgBouncerPool, PoolReport};
+use ignatius::postgres::session::{self, Session};
+use ignatius::query::completion::MAX_CATALOG_OBJECTS;
+use ignatius::query::result::{ExecutionStatus, JobId};
+use ignatius::telemetry::{DatabaseXactStats, MAX_TELEMETRY_DATABASES, TelemetryReport};
+use ignatius::ui::Keymap;
+use ignatius::ui::layout::render_to_string;
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+const BIDI: char = '\u{202E}';
+
+fn uri_or_skip() -> Option<String> {
+    match std::env::var("IGNATIUS_TEST_PG_URI") {
+        Ok(uri) if !uri.is_empty() => Some(uri),
+        _ => {
+            eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+            None
+        }
+    }
+}
+
+fn unique(kind: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "qa_{kind}_{}_{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn in_database(uri: &str, database: &str) -> String {
+    let (server, rest) = uri.rsplit_once('/').expect("a database in the URI");
+    let options = rest.find('?').map_or("", |at| &rest[at..]);
+    format!("{server}/{database}{options}")
+}
+
+struct Client {
+    runtime: tokio::runtime::Runtime,
+    session: Session,
+}
+
+impl Client {
+    fn connect(uri: &str) -> Self {
+        let target = resolve(
+            Some(uri),
+            &ConnectionArgs::default(),
+            &EnvSnapshot::from_process(),
+            &Config::default().connection,
+        )
+        .expect("target resolves");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let session = runtime
+            .block_on(session::connect(&target, Duration::from_secs(30)))
+            .expect("connect");
+        Self { runtime, session }
+    }
+
+    fn run(&self, sql: &str) {
+        let execution = self
+            .runtime
+            .block_on(self.session.execute(sql, 10, JobId(1)));
+        assert!(
+            matches!(execution.status, ExecutionStatus::Succeeded),
+            "{sql}: {:?}",
+            execution.error
+        );
+    }
+}
+
+/// Dropped with everything in it, also when a test fails.
+struct Fixture {
+    uri: String,
+    drop: String,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let client = Client::connect(&self.uri);
+        let _ = client
+            .runtime
+            .block_on(client.session.execute(&self.drop, 10, JobId(1)));
+    }
+}
+
+fn ignatius(arguments: &[&str], typed: &str) -> (Option<i32>, String, String) {
+    let root = tempfile::tempdir().expect("a folder");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ignatius"));
+    command
+        .env("IGNATIUS_CONFIG_DIR", root.path())
+        .env("IGNATIUS_DATA_DIR", root.path().join("data"))
+        .env_remove("IGNATIUS_LOG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for key in ["PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD"] {
+        command.env_remove(key);
+    }
+    let mut child = command.args(arguments).spawn().expect("run ignatius");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(typed.as_bytes())
+        .expect("type");
+    let output = child.wait_with_output().expect("the end");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).expect("UTF-8"),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn report(arguments: &[&str]) -> String {
+    let (code, stdout, stderr) = ignatius(arguments, "");
+    assert_eq!(code, Some(0), "{arguments:?}: {stderr}");
+    stdout
+}
+
+const BY_SCHEMA: [&[&str]; 4] = [
+    &["partition", "status"],
+    &["growth"],
+    &["diagram"],
+    &["audit"],
+];
+
+/// `Name` and `name` side by side: each report holds its own tables only. The name in
+/// a third case is no schema, and no report may look like a clean bill for it.
+#[test]
+fn a_schema_name_is_exact_and_another_case_of_it_is_not_a_clean_report() {
+    let Some(uri) = uri_or_skip() else { return };
+    let lower = unique("case");
+    let mixed = lower.replacen("qa_case", "Qa_Case", 1);
+    let wrong = lower.to_uppercase();
+    let client = Client::connect(&uri);
+    let _fixture = Fixture {
+        uri: uri.clone(),
+        drop: format!(
+            r#"DROP SCHEMA IF EXISTS "{lower}" CASCADE; DROP SCHEMA IF EXISTS "{mixed}" CASCADE"#
+        ),
+    };
+    for (schema, table) in [(&lower, "in_lower"), (&mixed, "in_mixed")] {
+        client.run(&format!(
+            r#"CREATE SCHEMA "{schema}"; CREATE TABLE "{schema}".{table} (d date) PARTITION BY RANGE (d)"#
+        ));
+    }
+
+    let mut silent = Vec::new();
+    for command in BY_SCHEMA {
+        let run = |schema: &str| {
+            let arguments = [command, &[uri.as_str(), "--schema", schema][..]].concat();
+            ignatius(&arguments, "")
+        };
+        for (schema, own, other) in [
+            (&lower, "in_lower", "in_mixed"),
+            (&mixed, "in_mixed", "in_lower"),
+        ] {
+            let (code, text, stderr) = run(schema);
+            assert_eq!(code, Some(0), "{command:?} {schema}: {stderr}");
+            assert!(text.contains(own), "{command:?} {schema}: {text}");
+            assert!(!text.contains(other), "{command:?} {schema}: {text}");
+        }
+        let (code, stdout, stderr) = run(&wrong);
+        assert!(!stdout.contains("in_lower") && !stdout.contains("in_mixed"));
+        if code == Some(0) && !stdout.contains(&wrong) && !stderr.contains(&wrong) {
+            silent.push(command.join(" "));
+        }
+    }
+    assert!(
+        silent.is_empty(),
+        "nothing says that the schema {wrong} does not exist: {silent:?}"
+    );
+}
+
+/// Only a complete and valid unique index makes "at most one". Composite keys, a table
+/// that refers to itself, and two keys on one column all stay.
+#[test]
+fn diagrams_and_docs_show_every_key_with_what_it_allows() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = unique("keys");
+    let client = Client::connect(&uri);
+    let _fixture = Fixture {
+        uri: uri.clone(),
+        drop: format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
+    };
+    client.run(&format!(
+        r#"CREATE SCHEMA {schema}; SET search_path = {schema};
+        CREATE TABLE parent (id int PRIMARY KEY, a int, b int, UNIQUE (a, b),
+            up int CONSTRAINT k_self REFERENCES parent);
+        CREATE TABLE "dot.ted" (id int PRIMARY KEY);
+        CREATE TABLE child (a int, b int, part int CONSTRAINT k_partial REFERENCES parent,
+            whole int CONSTRAINT k_whole REFERENCES parent,
+            broken int CONSTRAINT k_broken REFERENCES parent,
+            CONSTRAINT k_pair FOREIGN KEY (a, b) REFERENCES parent (a, b),
+            CONSTRAINT k_second FOREIGN KEY (whole) REFERENCES "dot.ted");
+        CREATE UNIQUE INDEX ON child (part) WHERE a > 0;
+        CREATE UNIQUE INDEX ON child (whole);
+        CREATE UNIQUE INDEX broken_index ON child (broken);
+        UPDATE pg_catalog.pg_index SET indisvalid = false
+            WHERE indexrelid = 'broken_index'::regclass;
+        COMMENT ON COLUMN child.a IS 'left{BIDI}right';
+        RESET search_path"#
+    ));
+
+    let diagram = report(&["diagram", &uri, "--schema", &schema, "--format", "mermaid"]);
+    for (key, one_to_one) in [
+        ("k_whole", true),
+        ("k_second", true),
+        ("k_partial", false),
+        ("k_broken", false),
+        ("k_pair", false),
+        ("k_self", false),
+    ] {
+        let line = diagram
+            .lines()
+            .find(|line| line.ends_with(&format!("\"{key}\"")))
+            .unwrap_or_else(|| panic!("{key} is missing: {diagram}"));
+        assert_eq!(!line.contains("o{"), one_to_one, "{line}");
+    }
+
+    let docs = |format: &str| report(&["docs", &uri, "--schema", &schema, "--format", format]);
+    let markdown = docs("markdown");
+    assert!(
+        markdown.contains(&format!(r#"{schema}."dot.ted".id, {schema}.parent.id"#)),
+        "{markdown}"
+    );
+    assert!(markdown.contains("leftright"), "{markdown}");
+    let mermaid = docs("mermaid");
+    assert!(!markdown.contains(BIDI) && !mermaid.contains(BIDI));
+    for target in ["dot.ted", "parent"] {
+        assert!(
+            mermaid.contains(&format!(r#""{schema}.{target}" : "whole.id""#)),
+            "{mermaid}"
+        );
+    }
+}
+
+/// At the limit a list is whole and says nothing. With one more it says so, in the
+/// report and in both clients.
+#[test]
+fn a_limit_is_named_from_the_first_thing_left_out() {
+    let Some(uri) = uri_or_skip() else { return };
+    let database = unique("limits");
+    let fixture = Fixture {
+        uri: uri.clone(),
+        drop: format!("DROP DATABASE IF EXISTS {database} WITH (FORCE)"),
+    };
+    Client::connect(&fixture.uri).run(&format!("CREATE DATABASE {database} TEMPLATE template0"));
+    let uri = in_database(&uri, &database);
+    let client = Client::connect(&uri);
+    let functions = |from: usize, to: usize| {
+        client.run(&format!(
+            "DO $$ BEGIN FOR i IN {from}..{to} LOOP EXECUTE format(\
+             'CREATE FUNCTION f%s() RETURNS int LANGUAGE sql AS ''SELECT 1''', i); END LOOP; END $$"
+        ));
+    };
+    client.run(&format!(
+        "CREATE TABLE only_table (id int); CREATE FOREIGN DATA WRAPPER w; \
+         DO $$ BEGIN FOR i IN 1..{MAX_FOREIGN_SERVERS} LOOP \
+         EXECUTE format('CREATE SERVER s%s FOREIGN DATA WRAPPER w', i); END LOOP; END $$"
+    ));
+    functions(2, MAX_CATALOG_OBJECTS);
+
+    let servers = || report(&["cluster", &uri, "--section", "fdw"]);
+    let catalog = || {
+        client
+            .runtime
+            .block_on(client.session.completion_catalog())
+            .expect("the catalogue")
+    };
+    assert!(!servers().contains("truncated"));
+    let whole = catalog();
+    assert_eq!(whole.objects.len(), MAX_CATALOG_OBJECTS);
+    assert!(!whole.truncated);
+
+    client.run("CREATE SERVER one_more FOREIGN DATA WRAPPER w");
+    functions(MAX_CATALOG_OBJECTS + 1, MAX_CATALOG_OBJECTS + 1);
+    assert!(servers().contains("truncated"));
+    let cut = catalog();
+    assert_eq!(cut.objects.len(), MAX_CATALOG_OBJECTS);
+    assert!(cut.truncated);
+
+    let (_, stdout, stderr) = ignatius(
+        &["--plain", "connect", &uri],
+        "SELECT * FROM only\n\\complete\n\\q\n",
+    );
+    let said = format!("{stdout}{stderr}");
+    assert!(said.contains("only_table"), "{said}");
+    assert!(
+        ["truncated", "incomplete", "limit", "first 25"]
+            .iter()
+            .any(|word| said.to_lowercase().contains(word)),
+        "plain mode does not say that the snapshot is a part: {said}"
+    );
+}
+
+/// The screens show the same cut lists as the commands, so they must look different
+/// from whole ones.
+#[test]
+fn the_screens_say_that_a_list_was_cut() {
+    let draw =
+        |model: &Model| render_to_string(model, &Keymap::new(), &model.presentation, 140, 40);
+    let telemetry = |cut: bool| {
+        let mut model = Model::default();
+        model.wal_observability = Some(WalObservabilityState {
+            report: Some(TelemetryReport {
+                databases: vec![DatabaseXactStats::default(); MAX_TELEMETRY_DATABASES],
+                truncated_databases: cut,
+                ..TelemetryReport::default()
+            }),
+            active_tab: 1,
+            loading: false,
+            ..WalObservabilityState::default()
+        });
+        draw(&model)
+    };
+    let pools = |tab: usize, cut: bool| {
+        let mut model = Model::default();
+        model.connection_pool = Some(ConnectionPoolState {
+            report: Some(PoolReport {
+                pools: vec![PgBouncerPool::default(); MAX_POOL_ROWS],
+                waiting_clients: vec![ClientWaitMetric::default(); MAX_POOL_ROWS],
+                truncated_pools: cut,
+                truncated_waiting_clients: cut,
+                ..PoolReport::default()
+            }),
+            active_tab: tab,
+            loading: false,
+            ..ConnectionPoolState::default()
+        });
+        draw(&model)
+    };
+    assert!(telemetry(false).contains("COMMITS"), "{}", telemetry(false));
+    assert!(pools(0, false).contains("CL_WAIT"), "{}", pools(0, false));
+    let silent: Vec<_> = [
+        ("databases", telemetry(true) == telemetry(false)),
+        ("pools", pools(0, true) == pools(0, false)),
+        ("waiting clients", pools(2, true) == pools(2, false)),
+    ]
+    .into_iter()
+    .filter_map(|(list, same)| same.then_some(list))
+    .collect();
+    assert!(silent.is_empty(), "cut lists that look whole: {silent:?}");
+}
