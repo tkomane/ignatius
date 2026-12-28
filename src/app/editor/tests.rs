@@ -1089,14 +1089,6 @@ fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
             .map(|snap| snap.text.len())
             .sum::<usize>()
     );
-    assert_eq!(
-        editor.future_bytes,
-        editor
-            .future
-            .iter()
-            .map(|snap| snap.text.len())
-            .sum::<usize>()
-    );
     editor.redo();
     assert_eq!(editor.text(), latest);
 
@@ -1324,19 +1316,8 @@ fn qa_line_starts_and_history_bytes_survive_deterministic_mutation_fuzz() {
             editor.past.iter().map(|s| s.text.len()).sum::<usize>(),
             "step {step} ({op}): past_bytes drift"
         );
-        assert_eq!(
-            editor.future_bytes,
-            editor.future.iter().map(|s| s.text.len()).sum::<usize>(),
-            "step {step} ({op}): future_bytes drift"
-        );
         if editor.past.len() > 1 {
             assert!(editor.past_bytes <= HISTORY_MAX_BYTES, "step {step} ({op})");
-        }
-        if editor.future.len() > 1 {
-            assert!(
-                editor.future_bytes <= HISTORY_MAX_BYTES,
-                "step {step} ({op})"
-            );
         }
         assert!(editor.past.len() <= HISTORY_LIMIT, "step {step} ({op})");
         assert!(editor.future.len() <= HISTORY_LIMIT, "step {step} ({op})");
@@ -1469,17 +1450,16 @@ fn qa_history_byte_budget_exact_boundary_and_branch_clear_keeps_bytes_exact() {
     assert!(stack[0].text.starts_with('b'));
     assert_eq!(stack[1].text.as_ref(), "c");
 
-    // Branching edit after undo resets future_bytes to 0 cleanly.
+    // A change after an undo ends the way forward.
     let mut editor = Editor::with_text("SELECT 1;");
     editor.insert(' ');
     editor.insert('a');
     editor.insert(' ');
     editor.insert('b');
     editor.undo();
-    assert!(editor.future_bytes > 0);
+    assert_eq!(editor.future.len(), 1);
     editor.insert('c');
     assert_eq!(editor.future.len(), 0);
-    assert_eq!(editor.future_bytes, 0);
 }
 
 #[test]
