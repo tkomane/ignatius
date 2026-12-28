@@ -10608,6 +10608,9 @@ pub struct RunbookArgs {
     /// Authorize write, DDL, or destructive cells to run (blocked by default).
     #[arg(long)]
     pub allow_writes: bool,
+    /// Explicit confirmation required to run write, DDL, or destructive cells against a production target.
+    #[arg(long)]
+    pub confirm_production: bool,
     /// Stop executing further cells after the first cell error or expectation failure.
     #[arg(long)]
     pub stop_on_error: bool,
@@ -10901,6 +10904,52 @@ fn render_runbook_report(
     }
 }
 
+fn check_runbook_production_write_guard(
+    target: &crate::connection::ConnectionTarget,
+    runbook: &crate::runbook::SqlRunbook,
+    selected_cell: Option<&str>,
+    allow_writes: bool,
+    confirm_production: bool,
+) -> Result<(), Diagnostic> {
+    if !allow_writes || !target.environment.is_production() || confirm_production {
+        return Ok(());
+    }
+    let mut write_cells = 0usize;
+    let mut has_destructive = false;
+    for cell in &runbook.cells {
+        if let Some(selected) = selected_cell
+            && cell.name != selected
+        {
+            continue;
+        }
+        if cell.is_write {
+            write_cells += 1;
+            has_destructive |= cell.is_destructive;
+        }
+    }
+    if write_cells == 0 {
+        return Ok(());
+    }
+    let headline = if has_destructive {
+        "refusing to run destructive runbook cells against a production target without confirmation"
+    } else {
+        "refusing to run write or DDL runbook cells against a production target without confirmation"
+    };
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        headline,
+        "checking runbook cells against the target's classification",
+    )
+    .likely_cause(
+        "the target is classified as production and --allow-writes would execute write, DDL, or destructive SQL",
+    )
+    .next_action(
+        "pass --confirm-production alongside --allow-writes if this is intentional, omit --allow-writes to block write cells, or pass --dry-run to inspect the plan. SQL classification is advisory; database permissions are the security boundary.",
+    )
+    .technical("Environment", target.environment.label())
+    .technical("Write cells", write_cells.to_string()))
+}
+
 fn run_runbook(
     args: &RunbookArgs,
     paths: &Paths,
@@ -10929,13 +10978,25 @@ fn run_runbook(
     let stop_on_error = args.stop_on_error;
     let selected_cell = args.cell.clone();
 
-    let progress = &mut *err;
-    let (report, cancelled) = connect_and_run_with_config(
+    let (loaded, resolved) = resolve_target_for_run(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+    )?;
+    check_runbook_production_write_guard(
+        &resolved,
+        &runbook,
+        selected_cell.as_deref(),
+        allow_writes,
+        args.confirm_production,
+    )?;
+
+    let progress = &mut *err;
+    let (report, cancelled) = connect_and_run_resolved(
+        resolved,
+        loaded.config,
         ConnectFor::OwnWork,
         |session, cfg| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();

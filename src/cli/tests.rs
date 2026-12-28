@@ -1843,6 +1843,7 @@ fn bench_snapshot_and_runbook_commands_parse_flags() {
         "smoke",
         "--dry-run",
         "--allow-writes",
+        "--confirm-production",
         "--stop-on-error",
         "--format",
         "markdown",
@@ -1859,6 +1860,7 @@ fn bench_snapshot_and_runbook_commands_parse_flags() {
     assert_eq!(rb_args.cell.as_deref(), Some("smoke"));
     assert!(rb_args.dry_run);
     assert!(rb_args.allow_writes);
+    assert!(rb_args.confirm_production);
     assert!(rb_args.stop_on_error);
     assert_eq!(rb_args.format, CliRunbookFormat::Markdown);
     assert_eq!(
@@ -2660,7 +2662,7 @@ fn every_command_declares_its_production_guard() {
         ("bench", Flag("allow-write")),
         ("plan-diff", Flag("allow-write")),
         ("profile-queries", Flag("allow-write")),
-        ("runbook", Flag("allow-writes")),
+        ("runbook", Flag("confirm-production")),
         ("import", Flag("confirm-production")),
         ("restore", Flag("confirm-production")),
         ("sync", Flag("confirm-production")),
@@ -2784,6 +2786,64 @@ fn a_production_write_needs_the_flag_or_a_read_only_session_that_holds_it() {
     assert!(check_statistics_reset(&target("staging", false), false).is_ok());
     let error = check_statistics_reset(&held, true).expect_err("read-only was asked for");
     assert!(error.headline.contains("read-only"), "{}", error.headline);
+}
+
+#[test]
+fn runbook_production_write_guard_refuses_unconfirmed_writes_and_allows_reads() {
+    let target = |environment: &str| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+    let prod = target("production");
+    let staging = target("staging");
+
+    let mixed = crate::runbook::parse_markdown_runbook(
+        "# Ops\n\n```sql\n-- @name: read_cell\nSELECT 1;\n```\n\n```sql\n-- @name: drop_cell\nDROP TABLE scratch;\n```\n",
+        "ops.md",
+    )
+    .expect("parse mixed runbook");
+    let dml = crate::runbook::parse_markdown_runbook(
+        "# Ops\n\n```sql\n-- @name: update_cell\nUPDATE accounts SET active = true;\n```\n",
+        "dml.md",
+    )
+    .expect("parse dml runbook");
+
+    // Production + --allow-writes without confirmation is refused for destructive and write cells.
+    let err = check_runbook_production_write_guard(&prod, &mixed, None, true, false)
+        .expect_err("destructive runbook cell must be refused on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(err.headline.contains("destructive"), "{}", err.headline);
+
+    let err = check_runbook_production_write_guard(&prod, &dml, None, true, false)
+        .expect_err("write runbook cell must be refused on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(err.headline.contains("write or DDL"), "{}", err.headline);
+
+    // Selecting only a read cell is allowed even with --allow-writes.
+    assert!(
+        check_runbook_production_write_guard(&prod, &mixed, Some("read_cell"), true, false).is_ok()
+    );
+    // Selecting the write cell is refused.
+    assert!(
+        check_runbook_production_write_guard(&prod, &mixed, Some("drop_cell"), true, false)
+            .is_err()
+    );
+    // Without --allow-writes, write cells are blocked at runtime rather than executed.
+    assert!(check_runbook_production_write_guard(&prod, &mixed, None, false, false).is_ok());
+    // Explicit --confirm-production allows execution.
+    assert!(check_runbook_production_write_guard(&prod, &mixed, None, true, true).is_ok());
+    // Non-production targets are unaffected.
+    assert!(check_runbook_production_write_guard(&staging, &mixed, None, true, false).is_ok());
 }
 
 #[test]
