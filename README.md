@@ -178,7 +178,7 @@ ignatius connect "postgres://app_user@db.internal:5432/analytics"
 ignatius connect --check @production-orders    # test a profile and exit
 ```
 
-Passwords come from the URI, `PGPASSWORD`, `.pgpass` or a masked prompt, and are never written to configuration or history. Profiles can also ask your `az`, `aws` or `gcloud` CLI for a short-lived token (`gcloud` not yet on Windows). [Connecting](docs/reference/connecting.md) covers failover, timeouts, certificates and cloud identity.
+Passwords come from the URI, `PGPASSWORD`, `.pgpass` or a masked prompt, and are never written to configuration or history. Profiles can also ask your `az`, `aws` or `gcloud` CLI for a short-lived token. [Connecting](docs/reference/connecting.md) covers failover, timeouts, certificates and cloud identity.
 
 ### Configuration Profiles (`config.toml`)
 
