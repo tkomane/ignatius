@@ -119,7 +119,7 @@ ACTS = [
     ]),
     ("Publish", "release-publish.yml", [
         ("inspect-sealed", "Check again", ["Checksums,", "signatures, origin"]),
-        ("keystone", "The owner publishes", ["No other account", "can start this"]),
+        ("keystone", "The owner publishes", ["Any other account", "is refused"]),
         ("locked", "Public, and locked", ["Files and tag", "can't change"]),
     ]),
 ]

@@ -151,6 +151,9 @@ All 20 start together when a pull request to `main` opens, and again after every
 | `GitHub Actions semantics` | The workflows are valid |
 | `GitHub Actions security audit` | The workflows have none of the weaknesses that zizmor knows, apart from one reviewed exception |
 
+GitHub also lists `Reviewed PostgreSQL fixture drift` as skipped. That is right: it belongs to
+the Monday run.
+
 On 28 December 2026 a pull request waited about 17 minutes, which is how long the slowest
 check, macOS, usually took. The quickest was 10 minutes and the slowest 30.
 

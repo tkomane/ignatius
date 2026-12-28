@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 912" width="1200" height="912" role="img" aria-labelledby="release-wide-dark-title release-wide-dark-desc">
   <title id="release-wide-dark-title">From a tag to a public file</title>
-  <desc id="release-wide-dark-desc">Four acts with three steps each. Begin: The owner picks. A version tag that never moves. Source check. One commit, already on main. Complete gate. Linux tests, crates, secrets. Build: Three archives. Compiled with no build cache. Two repeats of each. A pair must match to the byte. Tried on each system. Installed, run and rolled back. Sign: Check. The very files that were built. Sign, apart. It runs no code of the project. Confirm. Each signature fits its archive. Publish: Check again. Checksums, signatures, origin. The owner publishes. No other account can start this. Public, and locked. Files and tag can't change. The archives are for Linux and Windows x64, macOS arm64.</desc>
+  <desc id="release-wide-dark-desc">Four acts with three steps each. Begin: The owner picks. A version tag that never moves. Source check. One commit, already on main. Complete gate. Linux tests, crates, secrets. Build: Three archives. Compiled with no build cache. Two repeats of each. A pair must match to the byte. Tried on each system. Installed, run and rolled back. Sign: Check. The very files that were built. Sign, apart. It runs no code of the project. Confirm. Each signature fits its archive. Publish: Check again. Checksums, signatures, origin. The owner publishes. Any other account is refused. Public, and locked. Files and tag can't change. The archives are for Linux and Windows x64, macOS arm64.</desc>
   <defs>
     <linearGradient id="ground-release-wide-dark" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#201C18" />
@@ -193,7 +193,7 @@
   <polygon points="632,741.08 660.25,754 632,766.92 603.75,754" fill="#F2A67E" />
   <polyline points="603.75,754 632,766.92 660.25,754" fill="none" stroke="#FFF1DC" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" />
   <text x="594" y="840" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="22" font-weight="500" fill="#E6825C">The owner publishes</text>
-  <text x="594" y="864" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="16.5" font-weight="400" fill="#BDB3A6">No other account can start this</text>
+  <text x="594" y="864" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="16.5" font-weight="400" fill="#BDB3A6">Any other account is refused</text>
   <ellipse cx="920" cy="792.85" rx="39.9" ry="17.1" fill="url(#shadow-release-wide-dark)" />
   <polygon points="888.13,788.47 923.36,804.58 951.87,791.53 951.87,767.48 949.05,765.88 916.64,751.07 890.95,762.82 888.13,764.42" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
   <polygon points="923.36,804.58 951.87,791.53 951.87,767.48 923.36,780.53" fill="#1C3835" />
