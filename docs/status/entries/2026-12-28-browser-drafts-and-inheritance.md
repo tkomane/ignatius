@@ -11,6 +11,7 @@
 - **Why not draft `ONLY`**: a row on the page can belong to a child, and `ONLY` would then
   change the parent's row of that key, or nothing.
 - **Still open**: the Results pane can still reach a child's row, with its keyed `UPDATE` and
-  `DELETE` drafts and its cell update. Only structured cells are checked there. Also, a
-  child that is added after the page was read is not noticed until the page is read again.
+  `DELETE` drafts and its cell update (`Ctrl+K u`). Only an edit with `e` in the cell
+  inspector checks for children. Also, a child that is added after the page was read is not
+  noticed until the page is read again.
 - **Verification**: recorded in the pull request.

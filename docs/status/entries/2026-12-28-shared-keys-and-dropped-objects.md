@@ -30,9 +30,9 @@
     `index-advisor` repeats each of its three queries. The object tree, the definition view,
     the routine list, `audit`, `growth`, `mask-rules`, `seed` and the diagram go through
     `read_past_drops` too.
-  - The Results pane refuses to edit a structured cell, such as an array, of an inheritance
-    parent, but not another cell ([later entry](2026-12-28-browser-drafts-and-inheritance.md)).
-    `sync` writes with `ONLY`.
+  - In the Results pane, an edit with `e` in the cell inspector checks for children, and
+    `Ctrl+K u` does not ([later entry](2026-12-28-browser-drafts-and-inheritance.md)). `sync`
+    writes with `ONLY`.
 - **Still open**:
   - The data browser drafts an `UPDATE` or `DELETE` by key on an inheritance parent, which
     reaches the child's row too. It is a draft that you review, but it should be refused. A
