@@ -148,28 +148,28 @@ fn a_note_names_what_was_left_and_advice_that_fits_it() {
     for (left, expected) in [
         (
             vec![setting("work_mem")],
-            "work_mem can reach other clients of the proxy and be missing here. \
+            "work_mem can reach other clients of the proxy or be missing here. \
              Use SET LOCAL in a transaction.",
         ),
         (
-            vec![Left::TemporaryObject],
-            "a temporary object can reach other clients of the proxy and be missing here. \
+            vec![Left::TemporaryObject("t".to_owned())],
+            "a temporary object can reach other clients of the proxy or be missing here. \
              Use ON COMMIT DROP in a transaction.",
         ),
         (
-            vec![Left::AdvisoryLock],
-            "an advisory lock can reach other clients of the proxy and be missing here. \
+            vec![Left::AdvisoryLock("1".to_owned())],
+            "an advisory lock can reach other clients of the proxy or be missing here. \
              Use pg_advisory_xact_lock in a transaction.",
         ),
         // No single way round fits both.
         (
             vec![setting("work_mem"), Left::Subscription],
-            "work_mem, the subscription to a channel can reach other clients of the proxy and be \
+            "work_mem, the subscription to a channel can reach other clients of the proxy or be \
              missing here. Connect directly or through a pool in session mode.",
         ),
         (
             ["a", "b", "c", "d", "e"].map(setting).to_vec(),
-            "a, b, c and 2 more can reach other clients of the proxy and be missing here. \
+            "a, b, c and 2 more can reach other clients of the proxy or be missing here. \
              Use SET LOCAL in a transaction.",
         ),
     ] {

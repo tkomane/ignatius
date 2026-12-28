@@ -20,11 +20,13 @@ pub(crate) enum Left {
     Role,
     /// `LISTEN` and `UNLISTEN`.
     Subscription,
-    PreparedStatement,
-    TemporaryObject,
-    AdvisoryLock,
+    /// By its name, as are the next two.
+    PreparedStatement(String),
+    TemporaryObject(String),
     /// `DECLARE ... WITH HOLD`.
-    HeldCursor,
+    HeldCursor(String),
+    /// By the arguments that chose it.
+    AdvisoryLock(String),
 }
 
 impl Left {
@@ -34,7 +36,7 @@ impl Left {
 
     /// Whether a rollback takes it back.
     const fn is_transactional(&self) -> bool {
-        !matches!(self, Self::PreparedStatement | Self::AdvisoryLock)
+        !matches!(self, Self::PreparedStatement(_) | Self::AdvisoryLock(_))
     }
 
     /// What to call it in a message.
@@ -45,22 +47,57 @@ impl Left {
             Self::EverySetting => "the reset of every setting".to_owned(),
             Self::Role => "the role".to_owned(),
             Self::Subscription => "the subscription to a channel".to_owned(),
-            Self::PreparedStatement => "a prepared statement".to_owned(),
-            Self::TemporaryObject => "a temporary object".to_owned(),
-            Self::AdvisoryLock => "an advisory lock".to_owned(),
-            Self::HeldCursor => "a cursor".to_owned(),
+            Self::PreparedStatement(_) => "a prepared statement".to_owned(),
+            Self::TemporaryObject(_) => "a temporary object".to_owned(),
+            Self::AdvisoryLock(_) => "an advisory lock".to_owned(),
+            Self::HeldCursor(_) => "a cursor".to_owned(),
         }
     }
 }
 
-/// What one statement does about it.
+/// One thing that a statement does about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Step {
-    Leaves(Vec<Left>),
-    /// Puts something back to what the server starts with.
+enum Act {
+    Leaves(Left),
+    /// Puts something back to what the server starts with. On its own this is a
+    /// change as well: another client can have set it.
     Resets(Left),
+    /// Takes back what was made before, and does nothing else.
+    Removes(Left),
+    RemovesAll(Kinds),
     Savepoint(String),
-    RollsBackTo(String),
+}
+
+/// What `DEALLOCATE ALL`, `CLOSE ALL` and `pg_advisory_unlock_all()` remove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kinds {
+    PreparedStatements,
+    Cursors,
+    Locks,
+}
+
+impl Kinds {
+    const fn hold(self, left: &Left) -> bool {
+        matches!(
+            (self, left),
+            (Self::PreparedStatements, Left::PreparedStatement(_))
+                | (Self::Cursors, Left::HeldCursor(_))
+                | (Self::Locks, Left::AdvisoryLock(_))
+        )
+    }
+}
+
+impl Act {
+    /// Whether a rollback takes it back.
+    const fn is_transactional(&self) -> bool {
+        match self {
+            Self::Leaves(left) | Self::Resets(left) | Self::Removes(left) => {
+                left.is_transactional()
+            }
+            Self::RemovesAll(kinds) => matches!(kinds, Kinds::Cursors),
+            Self::Savepoint(_) => true,
+        }
+    }
 }
 
 /// One word, name, literal or sign. White space and comments are left out.
@@ -115,49 +152,107 @@ fn pieces(sql: &str) -> Vec<Piece<'_>> {
         .collect()
 }
 
-fn step(sql: &str) -> Step {
+/// The savepoint that a `ROLLBACK TO` names.
+fn rolls_back_to(sql: &str) -> Option<String> {
+    let all = pieces(sql);
+    // ROLLBACK [WORK | TRANSACTION] TO [SAVEPOINT] name
+    let rest = all
+        .split_first()
+        .filter(|(first, _)| first.is("rollback"))?
+        .1;
+    rest.iter().find(|piece| piece.is("to"))?;
+    rest.last()?.name()
+}
+
+fn acts(sql: &str) -> Vec<Act> {
     let all = pieces(sql);
     let Some((first, rest)) = all.split_first() else {
-        return Step::Leaves(Vec::new());
+        return Vec::new();
     };
-    let starts = |words: &[&str]| {
-        rest.len() >= words.len() && rest.iter().zip(words).all(|(piece, word)| piece.is(word))
-    };
-    let left = match first.text.to_ascii_lowercase().as_str() {
-        "set" => changed_setting(rest),
-        "reset" => {
-            return if starts(&["all"]) {
-                Step::Leaves(vec![Left::EverySetting])
+    let next_is = |word| rest.first().is_some_and(|piece| piece.is(word));
+    let act = match first.text.to_ascii_lowercase().as_str() {
+        "set" => changed_setting(rest).map(Act::Leaves),
+        "reset" if next_is("all") => Some(Act::Leaves(Left::EverySetting)),
+        "reset" => changed_setting(rest).map(Act::Resets),
+        "discard" => next_is("all").then_some(Act::Leaves(Left::EverySetting)),
+        "listen" => Some(Act::Leaves(Left::Subscription)),
+        "unlisten" => Some(Act::Resets(Left::Subscription)),
+        "prepare" => (!next_is("transaction"))
+            .then(|| Act::Leaves(Left::PreparedStatement(first_name(rest, &[])))),
+        "deallocate" => Some(if rest.last().is_some_and(|piece| piece.is("all")) {
+            Act::RemovesAll(Kinds::PreparedStatements)
+        } else {
+            Act::Removes(Left::PreparedStatement(first_name(rest, &["prepare"])))
+        }),
+        "declare" => has(rest, &["with", "hold"])
+            .then(|| Act::Leaves(Left::HeldCursor(first_name(rest, &[])))),
+        "close" if next_is("all") => Some(Act::RemovesAll(Kinds::Cursors)),
+        "close" => Some(Act::Removes(Left::HeldCursor(first_name(rest, &[])))),
+        "drop" => return dropped_objects(rest),
+        "create" => {
+            // A query fills the table, and can call a function.
+            let filled = rest
+                .iter()
+                .find(|piece| !piece.is_any(BEFORE_TABLE))
+                .is_some_and(|piece| piece.is("table"));
+            let mut acts = if filled || next_is("materialized") {
+                acts_of_calls(&all)
             } else {
-                changed_setting(rest).map_or(Step::Leaves(Vec::new()), Step::Resets)
+                Vec::new()
             };
+            acts.extend(temporary_object(rest).map(Act::Leaves));
+            return acts;
         }
-        "discard" => starts(&["all"]).then_some(Left::EverySetting),
-        "listen" => Some(Left::Subscription),
-        "unlisten" => return Step::Resets(Left::Subscription),
-        "prepare" => (!starts(&["transaction"])).then_some(Left::PreparedStatement),
-        "declare" => has(rest, &["with", "hold"]).then_some(Left::HeldCursor),
-        "create" => makes_temporary_object(rest).then_some(Left::TemporaryObject),
-        "savepoint" => {
-            return Step::Savepoint(
-                rest.first()
-                    .and_then(|name| name.name())
-                    .unwrap_or_default(),
-            );
-        }
-        "rollback" => {
-            // ROLLBACK [WORK | TRANSACTION] TO [SAVEPOINT] name
-            let Some(to) = rest.iter().position(|piece| piece.is("to")) else {
-                return Step::Leaves(Vec::new());
-            };
-            let name = rest[to + 1..].last().and_then(|name| name.name());
-            return Step::RollsBackTo(name.unwrap_or_default());
-        }
-        "select" | "with" | "values" | "insert" | "update" | "delete" | "merge" | "call" | "("
-        | "table" => return Step::Leaves(left_by_calls(&all)),
+        "savepoint" => Some(Act::Savepoint(first_name(rest, &[]))),
+        "explain" if explain_executes(rest) => return acts_of_calls(&all),
+        "select" | "with" | "values" | "insert" | "update" | "delete" | "merge" | "call"
+        | "copy" | "table" | "(" => return acts_of_calls(&all),
         _ => None,
     };
-    Step::Leaves(left.into_iter().collect())
+    act.into_iter().collect()
+}
+
+/// `ANALYZE` among the options, unless it is switched off there.
+fn explain_executes(rest: &[Piece<'_>]) -> bool {
+    rest.iter()
+        .position(|piece| piece.is_any(&["analyze", "analyse"]))
+        .is_some_and(|at| {
+            !rest.get(at + 1).is_some_and(|value| {
+                value.is_any(&["false", "off", "no"]) || matches!(value.text, "0" | "'off'")
+            })
+        })
+}
+
+/// The first name after any of `skipped`, without its schema.
+fn first_name(rest: &[Piece<'_>], skipped: &[&str]) -> String {
+    let from = rest
+        .iter()
+        .position(|piece| !piece.is_any(skipped))
+        .unwrap_or(rest.len());
+    let mut rest = &rest[from..];
+    while let [_, dot, more @ ..] = rest
+        && dot.is(".")
+        && !more.is_empty()
+    {
+        rest = more;
+    }
+    rest.first()
+        .and_then(|name| name.name())
+        .unwrap_or_default()
+}
+
+/// `DROP TABLE [IF EXISTS] a, b`. A temporary object is dropped like any other.
+fn dropped_objects(rest: &[Piece<'_>]) -> Vec<Act> {
+    let Some((kind, names)) = rest.split_first() else {
+        return Vec::new();
+    };
+    if !kind.is_any(&["table", "view", "sequence"]) {
+        return Vec::new();
+    }
+    names
+        .split(|piece| piece.is(","))
+        .map(|name| Act::Removes(Left::TemporaryObject(first_name(name, &["if", "exists"]))))
+        .collect()
 }
 
 /// What follows `SET` or `RESET`. `None` if it ends with the transaction.
@@ -215,79 +310,117 @@ fn has(pieces: &[Piece<'_>], words: &[&str]) -> bool {
         .any(|found| found.iter().zip(words).all(|(piece, word)| piece.is(word)))
 }
 
+/// The words that can stand between `CREATE` and `TABLE` or `VIEW`.
+const BEFORE_TABLE: &[&str] = &[
+    "or",
+    "replace",
+    "global",
+    "local",
+    "temp",
+    "temporary",
+    "unlogged",
+];
+
 /// `CREATE [OR REPLACE] [GLOBAL | LOCAL] { TEMP | TEMPORARY } ...`
-fn makes_temporary_object(rest: &[Piece<'_>]) -> bool {
-    rest.iter()
-        .find(|piece| !piece.is_any(&["or", "replace", "global", "local"]))
-        .is_some_and(|piece| piece.is_any(&["temp", "temporary"]))
-        && !has(rest, &["on", "commit", "drop"])
+fn temporary_object(rest: &[Piece<'_>]) -> Option<Left> {
+    let kind = rest.iter().position(|piece| !piece.is_any(BEFORE_TABLE))?;
+    let temporary = rest[..kind]
+        .iter()
+        .any(|piece| piece.is_any(&["temp", "temporary"]));
+    if !temporary || has(rest, &["on", "commit", "drop"]) {
+        return None;
+    }
+    let skipped = [
+        "recursive",
+        "table",
+        "view",
+        "sequence",
+        "if",
+        "not",
+        "exists",
+    ];
+    Some(Left::TemporaryObject(first_name(&rest[kind..], &skipped)))
 }
 
-/// What the functions that a data statement calls leave, and `SELECT INTO TEMP`.
-fn left_by_calls(all: &[Piece<'_>]) -> Vec<Left> {
-    let mut left = Vec::new();
+/// What the functions that a statement calls do, and `SELECT INTO TEMP`.
+fn acts_of_calls(all: &[Piece<'_>]) -> Vec<Act> {
+    let mut acts = Vec::new();
     for (at, piece) in all.iter().enumerate() {
         let rest = &all[at + 1..];
         // After INSERT and MERGE it is a table of that name.
         let names_a_target = at > 0 && all[at - 1].is_any(&["insert", "merge"]);
-        if piece.is("into")
-            && !names_a_target
-            && rest
-                .iter()
-                .find(|piece| !piece.is_any(&["global", "local"]))
-                .is_some_and(|piece| piece.is_any(&["temp", "temporary"]))
-        {
-            left.push(Left::TemporaryObject);
+        if piece.is("into") && !names_a_target {
+            acts.extend(temporary_object(rest).map(Act::Leaves));
         }
-        let [open, arguments @ ..] = rest else {
+        let [open, rest @ ..] = rest else {
             continue;
         };
         if !open.is("(") {
             continue;
         }
+        let lock = || Left::AdvisoryLock(texts(&arguments(rest).concat()));
         match piece.name().as_deref() {
-            Some("set_config") => left.extend(left_by_set_config(arguments)),
+            Some("set_config") => {
+                acts.extend(left_by_set_config(&arguments(rest)).map(Act::Leaves));
+            }
             Some(
                 "pg_advisory_lock"
                 | "pg_advisory_lock_shared"
                 | "pg_try_advisory_lock"
                 | "pg_try_advisory_lock_shared",
-            ) => left.push(Left::AdvisoryLock),
+            ) => acts.push(Act::Leaves(lock())),
+            Some("pg_advisory_unlock" | "pg_advisory_unlock_shared") => {
+                acts.push(Act::Removes(lock()));
+            }
+            Some("pg_advisory_unlock_all") => acts.push(Act::RemovesAll(Kinds::Locks)),
             _ => {}
         }
     }
-    left
+    acts
 }
 
-/// `set_config(name, value, is_local)`, from after its parenthesis.
-fn left_by_set_config(arguments: &[Piece<'_>]) -> Option<Left> {
+fn texts(pieces: &[Piece<'_>]) -> String {
+    let texts: Vec<_> = pieces.iter().map(|piece| piece.text).collect();
+    texts.join(" ")
+}
+
+/// The arguments of a call, from after its opening parenthesis.
+fn arguments<'a>(rest: &[Piece<'a>]) -> Vec<Vec<Piece<'a>>> {
     let mut depth = 0_usize;
-    let mut commas = 0;
-    let mut third = Vec::new();
-    for piece in arguments {
+    let mut found = vec![Vec::new()];
+    for piece in rest {
         match piece.text {
             "(" | "[" => depth += 1,
             ")" if depth == 0 => break,
             ")" | "]" => depth = depth.saturating_sub(1),
             "," if depth == 0 => {
-                commas += 1;
+                found.push(Vec::new());
                 continue;
             }
             _ => {}
         }
-        if commas == 2 {
-            third.push(*piece);
+        if let Some(last) = found.last_mut() {
+            last.push(*piece);
         }
     }
-    // Written by position or by name: `true`, `'t'`, `is_local => true`.
-    let local = third.last().is_some_and(|value| {
-        value.is("true")
-            || value.literal().is_some_and(|value| {
-                ["t", "true", "y", "yes", "on", "1"].contains(&&*value.to_ascii_lowercase())
+    found
+}
+
+/// `set_config(name, value, is_local)`.
+fn left_by_set_config(arguments: &[Vec<Piece<'_>>]) -> Option<Left> {
+    // Written as `true`, `'t'`, `true::boolean` or `is_local => true`. Anything
+    // that has to be worked out counts as false.
+    let local = arguments.get(2).is_some_and(|value| {
+        !value.iter().any(|piece| piece.is_any(&["not", "false"]))
+            && value.iter().any(|piece| {
+                piece.is("true")
+                    || piece.literal().is_some_and(|value| {
+                        ["t", "true", "y", "yes", "on", "1"].contains(&&*value.to_ascii_lowercase())
+                    })
             })
     });
-    let name = match arguments {
-        [name, comma, ..] if comma.is(",") => name.literal(),
+    let name = match arguments.first().map(Vec::as_slice) {
+        Some([name]) => name.literal(),
         _ => None,
     };
     (!local).then(|| Left::Setting(name.map(|name| name.to_ascii_lowercase())))
@@ -304,16 +437,10 @@ pub(crate) struct Answered {
     pub(crate) rolled_back: bool,
 }
 
-#[derive(Debug)]
-enum Entry {
-    Left(Left),
-    Savepoint(String),
-}
-
 /// Follows a session, and holds what an open transaction may still take back.
 #[derive(Debug, Default)]
 pub(crate) struct SessionTrace {
-    open: Vec<Entry>,
+    open: Vec<Act>,
     stays: Vec<Left>,
     /// Whether any of it came from SQL that holds values of parameters.
     private: bool,
@@ -334,38 +461,50 @@ impl SessionTrace {
     pub(crate) fn ran(&mut self, sql: &str, answered: Answered, private: bool) {
         self.busy = !answered.idle;
         self.private |= private;
-        let step = step(sql);
-        if let Step::RollsBackTo(name) = &step {
+        if let Some(name) = rolls_back_to(sql) {
             let from = self
                 .open
                 .iter()
-                .rposition(|entry| matches!(entry, Entry::Savepoint(made) if made == name))
+                .rposition(|act| matches!(act, Act::Savepoint(made) if *made == name))
                 .map_or(self.open.len(), |at| at + 1);
             self.undo(from);
             return;
         }
         if answered.rolled_back {
             self.undo(0);
-            self.settle();
-            return;
+        } else {
+            self.open.extend(acts(sql));
         }
-        match step {
-            Step::Leaves(left) => self.open.extend(left.into_iter().map(Entry::Left)),
-            Step::Resets(left) => {
-                let before = self.open.len();
-                self.open
-                    .retain(|entry| !matches!(entry, Entry::Left(made) if *made == left));
-                // Set and reset in one transaction leaves nothing.
-                if self.open.len() == before {
-                    self.open.push(Entry::Left(left));
-                }
-            }
-            Step::Savepoint(name) => self.open.push(Entry::Savepoint(name)),
-            Step::RollsBackTo(_) => {}
-        }
-        if answered.idle || answered.committed {
+        if answered.idle || answered.committed || answered.rolled_back {
             self.settle();
         }
+    }
+
+    /// Notes statements that were sent as one request, and all succeeded. They
+    /// share a transaction where the text does not end it.
+    pub(crate) fn ran_together(&mut self, sql: &str, idle: bool, private: bool) {
+        for statement in crate::query::split(sql) {
+            let first = pieces(&statement.text).first().copied();
+            let is = |words: &[&str]| first.is_some_and(|word| word.is_any(words));
+            let answered = Answered {
+                idle: false,
+                committed: is(&["commit", "end"]),
+                rolled_back: is(&["rollback", "abort"]),
+            };
+            self.ran(&statement.text, answered, private);
+        }
+        self.busy = !idle;
+        if idle {
+            self.settle();
+        }
+    }
+
+    /// Notes that a statement failed and that no transaction is open after it, as
+    /// when a `COMMIT` finds a deferred constraint broken.
+    pub(crate) fn failed_and_idle(&mut self) {
+        self.busy = false;
+        self.undo(0);
+        self.settle();
     }
 
     /// Takes what is certain to stay, each thing once. `None` if that is nothing, or
@@ -381,19 +520,35 @@ impl SessionTrace {
 
     fn undo(&mut self, from: usize) {
         let undone = self.open.split_off(from);
-        self.open.extend(
-            undone
-                .into_iter()
-                .filter(|entry| matches!(entry, Entry::Left(left) if !left.is_transactional())),
-        );
+        self.open
+            .extend(undone.into_iter().filter(|act| !act.is_transactional()));
     }
 
     fn settle(&mut self) {
-        for entry in self.open.drain(..) {
-            if let Entry::Left(left) = entry
-                && !self.stays.contains(&left)
-            {
-                self.stays.push(left);
+        let mut left: Vec<Left> = Vec::new();
+        for act in self.open.drain(..) {
+            match act {
+                Act::Leaves(one) => left.push(one),
+                // Set and reset in one transaction leaves nothing.
+                Act::Resets(one) => {
+                    let before = left.len();
+                    left.retain(|made| *made != one);
+                    if left.len() == before {
+                        left.push(one);
+                    }
+                }
+                Act::Removes(one) => {
+                    if let Some(at) = left.iter().rposition(|made| *made == one) {
+                        left.remove(at);
+                    }
+                }
+                Act::RemovesAll(kinds) => left.retain(|made| !kinds.hold(made)),
+                Act::Savepoint(_) => {}
+            }
+        }
+        for one in left {
+            if !self.stays.contains(&one) {
+                self.stays.push(one);
             }
         }
     }

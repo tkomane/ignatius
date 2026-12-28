@@ -96,7 +96,24 @@ fn short_retention_cue(area: Rect, unavailable: bool) -> Vec<String> {
         .map_or_else(Vec::new, |text| vec![text.to_owned()])
 }
 
-/// Complete fixed-size execution facts, shared by paint and viewport geometry.
+/// The rows above the grid that warn, shared by paint and viewport geometry.
+fn warning_lines(model: &Model, area: Rect) -> Vec<String> {
+    let mut rows = retention_warning_lines(model, area);
+    let left_behind = model
+        .last_execution
+        .as_ref()
+        .and_then(|execution| execution.notice_report.left_behind.as_deref());
+    if let Some(warning) = left_behind {
+        let warning = wrap_retention_fact(&sanitize_for_display(warning), usize::from(area.width));
+        // As for the detail below. The status line has the start of it.
+        if rows.len() + warning.len() + 7 <= usize::from(area.height) {
+            rows.extend(warning);
+        }
+    }
+    rows
+}
+
+/// Complete fixed-size execution facts.
 fn retention_warning_lines(model: &Model, area: Rect) -> Vec<String> {
     let Some(summary) = model
         .retained_data_loss
@@ -168,7 +185,7 @@ pub(super) fn grid_rows(
     let notice = grid_notice(model).as_deref().map(sanitize_for_display);
     let height = usize::from(area.height);
     let mut layout = GridRows {
-        warning: retention_warning_lines(model, area),
+        warning: warning_lines(model, area),
         blanks: if notice.is_some() {
             0
         } else {
@@ -528,7 +545,7 @@ pub(crate) fn render_results(
             .style(theme.style(Token::Warning))
             .render(inner, buf);
     } else if model.expanded_row {
-        let warning = retention_warning_lines(model, inner);
+        let warning = warning_lines(model, inner);
         let height = u16::try_from(warning.len())
             .unwrap_or(u16::MAX)
             .min(inner.height);
@@ -2330,6 +2347,18 @@ pub(crate) fn render_error(
         ];
         spans.extend(key_hint(" to expand."));
         lines.push(Line::from(spans));
+    }
+    // What ran before the error stays as it is.
+    let left_behind = model
+        .last_execution
+        .as_ref()
+        .filter(|execution| execution.error.as_ref() == Some(error))
+        .and_then(|execution| execution.notice_report.left_behind.as_deref());
+    if let Some(warning) = left_behind {
+        lines.push(Line::from(Span::styled(
+            sanitize_for_display(warning),
+            theme.style(Token::Warning),
+        )));
     }
 
     Paragraph::new(lines)

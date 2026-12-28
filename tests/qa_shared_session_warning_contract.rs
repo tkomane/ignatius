@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const SET: &str = "SET work_mem = '7MB'";
-const SAID: &str = "work_mem can reach other clients of the proxy and be missing here. \
+const SAID: &str = "work_mem can reach other clients of the proxy or be missing here. \
      Use SET LOCAL in a transaction.";
 
 fn uri_or_skip() -> Option<String> {

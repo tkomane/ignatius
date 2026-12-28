@@ -862,11 +862,21 @@ impl Session {
     /// server session after it. `private` SQL holds values of parameters.
     fn trace_statement(&self, sql: &str, answered: Answered, private: bool) {
         if self.lent_by.is_some() {
-            self.trace
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .ran(sql, answered, private);
+            self.trace().ran(sql, answered, private);
         }
+    }
+
+    /// Notes that a statement failed. In an open transaction the end decides.
+    fn trace_failure(&self, transaction: crate::query::result::TransactionState) {
+        if transaction == crate::query::result::TransactionState::Autocommit {
+            self.trace().failed_and_idle();
+        }
+    }
+
+    fn trace(&self) -> std::sync::MutexGuard<'_, SessionTrace> {
+        self.trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Warns of what typed SQL left on the server session, if the proxy lends that
@@ -877,11 +887,7 @@ impl Session {
     /// then.
     pub(crate) async fn left_behind(&self) -> Option<String> {
         let target = self.lent_by.as_ref()?;
-        let traced = self
-            .trace
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()?;
+        let traced = self.trace().take()?;
         if self.is_closed() {
             return None;
         }
@@ -1009,6 +1015,9 @@ impl Session {
         } else {
             self.transaction_state().await
         };
+        if error.is_some() {
+            self.trace_failure(transaction);
+        }
         let isolation = if error.is_none()
             && transaction == crate::query::result::TransactionState::Open
             && matches!(
@@ -3605,6 +3614,11 @@ impl Session {
             }
         }
 
+        if self.lent_by.is_some() {
+            let idle = stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle);
+            let private = matches!(privacy, QueryPrivacy::Parameterized);
+            self.trace().ran_together(sql, idle, private);
+        }
         Ok(rows)
     }
 
@@ -3888,6 +3902,7 @@ impl Session {
         } else {
             self.transaction_state().await
         };
+        self.trace_failure(transaction);
         Execution {
             notice_report: crate::query::result::NoticeReport::default(),
             job,
@@ -4986,10 +5001,14 @@ async fn what_lasts(
 async fn renames_statements(client: &Client) -> bool {
     const NAMES: &str = "SELECT name::text FROM pg_catalog.pg_prepared_statements \
          WHERE statement LIKE '%name given by a pooler%'";
-    client.query(NAMES, &[]).await.map_or(true, |rows| {
+    let renamed = client.query(NAMES, &[]).await.map_or(true, |rows| {
         rows.iter()
             .any(|row| row.get::<_, &str>(0).starts_with("PGBOUNCER_"))
-    })
+    });
+    // The statement is closed without waiting for an answer. A client that left
+    // before the answer came would make PgBouncer close the server session.
+    let _ = client.simple_query("").await;
+    renamed
 }
 
 /// How long [`what_lasts`] may take. A full pool makes it wait.

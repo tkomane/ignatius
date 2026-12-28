@@ -5111,6 +5111,7 @@ pub(crate) async fn export_once_with_reservation_reported(
     {
         outcome.value = Err(crate::postgres::StreamStop::Server(Box::new(error)));
     }
+    outcome.notice_report.left_behind = session.left_behind().await;
 
     finish_stream_export(outcome, export, crate::query::export::Export::finish)
 }

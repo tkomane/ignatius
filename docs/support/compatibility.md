@@ -1191,8 +1191,10 @@ as it found it:
   `DISCARD ALL`, `LISTEN`, `PREPARE`, temporary objects, session advisory locks and
   cursors `WITH HOLD`. There is none for `SET LOCAL`, `ON COMMIT DROP`, a transaction
   that was rolled back, or a setting that the proxy shows it keeps for each client.
-  The warning reads the SQL, so it does not see what a function, a procedure or a
-  `DO` block does inside.
+  The warning reads the SQL, so it does not see what `EXECUTE`, a function, a procedure
+  or a `DO` block does inside. To find out about the proxy it needs a second connection
+  for a moment, and a full pool can hold back the result for up to 5 seconds. The warning
+  then says that the session may be shared.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:

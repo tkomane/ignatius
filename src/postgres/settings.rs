@@ -233,18 +233,18 @@ pub(super) fn left_behind_note(left: &[Left], known: bool, private: bool) -> Str
     let all = |one: fn(&Left) -> bool| left.iter().all(one);
     let advice = if all(|left| matches!(left, Left::Setting(_) | Left::Role)) {
         "Use SET LOCAL in a transaction."
-    } else if all(|left| *left == Left::TemporaryObject) {
+    } else if all(|left| matches!(left, Left::TemporaryObject(_))) {
         "Use ON COMMIT DROP in a transaction."
-    } else if all(|left| *left == Left::AdvisoryLock) {
+    } else if all(|left| matches!(left, Left::AdvisoryLock(_))) {
         "Use pg_advisory_xact_lock in a transaction."
     } else {
         "Connect directly or through a pool in session mode."
     };
     if known {
-        format!("{subject} can reach other clients of the proxy and be missing here. {advice}")
+        format!("{subject} can reach other clients of the proxy or be missing here. {advice}")
     } else {
         format!(
-            "{subject} may reach other clients and be missing here: a proxy answers, and a \
+            "{subject} may reach other clients or be missing here: a proxy answers, and a \
              second connection to check it got no answer in time. {advice}"
         )
     }

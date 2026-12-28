@@ -1929,6 +1929,7 @@ fn query_command(
         ));
         write_server_notices(err, &outcome.notice_report.unattributed).map_err(io_diagnostic)?;
         write_notice_counts(err, outcome.notice_report.counts).map_err(io_diagnostic)?;
+        write_left_behind(err, &outcome.notice_report).map_err(io_diagnostic)?;
         let outcome = outcome.value?;
         return match outcome {
             interactive::ExportOutcome::Completed(finished) => {

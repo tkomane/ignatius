@@ -71,6 +71,23 @@ fn every_way_to_leave_something_is_recognised() {
             "a temporary object",
         ),
         ("SELECT 1 AS a INTO TEMP t", "a temporary object"),
+        (
+            "CREATE TABLE t AS SELECT set_config('a.b', '1', false)",
+            "a.b",
+        ),
+        (
+            "COPY (SELECT set_config('a.b', '1', false)) TO STDOUT",
+            "a.b",
+        ),
+        (
+            "EXPLAIN ANALYZE SELECT set_config('a.b', '1', false)",
+            "a.b",
+        ),
+        (
+            "EXPLAIN (COSTS off, ANALYZE) SELECT set_config('a.b', '1', false)",
+            "a.b",
+        ),
+        ("SELECT set_config('a.b', '1', not true)", "a.b"),
         ("DECLARE c CURSOR WITH HOLD FOR SELECT 1", "a cursor"),
         ("SELECT pg_advisory_lock(1)", "an advisory lock"),
         (
@@ -114,6 +131,11 @@ fn what_leaves_nothing_is_not_mentioned() {
         "UPDATE t SET work_mem = 1",
         "INSERT INTO temp VALUES (1)",
         "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT set_config('a.b', '1', false) $$",
+        "SELECT set_config('work_mem', '1MB', true::boolean)",
+        "DROP TABLE t",
+        "DEALLOCATE p",
+        "CLOSE ALL",
+        "EXPLAIN (ANALYZE off) SELECT set_config('a.b', '1', false)",
         "EXPLAIN SELECT set_config('a.b', '1', false)",
         "SHOW work_mem",
     ] {
@@ -201,4 +223,62 @@ fn a_chained_transaction_waits_until_the_session_is_idle() {
     assert!(traced.private);
     assert_eq!(words(Some(traced)), ["work_mem"]);
     assert_eq!(trace.take(), None);
+}
+
+#[test]
+fn what_a_transaction_removes_again_does_not_stay() {
+    let commit = ("COMMIT", COMMITTED);
+    let made = [
+        "PREPARE p AS SELECT 1",
+        "CREATE TEMP TABLE IF NOT EXISTS t (a int)",
+        "DECLARE c CURSOR WITH HOLD FOR SELECT 1",
+        "SELECT pg_advisory_lock(1, 2)",
+    ];
+    for (removes, stays) in [
+        ("DEALLOCATE PREPARE P", 3),
+        ("DEALLOCATE ALL", 3),
+        ("DROP TABLE IF EXISTS other, pg_temp.t CASCADE", 3),
+        ("CLOSE c", 3),
+        ("CLOSE ALL", 3),
+        ("SELECT pg_advisory_unlock(1,2)", 3),
+        ("SELECT pg_advisory_unlock_all()", 3),
+        // Others of the same kind.
+        ("DEALLOCATE q", 4),
+        ("DROP TABLE u", 4),
+        ("SELECT pg_advisory_unlock(1)", 4),
+    ] {
+        let inside: Vec<_> = made.into_iter().chain([removes]).collect();
+        assert_eq!(transaction(&inside, commit).1.len(), stays, "{removes}");
+    }
+    // A rollback brings back what was removed after the savepoint.
+    let inside = [
+        "SET work_mem = '1MB'",
+        "SAVEPOINT a",
+        "RESET work_mem",
+        "ROLLBACK TO a",
+    ];
+    assert_eq!(transaction(&inside, commit).1, ["work_mem"]);
+}
+
+#[test]
+fn a_commit_that_fails_takes_everything_back() {
+    let mut trace = SessionTrace::default();
+    trace.ran("BEGIN", OPEN, false);
+    trace.ran("SET work_mem = '1MB'", OPEN, false);
+    trace.ran("PREPARE p AS SELECT 1", OPEN, false);
+    trace.failed_and_idle();
+    assert_eq!(words(trace.take()), ["a prepared statement"]);
+}
+
+#[test]
+fn statements_sent_together_count_when_all_of_them_ran() {
+    for (sql, expected) in [
+        ("SET work_mem = '1MB'; SELECT 1", vec!["work_mem"]),
+        ("SET work_mem = '1MB'; ROLLBACK; SET jit = off", vec!["jit"]),
+        ("BEGIN; SET LOCAL jit = off; COMMIT; SELECT 1", vec![]),
+    ] {
+        let mut trace = SessionTrace::default();
+        trace.ran_together(sql, true, false);
+        assert_eq!(words(trace.take()), expected, "{sql}");
+    }
 }

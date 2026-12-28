@@ -10,7 +10,7 @@
 - **What changed**: `query::session_state` reads each statement that ran and follows the
   transaction it ran in. Once something is certain to stay, the session asks the proxy, as
   it does for the client's own controls, and warns if other clients share the session. The
-  workbench, plain mode, `query`, `analytics` and `runbook` show it. In the JSON on stderr
+  workbench, plain mode, `query`, `analytics` and `runbook` show it, `query --output` included. In the JSON on stderr
   it is `shared_session_warning`. Nothing is refused, and the SQL is sent as before.
 - **Why not false alarms**: there is no warning on a direct connection or a pool in session
   mode, after a rollback, for `SET LOCAL`, or for a setting that the proxy keeps for each
@@ -18,7 +18,10 @@
 - **Other poolers**: Supavisor 2.10.6, PgCat 1.1 and Pgpool-II 4.3.7 were tried.
   [Results](../../support/compatibility.md#connection-poolers).
 - **Still open**:
-  - What a function, a procedure or a `DO` block sets inside is not seen.
+  - What `EXECUTE`, a function, a procedure or a `DO` block sets inside is not seen. The
+    `export` command does not warn.
+  - PgCat resets a `SET` after the transaction. The warning there says that it can reach
+    others or be missing, and only the second happens.
   - A change of `client_encoding` is warned about although PgBouncer keeps it, because
     the driver always asks for UTF-8 and so cannot find out.
   - Odyssey, PgDog and Amazon RDS Proxy were not tried. PgDog's image is on a host that
