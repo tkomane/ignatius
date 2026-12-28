@@ -3501,6 +3501,12 @@ impl Session {
         let sql = self.held_back.for_transaction(read_only);
         self.statement_step(&sql, "opening a transaction for the statement")
             .await?;
+        let opened = Answered {
+            idle: false,
+            committed: false,
+            rolled_back: false,
+        };
+        self.trace_statement("BEGIN", opened, false);
         Ok(true)
     }
 
@@ -3579,16 +3585,24 @@ impl Session {
 
         let mut rows = 0u64;
         let mut seen_columns = false;
+        let mut completed = 0usize;
+        let mut unread = false;
 
-        while let Some(message) = stream.next().await {
-            let message =
-                message.map_err(|err| StreamStop::Server(Box::new(privacy.diagnostic(&err, 1))))?;
+        let ended = loop {
+            let message = match stream.next().await {
+                None => break Ok(rows),
+                Some(Ok(message)) => message,
+                Some(Err(err)) => {
+                    break Err(StreamStop::Server(Box::new(privacy.diagnostic(&err, 1))));
+                }
+            };
             match message {
                 tokio_postgres::SimpleQueryMessage::RowDescription(columns) => {
                     if seen_columns {
                         // A second result set cannot be appended to the first
                         // without inventing a meaning for the join.
-                        return Err(StreamStop::Server(Box::new(
+                        unread = true;
+                        break Err(StreamStop::Server(Box::new(
                             Diagnostic::new(
                                 DiagnosticKind::Usage,
                                 "an export needs a single result set",
@@ -3600,26 +3614,68 @@ impl Session {
                     }
                     seen_columns = true;
                     let names = columns.iter().map(|c| c.name().to_owned()).collect();
-                    sink(StreamEvent::Columns(names)).map_err(StreamStop::Sink)?;
+                    if let Err(error) = sink(StreamEvent::Columns(names)) {
+                        unread = true;
+                        break Err(StreamStop::Sink(error));
+                    }
                 }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
                     let cells = (0..row.len())
                         .map(|i| Cell::from_option(row.get(i)))
                         .collect();
-                    sink(StreamEvent::Row(cells)).map_err(StreamStop::Sink)?;
+                    if let Err(error) = sink(StreamEvent::Row(cells)) {
+                        unread = true;
+                        break Err(StreamStop::Sink(error));
+                    }
                     rows += 1;
                 }
-                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
+                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => completed += 1,
                 _ => {}
             }
-        }
+        };
 
-        if self.lent_by.is_some() {
-            let idle = stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle);
+        if self.lent_by.is_some() && crate::query::session_state::leaves_something(sql) {
             let private = matches!(privacy, QueryPrivacy::Parameterized);
-            self.trace().ran_together(sql, idle, private);
+            let mut failed = ended.is_err() && !unread;
+            let mut finished = !unread;
+            if unread {
+                // The server goes on with what this client no longer reads, and its
+                // end decides what stays.
+                let rest = async {
+                    while let Some(message) = stream.next().await {
+                        match message {
+                            Ok(tokio_postgres::SimpleQueryMessage::CommandComplete(_)) => {
+                                completed += 1;
+                            }
+                            Ok(_) => {}
+                            Err(_) => return true,
+                        }
+                    }
+                    false
+                };
+                let limit = SECOND_CONNECTION_LIMIT;
+                if let Ok(stopped) = tokio::time::timeout(limit, rest).await {
+                    failed = stopped;
+                    finished = true;
+                }
+            }
+            if finished {
+                let transaction = self.transaction_state().await;
+                let idle = transaction == crate::query::result::TransactionState::Autocommit;
+                let ran = if failed { completed } else { usize::MAX };
+                self.trace()
+                    .ran_together(sql, ran, idle && !failed, private);
+                if failed {
+                    self.trace_failure(transaction);
+                }
+            } else {
+                // Still running, so this is only what may stay.
+                let mut trace = self.trace();
+                let idle = !trace.is_open();
+                trace.ran_together(sql, usize::MAX, idle, private);
+            }
         }
-        Ok(rows)
+        ended
     }
 
     /// Binds named values and streams the resulting simple query.

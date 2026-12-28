@@ -72,6 +72,11 @@ fn every_way_to_leave_something_is_recognised() {
         ),
         ("SELECT 1 AS a INTO TEMP t", "a temporary object"),
         (
+            "CREATE TABLE IF NOT EXISTS pg_temp.t (a int)",
+            "a temporary object",
+        ),
+        ("SELECT set_config('a.b', '1', current_user = 't')", "a.b"),
+        (
             "CREATE TABLE t AS SELECT set_config('a.b', '1', false)",
             "a.b",
         ),
@@ -133,6 +138,8 @@ fn what_leaves_nothing_is_not_mentioned() {
         "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT set_config('a.b', '1', false) $$",
         "SELECT set_config('work_mem', '1MB', true::boolean)",
         "DROP TABLE t",
+        "SET transaction_read_only = on",
+        "SET transaction_isolation TO 'serializable'",
         "DEALLOCATE p",
         "CLOSE ALL",
         "EXPLAIN (ANALYZE off) SELECT set_config('a.b', '1', false)",
@@ -242,6 +249,8 @@ fn what_a_transaction_removes_again_does_not_stay() {
         ("CLOSE ALL", 3),
         ("SELECT pg_advisory_unlock(1,2)", 3),
         ("SELECT pg_advisory_unlock_all()", 3),
+        ("DISCARD TEMP", 3),
+        ("DROP TABLE public.t", 4),
         // Others of the same kind.
         ("DEALLOCATE q", 4),
         ("DROP TABLE u", 4),
@@ -278,7 +287,52 @@ fn statements_sent_together_count_when_all_of_them_ran() {
         ("BEGIN; SET LOCAL jit = off; COMMIT; SELECT 1", vec![]),
     ] {
         let mut trace = SessionTrace::default();
-        trace.ran_together(sql, true, false);
+        trace.ran_together(sql, usize::MAX, true, false);
         assert_eq!(words(trace.take()), expected, "{sql}");
     }
+}
+
+#[test]
+fn a_set_back_to_the_start_is_a_reset() {
+    for (set, back) in [
+        ("SET work_mem = '1MB'", "SET work_mem TO DEFAULT"),
+        ("SET work_mem = '1MB'", "SET SESSION work_mem = DEFAULT"),
+        ("SET ROLE a", "SET ROLE NONE"),
+        ("SET ROLE a", "RESET ROLE"),
+        (
+            "SET SESSION AUTHORIZATION a",
+            "SET SESSION AUTHORIZATION DEFAULT",
+        ),
+        ("SET TIME ZONE 'UTC'", "SET TIME ZONE LOCAL"),
+        ("LISTEN a", "UNLISTEN *"),
+    ] {
+        let commit = ("COMMIT", COMMITTED);
+        assert_eq!(transaction(&[set, back], commit).1, [""; 0], "{back}");
+        // On its own it changes what another client may have set.
+        assert_ne!(left(back), "", "{back}");
+    }
+    let one = ["LISTEN a", "LISTEN b", "UNLISTEN a"];
+    let commit = ("COMMIT", COMMITTED);
+    assert_eq!(transaction(&one, commit).1.len(), 1);
+}
+
+#[test]
+fn savepoints_nest_and_can_be_released() {
+    let commit = ("COMMIT", COMMITTED);
+    let inside = [
+        "SAVEPOINT a",
+        "SET work_mem = '1MB'",
+        "SAVEPOINT a",
+        "RELEASE SAVEPOINT a",
+        "ROLLBACK TO a",
+    ];
+    assert_eq!(transaction(&inside, commit).1, [""; 0]);
+    // A closed cursor is not opened again.
+    let inside = [
+        "DECLARE c CURSOR WITH HOLD FOR SELECT 1",
+        "SAVEPOINT a",
+        "CLOSE c",
+        "ROLLBACK TO a",
+    ];
+    assert_eq!(transaction(&inside, commit).1, [""; 0]);
 }

@@ -18,8 +18,8 @@ pub(crate) enum Left {
     /// `RESET ALL` and `DISCARD ALL`.
     EverySetting,
     Role,
-    /// `LISTEN` and `UNLISTEN`.
-    Subscription,
+    /// `LISTEN` and `UNLISTEN`, by the channel.
+    Subscription(String),
     /// By its name, as are the next two.
     PreparedStatement(String),
     TemporaryObject(String),
@@ -46,7 +46,7 @@ impl Left {
             Self::Setting(None) => "a setting".to_owned(),
             Self::EverySetting => "the reset of every setting".to_owned(),
             Self::Role => "the role".to_owned(),
-            Self::Subscription => "the subscription to a channel".to_owned(),
+            Self::Subscription(_) => "the subscription to a channel".to_owned(),
             Self::PreparedStatement(_) => "a prepared statement".to_owned(),
             Self::TemporaryObject(_) => "a temporary object".to_owned(),
             Self::AdvisoryLock(_) => "an advisory lock".to_owned(),
@@ -66,14 +66,18 @@ enum Act {
     Removes(Left),
     RemovesAll(Kinds),
     Savepoint(String),
+    /// `RELEASE`. The savepoint is gone, and what came after it is not.
+    Releases(String),
 }
 
-/// What `DEALLOCATE ALL`, `CLOSE ALL` and `pg_advisory_unlock_all()` remove.
+/// What `DEALLOCATE ALL`, `CLOSE ALL`, `pg_advisory_unlock_all()` and `DISCARD TEMP`
+/// remove.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kinds {
     PreparedStatements,
     Cursors,
     Locks,
+    TemporaryObjects,
 }
 
 impl Kinds {
@@ -83,6 +87,7 @@ impl Kinds {
             (Self::PreparedStatements, Left::PreparedStatement(_))
                 | (Self::Cursors, Left::HeldCursor(_))
                 | (Self::Locks, Left::AdvisoryLock(_))
+                | (Self::TemporaryObjects, Left::TemporaryObject(_))
         )
     }
 }
@@ -91,11 +96,13 @@ impl Act {
     /// Whether a rollback takes it back.
     const fn is_transactional(&self) -> bool {
         match self {
+            // PostgreSQL does not open a closed cursor again.
+            Self::Removes(Left::HeldCursor(_)) => false,
             Self::Leaves(left) | Self::Resets(left) | Self::Removes(left) => {
                 left.is_transactional()
             }
-            Self::RemovesAll(kinds) => matches!(kinds, Kinds::Cursors),
-            Self::Savepoint(_) => true,
+            Self::RemovesAll(kinds) => matches!(kinds, Kinds::TemporaryObjects),
+            Self::Savepoint(_) | Self::Releases(_) => true,
         }
     }
 }
@@ -171,12 +178,22 @@ fn acts(sql: &str) -> Vec<Act> {
     };
     let next_is = |word| rest.first().is_some_and(|piece| piece.is(word));
     let act = match first.text.to_ascii_lowercase().as_str() {
-        "set" => changed_setting(rest).map(Act::Leaves),
+        "set" => changed_setting(rest).map(|left| {
+            if back_to_the_start(&left, rest) {
+                Act::Resets(left)
+            } else {
+                Act::Leaves(left)
+            }
+        }),
         "reset" if next_is("all") => Some(Act::Leaves(Left::EverySetting)),
         "reset" => changed_setting(rest).map(Act::Resets),
+        "discard" if next_is("temp") || next_is("temporary") => {
+            Some(Act::RemovesAll(Kinds::TemporaryObjects))
+        }
         "discard" => next_is("all").then_some(Act::Leaves(Left::EverySetting)),
-        "listen" => Some(Act::Leaves(Left::Subscription)),
-        "unlisten" => Some(Act::Resets(Left::Subscription)),
+        "listen" => Some(Act::Leaves(Left::Subscription(first_name(rest, &[])))),
+        // `*` has no name, and stands for every channel.
+        "unlisten" => Some(Act::Resets(Left::Subscription(first_name(rest, &[])))),
         "prepare" => (!next_is("transaction"))
             .then(|| Act::Leaves(Left::PreparedStatement(first_name(rest, &[])))),
         "deallocate" => Some(if rest.last().is_some_and(|piece| piece.is("all")) {
@@ -203,6 +220,7 @@ fn acts(sql: &str) -> Vec<Act> {
             acts.extend(temporary_object(rest).map(Act::Leaves));
             return acts;
         }
+        "release" => Some(Act::Releases(first_name(rest, &["savepoint"]))),
         "savepoint" => Some(Act::Savepoint(first_name(rest, &[]))),
         "explain" if explain_executes(rest) => return acts_of_calls(&all),
         "select" | "with" | "values" | "insert" | "update" | "delete" | "merge" | "call"
@@ -241,6 +259,10 @@ fn first_name(rest: &[Piece<'_>], skipped: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+fn in_pg_temp(piece: Piece<'_>) -> bool {
+    piece.name().is_some_and(|name| name == "pg_temp")
+}
+
 /// `DROP TABLE [IF EXISTS] a, b`. A temporary object is dropped like any other.
 fn dropped_objects(rest: &[Piece<'_>]) -> Vec<Act> {
     let Some((kind, names)) = rest.split_first() else {
@@ -251,6 +273,10 @@ fn dropped_objects(rest: &[Piece<'_>]) -> Vec<Act> {
     }
     names
         .split(|piece| piece.is(","))
+        // With another schema it is another object.
+        .filter(|name| {
+            !name.iter().any(|piece| piece.is(".")) || name.iter().any(|piece| in_pg_temp(*piece))
+        })
         .map(|name| Act::Removes(Left::TemporaryObject(first_name(name, &["if", "exists"]))))
         .collect()
 }
@@ -301,7 +327,23 @@ fn changed_setting(rest: &[Piece<'_>]) -> Option<Left> {
         name = format!("{name}.{}", part.name()?);
         rest = more;
     }
+    // These belong to the transaction, whichever way they are set.
+    if ["isolation", "read_only", "deferrable"]
+        .iter()
+        .any(|end| name.strip_prefix("transaction_") == Some(end))
+    {
+        return None;
+    }
     Some(Left::setting(&name))
+}
+
+/// Whether `SET` gives back what the server starts with, as `RESET` does.
+fn back_to_the_start(left: &Left, rest: &[Piece<'_>]) -> bool {
+    rest.last().is_some_and(|value| {
+        value.is("default")
+            || *left == Left::Role && value.is("none")
+            || value.is("local") && has(rest, &["time", "zone"])
+    })
 }
 
 fn has(pieces: &[Piece<'_>], words: &[&str]) -> bool {
@@ -326,7 +368,12 @@ fn temporary_object(rest: &[Piece<'_>]) -> Option<Left> {
     let kind = rest.iter().position(|piece| !piece.is_any(BEFORE_TABLE))?;
     let temporary = rest[..kind]
         .iter()
-        .any(|piece| piece.is_any(&["temp", "temporary"]));
+        .any(|piece| piece.is_any(&["temp", "temporary"]))
+        // CREATE TABLE [IF NOT EXISTS] pg_temp.name
+        || rest[kind..]
+            .windows(2)
+            .take(5)
+            .any(|pair| in_pg_temp(pair[0]) && pair[1].is("."));
     if !temporary || has(rest, &["on", "commit", "drop"]) {
         return None;
     }
@@ -411,19 +458,28 @@ fn left_by_set_config(arguments: &[Vec<Piece<'_>>]) -> Option<Left> {
     // Written as `true`, `'t'`, `true::boolean` or `is_local => true`. Anything
     // that has to be worked out counts as false.
     let local = arguments.get(2).is_some_and(|value| {
-        !value.iter().any(|piece| piece.is_any(&["not", "false"]))
-            && value.iter().any(|piece| {
-                piece.is("true")
-                    || piece.literal().is_some_and(|value| {
-                        ["t", "true", "y", "yes", "on", "1"].contains(&&*value.to_ascii_lowercase())
-                    })
-            })
+        let named = value.iter().position(|piece| piece.is_any(&["=>", ":="]));
+        let value = &value[named.map_or(0, |at| at + 1)..];
+        let cast = value.iter().position(|piece| piece.is("::"));
+        matches!(&value[..cast.unwrap_or(value.len())], [value]
+        if value.is("true")
+            || value.literal().is_some_and(|value| {
+                ["t", "true", "y", "yes", "on", "1"]
+                    .contains(&&*value.to_ascii_lowercase())
+            }))
     });
     let name = match arguments.first().map(Vec::as_slice) {
         Some([name]) => name.literal(),
         _ => None,
     };
     (!local).then(|| Left::Setting(name.map(|name| name.to_ascii_lowercase())))
+}
+
+/// Whether any statement in `sql` can leave something.
+pub(crate) fn leaves_something(sql: &str) -> bool {
+    crate::query::split(sql)
+        .iter()
+        .any(|statement| !acts(&statement.text).is_empty())
 }
 
 /// How the server answered a statement.
@@ -462,28 +518,34 @@ impl SessionTrace {
         self.busy = !answered.idle;
         self.private |= private;
         if let Some(name) = rolls_back_to(sql) {
-            let from = self
-                .open
-                .iter()
-                .rposition(|act| matches!(act, Act::Savepoint(made) if *made == name))
-                .map_or(self.open.len(), |at| at + 1);
+            let from = self.savepoint(&name).map_or(self.open.len(), |at| at + 1);
             self.undo(from);
             return;
         }
         if answered.rolled_back {
             self.undo(0);
         } else {
-            self.open.extend(acts(sql));
+            for act in acts(sql) {
+                match act {
+                    Act::Releases(name) => self.release(&name),
+                    act => self.open.push(act),
+                }
+            }
         }
         if answered.idle || answered.committed || answered.rolled_back {
             self.settle();
         }
     }
 
-    /// Notes statements that were sent as one request, and all succeeded. They
+    /// Whether a transaction is open.
+    pub(crate) const fn is_open(&self) -> bool {
+        self.busy
+    }
+
+    /// Notes the first `ran` of the statements that were sent as one request. They
     /// share a transaction where the text does not end it.
-    pub(crate) fn ran_together(&mut self, sql: &str, idle: bool, private: bool) {
-        for statement in crate::query::split(sql) {
+    pub(crate) fn ran_together(&mut self, sql: &str, ran: usize, idle: bool, private: bool) {
+        for statement in crate::query::split(sql).into_iter().take(ran) {
             let first = pieces(&statement.text).first().copied();
             let is = |words: &[&str]| first.is_some_and(|word| word.is_any(words));
             let answered = Answered {
@@ -518,6 +580,24 @@ impl SessionTrace {
         (!left.is_empty()).then_some(Traced { left, private })
     }
 
+    fn savepoint(&self, name: &str) -> Option<usize> {
+        self.open
+            .iter()
+            .rposition(|act| matches!(act, Act::Savepoint(made) if made == name))
+    }
+
+    /// Forgets a savepoint and those made after it.
+    fn release(&mut self, name: &str) {
+        if let Some(at) = self.savepoint(name) {
+            let after = self.open.split_off(at);
+            self.open.extend(
+                after
+                    .into_iter()
+                    .filter(|act| !matches!(act, Act::Savepoint(_))),
+            );
+        }
+    }
+
     fn undo(&mut self, from: usize) {
         let undone = self.open.split_off(from);
         self.open
@@ -532,7 +612,10 @@ impl SessionTrace {
                 // Set and reset in one transaction leaves nothing.
                 Act::Resets(one) => {
                     let before = left.len();
-                    left.retain(|made| *made != one);
+                    let every = one == Left::Subscription(String::new());
+                    left.retain(|made| {
+                        *made != one && !(every && matches!(made, Left::Subscription(_)))
+                    });
                     if left.len() == before {
                         left.push(one);
                     }
@@ -543,7 +626,7 @@ impl SessionTrace {
                     }
                 }
                 Act::RemovesAll(kinds) => left.retain(|made| !kinds.hold(made)),
-                Act::Savepoint(_) => {}
+                Act::Savepoint(_) | Act::Releases(_) => {}
             }
         }
         for one in left {

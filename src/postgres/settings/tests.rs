@@ -163,7 +163,7 @@ fn a_note_names_what_was_left_and_advice_that_fits_it() {
         ),
         // No single way round fits both.
         (
-            vec![setting("work_mem"), Left::Subscription],
+            vec![setting("work_mem"), Left::Subscription("c".to_owned())],
             "work_mem, the subscription to a channel can reach other clients of the proxy or be \
              missing here. Connect directly or through a pool in session mode.",
         ),
