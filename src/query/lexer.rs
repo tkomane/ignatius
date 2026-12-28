@@ -59,11 +59,32 @@ pub(crate) fn trim(text: &str) -> &str {
 
 /// The pieces of `sql`, in order and without gaps.
 pub(crate) fn lexemes(sql: &str) -> impl Iterator<Item = Lexeme> {
+    let bytes = sql.as_bytes();
     let mut at = 0;
+    let mut signs_end = 0;
     std::iter::from_fn(move || {
         (at < sql.len()).then(|| {
-            let found = lexeme(sql, at);
+            let found = if at < signs_end {
+                Lexeme {
+                    kind: Kind::Operator,
+                    start: at,
+                    end: at + 1,
+                    closed: true,
+                }
+            } else {
+                lexeme(sql, at)
+            };
             at = found.end;
+            // The signs an operator gave back are one piece each. Reading on
+            // from every one of them would take quadratic time.
+            if found.kind == Kind::Operator && at > signs_end {
+                signs_end = at;
+                while matches!(bytes.get(signs_end), Some(b'+' | b'-'))
+                    && bytes.get(signs_end..signs_end + 2) != Some(b"--")
+                {
+                    signs_end += 1;
+                }
+            }
             found
         })
     })
@@ -155,8 +176,10 @@ fn named_parameter_end(bytes: &[u8], start: usize) -> Option<usize> {
     }
     let prefix = matches!(
         (&bytes[start + 1..end], &bytes[end..]),
-        ([b'e' | b'E' | b'b' | b'B' | b'x' | b'X'], [b'\'', ..])
-            | ([b'u' | b'U'], [b'&', b'\'' | b'"', ..])
+        (
+            [b'e' | b'E' | b'b' | b'B' | b'x' | b'X' | b'n' | b'N'],
+            [b'\'', ..]
+        ) | ([b'u' | b'U'], [b'&', b'\'' | b'"', ..])
     );
     (!prefix).then_some(end)
 }
@@ -181,7 +204,8 @@ fn string_end(sql: &str, quote: usize) -> Option<usize> {
 }
 
 /// Digits, one point, an exponent, and whatever letters follow: `0x1F`,
-/// `1_000`, `.5e-3`.
+/// `1_000`, `.5e-3`. After a letter a dollar sign belongs to them, as in a
+/// name: PostgreSQL 14 reads `1a$b` as a number and its alias.
 fn number_end(bytes: &[u8], start: usize) -> usize {
     let mut point = bytes[start] == b'.';
     let radix = bytes[start] == b'0'
@@ -189,13 +213,19 @@ fn number_end(bytes: &[u8], start: usize) -> usize {
             .get(start + 1)
             .is_some_and(|b| matches!(b, b'x' | b'X' | b'o' | b'O' | b'b' | b'B'));
     let mut end = start + 1;
+    let mut letters = false;
     while let Some(&byte) = bytes.get(end) {
+        letters |= is_identifier_start(byte);
         match byte {
+            b'$' if letters => {}
             b'.' if !point && bytes.get(end + 1) != Some(&b'.') => point = true,
             b'+' | b'-'
                 if !radix
                     && matches!(bytes[end - 1], b'e' | b'E')
-                    && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) => {}
+                    && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) =>
+            {
+                letters = false;
+            }
             byte if byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80 => {}
             _ => break,
         }

@@ -5,8 +5,11 @@
 
 #![allow(clippy::print_stderr)]
 
+use ignatius::lint::lint_source;
+use ignatius::query::completion::context;
 use ignatius::query::statement_ops::{self as ops, StatementEdit, StatementOpError};
-use ignatius::query::{format_sql, split};
+use ignatius::query::{format_sql, split, tokens};
+use std::time::{Duration, Instant};
 use tokio_postgres::{Client, NoTls, SimpleQueryMessage};
 
 type Rewrite = fn(&str, usize) -> Result<StatementEdit, StatementOpError>;
@@ -76,6 +79,105 @@ fn formatting_a_windows_buffer_never_leaves_the_caret_inside_a_line_break() {
     }
 }
 
+/// Adding or taking out a word moves everything after it, the caret included.
+#[test]
+fn no_rewrite_leaves_the_caret_inside_a_character_or_a_line_break() {
+    const TOGGLES: &[(&str, Rewrite)] = &[
+        ("distinct", ops::toggle_statement_distinct_at),
+        ("limit", ops::toggle_statement_limit_at),
+        ("offset", ops::toggle_statement_offset_at),
+        ("fetch first", ops::toggle_statement_fetch_first_at),
+        ("returning", ops::toggle_statement_returning_at),
+    ];
+    let long = "é😀".repeat(12);
+    let mut tried = 0;
+    for sql in [
+        format!("SELECT '{long}'"),
+        format!("SELECT DISTINCT '{long}'"),
+        format!("SELECT a,\r\n\r\n\r\n\r\n/* {long} */\r\nb FROM t"),
+        format!("SELECT 1 LIMIT 100 /* {long} */"),
+        format!("SELECT 1 OFFSET 100 /* {long} */"),
+        format!("SELECT 1 FETCH FIRST 100 ROWS ONLY /* {long} */"),
+        format!("DELETE FROM t RETURNING * /* {long} */"),
+        format!("SELECT /* {long} */\r\n\r\n   1,\r\n   '{long}'"),
+    ] {
+        let splits = |text: &str, at: usize| {
+            !text.is_char_boundary(at)
+                || (text[..at].ends_with('\r') && text[at..].starts_with('\n'))
+        };
+        for cursor in (0..=sql.len()).filter(|&at| !splits(&sql, at)) {
+            for (name, rewrite) in LAYOUT.iter().chain(TOGGLES) {
+                let Ok(edit) = rewrite(&sql, cursor) else {
+                    continue;
+                };
+                tried += 1;
+                let after = applied(&sql, &edit);
+                let at = edit.cursor;
+                assert!(
+                    !splits(&after, at),
+                    "{name}, {cursor}: caret {at} splits a character or a line break of {after:?}"
+                );
+            }
+        }
+    }
+    assert!(tried > 1_000, "only {tried} rewrites");
+}
+
+/// The editor colours the buffer for every frame, so a long run of one
+/// character may not cost the square of its length.
+#[test]
+fn a_long_run_of_one_piece_is_read_in_linear_time() {
+    for unit in [
+        "+", "-+", "=+-", "'a'\n", "$a", ":a", "1e", "/**/", "é", "(", "\r\n",
+    ] {
+        let sql = format!("SELECT ({}", unit.repeat(40_000 / unit.len()));
+        let start = Instant::now();
+        let _ = tokens(&sql);
+        let _ = ops::minify_statement_at(&sql, 0);
+        let _ = ops::toggle_statement_explain_at(&format!("EXPLAIN {}", &sql[7..]), 0);
+        // Linear work takes milliseconds here, quadratic work half a minute.
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{unit:?} took {:?}",
+            start.elapsed()
+        );
+    }
+    // The signs are still one piece each, up to a comment.
+    let runs = [
+        ("SELECT 1 +-+- 2", "SELECT 1 + -+-2"),
+        ("SELECT 1 +-+--c\n2", "SELECT 1 + -+ --c\n2"),
+    ];
+    for (sql, expected) in runs {
+        assert_eq!(format_sql(sql, 0).expect("formats").text, expected);
+    }
+}
+
+#[test]
+fn the_bound_of_a_slice_still_completes_as_a_name() {
+    let sql = "SELECT a[1:col] FROM t";
+    let at = sql.find("col").expect("present") + 2;
+    let found = context(sql, at);
+    assert_eq!(found.prefix, "co");
+    assert_eq!(&sql[found.replacement], "col");
+}
+
+#[test]
+fn a_leading_wildcard_is_reported_whatever_prefix_the_string_has() {
+    for pattern in ["'%x'", "E'%x'", "N'%x'", "n'%x'", "U&'%x'"] {
+        let report = lint_source(None, &format!("SELECT a FROM t WHERE a LIKE {pattern}"));
+        assert!(
+            format!("{report:?}").contains("leading-wildcard-like"),
+            "{pattern}: {report:?}"
+        );
+    }
+    let plain = lint_source(None, "SELECT a FROM t WHERE a LIKE N'x%'");
+    assert!(!format!("{plain:?}").contains("leading-wildcard-like"));
+}
+
+/// PostgreSQL 14 reads each as a number and an alias, 16 and later as one number.
+/// PostgreSQL 15 refuses both.
+const NUMBERS: &str = "SELECT 0x1F, 1_000";
+
 /// Statements where a comment, a line break or a space decides the meaning.
 const AWKWARD: &[&str] = &[
     "SELECT 'a'\r\n'b' AS x, 'c\\d'",
@@ -85,7 +187,8 @@ const AWKWARD: &[&str] = &[
     "SELECT U&'d!0061t' UESCAPE '!' AS U&\"d!0061t\" UESCAPE '!'",
     "SELECT U&\"d\\0061t\" FROM (SELECT 1 AS dat) AS U&\"t\"",
     "SELECT $é$ -- ;\r\n $é$ AS é, $q$/*$q$ AS \"--\"",
-    "SELECT 2*-3, 2 *-/* c */3, 5 != - 1, -.5e-1, 0x1F, 1_000",
+    "SELECT 2*-3, 2 *-/* c */3, 5 != - 1, -.5e-1",
+    NUMBERS,
     "SELECT - -1 AS n, - ~1 AS m, + @ -1 AS p",
     "SELECT 1--c\r\n, 2/*c*/AS\"b\"",
     "SELECT (ARRAY[1,2,3])[1:2] AS a, (ARRAY[1,2])[ 1 ] AS b",
@@ -109,6 +212,17 @@ async fn server() -> Option<Client> {
         .expect("synthetic fixture accepts a connection");
     tokio::spawn(connection);
     Some(client)
+}
+
+/// The awkward statements that the version of this server accepts.
+async fn awkward(client: &Client) -> Vec<&'static str> {
+    let version = answer(client, "SHOW server_version_num")
+        .await
+        .expect("a server names its version");
+    let refuses_numbers = version.iter().any(|text| text.starts_with("Some(\"15"));
+    let mut statements = AWKWARD.to_vec();
+    statements.retain(|&sql| !(refuses_numbers && sql == NUMBERS));
+    statements
 }
 
 async fn answer(client: &Client, sql: &str) -> Result<Vec<String>, String> {
@@ -137,7 +251,7 @@ async fn awkward_statements_answer_the_same_after_every_layout_rewrite() {
     let Some(client) = server().await else {
         return;
     };
-    for sql in AWKWARD {
+    for sql in awkward(&client).await {
         let expected = answer(&client, sql)
             .await
             .unwrap_or_else(|error| panic!("{sql:?} must be valid: {error}"));
@@ -162,7 +276,7 @@ async fn wrapped_awkward_statements_are_still_accepted_and_keep_their_rows() {
     let Some(client) = server().await else {
         return;
     };
-    for sql in AWKWARD {
+    for sql in awkward(&client).await {
         let rows = split(sql);
         assert_eq!(rows.len(), 1, "{sql:?}");
         let expected = client
@@ -286,6 +400,7 @@ async fn formatting_keeps_what_follows_the_colon_of_an_array_slice_whole() {
             "SELECT (ARRAY[1,2,3])[1:x$y] AS a FROM (SELECT 2 AS x$y) t",
         ),
         ("e'2'", "SELECT (ARRAY[1,2,3])[1:e'2'::int] AS a"),
+        ("N'2'", "SELECT (ARRAY[1,2,3])[1:N'2'::int] AS a"),
         ("E'\\062'", "SELECT (ARRAY[1,2,3])[1:E'\\062'::int] AS a"),
     ];
     for (piece, sql) in slices {
@@ -306,5 +421,24 @@ async fn formatting_keeps_what_follows_the_colon_of_an_array_slice_whole() {
             Ok(&expected),
             "{sql:?} became {after:?}"
         );
+    }
+}
+
+/// PostgreSQL 14 reads the letters after a number as its alias, up to and with
+/// a dollar sign. Later versions refuse them, and must go on refusing them.
+#[tokio::test]
+async fn letters_run_onto_a_number_stay_with_it() {
+    let statements = [("1a$b", "SELECT 1a$b"), (".5é$1", "SELECT .5é$1")];
+    for (piece, sql) in statements {
+        let after = format_sql(sql, 0).expect("formats").text;
+        assert!(after.contains(piece), "{sql:?} became {after:?}");
+    }
+    let Some(client) = server().await else {
+        return;
+    };
+    for (_, sql) in statements {
+        let expected = answer(&client, sql).await.ok();
+        let after = format_sql(sql, 0).expect("formats").text;
+        assert_eq!(answer(&client, &after).await.ok(), expected, "{after:?}");
     }
 }
