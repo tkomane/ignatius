@@ -77,6 +77,16 @@ fn wrap_statement_in_cte_preserves_leading_comments_and_rejects_writes_or_existi
 }
 
 #[test]
+fn a_statement_that_ends_in_a_character_longer_than_a_byte_is_copied() {
+    for name in ["café", "日本", "😀"] {
+        let sql = format!("SELECT 1;\nSELECT *\nFROM {name}");
+        let copied = extract_statement_for_copy(&sql, sql.len()).expect("extract");
+        assert_eq!(copied.text, format!("SELECT *\nFROM {name}"));
+        assert_eq!((copied.start_line, copied.end_line), (2, 3));
+    }
+}
+
+#[test]
 fn extract_statement_for_copy_includes_semicolon_lines_and_enforces_one_mib() {
     let sql = "SELECT 1;\nSELECT id,\n  name\nFROM users;\nSELECT 3;";
     let cursor = sql.find("name").unwrap();
