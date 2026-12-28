@@ -1422,6 +1422,7 @@ fn every_test_that_can_ask_for_a_server_is_in_the_postgresql_jobs() {
             .env("PATH", format!("{}:{path}", folder.path().display()))
             .env("ASKED", folder.path().join("asked"))
             .env("SAYS", says)
+            .env("IGNATIUS_PG_VERSION", "17")
             .output()
             .expect("run the step")
             .status
@@ -1435,7 +1436,10 @@ fn every_test_that_can_ask_for_a_server_is_in_the_postgresql_jobs() {
             "skipping: IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI is not set",
             true,
         ),
-        ("skipping: ssl_groups needs PostgreSQL 18", true),
+        (
+            "skipping: ssl_groups needs PostgreSQL 18, and this server is 170012.",
+            true,
+        ),
     ] {
         assert_eq!(run(says), passes, "{says}");
     }

@@ -107,6 +107,43 @@ fn begin_atomic_opens_a_body_only_in_a_routine() {
 }
 
 #[test]
+fn the_actions_of_a_rule_are_one_statement() {
+    let next = "SELECT 'after'";
+    for rule in [
+        "CREATE RULE r AS ON INSERT TO t DO ALSO (INSERT INTO a VALUES (1); DELETE FROM b)",
+        "create or replace /* ; */ rule r as on update to t\ndo instead ( -- ;\n;; select (1);\nnotify c;\n)",
+        "CREATE RULE \"_RETURN\" AS ON SELECT TO t DO INSTEAD (SELECT ';)' AS a;)",
+        // A condition in parentheses, and a column whose name is the keyword.
+        "CREATE RULE r AS ON DELETE TO t WHERE (old.do IN (1, 2)) DO (SELECT 1; SELECT 2)",
+        "CREATE RULE r AS ON DELETE TO t DO INSTEAD NOTHING",
+        "CREATE RULE r AS ON DELETE TO t DO DELETE FROM a WHERE b = (old.b)",
+    ] {
+        assert_eq!(texts(&format!("{rule}; {next};")), [rule, next]);
+    }
+    let open = split("CREATE RULE r AS ON DELETE TO t DO (SELECT 1; SELECT 2;");
+    assert_eq!(open.len(), 1);
+    assert!(!open[0].terminated, "the actions are not closed yet");
+}
+
+#[test]
+fn parentheses_hold_statements_only_in_a_rule() {
+    for (sql, count) in [
+        ("SELECT (1; SELECT 2", 2),
+        ("CREATE TABLE rule (a int; SELECT 2", 2),
+        ("ALTER RULE r ON t RENAME TO (s; SELECT 2", 2),
+        ("CREATE \"rule\" (a; SELECT 2", 2),
+        // What follows a rule is read from its beginning again.
+        (
+            "CREATE RULE r AS ON DELETE TO t DO (SELECT 1; SELECT 2); DROP TABLE t; \
+             CREATE RULE s AS ON DELETE TO t DO (SELECT 1; SELECT 2)",
+            3,
+        ),
+    ] {
+        assert_eq!(texts(sql).len(), count, "{sql}");
+    }
+}
+
+#[test]
 fn tagged_dollar_quotes_are_matched_by_tag() {
     let sql = "DO $body$ BEGIN PERFORM 1; END $body$;";
     assert_eq!(texts(sql).len(), 1);

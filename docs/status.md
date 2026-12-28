@@ -54,17 +54,8 @@ Also missing, without a task of their own:
 ## Known gaps
 
 What PostgreSQL features, settings and platforms are supported is in
-[compatibility](support/compatibility.md), with the limits of each command. The gaps
-below were found while fixing something else and are still open. Each links to the entry
-that found it.
-
-**Commands**
-
-- A `CREATE RULE` with several actions in parentheses is split at their semicolons and
-  fails.
-  [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
-
-**Project**
+[compatibility](support/compatibility.md), with the limits of each command. The gap
+below was found while fixing something else and is still open.
 
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
   does not require them for a merge. The owner has decided to add them to the ruleset.
