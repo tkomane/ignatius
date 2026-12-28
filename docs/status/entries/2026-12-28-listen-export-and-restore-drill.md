@@ -16,6 +16,7 @@
   - A drill listens for `Ctrl+C` from before it creates the database to the end of its
     cleanup. It ends `pg_restore` and drops the database. The drop checks the `oid` that was
     read after the creation, so another database with that name is left alone.
+    A database that somebody renamed or replaced during the drill is named as that.
 - **Found beside it and fixed too**: 13 other commands that write a report noticed a bad
   `--output` path only after their work: `profile-routine`, `profile-queries`,
   `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `maintain progress`, `activity`,
@@ -26,6 +27,8 @@
 - **Still open**:
   - `r` on the workbench's pub/sub screen adds everything received so far again on each
     press, and that screen does not say when it dropped notifications beyond 500.
+  - `DROP DATABASE` takes a name, not an `oid`. A swap in the moment between the check and
+    the drop would not be seen.
   - A client that is killed, or loses its terminal, can still leave the scratch database.
   - While a stalled reader blocks the output, `Ctrl+C` is noticed when it reads again.
 - **Verification**: recorded in the pull request.

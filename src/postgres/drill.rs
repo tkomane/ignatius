@@ -90,22 +90,50 @@ pub async fn database_oid(client: &Client, name: &str) -> Result<Option<u32>, Di
         })
 }
 
+/// What became of the scratch database when a drill wanted to drop it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScratchDrop {
+    /// This drill dropped it.
+    Dropped,
+    /// Another session dropped it before. The name may belong to a new database.
+    Gone {
+        /// Whether another database has the name now.
+        name_reused: bool,
+    },
+    /// Another session gave it this name, so it was left alone.
+    Renamed(String),
+}
+
 /// Terminates connections to a scratch database and drops it.
 ///
-/// `oid` is the database that the drill created. Another one that has the name
-/// by now is left alone, and one that is gone needs nothing.
-pub async fn drop_database(client: &Client, name: &str, oid: u32) -> Result<(), Diagnostic> {
-    match database_oid(client, name).await? {
-        None => return Ok(()),
-        Some(found) if found == oid => {}
-        Some(_) => {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                "another database has the name of the scratch database now, so nothing was dropped",
-                "dropping the restore drill scratch database",
-            )
-            .likely_cause("somebody dropped or renamed it during the drill and reused its name")
-            .next_action("look at that database before you drop it yourself"));
+/// `oid` is the database that the drill created. Only that one is dropped, and
+/// only while it still has its name.
+pub async fn drop_database(
+    client: &Client,
+    name: &str,
+    oid: u32,
+) -> Result<ScratchDrop, Diagnostic> {
+    let own = client
+        .query_opt(
+            "SELECT datname::text FROM pg_catalog.pg_database WHERE oid = $1",
+            &[&oid],
+        )
+        .await
+        .map_err(|error| from_query_error(&error, 1))?;
+    let current: Option<String> = own.map(|row| row.try_get(0)).transpose().map_err(|error| {
+        Diagnostic::new(
+            DiagnosticKind::Internal,
+            format!("database name probe returned an unexpected type: {error}"),
+            "identifying the scratch database",
+        )
+    })?;
+    match current {
+        Some(current) if current == name => {}
+        Some(current) => return Ok(ScratchDrop::Renamed(current)),
+        None => {
+            return Ok(ScratchDrop::Gone {
+                name_reused: database_exists(client, name).await?,
+            });
         }
     }
     client
@@ -128,7 +156,8 @@ pub async fn drop_database(client: &Client, name: &str, oid: u32) -> Result<(), 
             "another session connected to the scratch database while it was being dropped",
         )
         .next_action("re-run the drill with --keep, inspect the database, and drop it manually")
-    })
+    })?;
+    Ok(ScratchDrop::Dropped)
 }
 
 /// Counts user relations in the current database.

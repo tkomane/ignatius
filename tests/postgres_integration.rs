@@ -16602,37 +16602,25 @@ fn a_drill_drops_the_database_it_created_and_not_one_with_the_same_name() {
     let name = format!("ignatius_drill_identity_{}", fx.session.info().backend_pid);
     let session = &fx.session;
     fx.block_on(async {
-        session.drill_create_database(&name).await.expect("create");
-        let first = session.drill_database_oid(&name).await.expect("oid");
-        let first = first.expect("the database exists");
-        session
-            .drill_drop_database(&name, first)
-            .await
-            .expect("drop");
-        assert_eq!(session.drill_database_oid(&name).await.expect("oid"), None);
-        // Gone already, which is what a cleanup wants.
-        session
-            .drill_drop_database(&name, first)
-            .await
-            .expect("nothing to do");
+        use ignatius::postgres::drill::ScratchDrop;
 
-        session
-            .drill_create_database(&name)
-            .await
-            .expect("create again");
-        let second = session.drill_database_oid(&name).await.expect("oid");
-        let refused = session.drill_drop_database(&name, first).await;
-        let kept = session.drill_database_oid(&name).await.expect("oid");
-        session
-            .drill_drop_database(&name, second.expect("the database exists"))
-            .await
-            .expect("clean up");
-        assert!(
-            refused
-                .expect_err("refused")
-                .headline
-                .contains("another database")
-        );
+        let identity = async || {
+            let oid = session.drill_database_oid(&name).await.expect("oid");
+            oid.expect("the database exists")
+        };
+        let drop = async |oid| session.drill_drop_database(&name, oid).await.expect("drop");
+
+        session.drill_create_database(&name).await.expect("create");
+        let first = identity().await;
+        assert_eq!(drop(first).await, ScratchDrop::Dropped);
+        assert_eq!(drop(first).await, ScratchDrop::Gone { name_reused: false });
+
+        session.drill_create_database(&name).await.expect("again");
+        let second = identity().await;
+        let refused = drop(first).await;
+        let kept = identity().await;
+        assert_eq!(drop(second).await, ScratchDrop::Dropped);
+        assert_eq!(refused, ScratchDrop::Gone { name_reused: true });
         assert_eq!(kept, second);
     });
 }

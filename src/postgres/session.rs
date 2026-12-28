@@ -1686,7 +1686,11 @@ impl Session {
 
     /// Terminates connections to a scratch database and drops it, if the name
     /// still belongs to the database with this identity.
-    pub async fn drill_drop_database(&self, name: &str, oid: u32) -> Result<(), Diagnostic> {
+    pub async fn drill_drop_database(
+        &self,
+        name: &str,
+        oid: u32,
+    ) -> Result<crate::postgres::drill::ScratchDrop, Diagnostic> {
         crate::postgres::drill::drop_database(&self.client, name, oid).await
     }
 

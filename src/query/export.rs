@@ -108,9 +108,20 @@ impl Export {
     }
 
     /// Proves that the export can be written, before CLI work whose result a bad
-    /// path would lose. It makes the partial file and removes it again.
+    /// path would lose. It makes the partial file, and folders that are missing,
+    /// and removes them again.
     pub(crate) fn check_writable(destination: &Path, force: bool) -> Result<(), Diagnostic> {
-        Self::create(destination, force)?.discard_empty()
+        let missing: Vec<&Path> = destination
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists())
+            .collect();
+        let checked = Self::create(destination, force).and_then(Self::discard_empty);
+        for folder in missing {
+            // Only an empty folder goes. One that somebody uses by now stays.
+            let _ = fs::remove_dir(folder);
+        }
+        checked
     }
 
     /// Opens an export, saying what the reader can actually do about a refusal.

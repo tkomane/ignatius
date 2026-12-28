@@ -4137,19 +4137,33 @@ impl Drill<'_> {
         };
 
         if crate::drill::should_drop(report.outcome, self.args.keep, self.args.drop_on_failure) {
-            match self.drop_scratch(&scratch, false, err).await {
-                Ok(()) => report.scratch_kept = false,
-                Err(error) => {
-                    report.outcome = crate::drill::DrillOutcome::Failed;
-                    let reason = crate::drill::bounded(
-                        &format!("{error}; the scratch database was left in place"),
-                        crate::drill::MAX_FAILURE_CHARS,
-                    );
-                    report.failure = Some(match report.failure.take() {
-                        Some(existing) => format!("{existing}; {reason}"),
-                        None => reason,
-                    });
+            use crate::postgres::drill::ScratchDrop;
+
+            let name = &scratch.name;
+            let trouble = match self.drop_scratch(&scratch, false, err).await {
+                Ok(ScratchDrop::Dropped | ScratchDrop::Gone { name_reused: false }) => {
+                    report.scratch_kept = false;
+                    None
                 }
+                Ok(ScratchDrop::Gone { name_reused: true }) => {
+                    report.scratch_kept = false;
+                    Some(format!(
+                        "another session dropped the scratch database, and another database has \
+                         the name {name} now, which was left alone"
+                    ))
+                }
+                Ok(ScratchDrop::Renamed(to)) => Some(format!(
+                    "another session renamed the scratch database to {to}, so it was not dropped"
+                )),
+                Err(error) => Some(format!("{error}; the scratch database was left in place")),
+            };
+            if let Some(trouble) = trouble {
+                report.outcome = crate::drill::DrillOutcome::Failed;
+                let reason = crate::drill::bounded(&trouble, crate::drill::MAX_FAILURE_CHARS);
+                report.failure = Some(match report.failure.take() {
+                    Some(existing) => format!("{existing}; {reason}"),
+                    None => reason,
+                });
             }
         }
         report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -4323,7 +4337,7 @@ impl Drill<'_> {
         scratch: &ScratchDatabase,
         stopped: bool,
         err: &mut impl Write,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<crate::postgres::drill::ScratchDrop, Diagnostic> {
         let mut again = interrupts()?;
         let mut announced = stopped;
         let mut dropping = std::pin::pin!(async {
@@ -4357,19 +4371,37 @@ impl Drill<'_> {
         scratch: &ScratchDatabase,
         err: &mut impl Write,
     ) -> Diagnostic {
+        use crate::postgres::drill::ScratchDrop;
+
         let name = &scratch.name;
         if self.args.keep {
             return drill_stopped(format!(
-                "the restore drill was stopped, and --keep left the scratch database {name}, which \
-                 may hold only a part of the archive"
+                "the restore drill was stopped. With --keep it did not drop its scratch database \
+                 {name}, which may hold only a part of the archive"
             ))
-            .next_action(drop_by_hand(name));
+            .next_action(format!(
+                "look at the database first, and {}",
+                drop_by_hand(name)
+            ));
         }
         say_dropping(name, err);
         match self.drop_scratch(scratch, true, err).await {
-            Ok(()) => drill_stopped(format!(
+            Ok(ScratchDrop::Dropped) => drill_stopped(format!(
                 "the restore drill was stopped, and its scratch database {name} was dropped"
             )),
+            Ok(ScratchDrop::Gone { name_reused: false }) => drill_stopped(format!(
+                "the restore drill was stopped, and another session had removed its scratch \
+                 database {name} already"
+            )),
+            Ok(ScratchDrop::Gone { name_reused: true }) => drill_stopped(format!(
+                "the restore drill was stopped. Another session had removed its scratch database, \
+                 and another database has the name {name} now, which was left alone"
+            )),
+            Ok(ScratchDrop::Renamed(to)) => drill_stopped(format!(
+                "the restore drill was stopped, but another session renamed its scratch database \
+                 {name} to {to}, so it is still there"
+            ))
+            .next_action(drop_by_hand(&to)),
             Err(error) => Diagnostic::new(
                 error.kind,
                 format!(
@@ -5522,10 +5554,11 @@ fn run_listen(
             crate::postgres::session::connect(&target, std::time::Duration::from_secs(30)).await?;
         session.keep_notifications(LISTEN_BACKLOG);
         session.listen_channel(channel).await?;
+        // Only now, so that a refused login leaves an earlier file as it was. A
+        // pipe without a reader waits here, where Ctrl+C still ends the client.
+        let mut sink = NotificationSink::open(args)?;
         // From here on, Ctrl+C must not throw away what has arrived.
         let mut ctrl_c = interrupts()?;
-        // Only now, so that a refused login leaves an earlier file as it was.
-        let mut sink = NotificationSink::open(args)?;
         writeln!(
             err,
             "Listening on channel \"{}\" (timeout: {}s)...",
@@ -7310,6 +7343,9 @@ fn run_docs(
         )
         .likely_cause("the output file already exists")
         .next_action("pass --force to replace it"));
+    }
+    if let Some(destination) = args.output.as_deref() {
+        crate::query::export::check_replaceable(destination)?;
     }
     require_writable_report(args.output.as_deref(), "writing schema documentation")?;
     let loaded = config::load(paths)?;

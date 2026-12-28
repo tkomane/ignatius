@@ -1355,7 +1355,9 @@ cancel the command, then waits for its answer:
 
 `Ctrl+C` during `restore-drill` ends `pg_restore` and drops the scratch database,
 then exits `8`. It drops only the database that this run created, which it knows
-by its identity and not only by its name. With `--keep` it stays, half restored.
+by its identity and not only by its name. When another session renamed that
+database, it stays and the message gives its new name. With `--keep` it stays, half
+restored.
 A second `Ctrl+C` stops waiting for the drop. When the drop is not confirmed, the
 message names the database and the statement that drops it. A client that is
 killed, or that loses its terminal, can still leave the database behind.
