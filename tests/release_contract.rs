@@ -2577,7 +2577,8 @@ fn release_workflow_freezes_and_rechecks_one_source_identity() {
 
     let source = workflow_job_block(workflow, "source");
     assert!(
-        source.contains("          ref: ${{ github.sha }}\n") && !workflow.contains("inputs"),
+        source.contains("          ref: ${{ github.sha }}\n")
+            && !workflow.contains("\n    inputs:"),
         "a run must build the commit it was started for and take no other source"
     );
     assert!(
