@@ -8,8 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The checks that hold a merge, by the ruleset of `main` or, for the security audit and
-/// PostgreSQL 15 to 17, by the rule of the project. GitHub itself gives one more, `CodeQL`.
+/// The checks that hold a merge, by the ruleset of `main`. GitHub itself gives one more,
+/// `CodeQL`.
 const REQUIRED: [&str; 20] = [
     "Analyze (actions)",
     "Analyze (python)",

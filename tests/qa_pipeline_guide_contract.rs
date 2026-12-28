@@ -297,6 +297,77 @@ fn main_and_the_weekly_run_start_the_jobs_that_the_page_says() {
     assert_eq!(left_out, ["Test on macOS"]);
 }
 
+/// Every living page that could say what GitHub requires. Dated entries stay as they are.
+fn pages() -> Vec<String> {
+    let mut pages = [
+        "README.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "docs/status.md",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for folder in ["docs/operations", "docs/security"] {
+        for entry in std::fs::read_dir(repository(folder)).expect("a folder") {
+            let name = entry.expect("a page").file_name();
+            pages.push(format!("{folder}/{}", name.to_string_lossy()));
+        }
+    }
+    pages.retain(|page| Path::new(page).extension().is_some_and(|end| end == "md"));
+    pages
+}
+
+/// Paragraphs, list items and rows of a table, each on one line.
+fn statements(text: &str) -> Vec<String> {
+    let mut statements = vec![String::new()];
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("- ") || line.starts_with('|') {
+            statements.push(String::new());
+        }
+        let last = statements.last_mut().expect("a statement");
+        last.push_str(line);
+        last.push_str(if line.is_empty() { "" } else { " " });
+    }
+    statements
+}
+
+/// `main` requires every job of a pull request and GitHub's own `CodeQL`. The ruleset is a
+/// setting, which no test can read, so a new job fails here until somebody has asked for it.
+#[test]
+fn the_documents_call_every_check_of_a_pull_request_required() {
+    let mut checks = jobs_of("pull_request");
+    checks.push("CodeQL".to_owned());
+    let verification = read("docs/operations/verification.md");
+    let rule = statements(&verification)
+        .into_iter()
+        .find(|statement| statement.starts_with("The `main` ruleset"))
+        .expect("what the ruleset requires");
+    assert_eq!(
+        counts(&rule),
+        [checks.len()],
+        "add the job to the ruleset of `main` first, then correct: {rule}"
+    );
+    for row in table(&verification, "| Gate | Command | Blocking |") {
+        let runs_there = row[1].contains("in CI");
+        assert!(!runs_there || row[2].starts_with("Yes"), "{row:?}");
+    }
+
+    let denials = [
+        "not required",
+        "not yet required",
+        "not require",
+        "not block",
+    ];
+    for page in pages() {
+        for statement in statements(&read(&page)) {
+            let named = checks.iter().find(|check| statement.contains(*check));
+            let denied = denials.iter().any(|denial| statement.contains(denial))
+                || (statement.contains("ruleset") && statement.contains("pending"));
+            assert!(!denied || named.is_none(), "{page}: {statement}");
+        }
+    }
+}
+
 /// Each file is in the table once, and the table says of the right ones that a person
 /// starts them.
 #[test]
