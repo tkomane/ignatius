@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+## [0.1.0-rc.3]
+
+28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.
+
 - Fixed: `Ctrl+C` right after `query --output` had made its `.partial` file could end the client there, without the message and exit `9` of an interrupted export. The statement is now cancelled and the partial file is named, as later in the export.
 - Fixed: In `query` and plain mode, a `Ctrl+C` that reached the server between two steps of a statement, such as the check before one with parameters, stopped nothing, and later presses did not help. PostgreSQL is now asked again every second until the statement ends.
 - Fixed: `Ctrl+C` just before `ignatius backup` started `pg_dump` could leave an empty `.partial` file, which the next backup asked you to remove. The backup now removes it, and exits `8`. A `Ctrl+C` that ends `pg_dump` at once is no longer reported as an error of `pg_dump`.
