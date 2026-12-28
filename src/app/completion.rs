@@ -117,16 +117,33 @@ impl CatalogStatus {
         }
     }
 
+    /// Whether the active snapshot hit a catalog bound and is incomplete.
+    #[must_use]
+    pub fn is_truncated(&self) -> bool {
+        self.catalog().is_some_and(|catalog| catalog.truncated)
+    }
+
     /// A short status sentence for the menu.
     #[must_use]
     pub fn message(&self) -> String {
         match self {
             Self::NotLoaded => "Schema snapshot not loaded yet".to_owned(),
             Self::Loading { .. } => "Loading schema snapshot".to_owned(),
-            Self::Ready { loaded_at, .. } => {
-                format!("Schema snapshot loaded at {loaded_at}; reload objects to refresh")
+            Self::Ready { catalog, loaded_at } => {
+                if catalog.truncated {
+                    format!(
+                        "Schema snapshot truncated at catalog bound ({loaded_at}); reload objects to refresh"
+                    )
+                } else {
+                    format!("Schema snapshot loaded at {loaded_at}; reload objects to refresh")
+                }
             }
             Self::Deferred { reason, previous } => match previous {
+                Some(cached) if cached.catalog.truncated => format!(
+                    "{} Truncated snapshot from {}.",
+                    reason.message(),
+                    cached.loaded_at
+                ),
                 Some(cached) => format!("{} Snapshot from {}.", reason.message(), cached.loaded_at),
                 None => reason.message(),
             },

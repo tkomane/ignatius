@@ -542,6 +542,9 @@ pub struct ClusterReport {
     pub truncated_tablespaces: bool,
     /// True when more than [`MAX_FDWS`] foreign data wrappers existed.
     pub truncated_fdws: bool,
+    /// True when more than [`MAX_FOREIGN_SERVERS`] foreign servers existed.
+    #[serde(default)]
+    pub truncated_foreign_servers: bool,
     /// True when the connected role lacked privilege to inspect `pg_hba_file_rules`.
     pub hba_access_restricted: bool,
 }
@@ -603,8 +606,14 @@ impl ClusterReport {
             self.fdws.truncate(MAX_FDWS);
             self.truncated_fdws = true;
         }
+        let mut remaining_servers = MAX_FOREIGN_SERVERS;
         for fdw in &mut self.fdws {
             fdw.servers.sort_by(|a, b| a.name.cmp(&b.name));
+            if fdw.servers.len() > remaining_servers {
+                fdw.servers.truncate(remaining_servers);
+                self.truncated_foreign_servers = true;
+            }
+            remaining_servers = remaining_servers.saturating_sub(fdw.servers.len());
             for server in &mut fdw.servers {
                 server.options = mask_options(&server.options);
             }
@@ -631,6 +640,7 @@ impl ClusterReport {
             truncated_extensions: self.truncated_extensions,
             truncated_tablespaces: self.truncated_tablespaces,
             truncated_fdws: self.truncated_fdws,
+            truncated_foreign_servers: self.truncated_foreign_servers,
             hba_access_restricted: self.hba_access_restricted,
         }
     }
@@ -744,7 +754,7 @@ impl ClusterReport {
         out.push_str("==============================================\n\n");
         let _ = writeln!(
             out,
-            "Summary: settings={} (non-default={}, pending_restart={}) | hba={} (flagged={}, critical={}, restricted={}) | extensions={} (upgradable={}) | tablespaces={} | fdws={} (servers={})",
+            "Summary: settings={} (non-default={}, pending_restart={}) | hba={} (flagged={}, critical={}, restricted={}) | extensions={} (upgradable={}) | tablespaces={} | fdws={} (servers={}{})",
             self.settings.len(),
             self.non_default_settings_count(),
             self.pending_restart_count(),
@@ -757,6 +767,11 @@ impl ClusterReport {
             self.tablespaces.len(),
             self.fdws.len(),
             server_count,
+            if self.truncated_foreign_servers {
+                ", truncated"
+            } else {
+                ""
+            },
         );
         if modified_only || normalize_filter(filter).is_some() {
             let _ = writeln!(
@@ -1090,7 +1105,16 @@ impl ClusterReport {
         out.push_str("\n");
 
         if !visible_servers.is_empty() {
-            let _ = writeln!(out, "-- Foreign Servers ({}) --", visible_servers.len());
+            let _ = writeln!(
+                out,
+                "-- Foreign Servers ({}{}) --",
+                visible_servers.len(),
+                if self.truncated_foreign_servers {
+                    ", truncated"
+                } else {
+                    ""
+                }
+            );
             let _ = writeln!(
                 out,
                 "{:<20}  {:<16}  {:<14}  {:<12}  {:<10}  OPTIONS",

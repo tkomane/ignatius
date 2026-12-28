@@ -387,8 +387,7 @@ fn a_command_that_reads_the_catalogue_has_a_fixed_limit() {
         ],
         vec!["diff", uri, "--source-schema", "public", "--target2", uri],
         vec!["docs", uri],
-        // Without a schema it fails on a table that has no TOAST relation.
-        vec!["growth", uri, "--schema", "none"],
+        vec!["growth", uri],
         vec!["migrate", "status", uri, "--dir", migrations],
         vec!["migrate", "plan", uri, "--dir", migrations],
         vec!["migrate", "verify", uri, "--dir", migrations],

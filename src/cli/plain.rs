@@ -506,12 +506,7 @@ pub fn run(
                     prefix.as_deref(),
                     effective_namespace,
                 );
-                write_plain_completion(
-                    err,
-                    &result,
-                    catalog.is_some(),
-                    completion_catalog.is_none(),
-                );
+                write_plain_completion(err, &result, catalog, completion_catalog.is_none());
                 pending_completion = Some(result);
                 continue;
             }
@@ -881,7 +876,7 @@ fn connect_or_ask(
 fn write_plain_completion(
     err: &mut impl std::io::Write,
     result: &crate::query::completion::CompletionResult,
-    catalog_ready: bool,
+    catalog: Option<&crate::query::completion::CompletionCatalog>,
     catalog_deferred: bool,
 ) {
     writeln!(
@@ -893,8 +888,15 @@ fn write_plain_completion(
         result.total_count
     )
     .ok();
-    if catalog_ready {
+    if let Some(catalog) = catalog {
         writeln!(err, "Candidates come from one local schema snapshot.").ok();
+        if catalog.truncated {
+            writeln!(
+                err,
+                "The snapshot is incomplete, because the database has more names than it holds."
+            )
+            .ok();
+        }
     } else if catalog_deferred {
         writeln!(
             err,

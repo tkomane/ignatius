@@ -5895,6 +5895,9 @@ pub(crate) fn render_wal_observability(
     let keys_height = hint_rows_height(&keys, inner.height, 10);
 
     let report_opt = state.report.as_ref();
+    let databases_cut = report_opt.is_some_and(|r| r.truncated_databases);
+    let databases_label =
+        OverlayTab::at_least(report_opt.map_or(0, |r| r.databases.len()), databases_cut);
     let commits_cnt = report_opt.map_or(0, |r| r.total_commits());
     let rollbacks_cnt = report_opt.map_or(0, |r| r.total_rollbacks());
     let rollback_pct = report_opt.map_or(0.0, |r| r.aggregate_rollback_ratio());
@@ -5924,7 +5927,12 @@ pub(crate) fn render_wal_observability(
         &mut capsules,
         presentation,
         "COMMITS: ",
-        format!("{commits_cnt}"),
+        // The sum of the databases that were read.
+        if databases_cut {
+            format!("{commits_cnt}+")
+        } else {
+            commits_cnt.to_string()
+        },
         Token::Text,
     );
     push_kv_capsule(
@@ -5994,11 +6002,7 @@ pub(crate) fn render_wal_observability(
     render_overlay_tabs(
         &[
             OverlayTab::new("Checkpoints & WAL", "WAL"),
-            OverlayTab::counted(
-                "Transactions & XID Freeze",
-                "XID Freeze",
-                report_opt.map_or(0, |r| r.databases.len()),
-            ),
+            OverlayTab::counted("Transactions & XID Freeze", "XID Freeze", databases_label),
             OverlayTab::counted(
                 "Replication & Standbys",
                 "Standbys",
@@ -6660,12 +6664,16 @@ pub(crate) fn render_connection_pool(
     let waiting_missing = report_opt
         .and_then(|r| crate::telemetry::missing::reason(&r.not_available, "waiting_clients"));
     let wait_clients_cnt = report_opt.map_or(0, |r| r.waiting_clients.len());
-    let wait_label = known(
-        waiting_missing
-            .is_none()
-            .then(|| wait_clients_cnt.to_string()),
+    let wait_label = known(waiting_missing.is_none().then(|| {
+        OverlayTab::at_least(
+            wait_clients_cnt,
+            report_opt.is_some_and(|r| r.truncated_waiting_clients),
+        )
+    }));
+    let pools_label = OverlayTab::at_least(
+        report_opt.map_or(0, |r| r.pools.len()),
+        report_opt.is_some_and(|r| r.truncated_pools),
     );
-    let pools_cnt = report_opt.map_or(0, |r| r.pools.len());
 
     let sat_token = match saturation {
         None => Token::Text,
@@ -6748,7 +6756,7 @@ pub(crate) fn render_connection_pool(
         &mut capsules,
         presentation,
         "POOLS: ",
-        format!("{pools_cnt}"),
+        pools_label.clone(),
         Token::Text,
     );
     let capsule_rows = capsules.rows(
@@ -6778,7 +6786,7 @@ pub(crate) fn render_connection_pool(
 
     render_overlay_tabs(
         &[
-            OverlayTab::counted("Pool Allocations & Queues", "Pools", pools_cnt),
+            OverlayTab::counted("Pool Allocations & Queues", "Pools", pools_label),
             OverlayTab::new("Server Connections & Saturation", "Servers"),
             OverlayTab::counted("Client Wait Forensics", "Waiting", wait_label),
         ],
@@ -10056,6 +10064,7 @@ fn render_cluster_config_frame(
             || report.truncated_extensions
             || report.truncated_tablespaces
             || report.truncated_fdws
+            || report.truncated_foreign_servers
         {
             notices.push("results truncated at catalog bound");
         }
@@ -11854,6 +11863,11 @@ impl<'a> OverlayTab<'a> {
             short,
             count: None,
         }
+    }
+
+    /// The count of a list that may go on after what was read.
+    fn at_least(shown: usize, cut: bool) -> String {
+        format!("{shown}{}", if cut { "+" } else { "" })
     }
 
     fn counted(label: &'a str, short: &'a str, count: impl std::fmt::Display) -> Self {

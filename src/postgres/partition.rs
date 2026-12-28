@@ -13,7 +13,7 @@ use crate::partition::{
 use crate::postgres::error::from_query_error;
 use tokio_postgres::Client;
 
-const PARENTS_SQL: &str = r#"
+pub(crate) const PARENTS_SQL: &str = r#"
 SELECT
     c.oid AS parent_oid,
     n.nspname::text AS schema,
@@ -28,20 +28,20 @@ LEFT JOIN pg_catalog.pg_attribute a
     ON a.attrelid = c.oid AND a.attnum = p.partattrs[0]
 WHERE c.relkind = 'p'
   AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-  AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text))
+  AND ($1::text IS NULL OR n.nspname = $1)
   AND ($2::text IS NULL OR c.relname::text = $2::text)
 ORDER BY n.nspname, c.relname
 LIMIT $3
 "#;
 
-const PARTITIONS_SQL: &str = r#"
+pub(crate) const PARTITIONS_SQL: &str = r#"
 WITH parents AS (
     SELECT c.oid, n.nspname, c.relname
     FROM pg_catalog.pg_class c
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind = 'p'
       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-      AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text))
+      AND ($1::text IS NULL OR n.nspname = $1)
       AND ($2::text IS NULL OR c.relname::text = $2::text)
     ORDER BY n.nspname, c.relname
     LIMIT $3
@@ -69,6 +69,9 @@ pub async fn partition_snapshot(
     schema: Option<&str>,
     table: Option<&str>,
 ) -> Result<PartitionSnapshot, Diagnostic> {
+    if let Some(name) = schema {
+        super::metadata::require_schema(client, name, "reading the partitions of a schema").await?;
+    }
     let parent_limit = (MAX_PARENTS + 1) as i64;
     let parent_rows = client
         .query(PARENTS_SQL, &[&schema, &table, &parent_limit])

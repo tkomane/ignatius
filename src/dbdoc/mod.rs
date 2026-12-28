@@ -53,7 +53,8 @@ pub struct ColumnDocument {
     pub default: Option<String>,
     /// Whether the column is part of the primary key.
     pub primary_key: bool,
-    /// Referenced `schema.table.column`, when a single-column foreign key.
+    /// Referenced `schema.table.column` target(s), comma-separated when a column
+    /// participates in multiple foreign keys.
     pub references: Option<String>,
     /// Column comment, when one exists.
     pub comment: Option<String>,
@@ -183,11 +184,67 @@ impl SchemaDocument {
     }
 }
 
+const fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+    )
+}
+
+/// Formats one foreign-key target (`schema.table.column`), quoting any segment
+/// containing dots, quotes, commas, whitespace, or control/BiDi characters so
+/// dotted or unusual identifiers stay unambiguous.
+#[must_use]
+pub fn format_reference(schema: &str, table: &str, column: &str) -> String {
+    format!(
+        "{}.{}.{}",
+        quote_ref_segment(schema),
+        quote_ref_segment(table),
+        quote_ref_segment(column)
+    )
+}
+
+/// Appends a foreign-key target onto a column's `references` field without
+/// overwriting earlier foreign keys on the same column.
+pub fn append_reference(existing: &mut Option<String>, schema: &str, table: &str, column: &str) {
+    let formatted = format_reference(schema, table, column);
+    match existing {
+        None => *existing = Some(formatted),
+        Some(current) => {
+            let already_present = parse_references(current, "")
+                .into_iter()
+                .any(|(s, t, c)| s == schema && t == table && c == column);
+            if !already_present {
+                current.push_str(", ");
+                current.push_str(&formatted);
+            }
+        }
+    }
+}
+
+fn quote_ref_segment(segment: &str) -> String {
+    let needs_quotes = segment.is_empty()
+        || segment.chars().any(|c| {
+            matches!(c, '.' | '"' | ',')
+                || c.is_whitespace()
+                || c.is_control()
+                || is_bidi_control(c)
+        });
+    if needs_quotes {
+        format!("\"{}\"", segment.replace('"', "\"\""))
+    } else {
+        segment.to_owned()
+    }
+}
+
 /// Escapes one Markdown table cell without allowing a cell to break the table.
 #[must_use]
 pub fn markdown_cell(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for character in value.chars() {
+        if is_bidi_control(character) {
+            continue;
+        }
         match character {
             '|' => escaped.push_str("\\|"),
             '\n' | '\r' => escaped.push_str("<br>"),
@@ -202,11 +259,18 @@ pub fn markdown_cell(value: &str) -> String {
 /// Escapes a Mermaid label or relationship caption.
 #[must_use]
 pub fn mermaid_label(value: &str) -> String {
-    let cleaned: String = value
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    cleaned.replace('"', "#quot;")
+    let mut cleaned = String::with_capacity(value.len());
+    for character in value.chars() {
+        if is_bidi_control(character) {
+            continue;
+        }
+        match character {
+            '"' => cleaned.push_str("#quot;"),
+            c if c.is_control() => cleaned.push(' '),
+            c => cleaned.push(c),
+        }
+    }
+    cleaned
 }
 
 /// Renders the document as Markdown with a table of contents.
@@ -375,19 +439,20 @@ pub fn render_mermaid(document: &SchemaDocument) -> String {
         output.push_str("    }\n");
         for column in &relation.columns {
             if let Some(reference) = column.references.as_deref() {
-                let Some((schema, table, referenced_column)) = split_reference(reference) else {
-                    continue;
-                };
-                output.push_str(&format!(
-                    "    \"{}.{}\" }}o--{} \"{}.{}\" : \"{}\"\n",
-                    mermaid_label(&document.schema),
-                    mermaid_label(&relation.name),
-                    // A row whose column is NULL refers to no row.
-                    if column.nullable { "o|" } else { "||" },
-                    mermaid_label(schema),
-                    mermaid_label(table),
-                    mermaid_label(&format!("{}.{}", column.name, referenced_column)),
-                ));
+                for (schema, table, referenced_column) in
+                    parse_references(reference, &document.schema)
+                {
+                    output.push_str(&format!(
+                        "    \"{}.{}\" }}o--{} \"{}.{}\" : \"{}\"\n",
+                        mermaid_label(&document.schema),
+                        mermaid_label(&relation.name),
+                        // A row whose column is NULL refers to no row.
+                        if column.nullable { "o|" } else { "||" },
+                        mermaid_label(&schema),
+                        mermaid_label(&table),
+                        mermaid_label(&format!("{}.{}", column.name, referenced_column)),
+                    ));
+                }
             }
         }
     }
@@ -425,11 +490,75 @@ fn mermaid_word(name: &str) -> String {
     }
 }
 
-/// The schema, table and column of [`ColumnDocument::references`].
-fn split_reference(reference: &str) -> Option<(&str, &str, &str)> {
-    let (relation, column) = reference.rsplit_once('.')?;
-    let (schema, table) = relation.rsplit_once('.')?;
-    Some((schema, table, column))
+/// Parses one or more comma-separated `schema.table.column` foreign-key targets
+/// from [`ColumnDocument::references`], respecting PostgreSQL double-quoted
+/// segments so dotted or comma-containing identifiers stay intact.
+fn parse_references(raw: &str, default_schema: &str) -> Vec<(String, String, String)> {
+    split_unquoted(raw, ',')
+        .into_iter()
+        .filter_map(|item| parse_single_reference(item.trim(), default_schema))
+        .collect()
+}
+
+fn parse_single_reference(
+    reference: &str,
+    default_schema: &str,
+) -> Option<(String, String, String)> {
+    if reference.is_empty() {
+        return None;
+    }
+    let parts = split_dotted_identifiers(reference);
+    match parts.as_slice() {
+        [table, column] => Some((default_schema.to_owned(), table.clone(), column.clone())),
+        [schema, table, column] => Some((schema.clone(), table.clone(), column.clone())),
+        many if many.len() > 3 => Some((
+            many[0].clone(),
+            many[1..many.len() - 1].join("."),
+            many[many.len() - 1].clone(),
+        )),
+        _ => None,
+    }
+}
+
+fn split_unquoted(input: &str, delimiter: char) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut chars = input.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => {
+                if in_quotes && chars.peek().is_some_and(|(_, next)| *next == '"') {
+                    chars.next();
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            c if c == delimiter && !in_quotes => {
+                items.push(&input[start..idx]);
+                start = idx + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    items.push(&input[start..]);
+    items
+}
+
+fn split_dotted_identifiers(input: &str) -> Vec<String> {
+    split_unquoted(input, '.')
+        .into_iter()
+        .map(unquote_ref_segment)
+        .collect()
+}
+
+fn unquote_ref_segment(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        trimmed[1..trimmed.len() - 1].replace("\"\"", "\"")
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 #[cfg(test)]
