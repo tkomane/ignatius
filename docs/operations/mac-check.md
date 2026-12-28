@@ -5,9 +5,10 @@ GitHub is short of Apple silicon Macs, so it tests every change on an Intel one
 Apple silicon. This check closes the gap: a Mac of the owner tests what was merged, and
 reports it on the commit as `Tests on Apple silicon`.
 
-**State on 28 December 2026:** installed on the owner's Mac, with its machines on an external
-SSD. It has not tested a real commit yet. macOS stopped every round of the first night,
-because the script read a file on that disk itself.
+**State on 28 December 2026:** at work on the owner's Mac Studio (M2 Max), with its machines on
+an external SSD. The first result, for `b784ee89`, was 4,356 tests passed. The schedule
+started that round by itself, and it took 7 minutes. Not seen yet: a round after the Mac
+slept, and one with the disk taken away.
 
 ## How it works
 
@@ -85,8 +86,8 @@ What remains:
 
 ## Set it up
 
-This changes the owner's Mac, so it needs the owner's yes. It takes a download of 27 GB, up
-to 60 GB of disk, and four processors with 8 GB of memory while a test runs, at low
+This changes the owner's Mac, so it needs the owner's yes. It takes a download of 27 GB, 31 GB
+of disk, and while a test runs about 5 GB more, four processors and 8 GB of memory, at low
 priority.
 
 1. Install [Tart](https://tart.run), which brings Softnet. Its
@@ -96,7 +97,8 @@ priority.
    brew install openai/tools/tart
    ```
 
-2. Let Softnet open its network. This asks for the Mac's password, once per version.
+2. Let Softnet open its network. This asks for the Mac's password, once per version: after
+   `brew upgrade` brings a new Softnet, do it again, or no machine starts.
 
    ```bash
    softnet="$(readlink -f "$(command -v softnet)")"

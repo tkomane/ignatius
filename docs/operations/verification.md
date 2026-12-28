@@ -66,10 +66,10 @@ happened to 99 of 333 jobs from 14 to 24 December 2026. In a trial on 27 Decembe
 2026 the Intel jobs started within seconds, while six for Apple silicon still waited.
 
 What this gives up: a fault that only Apple silicon shows is not found with the
-change. So start `macos.yml` by hand on the commit that is to be tagged. A run started
-by hand uses Apple silicon, and a local `cargo xtask verify` on an Apple silicon Mac
-runs the same tests. The [check on the owner's Mac](mac-check.md) is to run them after
-merges. It is installed and has no result yet. The release archive for Apple silicon is
+change. The [check on the owner's Mac](mac-check.md) finds it after the merge, when that Mac
+is on. So the commit that is to be tagged needs the green status of that Mac, or a run of
+`macos.yml` started by hand, which uses Apple silicon. A local `cargo xtask verify` on an
+Apple silicon Mac runs the same tests. The release archive for Apple silicon is
 [built on an Intel Mac](release.md#where-the-apple-silicon-archive-is-built) too. Only
 the runtime check of the release starts it on Apple silicon.
 
