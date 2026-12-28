@@ -697,3 +697,44 @@ fn a_quoted_name_in_a_filter_may_hold_quotes_and_parentheses() {
         assert!(validate(filter).is_err(), "{filter}");
     }
 }
+
+#[test]
+fn filter_predicate_allows_punctuation_inside_literals_and_quoted_identifiers() {
+    let mut req = sample_request();
+    for predicate in [
+        "note = 'a;b'",
+        "tag = 'a--b'",
+        "note = 'a/*b*/'",
+        "\"a'b\" = 'ok'",
+        "\"a(b\" = 1",
+        "\"a;b\" = 1 AND \"a--b\" = 2",
+        "body = $$a;b -- ($$",
+        "body = $tag$a;b -- ($tag$",
+        "note = 'a''b;c--d(e'",
+    ] {
+        req.filter_predicate = Some(predicate.to_owned());
+        let sql = build_keyset_browse_sql(&req)
+            .unwrap_or_else(|err| panic!("expected valid filter for {predicate}: {err:?}"));
+        assert!(sql.contains(&format!("WHERE ({predicate})")), "{sql}");
+    }
+}
+
+#[test]
+fn filter_predicate_rejects_dollar_quote_bypass_and_unterminated_tokens() {
+    let mut req = sample_request();
+    for payload in [
+        "$$ ( $$ = '' ) UNION SELECT 1 WHERE ( '' = $$ ) $$",
+        "$tag$ ( $tag$ = '' ) OR ( '' = $tag$ ) $tag$",
+        "body = $$unterminated",
+        "body = $tag$unterminated",
+        "\"unterminated = 1",
+        "1 = 1 /* unterminated",
+        "1 = 1 */",
+        "status = 'ok'; DROP TABLE orders",
+    ] {
+        req.filter_predicate = Some(payload.to_owned());
+        let err = build_keyset_browse_sql(&req)
+            .expect_err(&format!("expected filter rejection for {payload}"));
+        assert_eq!(err.kind, DiagnosticKind::Usage, "{payload}: {err:?}");
+    }
+}
