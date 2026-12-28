@@ -56,6 +56,7 @@ source can generate user-facing notes.
 - Fixed: `a[1:n]` is an array slice again. Ignatius asked for a parameter `:n`.
 - Fixed: `cargo xtask install` installs the binary that Cargo just built, also with another target directory. It could install an older one from `target/`.
 - Fixed: YAML copies put quotes around text such as `0x1F`, `1_000` or `.inf`, which a reader took for a number, and escape characters that YAML does not allow. YAML and TOML copies refuse a result in which two columns have one name, as JSON copies do. A YAML reader kept only the last one.
+- Fixed: `toggle-statement-explain` removes `EXPLAIN` from a statement that starts with a block comment. It cut the comment open instead.
 - Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Fixed: The status bar, the command palette and help show `Ctrl+K q` first for formatting. They led with `Ctrl+Shift+F`, which GNOME Terminal, Xfce Terminal and Konsole keep for their own search and others send as `Ctrl+F`. It still works where the terminal sends it. Help says the same of `Ctrl+Shift+D`, which duplicates a line.
 - Fixed: `Ctrl+/` toggles the line comment in terminals without the Kitty keyboard protocol too. They send it as another byte, and it did nothing.
