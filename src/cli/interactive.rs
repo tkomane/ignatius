@@ -4651,6 +4651,10 @@ fn spawn_execute_tx_control(
                 error: outcome.error.map(Box::new),
             },
         ));
+        if let Some(warning) = outcome.left_behind {
+            let warning = Message::SharedSessionWarning(warning);
+            let _ = tx.send(connection_message(request_generation, warning));
+        }
     });
 }
 
@@ -4867,6 +4871,7 @@ pub async fn execute_once_with_parameters_reported(
         match session.commit_statement().await {
             Ok(()) => {
                 execution.transaction = crate::query::result::TransactionState::Autocommit;
+                execution.notice_report.left_behind = session.left_behind().await;
             }
             Err(error) => {
                 execution.status = crate::query::result::ExecutionStatus::Failed;

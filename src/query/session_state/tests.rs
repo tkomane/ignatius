@@ -1,4 +1,4 @@
-use super::{Answered, Left, SessionTrace};
+use super::{Answered, Left, SessionTrace, Traced};
 
 const DONE: Answered = Answered {
     idle: true,
@@ -18,11 +18,15 @@ const UNDONE: Answered = Answered {
     ..DONE
 };
 
+fn words(traced: Option<Traced>) -> Vec<String> {
+    traced.map_or_else(Vec::new, |it| it.left.iter().map(Left::words).collect())
+}
+
 /// What stays after each statement ran on its own, in the words of the message.
 fn left(sql: &str) -> String {
     let mut trace = SessionTrace::default();
-    trace.ran(sql, DONE);
-    let words: Vec<_> = trace.take().iter().map(Left::words).collect();
+    trace.ran(sql, DONE, false);
+    let words = words(trace.take());
     words.join(", ")
 }
 
@@ -118,9 +122,9 @@ fn what_leaves_nothing_is_not_mentioned() {
 }
 
 /// Runs a transaction and says what stays before and after its end.
-fn transaction(inside: &[&str], last: (&str, Answered)) -> (Vec<Left>, Vec<String>) {
+fn transaction(inside: &[&str], last: (&str, Answered)) -> (Vec<String>, Vec<String>) {
     let mut trace = SessionTrace::default();
-    trace.ran("BEGIN", OPEN);
+    trace.ran("BEGIN", OPEN, false);
     for sql in inside {
         let undone = sql.starts_with("ROLLBACK");
         trace.ran(
@@ -129,11 +133,12 @@ fn transaction(inside: &[&str], last: (&str, Answered)) -> (Vec<Left>, Vec<Strin
                 rolled_back: undone,
                 ..OPEN
             },
+            false,
         );
     }
     let before = trace.take();
-    trace.ran(last.0, last.1);
-    (before, trace.take().iter().map(Left::words).collect())
+    trace.ran(last.0, last.1, false);
+    (words(before), words(trace.take()))
 }
 
 #[test]
@@ -141,24 +146,12 @@ fn a_transaction_decides_at_its_end() {
     let commit = ("COMMIT", COMMITTED);
     let rollback = ("ROLLBACK", UNDONE);
     let set = "SET work_mem = '1MB'";
-    let cases: [(&[&str], _, &[&str]); 11] = [
+    let cases: [(&[&str], _, &[&str]); 10] = [
         (&[set], commit, &["work_mem"]),
         (&[set, set], commit, &["work_mem"]),
         (&[set], rollback, &[]),
         // The server answers a COMMIT in a failed transaction with ROLLBACK.
         (&[set], ("COMMIT", UNDONE), &[]),
-        // Another transaction is open after it, and this one is over.
-        (
-            &[set],
-            (
-                "COMMIT AND CHAIN",
-                Answered {
-                    committed: true,
-                    ..OPEN
-                },
-            ),
-            &["work_mem"],
-        ),
         (&[set, "RESET work_mem"], commit, &[]),
         (&["RESET work_mem"], commit, &["work_mem"]),
         (&["LISTEN a", "UNLISTEN a"], commit, &[]),
@@ -185,7 +178,27 @@ fn a_transaction_decides_at_its_end() {
     ];
     for (inside, last, expected) in cases {
         let (before, after) = transaction(inside, last);
-        assert_eq!(before, [], "{inside:?} is not settled yet");
+        assert_eq!(before, [""; 0], "{inside:?} is not settled yet");
         assert_eq!(after, expected, "{inside:?} {last:?}");
     }
+}
+
+/// Another transaction is open after `COMMIT AND CHAIN`, and the first one is over.
+#[test]
+fn a_chained_transaction_waits_until_the_session_is_idle() {
+    let mut trace = SessionTrace::default();
+    let chained = Answered {
+        committed: true,
+        ..OPEN
+    };
+    trace.ran("BEGIN", OPEN, false);
+    trace.ran("SET work_mem = '1MB'", OPEN, true);
+    trace.ran("COMMIT AND CHAIN", chained, false);
+    trace.ran("SET jit = off", OPEN, false);
+    assert_eq!(trace.take(), None);
+    trace.ran("ROLLBACK", UNDONE, false);
+    let traced = trace.take().expect("the first transaction");
+    assert!(traced.private);
+    assert_eq!(words(Some(traced)), ["work_mem"]);
+    assert_eq!(trace.take(), None);
 }

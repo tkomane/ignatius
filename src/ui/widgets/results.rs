@@ -449,6 +449,13 @@ pub(crate) fn render_results(
             Span::styled(presentation.icon(Icon::Info), theme.style(Token::Info)),
             Span::styled(text, theme.style(Token::Text)),
         ])];
+        // The status line can be too short for the advice at its end.
+        if let Some(warning) = &execution.notice_report.left_behind {
+            lines.push(Line::from(Span::styled(
+                sanitize_for_display(warning),
+                theme.style(Token::Warning),
+            )));
+        }
         if let Some(notice) = &model.clipboard_notice {
             lines.push(Line::from(Span::styled(
                 notice.message(),
@@ -473,7 +480,9 @@ pub(crate) fn render_results(
                 theme.style(Token::Info),
             )));
         }
-        Paragraph::new(lines).render(inner, buf);
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .render(inner, buf);
         return;
     };
 

@@ -69,13 +69,6 @@ that found it.
 - At 80x24 the row of counts above the tabs of the server config is cut.
   [Entry](status/entries/2026-12-28-tab-names-notices-and-notifications.md)
 
-**Connection poolers**
-
-- A `SET` that you type still reaches other clients of a pool that works by transaction,
-  and nothing warns about it. No proxy other than PgBouncer was tried.
-  [Entry](status/archive/2026-12.md#a-setting-changed-in-the-client-stays-off-a-shared-server-session---24-december-2026),
-  [what to use](support/compatibility.md#connection-poolers)
-
 **Project**
 
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub

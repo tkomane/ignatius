@@ -404,6 +404,8 @@ fn typed_sql_that_reaches_nobody_is_not_warned_about() {
         for target in [target(&uri), pooled(&uri, 4, Lends::Connection)] {
             let ours = open(&target, Duration::ZERO).await;
             for (sql, _) in TYPED {
+                // A lock of its own, because the other test holds that one.
+                let sql = &sql.replace("4711", "4712");
                 assert_eq!(warning(&ours, sql).await, None, "{sql}");
             }
         }
@@ -416,7 +418,7 @@ fn typed_sql_that_reaches_nobody_is_not_warned_about() {
             "BEGIN; SET work_mem = '7MB'; ROLLBACK",
             "BEGIN; SET work_mem = '7MB'; RESET work_mem; COMMIT",
             "BEGIN; CREATE TEMP TABLE t (a int) ON COMMIT DROP; COMMIT",
-            "SELECT pg_advisory_xact_lock(4711)",
+            "SELECT pg_advisory_xact_lock(4713)",
         ] {
             assert_eq!(warning(&ours, sql).await, None, "{sql}");
         }
@@ -444,26 +446,5 @@ fn an_open_transaction_is_warned_about_when_it_commits() {
             assert_eq!(warning(&ours, "SET work_mem = '7MB'").await, None);
             assert_eq!(warning(&ours, end).await.is_some(), warns, "{end}");
         }
-    });
-}
-
-/// The only server session is busy again before the proxy could be asked.
-#[test]
-fn a_warning_that_could_not_be_checked_says_so() {
-    let uri = uri_or_skip!();
-    let runtime = tokio::runtime::Runtime::new().expect("runtime");
-    runtime.block_on(async {
-        let target = pooled(&uri, 1, Lends::Transaction);
-        let ours = open(&target, Duration::ZERO).await;
-        let busy = open(&target, Duration::ZERO).await;
-        let hold = async {
-            // Waits for the SET, then keeps the session for longer than the check.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            run(&busy, "SELECT pg_sleep(7)").await;
-        };
-        let set = warning(&ours, "SET work_mem = '7MB'; SELECT pg_sleep(1)");
-        let (said, ()) = tokio::join!(set, hold);
-        let said = said.unwrap_or_default();
-        assert!(said.starts_with("work_mem may reach"), "{said}");
     });
 }

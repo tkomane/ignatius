@@ -315,11 +315,25 @@ enum Entry {
 pub(crate) struct SessionTrace {
     open: Vec<Entry>,
     stays: Vec<Left>,
+    /// Whether any of it came from SQL that holds values of parameters.
+    private: bool,
+    /// Whether a transaction is open.
+    busy: bool,
+}
+
+/// What is certain to stay.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Traced {
+    pub(crate) left: Vec<Left>,
+    /// Whether a name in it can be the value of a parameter.
+    pub(crate) private: bool,
 }
 
 impl SessionTrace {
     /// Notes a statement that the server carried out.
-    pub(crate) fn ran(&mut self, sql: &str, answered: Answered) {
+    pub(crate) fn ran(&mut self, sql: &str, answered: Answered, private: bool) {
+        self.busy = !answered.idle;
+        self.private |= private;
         let step = step(sql);
         if let Step::RollsBackTo(name) = &step {
             let from = self
@@ -354,9 +368,15 @@ impl SessionTrace {
         }
     }
 
-    /// Takes what is certain to stay, each thing once.
-    pub(crate) fn take(&mut self) -> Vec<Left> {
-        std::mem::take(&mut self.stays)
+    /// Takes what is certain to stay, each thing once. `None` if that is nothing, or
+    /// while a transaction is open.
+    pub(crate) fn take(&mut self) -> Option<Traced> {
+        if self.busy {
+            return None;
+        }
+        let private = std::mem::take(&mut self.private);
+        let left = std::mem::take(&mut self.stays);
+        (!left.is_empty()).then_some(Traced { left, private })
     }
 
     fn undo(&mut self, from: usize) {

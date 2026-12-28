@@ -455,6 +455,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.buffer_notice = Some(crate::postgres::session::held_back_note(&names));
             Vec::new()
         }
+        Message::SharedSessionWarning(warning) => {
+            // The Results pane has room for all of it, and the status line may not.
+            if let Some(last) = &mut model.last_execution {
+                last.notice_report.left_behind = Some(warning.clone());
+            }
+            model.buffer_notice = Some(warning);
+            Vec::new()
+        }
         Message::ConnectingStep { step, target } => {
             if !model.banner_played {
                 model.banner_played = true;
@@ -541,6 +549,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.active_tx_isolation = None;
             }
             model.last_elapsed = Some(execution.elapsed);
+            if let Some(warning) = &execution.notice_report.left_behind {
+                model.buffer_notice = Some(warning.clone());
+            }
             model.error = execution.error.clone();
             model.error_expanded = false;
             model.error_location = location;

@@ -1718,6 +1718,8 @@ pub enum Message {
     /// These settings are not in force, because a proxy lends the server session
     /// to other clients too.
     SettingsHeldBack(Vec<&'static str>),
+    /// Typed SQL left something for other clients of a proxy, as the text says.
+    SharedSessionWarning(String),
     /// The runtime reports the connecting stage now in progress.
     ///
     /// Stages the runtime cannot honestly observe are never sent; the reducer

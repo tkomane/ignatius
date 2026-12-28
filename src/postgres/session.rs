@@ -20,7 +20,9 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
-use crate::postgres::settings::{Leaves, Probe, READ_ONLY_PROBE, SessionSettings};
+use crate::postgres::settings::{
+    Leaves, Probe, READ_ONLY_PROBE, SessionSettings, left_behind_note, probe_for_left,
+};
 use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
@@ -30,6 +32,7 @@ use crate::query::result::{
     Execution, ExecutionStatus, JobId, Notice, NoticeCheckpoint, NoticeReport, NoticeScope,
     Reported, ResultSet, StatementResult,
 };
+use crate::query::session_state::{Answered, SessionTrace};
 use crate::query::statements;
 use crate::query::value::Cell;
 use crate::sync::preflight::TableShape;
@@ -55,6 +58,8 @@ pub struct TxControlOutcome {
     pub isolation: Option<crate::query::tx::IsolationLevel>,
     /// Diagnostic if the control statement was refused or failed.
     pub error: Option<Diagnostic>,
+    /// What the ended transaction left for other clients of a proxy.
+    pub left_behind: Option<String>,
 }
 
 /// What is known about a live session.
@@ -145,6 +150,8 @@ pub struct Session {
     /// Where to open a second connection to the proxy that answers this one. `None`
     /// if the server session is this client's own until it disconnects.
     lent_by: Option<Box<ConnectionTarget>>,
+    /// What typed SQL left on the server session. Only kept when that is lent.
+    trace: std::sync::Mutex<SessionTrace>,
 }
 
 /// The revision of user SQL on one backend and whether it still holds the gate.
@@ -851,6 +858,52 @@ impl Session {
         }
     }
 
+    /// Notes a statement that the server carried out, if other clients can get the
+    /// server session after it. `private` SQL holds values of parameters.
+    fn trace_statement(&self, sql: &str, answered: Answered, private: bool) {
+        if self.lent_by.is_some() {
+            self.trace
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .ran(sql, answered, private);
+        }
+    }
+
+    /// Warns of what typed SQL left on the server session, if the proxy lends that
+    /// to other clients too. Each thing is said once.
+    ///
+    /// Nothing is said while a transaction is open: it can still be rolled back, and
+    /// the proxy cannot be asked, because it keeps the session for this client until
+    /// then.
+    pub(crate) async fn left_behind(&self) -> Option<String> {
+        let target = self.lent_by.as_ref()?;
+        let traced = self
+            .trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()?;
+        if self.is_closed() {
+            return None;
+        }
+        let ask = |probe| what_lasts(&self.client, target, &self.tls, probe);
+        let mut known = match ask(None).await {
+            Some(Lasts::Everything) => return None,
+            found => found.is_some(),
+        };
+        let mut left = Vec::new();
+        for one in traced.left {
+            // A pool too full to answer once is not asked again: each try can wait.
+            if known && let Some(probe) = probe_for_left(&one) {
+                match ask(Some(probe)).await {
+                    Some(Lasts::Everything | Lasts::TheSetting) => continue,
+                    found => known = found.is_some(),
+                }
+            }
+            left.push(one);
+        }
+        (!left.is_empty()).then(|| left_behind_note(&left, known, traced.private))
+    }
+
     /// As [`Self::lock_to_leave`], for a control of the client.
     ///
     /// The connection works, and the client takes [`DiagnosticKind::Connection`]
@@ -918,12 +971,30 @@ impl Session {
                         reason,
                         operation.action_label(),
                     )),
+                    left_behind: None,
                 };
             }
         };
         let _guard = self.user_sql_gate.lock().await;
+        // PostgreSQL answers a COMMIT in a failed transaction with a rollback.
+        let failed = self.lent_by.is_some()
+            && self.transaction_state().await == crate::query::result::TransactionState::Failed;
         let error = match self.client.batch_execute(&sql).await {
-            Ok(()) => None,
+            Ok(()) => {
+                use crate::query::tx::TxOperation;
+                let committed = matches!(operation, TxOperation::Commit) && !failed;
+                let ended = matches!(operation, TxOperation::Commit | TxOperation::Rollback);
+                self.trace_statement(
+                    &sql,
+                    Answered {
+                        idle: ended,
+                        committed,
+                        rolled_back: ended && !committed,
+                    },
+                    false,
+                );
+                None
+            }
             Err(err) => {
                 let mut diag = from_query_error(&err, 0);
                 diag.attempted = operation.action_label().to_owned();
@@ -960,6 +1031,7 @@ impl Session {
             transaction,
             isolation,
             error,
+            left_behind: self.left_behind().await,
         }
     }
 
@@ -3426,7 +3498,14 @@ impl Session {
     /// Ends the transaction that [`Self::begin_statement`] opened.
     pub(crate) async fn commit_statement(&self) -> Result<(), Diagnostic> {
         self.statement_step("COMMIT", "ending the statement's transaction")
-            .await
+            .await?;
+        let committed = Answered {
+            idle: true,
+            committed: true,
+            rolled_back: false,
+        };
+        self.trace_statement("COMMIT", committed, false);
+        Ok(())
     }
 
     async fn statement_step(&self, sql: &str, attempted: &str) -> Result<(), Diagnostic> {
@@ -3657,6 +3736,7 @@ impl Session {
             )
             .await;
         execution.notice_report = operation.finish();
+        execution.notice_report.left_behind = self.left_behind().await;
         execution
     }
 
@@ -3742,6 +3822,7 @@ impl Session {
         }
         .await;
         execution.notice_report = operation.finish();
+        execution.notice_report.left_behind = self.left_behind().await;
         execution
     }
 
@@ -3986,6 +4067,15 @@ impl Session {
         // no error. Only the command tag tells.
         let rolled_back = stream.command_tag() == Some("ROLLBACK")
             && !crate::query::classify::asks_to_roll_back(sql);
+        self.trace_statement(
+            sql,
+            Answered {
+                idle: stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle),
+                committed: stream.command_tag() == Some("COMMIT"),
+                rolled_back: stream.command_tag() == Some("ROLLBACK"),
+            },
+            matches!(query.privacy, QueryPrivacy::Parameterized),
+        );
 
         // Capture only the completed query phase before prepare/describe.
         // This is an observation boundary, not a causal protocol fence.
@@ -4775,6 +4865,7 @@ async fn connect_candidate(
         notice_privacy,
         connection_lost,
         held_back,
+        trace: std::sync::Mutex::default(),
     })
 }
 
