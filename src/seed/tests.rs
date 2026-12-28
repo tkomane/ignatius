@@ -1079,3 +1079,99 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
         assert!(order_tenants.contains(&row[0]));
     }
 }
+
+#[test]
+fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
+    let self_key = TableKey::new("public", "self_comp");
+    let missing_key = TableKey::new("public", "missing_parent");
+    let invalid_key = TableKey::new("public", "invalid_arity");
+    let child_key = TableKey::new("public", "downstream");
+
+    let tables = [
+        TableGenerator {
+            key: self_key.clone(),
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "self_fk".to_owned(),
+                columns: vec!["parent_tenant".to_owned(), "parent_id".to_owned()],
+                parent_table: self_key.clone(),
+                parent_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
+            }],
+            columns: vec![
+                plain_col("tenant_id", "integer", true, false),
+                plain_col("id", "integer", true, false),
+                plain_col("parent_tenant", "integer", false, false),
+                plain_col("parent_id", "integer", false, false),
+            ],
+        },
+        TableGenerator {
+            key: TableKey::new("public", "missing_ref"),
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "missing_fk".to_owned(),
+                columns: vec!["a".to_owned(), "b".to_owned()],
+                parent_table: missing_key,
+                parent_columns: vec!["a".to_owned(), "b".to_owned()],
+            }],
+            columns: vec![
+                plain_col("a", "integer", false, false),
+                plain_col("b", "integer", false, false),
+            ],
+        },
+        TableGenerator {
+            key: invalid_key,
+            has_identity: false,
+            composite_foreign_keys: vec![CompositeForeignKey {
+                name: "bad_arity_fk".to_owned(),
+                columns: vec!["a".to_owned(), "b".to_owned()],
+                parent_table: self_key.clone(),
+                parent_columns: vec!["tenant_id".to_owned()],
+            }],
+            columns: vec![
+                plain_col("a", "integer", false, false),
+                plain_col("b", "integer", false, false),
+            ],
+        },
+        TableGenerator {
+            key: child_key,
+            has_identity: false,
+            composite_foreign_keys: Vec::new(),
+            columns: vec![ColumnGenerator::infer(
+                "ref_parent_tenant",
+                "integer",
+                false,
+                false,
+                Some((&self_key, "parent_tenant")),
+                None,
+            )],
+        },
+    ];
+
+    let report = generate_fixtures(&tables, 3, 42);
+    for table in &report.tables {
+        for (row_idx, row) in table.rows.iter().enumerate() {
+            for (col_idx, value) in row.iter().enumerate() {
+                assert!(
+                    !value.is_empty(),
+                    "table {} row {row_idx} col {col_idx} ({}) emitted empty SQL literal: {row:?}",
+                    table.key.display(),
+                    table.columns[col_idx]
+                );
+            }
+        }
+    }
+    let sql = report.render_sql();
+    assert!(
+        !sql.contains(", ,") && !sql.contains("(,") && !sql.contains(",)"),
+        "{sql}"
+    );
+    // Downstream single-column FK pointing at self_comp.parent_tenant must not get "".
+    let self_parent_tenants: std::collections::HashSet<&str> = report.tables[0]
+        .rows
+        .iter()
+        .map(|row| row[2].as_str())
+        .collect();
+    for row in &report.tables[3].rows {
+        assert!(self_parent_tenants.contains(row[0].as_str()), "{row:?}");
+    }
+}

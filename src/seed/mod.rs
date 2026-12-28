@@ -1061,6 +1061,14 @@ pub fn generate_fixtures(
                 }
             }
 
+            // Never leave an empty placeholder (e.g. for an unsupported, invalid-arity,
+            // missing-parent, or unfilled non-nullable composite FK) in emitted SQL or pools.
+            for (idx, col) in table.columns.iter().enumerate() {
+                if row_vals[idx].is_empty() {
+                    row_vals[idx] = col.generate_sql_literal(&mut prng, row_idx, &references);
+                }
+            }
+
             // Record composite-FK-assigned columns into single-column reference pools too.
             for col in &table.columns {
                 if composite_fk_cols.contains(col.name.as_str())
