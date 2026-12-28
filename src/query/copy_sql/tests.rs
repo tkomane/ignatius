@@ -833,6 +833,11 @@ fn cell_is_not_distinct_column_between_row_html_and_table_sql_values_work_and_bo
     assert!(num_trunc);
     assert_eq!(between_num, "WHERE \"qty\" BETWEEN '2' AND '10'");
 
+    let infinite = Cell::Text("Infinity".to_owned());
+    let (with_infinity, _, _) =
+        build_column_between_clause("qty", &[&n10, &infinite, &n2], 5).unwrap();
+    assert_eq!(with_infinity, "WHERE \"qty\" BETWEEN '2' AND 'Infinity'");
+
     let a = Cell::Text("beta".to_owned());
     let b = Cell::Text("alpha'1".to_owned());
     let str_cells = [&a, &b];

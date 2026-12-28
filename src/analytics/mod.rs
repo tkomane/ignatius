@@ -16,6 +16,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use crate::branding::{PRODUCT_NAME, VERSION};
+use crate::query::number_order::NumberKey;
 use crate::query::result::{RETAINED_DATA_UNAVAILABLE, ResultSet};
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 
@@ -55,9 +56,10 @@ pub struct ColumnProfile {
     pub distinct_count: usize,
     /// Whether distinct value tracking hit [`MAX_DISTINCT_TRACKED`].
     pub distinct_capped: bool,
-    /// Minimum non-null value observed (numeric order when purely numeric, otherwise lexicographical).
+    /// Minimum non-null value observed (numeric order when purely numeric, `Infinity` and `NaN`
+    /// included as PostgreSQL orders them, otherwise lexicographical).
     pub min_value: Option<String>,
-    /// Maximum non-null value observed (numeric order when purely numeric, otherwise lexicographical).
+    /// Maximum non-null value observed, in the same order.
     pub max_value: Option<String>,
     /// Count of non-null values parsed as finite numbers.
     pub numeric_count: usize,
@@ -271,8 +273,10 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
 
         let mut min_lex: Option<String> = None;
         let mut max_lex: Option<String> = None;
-        let mut min_num: Option<(f64, String)> = None;
-        let mut max_num: Option<(f64, String)> = None;
+        // Infinity and NaN count here, but not in the mean and the percentiles.
+        let mut ordered_count = 0usize;
+        let mut min_num: Option<(NumberKey, String)> = None;
+        let mut max_num: Option<(NumberKey, String)> = None;
 
         let mut numeric_values: Vec<f64> = Vec::new();
         let mut string_lengths: Vec<f64> = Vec::with_capacity(row_count);
@@ -316,14 +320,14 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
                         let delta2 = val - welford_mean;
                         welford_m2 += delta * delta2;
                         numeric_values.push(val);
-
-                        match &min_num {
-                            Some((cur, _)) if val.total_cmp(cur).is_ge() => {}
-                            _ => min_num = Some((val, text.clone())),
+                    }
+                    if allow_numeric_parse && let Some(key) = NumberKey::parse(text) {
+                        ordered_count += 1;
+                        if min_num.as_ref().is_none_or(|(least, _)| key < *least) {
+                            min_num = Some((key.clone(), text.clone()));
                         }
-                        match &max_num {
-                            Some((cur, _)) if val.total_cmp(cur).is_le() => {}
-                            _ => max_num = Some((val, text.clone())),
+                        if max_num.as_ref().is_none_or(|(most, _)| key > *most) {
+                            max_num = Some((key, text.clone()));
                         }
                     }
                 }
@@ -355,7 +359,7 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
             (None, None, None, None)
         };
 
-        let (min_value, max_value) = if numeric_count > 0 && numeric_count == non_null_count {
+        let (min_value, max_value) = if ordered_count > 0 && ordered_count == non_null_count {
             (min_num.map(|(_, raw)| raw), max_num.map(|(_, raw)| raw))
         } else {
             (min_lex, max_lex)
@@ -814,7 +818,7 @@ fn is_non_numeric_pg_type(pg_type: &str) -> bool {
     )
 }
 
-fn is_numeric_pg_type(pg_type: &str) -> bool {
+pub(crate) fn is_numeric_pg_type(pg_type: &str) -> bool {
     let base = pg_type
         .trim()
         .split('(')

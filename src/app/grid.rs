@@ -8,6 +8,7 @@
 //! new execution unsurprising.
 
 use crate::app::list_window::ListWindow;
+use crate::query::number_order::NumberKey;
 use crate::query::result::ResultSet;
 use crate::query::value::{Cell, display_width, sanitize_for_display, truncate_to_width};
 use std::cmp::Ordering;
@@ -714,7 +715,10 @@ fn compare_rows(
     let right = set.rows.get(right_index).and_then(|row| row.get(column));
     let left_null = left.is_none_or(Cell::is_null);
     let right_null = right.is_none_or(Cell::is_null);
-    let value_order = compare_cells(left, right);
+    let numeric = set
+        .column_type(column)
+        .is_none_or(crate::analytics::is_numeric_pg_type);
+    let value_order = compare_cells(left, right, numeric);
     let directed = if left_null != right_null {
         // NULL is last in both directions. Only comparable non-NULL values
         // reverse when descending.
@@ -728,7 +732,10 @@ fn compare_rows(
     directed.then(left_index.cmp(&right_index))
 }
 
-fn compare_cells(left: Option<&Cell>, right: Option<&Cell>) -> Ordering {
+/// Orders two cells. The empty text comes first, then numbers by value, then all
+/// other text, so a column that mixes them has one order. `numeric` is whether the column can hold `Infinity` or
+/// `NaN` as numbers.
+fn compare_cells(left: Option<&Cell>, right: Option<&Cell>, numeric: bool) -> Ordering {
     let left_null = left.is_none_or(Cell::is_null);
     let right_null = right.is_none_or(Cell::is_null);
     match (left_null, right_null) {
@@ -742,11 +749,23 @@ fn compare_cells(left: Option<&Cell>, right: Option<&Cell>) -> Ordering {
 
     let left_text = left.and_then(Cell::raw).unwrap_or_default();
     let right_text = right.and_then(Cell::raw).unwrap_or_default();
-    match (DecimalKey::parse(left_text), DecimalKey::parse(right_text)) {
+    let key = |text| {
+        if numeric {
+            NumberKey::parse(text)
+        } else {
+            NumberKey::parse_finite(text)
+        }
+    };
+    match (key(left_text), key(right_text)) {
+        _ if left_text.is_empty() || right_text.is_empty() => {
+            right_text.is_empty().cmp(&left_text.is_empty())
+        }
         // Numerically equal spellings, such as `2` and `2.00`, remain equal so
         // the row comparator can preserve their source order.
         (Some(left), Some(right)) => left.cmp(&right),
-        _ => match (left, right) {
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => match (left, right) {
             (Some(left), Some(right)) => {
                 compare_text(left, right).then_with(|| left.display().cmp(&right.display()))
             }
@@ -764,119 +783,6 @@ fn compare_text(left: &Cell, right: &Cell) -> Ordering {
     left_display
         .to_lowercase()
         .cmp(&right_display.to_lowercase())
-}
-
-/// A decimal spelling represented without floating-point conversion.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct DecimalKey {
-    negative: bool,
-    digits: String,
-    scale: i64,
-}
-
-impl DecimalKey {
-    fn parse(input: &str) -> Option<Self> {
-        let input = input.trim();
-        if input.is_empty() {
-            return None;
-        }
-
-        let (mantissa, exponent) = match input.find(['e', 'E']) {
-            Some(index) => {
-                if input[index + 1..].contains(['e', 'E']) {
-                    return None;
-                }
-                let exponent = input[index + 1..].parse::<i64>().ok()?;
-                (&input[..index], exponent)
-            }
-            None => (input, 0),
-        };
-
-        let (negative, mantissa) = match mantissa.as_bytes().first().copied() {
-            Some(b'-') => (true, &mantissa[1..]),
-            Some(b'+') => (false, &mantissa[1..]),
-            _ => (false, mantissa),
-        };
-        if mantissa.is_empty() {
-            return None;
-        }
-
-        let mut seen_dot = false;
-        let mut digits = String::new();
-        let mut fraction = 0i64;
-        let mut has_digit = false;
-        for byte in mantissa.bytes() {
-            match byte {
-                b'0'..=b'9' => {
-                    has_digit = true;
-                    digits.push(char::from(byte));
-                    if seen_dot {
-                        fraction = fraction.checked_add(1)?;
-                    }
-                }
-                b'.' if !seen_dot => seen_dot = true,
-                _ => return None,
-            }
-        }
-        if !has_digit {
-            return None;
-        }
-
-        let first_nonzero = digits
-            .bytes()
-            .position(|byte| byte != b'0')
-            .unwrap_or(digits.len());
-        if first_nonzero == digits.len() {
-            return Some(Self {
-                negative: false,
-                digits: "0".to_owned(),
-                scale: 0,
-            });
-        }
-        if first_nonzero > 0 {
-            digits.drain(..first_nonzero);
-        }
-
-        Some(Self {
-            negative,
-            digits,
-            scale: fraction.checked_sub(exponent)?,
-        })
-    }
-
-    fn magnitude_cmp(&self, other: &Self) -> Ordering {
-        let self_places = self.digits.len() as i64 - self.scale;
-        let other_places = other.digits.len() as i64 - other.scale;
-        self_places.cmp(&other_places).then_with(|| {
-            let length = self.digits.len().max(other.digits.len());
-            for index in 0..length {
-                let left = self.digits.as_bytes().get(index).copied().unwrap_or(b'0');
-                let right = other.digits.as_bytes().get(index).copied().unwrap_or(b'0');
-                match left.cmp(&right) {
-                    Ordering::Equal => {}
-                    difference => return difference,
-                }
-            }
-            Ordering::Equal
-        })
-    }
-}
-
-impl Ord for DecimalKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self.negative, other.negative) {
-            (false, true) => Ordering::Greater,
-            (true, false) => Ordering::Less,
-            (false, false) => self.magnitude_cmp(other),
-            (true, true) => self.magnitude_cmp(other).reverse(),
-        }
-    }
-}
-
-impl PartialOrd for DecimalKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
 }
 
 /// Parses a 1-based visible row jump request (allowing optional leading `#`

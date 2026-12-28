@@ -2098,7 +2098,7 @@ ASCII separators when colour or Unicode styling is unavailable.
   `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE),
   `insert-column-values-cte` (deduplicated `WITH vals("col") AS (VALUES ...)`
   CTE), `insert-column-between-clause` / `insert-column-not-between-clause`
-  (numeric when finite `f64`, otherwise
+  (by value when every value is a number, `Infinity` and `NaN` included, otherwise
   lexicographical `WHERE "col" [NOT] BETWEEN '<min>' AND '<max>'`),
   `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and

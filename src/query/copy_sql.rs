@@ -6,6 +6,7 @@
 
 use crate::query::identifiers::quote_identifier;
 use crate::query::identifiers::quote_literal;
+use crate::query::number_order::NumberKey;
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 use std::collections::HashSet;
 
@@ -1851,29 +1852,16 @@ fn build_column_range_clause(
         });
     }
 
-    let numeric: Option<Vec<(&str, f64)>> = distinct
+    let numeric: Option<Vec<_>> = distinct
         .iter()
-        .map(|&s| {
-            s.trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .map(|n| (s, n))
-        })
+        .map(|&s| NumberKey::parse(s).map(|key| (key, s)))
         .collect();
 
     let (min_raw, max_raw) = if let Some(nums) = numeric {
-        let mut min_pair = nums[0];
-        let mut max_pair = nums[0];
-        for &(s, n) in &nums[1..] {
-            if n < min_pair.1 || (n == min_pair.1 && s < min_pair.0) {
-                min_pair = (s, n);
-            }
-            if n > max_pair.1 || (n == max_pair.1 && s > max_pair.0) {
-                max_pair = (s, n);
-            }
-        }
-        (min_pair.0, max_pair.0)
+        (
+            nums.iter().min().map_or("", |least| least.1),
+            nums.iter().max().map_or("", |most| most.1),
+        )
     } else {
         let min_s = *distinct.iter().min().unwrap();
         let max_s = *distinct.iter().max().unwrap();

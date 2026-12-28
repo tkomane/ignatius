@@ -12,6 +12,7 @@
 // Tests report skips to the developer running them; that is what stderr is for.
 #![allow(clippy::print_stderr)]
 
+use ignatius::app::grid::ResultGridState;
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
 use ignatius::postgres::session::StatementCancellation;
@@ -3782,6 +3783,33 @@ fn security_audit_captures_roles_rls_policies_and_privilege_grants() {
         "grant contains INSERT: {:?}",
         grant.privileges
     );
+}
+
+#[test]
+fn a_local_sort_gives_the_order_of_the_server() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let done = fx.block_on(fx.session.execute(
+        "SELECT v FROM unnest('{0.5,NaN,0,-0.05,2,Infinity,0.05,-Infinity,-2,10,1e-7}'::float8[]) \
+         WITH ORDINALITY AS t(v, n) ORDER BY n;
+         SELECT v FROM unnest('{0.5,NaN,0,-0.05,2,Infinity,0.05,-Infinity,-2,10,1e-7}'::float8[]) \
+         AS t(v) ORDER BY v;",
+        100,
+        JobId(9304),
+    ));
+    let sets: Vec<_> = done
+        .statements
+        .iter()
+        .filter_map(|statement| statement.result_set.as_ref())
+        .collect();
+    let mut grid = ResultGridState::new();
+    grid.toggle_sort(0);
+    let sorted: Vec<_> = grid
+        .sort_rows(&(0..sets[0].rows.len()).collect::<Vec<_>>(), sets[0])
+        .into_iter()
+        .map(|row| sets[0].rows[row].clone())
+        .collect();
+    assert_eq!(sorted, sets[1].rows);
 }
 
 #[test]
