@@ -3,7 +3,7 @@
 //! history, an export that was asked for before quitting is whole, and a new connection
 //! closes the screens of the old one and nothing else.
 //!
-//! Two tests open the real workbench on a server that refuses it. The two live
+//! Two tests open the real workbench on a server that refuses it. The live
 //! tests need `IGNATIUS_TEST_PG_URI`. Without it they skip.
 
 #![cfg(unix)]
@@ -101,9 +101,19 @@ exec "$QA_BINARY" --ascii --color never connect "$QA_TARGET""#;
         stdin.write_all(bytes).expect("press keys");
     }
 
-    fn screen(&self) -> String {
+    fn transcript(&self) -> String {
         let bytes = std::fs::read(self.path("screen")).expect("read the screen");
-        let transcript = String::from_utf8_lossy(&bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    fn signal(&self, signal: &str) {
+        let pid = std::fs::read_to_string(self.path("pid")).expect("the client");
+        let sent = Command::new("kill").args([signal, pid.trim()]).status();
+        assert!(sent.expect("run kill").success(), "{signal}");
+    }
+
+    fn screen(&self) -> String {
+        let transcript = self.transcript();
         let painted = transcript
             .rsplit_once("\x1b[?25l")
             .map_or("", |(frame, _)| frame);
@@ -135,9 +145,12 @@ exec "$QA_BINARY" --ascii --color never connect "$QA_TARGET""#;
         self.wait_for("the typed SQL", |screen| screen.contains(sql));
     }
 
-    fn wait_for_end(&mut self) {
+    fn wait_for_end(&mut self) -> std::process::ExitStatus {
         let deadline = Instant::now() + STEP_LIMIT;
-        while self.child.try_wait().expect("poll").is_none() {
+        loop {
+            if let Some(status) = self.child.try_wait().expect("poll") {
+                return status;
+            }
             assert!(Instant::now() < deadline, "it never ended");
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -217,15 +230,11 @@ fn live_the_last_statement_before_a_quit_is_in_the_history() {
     assert_eq!(entries[0].outcome, Outcome::Succeeded);
 }
 
-/// The export and the quit arrive together. The file is whole, or the client asked first.
-#[test]
-fn live_an_export_asked_for_before_a_quit_is_whole() {
-    let Some(uri) = uri_or_skip() else { return };
+/// A workbench with many rows, a moment after Enter on an HTML export that takes a while.
+fn exporting(uri: &str, then: &[u8]) -> Option<(Workbench, PathBuf)> {
     let config = "[ui]\ncompletion = false\n[query]\nmax-buffered-rows = 300000\n\
                   [keys]\nexport-rows = \"ctrl+x\"\n";
-    let Some(mut bench) = Workbench::open(&uri, config) else {
-        return;
-    };
+    let mut bench = Workbench::open(uri, config)?;
     bench.wait_for("a connection", |screen| {
         screen.contains("SELECT current_database()") && !screen.contains("Connecting")
     });
@@ -244,32 +253,75 @@ fn live_an_export_asked_for_before_a_quit_is_whole() {
     bench.wait_for("the file prompt", |screen| screen.contains("Write"));
     let file = bench.path("rows.html");
     let mut keys = file.to_string_lossy().into_owned().into_bytes();
-    keys.extend_from_slice(b"\r\x11");
+    keys.push(b'\r');
+    keys.extend_from_slice(then);
     bench.send(&keys);
+    let partial = bench.path("rows.html.partial");
     let deadline = Instant::now() + STEP_LIMIT;
-    let left = |bench: &Workbench| {
-        std::fs::read(bench.path("screen"))
-            .is_ok_and(|seen| String::from_utf8_lossy(&seen).contains("\x1b[?1049l"))
-    };
-    let mut asked = false;
-    while !left(&bench) {
+    while !partial.exists() && !file.exists() {
         assert!(Instant::now() < deadline, "{}", bench.screen());
-        if !asked && !file.exists() && bench.screen().contains("quit again") {
-            asked = true;
-            bench.send(b"\x1b");
-        }
-        if asked && file.exists() {
-            bench.send(b"\x11");
-        }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(2));
     }
-    // The screen is given back while the file may still be written. The client must live
-    // until it is whole.
-    bench.wait_for_end();
-    let text = std::fs::read_to_string(&file).expect("read the export");
+    Some((bench, file))
+}
+
+fn assert_whole(file: &Path) {
+    let text = std::fs::read_to_string(file).expect("read the export");
     assert!(
         text.trim_end().ends_with("</html>"),
         "the report is cut off"
+    );
+}
+
+/// The export and the quit arrive together. The file is whole before the shell is back.
+#[test]
+fn live_an_export_asked_for_before_a_quit_is_whole() {
+    let Some(uri) = uri_or_skip() else { return };
+    let Some((mut bench, file)) = exporting(&uri, b"\x11") else {
+        return;
+    };
+    let deadline = Instant::now() + STEP_LIMIT;
+    while !bench.transcript().contains("\x1b[?1049l") {
+        assert!(Instant::now() < deadline, "{}", bench.screen());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_whole(&file);
+    assert!(bench.wait_for_end().success());
+}
+
+/// SIGTERM and a closed terminal end the client, not the file.
+#[test]
+fn live_a_signal_during_an_export_leaves_a_whole_file() {
+    let Some(uri) = uri_or_skip() else { return };
+    for signal in ["-TERM", "-HUP"] {
+        let Some((mut bench, file)) = exporting(&uri, b"") else {
+            return;
+        };
+        bench.signal(signal);
+        assert!(bench.wait_for_end().success(), "{signal}");
+        assert_whole(&file);
+    }
+}
+
+/// No screen is left for the reason, so the command ends with it, and not with success.
+#[test]
+fn live_an_export_that_fails_after_the_quit_says_why() {
+    let Some(uri) = uri_or_skip() else { return };
+    let Some((mut bench, file)) = exporting(&uri, b"\x11") else {
+        return;
+    };
+    // The name is taken while the file is being written, so it cannot be put in place.
+    std::fs::write(&file, "someone else's").expect("take the name");
+    let status = bench.wait_for_end();
+    let transcript = bench.transcript();
+    let (_, after) = transcript
+        .rsplit_once("\x1b[?1049l")
+        .expect("the screen was given back");
+    assert!(after.contains("could not finish writing"), "{after}");
+    assert!(!status.success(), "a lost export ended as a success");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        "someone else's"
     );
 }
 
@@ -344,6 +396,27 @@ fn the_history_keeps_exactly_the_newest_lines_byte_for_byte() {
             "SELECT 4"
         ]
     );
+}
+
+/// Several clients share one file. Below the limit no statement of any of them is lost.
+#[test]
+fn clients_that_record_at_once_do_not_join_their_lines() {
+    let dir = tempfile::tempdir().expect("folder");
+    let path = dir.path().join("history.jsonl");
+    std::thread::scope(|scope| {
+        for client in 0..4 {
+            let path = &path;
+            scope.spawn(move || {
+                let history = History::at(path, 1_000);
+                for run in 0..50 {
+                    let sql = format!("SELECT {client}, {run}");
+                    history.record(&entry(&sql)).expect("record");
+                }
+            });
+        }
+    });
+    let kept = History::at(&path, 1_000).entries().expect("entries");
+    assert_eq!(kept.len(), 200);
 }
 
 fn connected(read_only: bool) -> Model {
