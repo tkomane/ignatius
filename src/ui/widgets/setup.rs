@@ -1121,8 +1121,7 @@ fn render_step_review(
             .render(*rect, buf);
         } else {
             let label = match (setup.first_run, body.width < 52) {
-                (true, true) => "Save defaults",
-                (true, false) => "Skip & write defaults",
+                (true, _) => "Write defaults",
                 (false, true) => "Cancel",
                 (false, false) => "Cancel without saving",
             };
@@ -1272,33 +1271,52 @@ fn render_footer_rail(
             remaining -= width;
         }
     };
-    hint(keys.quit.as_deref(), "Quit", Token::Muted);
+    let review_buttons_visible = !setup.saving
+        && matches!(
+            setup.phase,
+            SetupPhase::Tuning {
+                step: SetupStep::Review,
+                ..
+            }
+        )
+        && !geom.rows.is_empty();
+    // On Step 4, the action buttons right above already show Enter/Esc and the
+    // workbench footer rail shows Esc/Quit, so keep the modal footer rail quiet
+    // and focused on navigation rather than repeating those actions.
+    if !review_buttons_visible {
+        hint(keys.quit.as_deref(), "Quit", Token::Muted);
+    }
     if !setup.saving {
         match setup.phase {
             SetupPhase::Tuning { step, row } => {
-                let dismiss = if setup.first_run {
-                    "Save defaults"
-                } else {
-                    "Cancel"
-                };
-                hint(keys.dismiss.as_deref(), dismiss, Token::Muted);
-                let activate = match step {
-                    SetupStep::Review if row == 0 => "Save",
-                    SetupStep::Review => dismiss,
-                    SetupStep::Icons if row == 3 => "Install font",
-                    _ => "Next",
-                };
-                if step != SetupStep::Review || !geom.rows.is_empty() {
-                    hint(keys.activate.as_deref(), activate, Token::Focus);
-                }
-                hint(Some(&keys.steps), "Step", Token::Focus);
-                if step != SetupStep::Review {
+                if review_buttons_visible {
+                    hint(Some(&keys.steps), "Step", Token::Focus);
                     hint(Some("Up/Down"), "Select", Token::Focus);
-                }
-                match step {
-                    SetupStep::Icons => hint(Some("i"), "Install font", Token::Info),
-                    SetupStep::Ergonomics => hint(Some("Space"), "Toggle", Token::Info),
-                    SetupStep::Theme | SetupStep::Review => {}
+                } else {
+                    let dismiss = if setup.first_run {
+                        "Write defaults"
+                    } else {
+                        "Cancel"
+                    };
+                    hint(keys.dismiss.as_deref(), dismiss, Token::Muted);
+                    let activate = match step {
+                        SetupStep::Review if row == 0 => "Save",
+                        SetupStep::Review => dismiss,
+                        SetupStep::Icons if row == 3 => "Install font",
+                        _ => "Next",
+                    };
+                    if step != SetupStep::Review || !geom.rows.is_empty() {
+                        hint(keys.activate.as_deref(), activate, Token::Focus);
+                    }
+                    hint(Some(&keys.steps), "Step", Token::Focus);
+                    if step != SetupStep::Review {
+                        hint(Some("Up/Down"), "Select", Token::Focus);
+                    }
+                    match step {
+                        SetupStep::Icons => hint(Some("i"), "Install font", Token::Info),
+                        SetupStep::Ergonomics => hint(Some("Space"), "Toggle", Token::Info),
+                        SetupStep::Theme | SetupStep::Review => {}
+                    }
                 }
             }
             SetupPhase::SkippedSaved { .. } => {

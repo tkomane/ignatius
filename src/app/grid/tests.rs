@@ -605,3 +605,193 @@ fn column_quick_stats_render_summary_formats_numeric_filtered_and_sanitized_head
     assert!(text_summary.contains("rows: 1\nnon_null: 1"));
     assert!(!text_summary.contains("min:"));
 }
+
+#[test]
+fn automatic_column_width_caps_at_max_when_header_or_early_row_hits_limit() {
+    let long_header = "h".repeat(MAX_COLUMN_WIDTH + 10);
+    let mut header_set = ResultSet::new(vec![long_header], 10);
+    header_set.push(vec![Cell::Text("tiny".into())]);
+    assert_eq!(automatic_column_width(&header_set, 0), MAX_COLUMN_WIDTH);
+
+    let mut row_set = ResultSet::new(vec!["col".into()], 10);
+    row_set.push(vec![Cell::Text("x".repeat(MAX_COLUMN_WIDTH))]);
+    row_set.push(vec![Cell::Text("z".repeat(MAX_COLUMN_WIDTH + 50))]);
+    assert_eq!(automatic_column_width(&row_set, 0), MAX_COLUMN_WIDTH);
+}
+
+#[test]
+fn schwartzian_text_sort_matches_unicode_and_ascii_folding_including_kelvin_sign() {
+    // U+212A (KELVIN SIGN) lowercases to ASCII 'k', so ASCII-vs-Unicode
+    // comparison must fold identically to full Unicode lowercasing.
+    let mut result = ResultSet::new(vec!["v".into()], 20);
+    result.push(vec![Cell::Text("mango".into())]);
+    result.push(vec![Cell::Text("\u{212a}ilo".into())]);
+    result.push(vec![Cell::Text("Kite".into())]);
+    result.push(vec![Cell::Text("alpha".into())]);
+    result.push(vec![Cell::Text("éclair".into())]);
+    result.push(vec![Cell::Text("".into())]);
+    result.push(vec![Cell::Null]);
+
+    let mut state = ResultGridState::new();
+    state.toggle_sort(0);
+    let asc = state.sort_rows(&(0..7).collect::<Vec<_>>(), &result);
+    assert_eq!(asc, vec![5, 3, 1, 2, 0, 4, 6]);
+
+    state.toggle_sort(0);
+    let desc = state.sort_rows(&(0..7).collect::<Vec<_>>(), &result);
+    assert_eq!(desc, vec![4, 0, 2, 1, 3, 5, 6]);
+}
+
+#[test]
+fn qa_schwartzian_sort_preserves_tie_breakers_mixed_types_and_null_last_in_both_directions() {
+    let mut result = ResultSet::new(vec!["v".into()], 20);
+    result.push(vec![Cell::Text("10".into())]);
+    result.push(vec![Cell::Null]);
+    result.push(vec![Cell::Text("2".into())]);
+    result.push(vec![Cell::Text("abc".into())]);
+    result.push(vec![Cell::Text("ABC".into())]);
+    result.push(vec![Cell::Text("".into())]);
+    result.push(vec![Cell::Null]);
+    result.push(vec![Cell::Text("2.0".into())]);
+
+    let mut state = ResultGridState::new();
+    state.toggle_sort(0);
+    let asc = state.sort_rows(&(0..8).collect::<Vec<_>>(), &result);
+    // Empty first, then numbers (2/2.0 tied by source index, then 10), then text (ABC < abc), then NULLs in index order.
+    assert_eq!(asc, vec![5, 2, 7, 0, 4, 3, 1, 6]);
+
+    state.toggle_sort(0);
+    let desc = state.sort_rows(&(0..8).collect::<Vec<_>>(), &result);
+    // Reversed non-NULL values, NULLs remain last in stable source-index order.
+    assert_eq!(desc, vec![3, 4, 0, 2, 7, 5, 1, 6]);
+}
+
+/// The comparison that the prepared sort keys replaced, kept as the definition of the order.
+fn order_by_definition(
+    left: usize,
+    right: usize,
+    set: &ResultSet,
+    direction: SortDirection,
+) -> Ordering {
+    let cell = |row: usize| set.rows.get(row).and_then(|row| row.first());
+    let raw = |row| cell(row).and_then(Cell::raw).unwrap_or_default();
+    let display = |row| cell(row).map(Cell::display).unwrap_or_default();
+    let null = |row| cell(row).is_none_or(Cell::is_null);
+    let numeric = set
+        .column_type(0)
+        .is_none_or(crate::analytics::is_numeric_pg_type);
+    let number = |text| {
+        if numeric {
+            NumberKey::parse(text)
+        } else {
+            NumberKey::parse_finite(text)
+        }
+    };
+    if null(left) || null(right) {
+        return null(left).cmp(&null(right)).then(left.cmp(&right));
+    }
+    let values = match (number(raw(left)), number(raw(right))) {
+        _ if raw(left).is_empty() || raw(right).is_empty() => {
+            raw(right).is_empty().cmp(&raw(left).is_empty())
+        }
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => display(left)
+            .to_lowercase()
+            .cmp(&display(right).to_lowercase())
+            .then_with(|| display(left).cmp(&display(right))),
+    };
+    match direction {
+        SortDirection::Ascending => values,
+        SortDirection::Descending => values.reverse(),
+    }
+    .then(left.cmp(&right))
+}
+
+#[test]
+fn prepared_sort_keys_give_the_order_of_the_plain_comparison() {
+    const VALUES: [&str; 40] = [
+        "",
+        " ",
+        "NaN",
+        "nan",
+        "Infinity",
+        "-Infinity",
+        "inf",
+        "0",
+        "-0",
+        "0.0",
+        "2",
+        "2.00",
+        "10",
+        "1e3",
+        "1000",
+        "-5",
+        "+5",
+        " 7",
+        "7 ",
+        "9007199254740993",
+        "9007199254740992",
+        "abc",
+        "ABC",
+        "aBc",
+        "ab",
+        "Zeta",
+        "zeta",
+        "\u{212a}ilo",
+        "kilo",
+        "KILO",
+        "\u{c9}t\u{e9}",
+        "\u{e9}t\u{e9}",
+        "\u{130}",
+        "i\u{307}",
+        "\u{3a3}\u{391}\u{3a3}",
+        "\u{3c3}\u{3b1}\u{3c2}",
+        "10 apples",
+        "a\nb",
+        "a\u{1b}[31mb",
+        "\u{1f600}",
+    ];
+    let mut seed = 7u64;
+    let mut below = |limit: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % limit
+    };
+    for round in 0..300 {
+        let mut result = ResultSet::new(vec!["v".into()], 100);
+        if round % 3 > 0 {
+            let label = ["text", "numeric"][round % 3 - 1];
+            assert!(result.set_column_types(vec![Some(label.into())]));
+        }
+        for _ in 0..below(60) {
+            let value = below(VALUES.len() + 4);
+            let cell = VALUES
+                .get(value)
+                .map_or(Cell::Null, |text| Cell::Text((*text).into()));
+            assert!(result.push(vec![cell]));
+        }
+        // A filter hands over some of the rows, in any order.
+        let mut rows: Vec<usize> = (0..result.rows.len()).filter(|_| below(5) > 0).collect();
+        if below(2) == 0 {
+            rows.reverse();
+        }
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            let mut state = ResultGridState::new();
+            state.sort = Some(SortSpec {
+                column: 0,
+                direction,
+            });
+            let mut expected = rows.clone();
+            expected.sort_by(|left, right| order_by_definition(*left, *right, &result, direction));
+            assert_eq!(
+                state.sort_rows(&rows, &result),
+                expected,
+                "round {round}, {direction:?}: {:?}",
+                result.rows
+            );
+        }
+    }
+}

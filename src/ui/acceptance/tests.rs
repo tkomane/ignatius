@@ -2281,7 +2281,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         "/tmp/ignatius-showcase/config.toml",
         "[ui]",
         "reduced-motion = false",
-        "Skip & write defaults",
+        "Write defaults",
     ] {
         assert!(text.contains(expected), "tuner missing {expected}:\n{text}");
     }

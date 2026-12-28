@@ -134,7 +134,12 @@ fn setup_uses_current_action_keys_and_keeps_literal_step_shortcuts() {
     let p = ascii_presentation();
     let area = Rect::new(0, 0, 100, 30);
     let tuning = rendered_with_keys(&setup, &keys, &p, area);
-    for hint in ["F12 Quit", "F10 Save defaults", "Enter Next", "F8/1-4 Step"] {
+    for hint in [
+        "F12 Quit",
+        "F10 Write defaults",
+        "Enter Next",
+        "F8/1-4 Step",
+    ] {
         assert!(tuning.contains(hint), "missing {hint}: {tuning}");
     }
     for default_key in ["Ctrl+Q", "Esc", "Tab/1-4"] {
@@ -143,8 +148,24 @@ fn setup_uses_current_action_keys_and_keeps_literal_step_shortcuts() {
 
     setup.go_to_step(SetupStep::Review);
     let review = rendered_with_keys(&setup, &keys, &p, area);
-    assert!(review.contains("F10  Skip & write defaults"), "{review}");
+    assert!(review.contains("F10  Write defaults"), "{review}");
     assert!(review.contains("Enter  Save & launch"), "{review}");
+    assert!(
+        !review.contains("Save defaults"),
+        "Step 4 must never contradict its Esc label: {review}"
+    );
+    let geom = compute_geometry(&setup, area, &p);
+    let footer_line = review.lines().nth(usize::from(geom.footer_area.y)).unwrap();
+    assert!(
+        footer_line.contains("F8/1-4 Step") && footer_line.contains("Up/Down Select"),
+        "Step 4 footer keeps non-duplicated navigation hints: {footer_line}"
+    );
+    for duplicated in ["F12 Quit", "F10", "Enter"] {
+        assert!(
+            !footer_line.contains(duplicated),
+            "Step 4 footer must not duplicate action buttons or workbench quit ({duplicated}): {footer_line}"
+        );
+    }
 
     setup.phase = SetupPhase::SkippedSaved {
         path: setup.config_path.clone(),

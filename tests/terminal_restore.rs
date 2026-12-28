@@ -971,7 +971,17 @@ fn drive_transaction_setup(child: &mut Child, display: &Path) -> io::Result<()> 
     // Checking completion is local. Wait for the startup object tree and the
     // completion snapshot to finish before opening the transaction.
     send_pty_input(child, b"\x0b ")?; // Ctrl+K, then Space
-    wait_for_pty_screen(child, display, &["Schema snapshot load"])?;
+    let loaded = wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
+        // `loading snapshot` ends the same way, so the time has to follow the word.
+        let bytes = std::fs::read(display).unwrap_or_default();
+        pty_screen::rendered_screen(&String::from_utf8_lossy(&bytes), 100, 30, false)
+            .iter()
+            .filter_map(|line| line.split_once("snapshot "))
+            .any(|(_, time)| time.starts_with(|first: char| first.is_ascii_digit()))
+    });
+    if !loaded {
+        return Err(io::Error::other("the completion snapshot did not load"));
+    }
     send_pty_input(child, b"\x05")?; // Isolated Ctrl+E dismiss binding.
 
     const SHOW: &str = "SHOW transaction_isolation;";

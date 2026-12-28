@@ -353,8 +353,14 @@ pub(crate) fn render_completion(
             menu.result.matching_count, menu.result.total_count,
         );
         if !psql && deferred.is_none() {
-            summary.push_str(summary_sep);
-            summary.push_str(&sanitize_for_display(&model.completion.catalog.message()));
+            let freshness =
+                sanitize_for_display(&compact_catalog_freshness(&model.completion.catalog));
+            // What is missing comes first, because a narrow popup cuts the end.
+            summary = if model.completion.catalog.is_truncated() {
+                format!("{freshness}{summary_sep}{summary}")
+            } else {
+                format!("{summary}{summary_sep}{freshness}")
+            };
         }
         lines.push(Line::from(Span::styled(
             truncate_to_width(&summary, content_width, unicode),
@@ -392,6 +398,49 @@ pub(crate) fn render_completion(
     }
 }
 
+/// Concise catalogue freshness label for the narrow completion popup footer so
+/// timestamps never clip mid-year (`at 2...`).
+fn compact_catalog_freshness(status: &crate::app::completion::CatalogStatus) -> String {
+    use crate::app::completion::CatalogStatus;
+    match status {
+        CatalogStatus::NotLoaded => "snapshot not loaded".to_owned(),
+        CatalogStatus::Loading { .. } => "loading snapshot".to_owned(),
+        CatalogStatus::Ready { catalog, loaded_at } => {
+            // A name can be missing from a cut snapshot, so the list says so.
+            let snapshot = if catalog.truncated {
+                "partial snapshot"
+            } else {
+                "snapshot"
+            };
+            format!("{snapshot} {}", extract_hhmm(loaded_at).unwrap_or("ready"))
+        }
+        CatalogStatus::Deferred { .. } => "snapshot deferred".to_owned(),
+        CatalogStatus::Unavailable { .. } => "snapshot unavailable".to_owned(),
+    }
+}
+
+fn extract_hhmm(timestamp: &str) -> Option<&str> {
+    let bytes = timestamp.as_bytes();
+    if bytes.len() < 5 {
+        return None;
+    }
+    for i in 0..=bytes.len() - 5 {
+        let prev_is_digit = i > 0 && bytes[i - 1].is_ascii_digit();
+        let next_is_digit = i + 5 < bytes.len() && bytes[i + 5].is_ascii_digit();
+        if !prev_is_digit
+            && !next_is_digit
+            && bytes[i].is_ascii_digit()
+            && bytes[i + 1].is_ascii_digit()
+            && bytes[i + 2] == b':'
+            && bytes[i + 3].is_ascii_digit()
+            && bytes[i + 4].is_ascii_digit()
+        {
+            return timestamp.get(i..i + 5);
+        }
+    }
+    None
+}
+
 /// The popup's keys as keycaps, the way the footer draws them, recessed onto
 /// the popup's own surface. Each key comes from the active keymap, and a pair
 /// that does not fit is left out whole rather than cut.
@@ -403,6 +452,12 @@ fn completion_key_row(
 ) -> Line<'static> {
     use crate::app::message::{Action, Direction};
     let theme = &presentation.theme;
+    let separator = if presentation.glyphs.is_ascii() {
+        " | "
+    } else {
+        " \u{00b7} "
+    };
+    let separator_width = display_width(separator);
     let vertical = match (
         bound_key(model, &Action::Move(Direction::Up)),
         bound_key(model, &Action::Move(Direction::Down)),
@@ -415,23 +470,23 @@ fn completion_key_row(
             show_accept
                 .then(|| bound_key(model, &Action::Activate))
                 .flatten(),
-            "accepts",
+            "Accept",
         ),
-        (bound_key(model, &Action::Dismiss), "cancels"),
-        (vertical, "moves"),
+        (bound_key(model, &Action::Dismiss), "Cancel"),
+        (vertical, "Move"),
     ];
     let mut spans = Vec::new();
     let mut used = 0usize;
     for (key, label) in pairs {
         let Some(key) = key else { continue };
         let keycap = format!(" {key} ");
-        let gap = usize::from(used > 0);
-        let pair_width = gap + display_width(&keycap) + display_width(label);
+        let sep_w = if used > 0 { separator_width } else { 0 };
+        let pair_width = sep_w + display_width(&keycap) + display_width(label);
         if used + pair_width > width {
             break;
         }
-        if gap > 0 {
-            spans.push(Span::raw(" "));
+        if used > 0 {
+            spans.push(Span::styled(separator, theme.style(Token::Border)));
         }
         spans.push(Span::styled(keycap, theme.recessed_pill(Token::Focus)));
         spans.push(Span::styled(label, theme.style(Token::Text)));
@@ -603,6 +658,37 @@ struct TabBarLayout {
     needs_truncate: bool,
 }
 
+fn use_editorial_tab_pills(presentation: &Presentation) -> bool {
+    !presentation.glyphs.is_ascii()
+        && presentation.theme.color
+        && presentation.theme.depth.paints_surfaces()
+        && presentation.theme.has_visible_stripe()
+}
+
+fn tab_bar_buffers_badge(model: &Model, editorial: bool) -> String {
+    if editorial {
+        format!(
+            " Buffers {}/{} ",
+            model.buffers.count(),
+            crate::buffer::MAX_EDITOR_BUFFERS
+        )
+    } else {
+        format!(
+            "[BUFFERS: {}/{}]",
+            model.buffers.count(),
+            crate::buffer::MAX_EDITOR_BUFFERS
+        )
+    }
+}
+
+fn tab_bar_split_badge(model: &Model, editorial: bool) -> String {
+    if editorial {
+        format!(" Split {} ", model.buffers.split_mode.label())
+    } else {
+        format!("[SPLIT: {}]", model.buffers.split_mode.label())
+    }
+}
+
 fn compute_tab_bar_layout(
     model: &Model,
     presentation: &Presentation,
@@ -612,19 +698,18 @@ fn compute_tab_bar_layout(
         return None;
     }
     let unicode = !presentation.glyphs.is_ascii();
+    let editorial = use_editorial_tab_pills(presentation);
+    let left_margin = usize::from(editorial && area.width >= 20);
     let split_active = model.buffers.split_mode != crate::buffer::EditorSplitMode::None;
-    let buffers_badge = format!(
-        "[BUFFERS: {}/{}]",
-        model.buffers.count(),
-        crate::buffer::MAX_EDITOR_BUFFERS
-    );
-    let mut prefix_width = display_width(&buffers_badge) + 1;
+    let buffers_badge = tab_bar_buffers_badge(model, editorial);
+    let mut prefix_width = left_margin + display_width(&buffers_badge) + 1;
     if split_active {
-        let split_badge = format!("[SPLIT: {}] ", model.buffers.split_mode.label());
-        prefix_width += display_width(&split_badge);
+        let split_badge = tab_bar_split_badge(model, editorial);
+        prefix_width += display_width(&split_badge) + 1;
     }
 
     let total = model.buffers.buffers.len();
+    let suffix = if editorial { " + " } else { "[+]" };
     if total == 0 {
         let start_x = area
             .x
@@ -642,7 +727,6 @@ fn compute_tab_bar_layout(
         });
     }
 
-    let suffix = "[+]";
     let tab_budget = usize::from(area.width).saturating_sub(prefix_width + display_width(suffix));
     let active_idx = model.buffers.active_idx.min(total.saturating_sub(1));
 
@@ -768,30 +852,45 @@ fn render_tab_bar(
     };
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
+    let editorial = use_editorial_tab_pills(presentation);
     let split_active = model.buffers.split_mode != crate::buffer::EditorSplitMode::None;
     let mut spans = Vec::new();
 
-    // Field Industrial status capsule: [BUFFERS: n/16]
+    if editorial && area.width >= 20 {
+        spans.push(Span::raw(" "));
+    }
+    let buffers_badge = tab_bar_buffers_badge(model, editorial);
     spans.push(Span::styled(
-        format!(
-            "[BUFFERS: {}/{}]",
-            model.buffers.count(),
-            crate::buffer::MAX_EDITOR_BUFFERS
-        ),
-        theme.pill(Token::Muted),
+        buffers_badge,
+        if editorial {
+            theme.recessed_pill(Token::Muted)
+        } else {
+            theme.pill(Token::Muted)
+        },
     ));
     spans.push(Span::raw(" "));
 
     if split_active {
+        let split_badge = tab_bar_split_badge(model, editorial);
         spans.push(Span::styled(
-            format!("[SPLIT: {}] ", model.buffers.split_mode.label()),
-            theme.style(Token::Info).add_modifier(Modifier::BOLD),
+            split_badge,
+            if editorial {
+                theme.recessed_pill(Token::Info)
+            } else {
+                theme.style(Token::Info).add_modifier(Modifier::BOLD)
+            },
         ));
+        spans.push(Span::raw(" "));
     }
 
     let total = model.buffers.buffers.len();
+    let new_tab_span = if editorial {
+        Span::styled(" + ", theme.recessed_pill(Token::Focus))
+    } else {
+        Span::styled("[+]", theme.style(Token::Focus))
+    };
     if total == 0 {
-        spans.push(Span::styled("[+]", theme.style(Token::Focus)));
+        spans.push(new_tab_span);
         Line::from(spans).render(area, buf);
         return;
     }
@@ -829,21 +928,30 @@ fn render_tab_bar(
             {
                 active_style = active_style.fg(ink);
             }
+            let (open_delim, close_delim) = if editorial { (" ", " ") } else { ("[", "]") };
             if is_pinned && tab_glide.is_none() && label.starts_with(pin_marker) {
                 let rest = &label[pin_marker.len()..];
-                spans.push(Span::styled("[", active_style));
+                spans.push(Span::styled(open_delim, active_style));
                 spans.push(Span::styled(
                     pin_marker.to_owned(),
                     theme.active_tab(Token::Info),
                 ));
-                spans.push(Span::styled(format!("{rest}]"), active_style));
+                spans.push(Span::styled(format!("{rest}{close_delim}"), active_style));
             } else {
-                spans.push(Span::styled(format!("[{label}]"), active_style));
+                spans.push(Span::styled(
+                    format!("{open_delim}{label}{close_delim}"),
+                    active_style,
+                ));
             }
             spans.push(Span::raw(" "));
         } else if is_secondary {
+            let secondary_text = if editorial {
+                format!(" Split: {label} ")
+            } else {
+                format!("[SPLIT: {label}]")
+            };
             spans.push(Span::styled(
-                format!("[SPLIT: {label}]"),
+                secondary_text,
                 theme.recessed_pill(Token::Info),
             ));
             spans.push(Span::raw(" "));
@@ -863,7 +971,7 @@ fn render_tab_bar(
         spans.push(Span::styled("> ", theme.style(Token::Info)));
     }
 
-    spans.push(Span::styled("[+]", theme.style(Token::Focus)));
+    spans.push(new_tab_span);
 
     Line::from(spans).render(area, buf);
 }
@@ -1161,10 +1269,21 @@ fn render_editor_buffer_pane(
         } else {
             theme.style(Token::Muted)
         };
-        let mut spans = vec![
-            Span::styled(format!("{number:>gutter$} "), line_number_style),
-            Span::styled(line_marker, line_marker_style),
-        ];
+        let mut spans = if error_line {
+            // Attach `!` to the line number and leave one clear breathing cell
+            // before `text_x = gutter + 2` so `1! SELECT` never collides while
+            // keeping cursor and click column math identical.
+            vec![
+                Span::styled(format!("{number:>gutter$}"), line_number_style),
+                Span::styled(line_marker, line_marker_style.add_modifier(Modifier::BOLD)),
+                Span::raw(" "),
+            ]
+        } else {
+            vec![
+                Span::styled(format!("{number:>gutter$} "), line_number_style),
+                Span::styled(line_marker, line_marker_style),
+            ]
+        };
 
         Line::from(std::mem::take(&mut spans))
             .render(Rect::new(content_area.x, y, content_area.width, 1), buf);
