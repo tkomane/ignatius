@@ -1983,7 +1983,10 @@ fn keyboard_only_compact_commands_preserve_the_rails_and_remapped_close() {
     );
     let footer = opened.lines().last().unwrap();
     assert!(
-        footer.contains("Ready|Autocommit") && footer.contains(CLOSE),
+        footer.contains("Connection failed")
+            && !footer.contains("Ready")
+            && !footer.contains("Autocommit")
+            && footer.contains(CLOSE),
         "{opened}"
     );
 

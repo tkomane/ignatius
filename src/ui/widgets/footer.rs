@@ -66,6 +66,12 @@ pub(crate) fn render_footer(
     let theme = &presentation.theme;
     let idle_lost =
         model.phase == QueryPhase::Idle && matches!(model.connection, ConnectionState::Lost { .. });
+    let idle_failed =
+        model.phase == QueryPhase::Idle && matches!(model.connection, ConnectionState::Failed(_));
+    let idle_connecting = model.phase == QueryPhase::Idle
+        && matches!(model.connection, ConnectionState::Connecting { .. });
+    let idle_disconnected = model.phase == QueryPhase::Idle
+        && matches!(model.connection, ConnectionState::Disconnected);
     let server_cancelled = model.phase == QueryPhase::Idle
         && model.connection.is_usable()
         && model
@@ -83,7 +89,9 @@ pub(crate) fn render_footer(
                         .any(|field| field.label == "SQLSTATE" && field.value == "57014")
             });
     let (status_icon, status_token) = match model.phase {
-        QueryPhase::Idle if idle_lost => (Icon::Warning, Token::Danger),
+        QueryPhase::Idle if idle_lost || idle_failed => (Icon::Warning, Token::Danger),
+        QueryPhase::Idle if idle_connecting => (Icon::Info, Token::Info),
+        QueryPhase::Idle if idle_disconnected => (Icon::Idle, Token::Muted),
         QueryPhase::Idle if server_cancelled => (Icon::Warning, Token::Warning),
         // Idle is neither news nor success: right after an error a check mark
         // beside `Ready` would read as though something had gone well.
@@ -92,9 +100,10 @@ pub(crate) fn render_footer(
         QueryPhase::CancellationRequested { .. } => (Icon::Warning, Token::Warning),
     };
 
-    // While a statement runs the status carries the live frame, so the footer is
-    // never a static word that could be mistaken for a hung client.
-    let leader = if model.phase.is_busy() && !presentation.reduced_motion {
+    // While a statement runs or a connection is opening, the status carries the
+    // live frame, so the footer is never a static word that could be mistaken
+    // for a hung client.
+    let leader = if (model.phase.is_busy() || idle_connecting) && !presentation.reduced_motion {
         format!("{} ", presentation.glyphs.spinner(model.frame))
     } else {
         presentation.icon(status_icon)
@@ -109,18 +118,30 @@ pub(crate) fn render_footer(
         presentation.glyphs.separator()
     };
     let divider_width = display_width(divider);
+    let has_session_tx = model.phase.is_busy() || model.connection.info().is_some();
     let transaction = model.transaction.label();
     let (status_label, shorter_status) = if idle_lost {
         ("Connection lost", Some("Offline"))
+    } else if idle_failed {
+        ("Connection failed", Some("Failed"))
+    } else if idle_connecting {
+        ("Connecting", None)
+    } else if idle_disconnected {
+        ("Disconnected", None)
     } else if server_cancelled {
         (ExecutionStatus::Cancelled.label(), Some("Cancelled"))
     } else {
         (model.phase.label(), None)
     };
     let mut status = format!(" {leader}{status_label}");
-    if let Some(shorter_status) = shorter_status
-        && display_width(&status) + display_width(transaction) + divider_width + 1
+    let status_overflows = if has_session_tx {
+        display_width(&status) + display_width(transaction) + divider_width + 1
             > usize::from(area.width)
+    } else {
+        display_width(&status) + 1 > usize::from(area.width)
+    };
+    if let Some(shorter_status) = shorter_status
+        && status_overflows
     {
         status = format!(" {leader}{shorter_status}");
     }
@@ -130,17 +151,21 @@ pub(crate) fn render_footer(
     let mut spans = vec![Span::styled(status, theme.on_stripe(status_token))];
 
     // The transaction state is the one thing a user can be wrong about at real
-    // cost, so it sits next to the status rather than behind a panel.
-    let transaction_token = match model.transaction {
-        crate::query::result::TransactionState::Failed => Token::TransactionFailed,
-        crate::query::result::TransactionState::Open => Token::TransactionActive,
-        _ => Token::Muted,
-    };
-    spans.push(Span::styled(divider, theme.on_stripe(Token::Border)));
-    spans.push(Span::styled(
-        transaction.to_owned(),
-        theme.on_stripe(transaction_token),
-    ));
+    // cost, so it sits next to the status rather than behind a panel whenever a
+    // session exists. While connecting, disconnected, or failed there is no
+    // active session transaction to claim.
+    if has_session_tx {
+        let transaction_token = match model.transaction {
+            crate::query::result::TransactionState::Failed => Token::TransactionFailed,
+            crate::query::result::TransactionState::Open => Token::TransactionActive,
+            _ => Token::Muted,
+        };
+        spans.push(Span::styled(divider, theme.on_stripe(Token::Border)));
+        spans.push(Span::styled(
+            transaction.to_owned(),
+            theme.on_stripe(transaction_token),
+        ));
+    }
 
     let insert_notice = if super::objects::compact_insert_template_notice(model).is_some() {
         None

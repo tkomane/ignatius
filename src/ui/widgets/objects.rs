@@ -211,6 +211,9 @@ pub(crate) fn render_objects(
     let max_row_width = usize::from(body.width).saturating_sub(usize::from(needs_scrollbar));
     let filter_query = model.tree.filter.trim();
     let mut selected_y = None;
+    let mut resting_selected_y = None;
+    let has_distinct_stripe = theme.stripe().bg.is_some()
+        && theme.rgb(Token::SurfaceAlt) != theme.rgb(Token::SurfacePane);
 
     for (screen_row, (index, row)) in rows
         .iter()
@@ -220,8 +223,11 @@ pub(crate) fn render_objects(
         .enumerate()
     {
         let selected = focused && index == model.tree.selected;
+        let resting_selected = !focused && index == model.tree.selected;
         if selected {
             selected_y = Some(body.y + u16::try_from(screen_row).unwrap_or(0));
+        } else if resting_selected {
+            resting_selected_y = Some(body.y + u16::try_from(screen_row).unwrap_or(0));
         }
         let mut spans = Vec::new();
         let node = model.tree.node(&row.path);
@@ -278,13 +284,32 @@ pub(crate) fn render_objects(
         }
 
         if row.expandable {
+            let chevron_token = if resting_selected {
+                Token::Focus
+            } else {
+                Token::Muted
+            };
             spans.push(Span::styled(
                 format!("{} ", presentation.glyphs.chevron(row.expanded)),
-                theme.style(Token::Muted),
+                theme.style(chevron_token),
             ));
+        } else if resting_selected {
+            // A quiet resting indicator in the leaf gutter links the selected
+            // row to the breadcrumb above it and survives ASCII and no-colour.
+            let marker = if unicode { "\u{258e} " } else { "| " };
+            spans.push(Span::styled(marker, theme.style(Token::Focus)));
         } else {
             spans.push(Span::styled("  ", theme.style(Token::Muted)));
         }
+
+        let resting_label_style = |token: Token| {
+            let style = theme.style(token);
+            if resting_selected && !has_distinct_stripe {
+                style.add_modifier(Modifier::UNDERLINED)
+            } else {
+                style
+            }
+        };
 
         let prefix_width: usize = spans.iter().map(|s| display_width(&s.content)).sum();
         let remaining_after_prefix = max_row_width.saturating_sub(prefix_width);
@@ -307,7 +332,7 @@ pub(crate) fn render_objects(
                     &mut spans,
                     &label,
                     filter_query,
-                    theme.style(label_token),
+                    resting_label_style(label_token),
                     theme,
                 );
             }
@@ -335,7 +360,7 @@ pub(crate) fn render_objects(
                         &mut spans,
                         &plural,
                         filter_query,
-                        theme.style(Token::Text),
+                        resting_label_style(Token::Text),
                         theme,
                     );
                     spans.push(Span::styled(count_str, theme.style(Token::Muted)));
@@ -346,7 +371,7 @@ pub(crate) fn render_objects(
                         &mut spans,
                         &label,
                         filter_query,
-                        theme.style(Token::Text),
+                        resting_label_style(Token::Text),
                         theme,
                     );
                 }
@@ -365,7 +390,7 @@ pub(crate) fn render_objects(
                         &mut spans,
                         &label,
                         filter_query,
-                        theme.style(Token::Muted),
+                        resting_label_style(Token::Muted),
                         theme,
                     );
                 }
@@ -382,7 +407,7 @@ pub(crate) fn render_objects(
                         &mut spans,
                         &label,
                         filter_query,
-                        theme.style(Token::Text),
+                        resting_label_style(Token::Text),
                         theme,
                     );
                 }
@@ -404,7 +429,7 @@ pub(crate) fn render_objects(
                         &mut spans,
                         &label,
                         filter_query,
-                        theme.style(label_token),
+                        resting_label_style(label_token),
                         theme,
                     );
                 }
@@ -431,7 +456,7 @@ pub(crate) fn render_objects(
                     &mut spans,
                     &label,
                     filter_query,
-                    theme.style(label_token),
+                    resting_label_style(label_token),
                     theme,
                 );
             }
@@ -447,7 +472,7 @@ pub(crate) fn render_objects(
                     &mut spans,
                     &label,
                     filter_query,
-                    theme.style(Token::Muted),
+                    resting_label_style(Token::Muted),
                     theme,
                 );
             }
@@ -481,6 +506,15 @@ pub(crate) fn render_objects(
             .saturating_add(u16::try_from(max_row_width).unwrap_or(body.width));
         for x in body.x..row_end {
             buf[(x, sy)].set_style(selection_style);
+        }
+    } else if let Some(ry) = resting_selected_y
+        && let Some(stripe_bg) = theme.stripe().bg
+    {
+        let row_end = body
+            .x
+            .saturating_add(u16::try_from(max_row_width).unwrap_or(body.width));
+        for x in body.x..row_end {
+            buf[(x, ry)].set_bg(stripe_bg);
         }
     }
 
