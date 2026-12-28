@@ -17,7 +17,7 @@ const MAX_JOIN_DEPTH: usize = 32;
 
 /// Resolves the visible columns of a joined SELECT or the active USING list.
 pub(super) fn candidates(
-    tokens: &[&Lexeme],
+    tokens: &[&Lexeme<'_>],
     caret: usize,
     replacement: &Range<usize>,
     ctes: &[SqlIdentifier],
@@ -72,12 +72,7 @@ pub(super) fn candidates(
         .as_ref()
         .is_some_and(|qualifier| qualifier_in_relation_position(&before[..qualifier.start]))
         || (qualifier.is_none()
-            && last_context_keyword(before).is_some_and(|word| {
-                matches!(
-                    word.as_str(),
-                    "from" | "join" | "update" | "into" | "references"
-                )
-            }))
+            && last_context_keyword(before).is_some_and(super::is_relation_keyword))
     {
         return None;
     }
@@ -128,7 +123,7 @@ enum SelectScope {
 
 /// Finds the FROM clause of the SELECT arm containing the caret. Query
 /// parentheses establish a fresh scope, unlike expression parentheses.
-fn select_scope(tokens: &[&Lexeme], caret: usize) -> Option<SelectScope> {
+fn select_scope(tokens: &[&Lexeme<'_>], caret: usize) -> Option<SelectScope> {
     let mut opens = Vec::new();
     for index in 0..caret {
         match symbol_at(tokens, index) {
@@ -187,17 +182,17 @@ fn select_scope(tokens: &[&Lexeme], caret: usize) -> Option<SelectScope> {
     from.map(|from| SelectScope::From(from..end))
 }
 
-fn word_is(tokens: &[&Lexeme], index: usize, word: &str) -> bool {
+fn word_is(tokens: &[&Lexeme<'_>], index: usize, word: &str) -> bool {
     tokens.get(index).is_some_and(|token| {
         token.kind == LexemeKind::Word && token.text.eq_ignore_ascii_case(word)
     })
 }
 
-fn word_is_any(tokens: &[&Lexeme], index: usize, words: &[&str]) -> bool {
+fn word_is_any(tokens: &[&Lexeme<'_>], index: usize, words: &[&str]) -> bool {
     words.iter().any(|word| word_is(tokens, index, word))
 }
 
-fn query_at(tokens: &[&Lexeme], index: usize) -> bool {
+fn query_at(tokens: &[&Lexeme<'_>], index: usize) -> bool {
     word_is_any(tokens, index, &["select", "with", "values", "table"])
 }
 
@@ -265,7 +260,7 @@ struct Names {
 }
 
 struct Parser<'sql, 'cat> {
-    tokens: &'sql [&'sql Lexeme],
+    tokens: &'sql [&'sql Lexeme<'sql>],
     pos: usize,
     caret: usize,
     replacement: &'sql Range<usize>,
