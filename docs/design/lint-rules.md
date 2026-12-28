@@ -13,7 +13,7 @@ Severity is fixed per rule:
 | `update-without-where` | error | `UPDATE` has no `WHERE` clause | It rewrites every row in the target |
 | `truncate-table` | error | `TRUNCATE` removes every row | It cannot be filtered and takes a strong lock |
 | `drop-object` | warning | `DROP` removes an object | The change is permanent without the object's definition |
-| `grant-all` | warning | `GRANT ... ALL` | It gives every privilege the object supports |
+| `grant-all` | warning | `GRANT ALL`, not one privilege `ON ALL TABLES` | It gives every privilege the object supports |
 | `create-index-without-concurrently` | warning | `CREATE INDEX` without `CONCURRENTLY` | It blocks writes while the index builds |
 | `reindex-without-concurrently` | warning | `REINDEX` without `CONCURRENTLY` | It blocks writes while it rebuilds |
 | `vacuum-full` | warning | `VACUUM FULL` | It takes an exclusive lock and rewrites the table |

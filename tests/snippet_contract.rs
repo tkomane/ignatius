@@ -289,7 +289,10 @@ fn tui_snippet_inserts_large_crlf_body_as_one_edit_in_the_current_file_tab() {
     std::fs::write(&other_path, "SELECT 3;\r\n").unwrap();
 
     let mut model = connected_model();
-    model.buffers.load_files(&[path.clone(), other_path]);
+    model
+        .buffers
+        .load_files(&[path.clone(), other_path])
+        .expect("load");
     model.sync_editor_from_active_buffer();
     model.editor.set_cursor(PREFIX.len());
     model.sync_active_buffer_from_editor();

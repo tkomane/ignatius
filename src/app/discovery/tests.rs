@@ -691,6 +691,31 @@ fn cell_update_is_discoverable_only_for_a_retained_read_write_result_source() {
         action_prerequisite(&model, &Action::GenerateCellUpdate),
         Some("a connection not classified as production".into())
     );
+
+    // What stops it now comes before what would stop it next.
+    model.transaction = TransactionState::Failed;
+    assert_eq!(
+        action_prerequisite(&model, &Action::GenerateCellUpdate),
+        Some("run ROLLBACK first".into())
+    );
+    let info = Box::new(model.connection.info().expect("connection").clone());
+    model.connection = ConnectionState::Lost { info };
+    assert_eq!(
+        action_prerequisite(&model, &Action::GenerateCellUpdate),
+        Some("connect to PostgreSQL first".into())
+    );
+}
+
+#[test]
+fn an_explain_without_a_space_is_an_explain() {
+    for sql in [
+        "EXPLAIN(ANALYZE) SELECT 1",
+        "/* a */ explain (COSTS off) SELECT 1",
+    ] {
+        assert!(is_explain_statement(sql), "{sql}");
+    }
+    assert!(!is_explain_statement("SELECT 1"));
+    assert!(!is_explain_statement("(SELECT 1)"));
 }
 
 #[test]

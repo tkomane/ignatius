@@ -4552,10 +4552,10 @@ pub(crate) fn render_maintenance_ops(
     match state.step {
         crate::app::model::MaintenanceOpsStep::PubSub => {
             let mut lines = Vec::new();
-            let channel_str = if state.channels.is_empty() {
-                "none".to_owned()
-            } else {
-                sanitize_for_display(&state.channels.join(", "))
+            let channel_str = match &state.channels {
+                None => "not known, press [r]".to_owned(),
+                Some(channels) if channels.is_empty() => "none".to_owned(),
+                Some(channels) => sanitize_for_display(&channels.join(", ")),
             };
             lines.push(Line::from(vec![
                 Span::styled("Active Channels: ", theme.style(Token::Muted)),

@@ -342,3 +342,35 @@ fn a_terminal_gets_ordinary_sql_whole() {
     assert!(shown.contains("INSERT INTO"), "{shown:?}");
     assert_eq!(fixture.rows("people"), "3");
 }
+
+/// A payload comes from whoever may send on the channel.
+#[test]
+fn a_payload_is_exact_in_a_file_and_escaped_on_a_terminal() {
+    let uri = uri_or_skip!();
+    let channel = format!("terminal_sql_{}", std::process::id());
+    let payload = "a\u{1b}[2Jb";
+    let directory = tempfile::tempdir().expect("temp dir");
+    let file = directory.path().join("payload");
+    let to_file = format!("> '{}'", file.display());
+    let args = [
+        "listen",
+        &uri,
+        &channel,
+        "--timeout",
+        "6",
+        "--format",
+        "plain",
+    ];
+    let (shown, _) = std::thread::scope(|scope| {
+        let terminal = scope.spawn(|| on_a_terminal(&args, ""));
+        let redirected = scope.spawn(|| on_a_terminal(&args, &to_file));
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        piped(&["notify", &uri, &channel, payload]);
+        redirected.join().expect("the redirected listener");
+        terminal.join().expect("the listener on a terminal")
+    });
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    assert!(shown.contains("[2Jb"), "{shown:?}");
+    let kept = std::fs::read_to_string(&file).expect("the file");
+    assert_eq!(kept, format!("{payload}\n"));
+}

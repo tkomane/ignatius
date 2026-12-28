@@ -5492,9 +5492,16 @@ impl<'a> NotificationSink<'a> {
             CliStreamFormat::Table => crate::ops::render_notification_rows(&taken.events),
             CliStreamFormat::Jsonl => crate::ops::render_notifications_jsonl(&taken.events),
             CliStreamFormat::Plain => {
+                // Exact in a file or a pipe. A terminal would obey control
+                // characters in it.
+                let shown = self.file.is_none() && std::io::stdout().is_terminal();
                 let mut lines = String::new();
                 for event in &taken.events {
-                    lines.push_str(&event.payload);
+                    if shown {
+                        lines.push_str(&crate::query::sanitize_for_display(&event.payload));
+                    } else {
+                        lines.push_str(&event.payload);
+                    }
                     lines.push('\n');
                 }
                 lines
@@ -5835,6 +5842,17 @@ fn run_maintain(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    if !matches!(args.action, MaintainAction::Progress)
+        && (args.output.is_some() || args.format != CliRoutineFormat::Table)
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "--output and --format json work only with `maintain progress`",
+            "executing maintenance command",
+        )
+        .likely_cause("vacuum, analyze and reindex print one line and have no report")
+        .next_action("leave the option out; nothing was run"));
+    }
     require_writable_report(args.output.as_deref(), "executing maintenance command")?;
 
     let relation = match &args.action {
@@ -6065,13 +6083,7 @@ fn write_report_atomic(path: &Path, contents: &str) -> Result<(), Diagnostic> {
         return Err(io_diagnostic(error));
     }
     drop(file);
-    // Windows refuses a rename onto an existing file. The callers have
-    // already decided that replacement is allowed, so remove the destination
-    // there; on Unix the rename stays atomic.
-    #[cfg(windows)]
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
+    // This replaces an earlier report, on Windows too.
     if let Err(error) = std::fs::rename(&temporary, path) {
         let _ = std::fs::remove_file(&temporary);
         return Err(io_diagnostic(error));
@@ -7807,50 +7819,18 @@ fn parse_plan_date(value: &str, flag: &str) -> Result<chrono::NaiveDate, Diagnos
     })
 }
 
-/// Splits `schema.table`, accepting double-quoted parts with `""` escapes.
+/// Reads `--table` for the partition commands, where the schema is required.
 fn parse_qualified_name(raw: &str) -> Result<(String, String), Diagnostic> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut characters = raw.chars().peekable();
-    while let Some(character) = characters.next() {
-        if quoted {
-            match character {
-                '"' if characters.peek() == Some(&'"') => {
-                    current.push('"');
-                    characters.next();
-                }
-                '"' => quoted = false,
-                other => current.push(other),
-            }
-        } else if character == '"' {
-            quoted = true;
-        } else if character == '.' {
-            parts.push(std::mem::take(&mut current));
-        } else {
-            current.push(character);
-        }
-    }
-    if quoted {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!("unterminated quoted identifier in {raw}"),
-            "planning partition changes",
-        )
-        .next_action("close the quoted identifier"));
-    }
-    parts.push(current);
-    if parts.len() != 2 || parts.iter().any(String::is_empty) {
-        return Err(Diagnostic::new(
+    let doing = "planning partition changes";
+    match parse_typed_object_name(raw, doing)? {
+        (Some(schema), table) => Ok((schema, table)),
+        (None, _) => Err(Diagnostic::new(
             DiagnosticKind::Usage,
             format!("--table must be schema.table: {raw}"),
-            "planning partition changes",
+            doing,
         )
-        .next_action("qualify the table, for example billing.invoices"));
+        .next_action("qualify the table, for example billing.invoices")),
     }
-    let table = parts.pop().unwrap_or_default();
-    let schema = parts.pop().unwrap_or_default();
-    Ok((schema, table))
 }
 
 /// Arguments for the migration runner (`045-migration-runner-and-ledger`).
@@ -7950,6 +7930,16 @@ fn migrate_connect(
     let runtime = runtime()?;
     let session = runtime.block_on(purpose.connect(&target, &loaded.config))?;
     Ok((runtime, session))
+}
+
+/// Names an entry of the ledger that does not match its file.
+fn name_mismatch(
+    err: &mut impl Write,
+    state: &str,
+    entry: &crate::migrate::MigrationEntry,
+) -> Result<(), Diagnostic> {
+    let line = format!("{state}: {} {}", entry.raw_version(), entry.name());
+    writeln!(err, "{}", crate::query::sanitize_for_display(&line)).map_err(io_diagnostic)
 }
 
 /// Names the files that look like migrations and are not read.
@@ -8145,12 +8135,10 @@ fn run_migrate(
                 return Ok(ExitCode::Success);
             }
             for entry in plan.drifted() {
-                writeln!(err, "drifted: {} {}", entry.raw_version(), entry.name())
-                    .map_err(io_diagnostic)?;
+                name_mismatch(err, "drifted", entry)?;
             }
             for entry in plan.missing() {
-                writeln!(err, "missing: {} {}", entry.raw_version(), entry.name())
-                    .map_err(io_diagnostic)?;
+                name_mismatch(err, "missing", entry)?;
             }
             return Ok(ExitCode::Findings);
         }

@@ -1385,7 +1385,8 @@ pub struct MaintenanceOpsState {
     /// Active tab/step.
     pub step: MaintenanceOpsStep,
     /// Subscribed channel names.
-    pub channels: Vec<String>,
+    /// `None` until the server says which ones the session listens on.
+    pub channels: Option<Vec<String>>,
     /// Notification channel input buffer.
     pub channel_input: String,
     /// Notification payload input buffer.
@@ -1422,7 +1423,7 @@ impl Default for MaintenanceOpsState {
     fn default() -> Self {
         Self {
             step: MaintenanceOpsStep::PubSub,
-            channels: Vec::new(),
+            channels: None,
             channel_input: "events".to_owned(),
             payload_input: String::new(),
             edit_focus: 0,
@@ -5950,6 +5951,15 @@ impl Model {
         }
         crate::app::result_filter::ParsedResultFilter::parse(&self.result_filter, &set.columns)
             .unknown_columns
+    }
+
+    /// Whether `result_filter` is longer than what is applied to the rows.
+    #[must_use]
+    pub fn result_filter_is_cut(&self) -> bool {
+        self.visible_result().is_some_and(|set| {
+            crate::app::result_filter::ParsedResultFilter::parse(&self.result_filter, &set.columns)
+                .truncated
+        })
     }
 
     /// The source row of the result the selection points at after filtering and

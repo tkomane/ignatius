@@ -2322,3 +2322,25 @@ fn running_after_failed_execution_with_retained_result_labels_previous_result() 
         "stale Failed title must not remain while the next query runs:\n{text}"
     );
 }
+
+#[test]
+fn a_filter_with_more_terms_than_apply_says_so() {
+    let mut model = model_with(&["note"], &[vec![Cell::Text("a".into())]]);
+    let shown = |model: &Model| {
+        buffer_to_string(&render(
+            model,
+            &presentation_at(ColorDepth::TrueColor),
+            Rect::new(0, 0, 80, 20),
+        ))
+    };
+    model.result_filter = ["a"; 16].join(" ");
+    assert!(!shown(&model).contains("too long"));
+    // The last term matches nothing, and the row is still there.
+    model.result_filter.push_str(" zebra");
+    assert_eq!(model.filtered_rows().len(), 1);
+    let text = shown(&model);
+    assert!(
+        text.contains("filter too long: only 16 terms, 1024"),
+        "{text}"
+    );
+}

@@ -10,6 +10,7 @@ use crate::query::identifiers::quote_identifier;
 use crate::query::value::ReportText;
 use crate::telemetry::missing::{self, MissingPart};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 mod tests;
@@ -331,9 +332,29 @@ pub struct UnindexedForeignKey {
 
 impl UnindexedForeignKey {
     /// Generates a canonical index name for the foreign key.
+    ///
+    /// PostgreSQL cuts a name after 63 bytes. Two long names could then be the
+    /// same, and `IF NOT EXISTS` would skip the second index, so a long name ends
+    /// in a digest of the whole.
     #[must_use]
     pub fn suggested_index_name(&self) -> String {
-        format!("idx_{}_{}", self.child_table, self.columns.join("_"))
+        let name = format!("idx_{}_{}", self.child_table, self.columns.join("_"));
+        if name.len() <= 63 {
+            return name;
+        }
+        let digest = Sha256::digest(name.as_bytes());
+        let mut end = 54;
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!(
+            "{}_{:02x}{:02x}{:02x}{:02x}",
+            &name[..end],
+            digest[0],
+            digest[1],
+            digest[2],
+            digest[3]
+        )
     }
 
     /// Generates non-blocking creation SQL.

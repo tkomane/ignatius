@@ -17361,13 +17361,16 @@ fn pubsub_model(size: (u16, u16)) -> Model {
     model
 }
 
+/// The session answers a poll. It listens where it did.
 fn answer_poll(model: &mut Model, notifications: crate::ops::TakenNotifications) {
     let request = model.maintenance_ops_request;
+    let channels = model.maintenance_ops.as_ref().unwrap().channels.clone();
     update(
         model,
         Message::NotificationsPolled {
             request,
             notifications,
+            channels,
         },
     );
 }
@@ -17427,7 +17430,7 @@ fn the_selected_notification_stays_on_a_narrow_screen() {
     for width in (40..=120).step_by(4) {
         for height in [16, 24] {
             let mut model = pubsub_model((width, height));
-            model.maintenance_ops.as_mut().unwrap().channels = vec!["events".into()];
+            model.maintenance_ops.as_mut().unwrap().channels = Some(vec!["events".into()]);
             answer_poll(&mut model, held_notifications(120, 121..=620));
             press_quietly(&mut model, [const { Action::Insert('j') }; 25]);
             assert_hints(&model, &["> 2026-12-28"]);
@@ -18571,6 +18574,7 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
                 events: sample_notifications,
                 dropped: 0,
             },
+            channels: Some(Vec::new()),
         },
     );
     assert_eq!(
@@ -27253,7 +27257,7 @@ fn results_filter_sql_order_by_literal_and_stats_copy_execute_safely() {
     assert!(update(&mut model, Message::Action(Action::InsertFilterWhereClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "SELECT * FROM orders WHERE \"status\" = 'Paid' AND \"amount\" > 100"
+        "SELECT * FROM orders WHERE lower(\"status\"::text) = lower('Paid') AND \"amount\" > 100"
     );
     assert_eq!(model.buffers.active_editor().text(), model.editor.text());
     model.focus = Focus::Editor;
@@ -35520,4 +35524,235 @@ fn the_quit_question_is_whole_at_80_by_24_and_names_the_configured_keys() {
     let frame = render_to_string(&model, &keymap, &model.presentation, 80, 24);
     assert!(frame.contains("quit again with Ctrl+X"), "{frame}");
     assert!(!frame.contains("Press Ctrl+C"), "{frame}");
+}
+
+#[test]
+fn replacing_every_match_says_when_there_were_more_than_it_replaces() {
+    let mut model = connected();
+    let matches = crate::app::editor::MAX_FIND_MATCHES;
+    model.editor.set_text("x".repeat(matches + 1));
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Action(Action::ReplaceInBuffer));
+    let find = model.find_replace.as_mut().expect("find and replace");
+    find.query = "x".to_owned();
+    find.replacement = "y".to_owned();
+    for (left, notice) in [
+        (1, "Replaced the first 10000 occurrences. There are more."),
+        (0, "Replaced 1 occurrence(s)."),
+    ] {
+        update(&mut model, Message::Action(Action::FindReplaceAll));
+        assert_eq!(model.editor.text().matches('x').count(), left);
+        assert_eq!(model.find_notice.as_deref(), Some(notice));
+    }
+}
+
+#[test]
+fn toggling_distinct_after_a_comment_says_what_it_did() {
+    let mut model = connected();
+    model
+        .editor
+        .set_text("/* open orders */ SELECT id FROM orders");
+    model.focus = Focus::Editor;
+    for said in ["Added DISTINCT", "Removed DISTINCT"] {
+        update(&mut model, Message::Action(Action::ToggleStatementDistinct));
+        let notice = model.buffer_notice.clone().unwrap_or_default();
+        assert!(
+            notice.starts_with(said),
+            "{notice}: {}",
+            model.editor.text()
+        );
+        assert_eq!(
+            model.editor.text().contains("DISTINCT"),
+            said.starts_with("Added")
+        );
+    }
+}
+
+#[test]
+fn a_new_capture_never_shows_its_sql_with_the_plan_of_earlier_sql() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1; SELECT 2;");
+    let effects = update(&mut model, Message::Action(Action::PlanDiff));
+    let Effect::LoadExtendedExplain { request, .. } = effects[0] else {
+        panic!("expected LoadExtendedExplain effect");
+    };
+    let plan = |label: &str| {
+        crate::plandiff::parse_extended_explain_json(
+            label,
+            r#"[{"Plan":{"Node Type":"Result","Startup Cost":0.0,"Total Cost":0.01,"Plan Rows":1}}]"#,
+        )
+        .expect("a plan")
+    };
+    for target in [
+        crate::app::message::PlanDiffTarget::Baseline,
+        crate::app::message::PlanDiffTarget::Candidate,
+    ] {
+        update(
+            &mut model,
+            Message::ExtendedExplainLoaded {
+                request,
+                target,
+                result: Box::new(Ok(plan("first"))),
+            },
+        );
+    }
+    assert!(model.plan_diff.as_ref().is_some_and(|d| d.report.is_some()));
+
+    // `b` before the answer to `a` discards that answer.
+    model.editor.set_text("SELECT 3;");
+    update(&mut model, Message::Action(Action::Insert('a')));
+    let effects = update(&mut model, Message::Action(Action::Insert('b')));
+    let Effect::LoadExtendedExplain { request, .. } = effects[0] else {
+        panic!("expected LoadExtendedExplain effect");
+    };
+    update(
+        &mut model,
+        Message::ExtendedExplainLoaded {
+            request,
+            target: crate::app::message::PlanDiffTarget::Candidate,
+            result: Box::new(Ok(plan("second"))),
+        },
+    );
+    let diff = model.plan_diff.as_ref().expect("the screen");
+    assert_eq!(diff.baseline_sql, "SELECT 3");
+    assert!(diff.baseline.is_none(), "the plan of SELECT 1 is not of it");
+    assert!(diff.report.is_none());
+    assert!(diff.candidate.is_some());
+}
+
+#[test]
+fn a_setting_that_fails_after_the_connection_was_lost_leaves_it_lost() {
+    let mut model = connected();
+    let generation = model.connection_generation;
+    for _ in 0..2 {
+        update(
+            &mut model,
+            Message::SearchPathUpdated {
+                generation,
+                result: Box::new(Err(crate::diagnostics::Diagnostic::new(
+                    crate::diagnostics::DiagnosticKind::Connection,
+                    "the connection was lost",
+                    "setting search_path",
+                ))),
+            },
+        );
+        assert!(
+            matches!(model.connection, ConnectionState::Lost { .. }),
+            "{:?}",
+            model.connection
+        );
+    }
+}
+
+#[test]
+fn where_drafts_refuse_rounded_float_text() {
+    let draft = |kind: &str, digits: &str, action: Action| {
+        let mut model = typed_copy_model(
+            "SELECT id, v FROM t",
+            &["id", "v"],
+            &["int4", kind],
+            &["1", "3"],
+        );
+        model.selected_column = 1;
+        model.session_extra_float_digits = Some(digits.to_owned());
+        assert!(update(&mut model, Message::Action(action)).is_empty());
+        (
+            model.editor.text().to_owned(),
+            model.buffer_notice.clone().unwrap_or_default(),
+        )
+    };
+    for action in [
+        Action::InsertCellWhereClause,
+        Action::InsertCellGteClause,
+        Action::InsertRowWhereClause,
+        Action::InsertColumnAnyClause,
+        Action::InsertColumnInList,
+    ] {
+        let (text, notice) = draft("float8", "0", action.clone());
+        assert_eq!(text, "", "{action:?}");
+        assert!(
+            notice.contains(ROUNDED_FLOAT_REASON),
+            "{action:?}: {notice}"
+        );
+        for (kind, digits) in [("float8", "1"), ("numeric", "0")] {
+            let (text, notice) = draft(kind, digits, action.clone());
+            assert!(text.contains("\"v\""), "{action:?} {kind}: {notice}");
+        }
+    }
+}
+
+#[test]
+fn a_selected_schema_with_capitals_is_offered_in_quotes() {
+    let mut model = connected();
+    model.sidebar_visible = true;
+    model.focus = Focus::Objects;
+    model.tree.set_schemas(vec![crate::postgres::SchemaSummary {
+        name: "Sales".to_owned(),
+        usable: true,
+        counts: std::collections::BTreeMap::new(),
+    }]);
+    update(&mut model, Message::Action(Action::SetSearchPath));
+    let generation = model.connection_generation;
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetSearchPath {
+            generation,
+            schemas: vec!["Sales".to_owned()],
+        }]
+    );
+}
+
+#[test]
+fn the_pubsub_screen_lists_the_channels_that_the_server_names() {
+    let mut model = connected();
+    let channels = |model: &Model| {
+        model
+            .maintenance_ops
+            .as_ref()
+            .and_then(|ops| ops.channels.clone())
+    };
+    let answer = |model: &mut Model, listed: Option<Vec<String>>| {
+        let request = model.maintenance_ops_request;
+        update(
+            model,
+            Message::NotificationsPolled {
+                request,
+                notifications: crate::ops::TakenNotifications::default(),
+                channels: listed,
+            },
+        );
+    };
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    assert_eq!(channels(&model), None, "not read yet is not none");
+    // One that an earlier visit, or a LISTEN in the editor, left behind.
+    answer(&mut model, Some(vec!["events".to_owned()]));
+    assert_eq!(channels(&model), Some(vec!["events".to_owned()]));
+
+    for (result, listed, said) in [
+        (
+            Err(crate::diagnostics::Diagnostic::new(
+                crate::diagnostics::DiagnosticKind::Query,
+                "refused",
+                "unsubscribing",
+            )),
+            vec!["events".to_owned()],
+            "Unsubscribe failed: refused",
+        ),
+        (Ok(()), Vec::new(), "Unsubscribed from \"events\""),
+    ] {
+        update(&mut model, Message::Action(Action::Insert('u')));
+        let request = model.maintenance_ops_request;
+        update(
+            &mut model,
+            Message::ChannelUnsubscribed {
+                request,
+                channel: "events".to_owned(),
+                result: Box::new(result),
+            },
+        );
+        assert_eq!(channels(&model), Some(listed));
+        let ops = model.maintenance_ops.as_ref().expect("the screen");
+        assert_eq!(ops.status_message.as_deref(), Some(said));
+        assert!(!ops.executing);
+    }
 }

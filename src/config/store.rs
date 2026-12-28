@@ -84,7 +84,7 @@ pub fn load(paths: &Paths) -> Result<Loaded, Diagnostic> {
         ))
         .technical("Path", path.display().to_string());
         if let Some(span) = err.span() {
-            let line = text[..span.start.min(text.len())].lines().count();
+            let line = 1 + text[..span.start.min(text.len())].matches('\n').count();
             diagnostic = diagnostic.technical("Line", line.to_string());
         }
         diagnostic

@@ -226,3 +226,21 @@ fn an_address_or_phone_number_is_found_inside_a_longer_name() {
         );
     }
 }
+
+#[test]
+fn an_author_is_not_a_secret() {
+    for name in ["author", "book_authors", "author_id"] {
+        assert_ne!(
+            PiiType::infer_from_name(name),
+            Some(PiiType::Secret),
+            "{name}"
+        );
+    }
+    for name in ["auth", "oauth_state", "authorization", "author_auth"] {
+        assert_eq!(
+            PiiType::infer_from_name(name),
+            Some(PiiType::Secret),
+            "{name}"
+        );
+    }
+}

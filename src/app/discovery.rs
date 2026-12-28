@@ -2641,6 +2641,10 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
                 plan_in_the_way(model).to_owned()
+            } else if !model.connection.is_usable() {
+                "connect to PostgreSQL first".to_owned()
+            } else if model.transaction == TransactionState::Failed {
+                "run ROLLBACK first".to_owned()
             } else if model.environment().is_production() {
                 "a connection not classified as production".to_owned()
             } else if model.connection.info().is_some_and(|info| info.read_only) {
@@ -3964,11 +3968,12 @@ fn current_statement(model: &Model) -> Option<String> {
     (!sql.is_empty() && crate::query::statements::single_statement(&sql).is_some()).then_some(sql)
 }
 
-fn is_explain_statement(sql: &str) -> bool {
+/// Whether the statement is an EXPLAIN already, `EXPLAIN(ANALYZE)` included.
+pub(crate) fn is_explain_statement(sql: &str) -> bool {
     let uncommented = crate::query::statements::strip_comments(sql);
     uncommented
-        .split_whitespace()
-        .next()
+        .split(|c: char| c.is_whitespace() || c == '(')
+        .find(|word| !word.is_empty())
         .is_some_and(|word| word.eq_ignore_ascii_case("explain"))
 }
 

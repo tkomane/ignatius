@@ -117,7 +117,8 @@ then, and `null` in JSON, never zero.
   of their own, rows with the same key can still be missed.
 - **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a
   view, with only a warning. If you named it, the exit code is `7`. For the whole
-  database it is `0`, and the message says that tables were skipped.
+  database it is `0`, and the message says that tables were skipped. `--output` and
+  `--format json` work only with `progress` and are refused with exit `2` elsewhere.
 
 ## Authentication
 
@@ -485,7 +486,8 @@ value last confirmed by a session control.
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
 quoted identifiers) via `--search-path`, URI or keyword/service `search_path`,
 and profile `search-path`. Ignatius validates the schema list without empty
-segments or control characters and applies `SET search_path TO ...` using
+segments or control characters, folds a name without quotes to lower case as
+PostgreSQL does, and applies `SET search_path TO ...` using
 `quote_identifier` before reading `current_setting('search_path')` into
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
@@ -502,7 +504,8 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows. Where a service file has a service or a parameter twice, the first one counts,
+Windows. A space at the end of a `.pgpass` line belongs to the password, as in libpq.
+Where a service file has a service or a parameter twice, the first one counts,
 as in libpq.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
@@ -517,7 +520,7 @@ from version 16.
 
 - `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`,
   in PostgreSQL's units. A bare number is milliseconds here.
-- `search_path`, with names folded to lower case unless they are quoted.
+- `search_path`.
 - `default_transaction_read_only=on`, which works like `--read-only`.
 
 A flag, a profile field, or a connection parameter of the same name wins. Anything
@@ -2161,7 +2164,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `col:null`, `col:!null`/`col:notnull`, `col:empty`/`col:!empty`, numeric
   `col:>N`/`>=`/`<`/`<=`/`min..max`). Unknown column names render an explicit
   warning in Results via `Theme`/`Token` and return zero rows rather than
-  falling back. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
+  falling back. A filter past a limit is applied up to it, and Results says so.
+  Text is compared without regard to case, also in the SQL that
+  `insert-filter-where-clause` drafts. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
   `filter-column-not-null` apply or compose structured terms within the `16`
   term / `1024` byte cap; `clear-result-filter` and `Esc` clear an active filter
   in Results without running SQL.

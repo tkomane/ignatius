@@ -2805,3 +2805,15 @@ fn one_captured_plan_shows_the_names_in_it_escaped() {
         );
     }
 }
+
+#[test]
+fn a_partitioned_table_is_named_in_full_or_refused() {
+    let read = |raw: &str| parse_qualified_name(raw).ok();
+    let named = |schema: &str, table: &str| Some((schema.to_owned(), table.to_owned()));
+    assert_eq!(read("billing.invoices"), named("billing", "invoices"));
+    assert_eq!(read(r#""My.S"."a""b""#), named("My.S", r#"a"b"#));
+    // Joined, these would name another table.
+    for raw in [r#""s"x.t"#, r#"s."t"x"#, r#"s."t"#, "t", "s."] {
+        assert_eq!(read(raw), None, "{raw}");
+    }
+}
