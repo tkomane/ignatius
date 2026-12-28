@@ -20182,6 +20182,52 @@ fn a_poll_shows_each_notification_once_and_clearing_makes_the_session_forget() {
     assert!(ops.notifications.events.is_empty());
 }
 
+fn execution_with(set: ResultSet) -> Execution {
+    Execution {
+        job: JobId(41),
+        elapsed: std::time::Duration::from_millis(5),
+        status: ExecutionStatus::Succeeded,
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: None,
+            elapsed: std::time::Duration::from_millis(5),
+            notices: Vec::new(),
+        }],
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+        notice_report: crate::query::result::NoticeReport::default(),
+    }
+}
+
+#[test]
+fn a_values_cte_over_the_row_limit_says_how_many_rows_it_left_out() {
+    let limit = crate::query::copy_sql::MAX_TABLE_COPY_ROWS;
+    for (rows, notice) in [
+        (
+            limit,
+            format!("Inserted VALUES CTE ({limit} rows; not executed)."),
+        ),
+        (
+            limit + 1,
+            format!(
+                "Inserted VALUES CTE ({limit} of {} rows, capped at {limit}; not executed).",
+                limit + 1
+            ),
+        ),
+    ] {
+        let mut model = connected();
+        let mut set = crate::query::ResultSet::new(vec!["n".into()], 1_000);
+        for row in 0..rows {
+            set.push(vec![crate::query::value::Cell::Text(row.to_string())]);
+        }
+        model.last_execution = Some(execution_with(set));
+        model.result_grid.reset_for_result(&["n".into()]);
+        model.focus = Focus::Results;
+        update(&mut model, Message::Action(Action::InsertValuesCte));
+        assert_eq!(model.buffer_notice, Some(notice));
+    }
+}
+
 #[test]
 fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
     let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");

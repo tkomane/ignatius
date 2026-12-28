@@ -13159,7 +13159,9 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
             Some("No visible retained rows are available for a VALUES CTE.".to_owned());
         return Vec::new();
     };
-    let (sql, included, truncated) = match result {
+    // The projection above already stops at the limit, so the builder cannot
+    // know that rows were left out.
+    let (sql, included, _) = match result {
         Ok(res) => res,
         Err(reason) => {
             model.buffer_notice = Some(format!("Cannot draft VALUES CTE: {reason}."));
@@ -13172,7 +13174,7 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
     });
     if inserted {
         model.focus = Focus::Editor;
-        model.buffer_notice = Some(if truncated {
+        model.buffer_notice = Some(if included < total_visible {
             format!(
                 "Inserted VALUES CTE ({included} of {total_visible} rows, capped at {}; not executed).",
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS
