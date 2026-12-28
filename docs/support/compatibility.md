@@ -698,8 +698,12 @@ Deliberate differences:
 
 ## SQL buffer formatting
 
-The full-screen editor exposes local formatting through `Ctrl+Shift+F`,
-`Ctrl+K q`, and the command palette. Plain mode exposes the same operation as
+The full-screen editor exposes local formatting through `Ctrl+K q`, the command
+palette, and `Ctrl+Shift+F` where the terminal sends it. GNOME Terminal, Xfce
+Terminal and Konsole keep that key for their own search, and a terminal without the
+Kitty keyboard protocol sends it as `Ctrl+F`, which opens Find. `Ctrl+Shift+D` for
+Duplicate line also needs that protocol; without it use the command palette or bind
+`duplicate-line` to another key. Plain mode exposes the same operation as
 `\format` before the pending statement is terminated. The formatter is
 PostgreSQL-aware but intentionally lexical and conservative: major clauses,
 boolean predicates and eligible top-level lists receive deterministic,
@@ -1056,7 +1060,8 @@ that backend's physical temporary schema. PostgreSQL metadata supplies the
 relation kind, read and update privileges, columns and primary-key membership.
 Only ordinary and partitioned tables with all primary-key columns
 projected and non-NULL in the selected row are eligible; a primary-key cell is
-not an editable target.
+not an editable target. A table with inheritance children is refused, because a
+child can hold the same key; a partitioned table is not.
 
 Joins, subqueries, CTEs, expressions, set operations, views, missing keys,
 read-only sessions and production-classified connections are refused. The
@@ -1387,6 +1392,18 @@ code says how the wait ended:
 A path that cannot be written is refused with exit `2` before it connects. The table escapes control characters in a payload. `jsonl` and `plain` give
 the payload exactly, so read them with a program rather than in a terminal.
 
+Quitting the workbench does not stop work on the server. While your own work runs
+there, the first quit therefore stays, says what still runs and how to cancel it,
+and says that the server may still finish it. A second quit in a row always leaves
+at once, also when the connection hangs. `Esc` or a click only closes the question.
+Any other key closes it and does its usual work, and the end of the work closes it
+too. A terminal sends a held key as many presses, so holding `Ctrl+Q` leaves. The
+question covers a statement, a plan, a benchmark, a maintenance command, an import
+and a transaction command. It also covers a routine call, a page of the data browser
+and an analyzed plan comparison while their screen is open. It does not cover the
+client's own reads, such as the object tree and completion. A closed terminal window and `SIGTERM` leave
+without a question, and plain mode does not ask.
+
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. A statement that is not a read
 is refused on a production connection in either mode, because a run that is
@@ -1407,7 +1424,7 @@ executes `ROLLBACK` before releasing the session so nothing commits. Failed
 cancel delivery keeps cancellation pending so `Ctrl+C` can be retried; the
 benchmark overlay stays open (`Esc` waits) until the run reports (or the
 connection is lost), so no benchmark can be left running unseen behind a closed
-overlay. Quitting Ignatius stops later runs, but a statement already executing
+overlay. Quitting Ignatius, which asks first, stops later runs, but a statement already executing
 may still finish on the server. An analysed plan comparison (`EXPLAIN ANALYZE` in plan
 diff) takes the session the same way and refuses to start inside a transaction
 for the same reason. On a production connection it is refused for a statement that
@@ -2258,8 +2275,8 @@ ASCII separators when colour or Unicode styling is unavailable.
 
 ## SQL buffer formatting
 
-The interactive editor supports local formatting through `Ctrl+Shift+F`,
-`Ctrl+K q`, and the command palette. Plain mode exposes the same operation as
+The interactive editor supports local formatting through `Ctrl+K q`,
+`Ctrl+Shift+F`, and the command palette. Plain mode exposes the same operation as
 `\\format` while a statement is pending. The formatter is lexical and
 conservative: it lays out major clauses, predicates, joins, and eligible lists,
 but never changes keyword case, literal bytes, quoted identifiers, dollar-body

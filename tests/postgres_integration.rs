@@ -822,6 +822,33 @@ fn update_relation_reports_view_kind_for_the_interactive_refusal() {
     );
 }
 
+/// A key covers one table, so an UPDATE by key on the parent reaches a child's row.
+#[test]
+fn a_cell_update_is_refused_where_a_child_table_can_repeat_the_key() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE cell_parent (id integer PRIMARY KEY, note text); \
+         CREATE TEMP TABLE cell_child (PRIMARY KEY (id)) INHERITS (cell_parent); \
+         CREATE TEMP TABLE cell_parted (id integer PRIMARY KEY, note text) PARTITION BY LIST (id); \
+         CREATE TEMP TABLE cell_part PARTITION OF cell_parted DEFAULT",
+        100,
+        JobId(309),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let target = |name| fx.block_on(fx.session.update_relation(None, name));
+    let refused = target("cell_parent").expect_err("the key names a row of the child too");
+    assert_eq!(refused.headline, "child tables share keys");
+    for name in ["cell_child", "cell_parted", "cell_part"] {
+        assert!(target(name).is_ok(), "{name}");
+    }
+
+    let gone = fx.block_on(fx.session.execute("DROP TABLE cell_child", 1, JobId(310)));
+    assert_eq!(gone.status, ExecutionStatus::Succeeded, "{gone:?}");
+    assert!(target("cell_parent").is_ok(), "no child is left");
+}
+
 #[test]
 fn a_parameterized_long_statement_can_be_cancelled_and_the_server_confirms_it() {
     let uri = target_or_skip!();

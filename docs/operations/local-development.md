@@ -185,8 +185,8 @@ fixtures can be run without a database:
 cargo test --locked query::format --lib
 ```
 
-In the full-screen client, type a compact query and press `Ctrl+Shift+F`,
-`Ctrl+K q`, or choose Format SQL from the command palette. The footer reports
+In the full-screen client, type a compact query and press `Ctrl+K q`,
+`Ctrl+Shift+F`, or choose Format SQL from the command palette. The footer reports
 whether it changed, had nothing to do, or refused safely. `Ctrl+Z` undoes one
 complete formatting edit. An unterminated or over-limit buffer remains
 untouched. Formatting is local and does not run SQL, load metadata, write
