@@ -497,8 +497,9 @@ fn the_page_names_the_version_and_the_open_tasks() {
 /// Faults that the page listed and that are repaired, each as the whole sentence that
 /// stood there, or as its first part where the rest is still open. What was repaired is
 /// held by `qa_streaming_and_stops_contract.rs`, `qa_silent_keys_contract.rs`,
-/// `qa_shared_keys_and_drops_contract.rs` and `qa_profile_values_contract.rs`.
-const REPAIRED: [&str; 10] = [
+/// `qa_shared_keys_and_drops_contract.rs`, `qa_profile_values_contract.rs` and
+/// `qa_notice_remarks_contract.rs`.
+const REPAIRED: [&str; 11] = [
     "`listen` shows nothing until the wait ends, and keeps only the newest 500 notifications \
      without saying that it dropped older ones.",
     "A wrong `--output` path is noticed only at the end, and what arrived is then lost.",
@@ -510,6 +511,7 @@ const REPAIRED: [&str; 10] = [
     "Paging through an inheritance parent can miss a row that shares its key with another.",
     "An object dropped while a report runs can end the report with an error.",
     "Profiling a routine uses its defaults or `NULL`, not the values that were typed.",
+    "The detail and hint of a notice never reach the result of a routine.",
 ];
 
 /// The repaired faults that a text still states, wherever its lines break.
