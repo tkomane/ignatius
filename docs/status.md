@@ -64,11 +64,6 @@ that found it.
   fails.
   [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
 
-**Workbench**
-
-- At 80x24 the row of counts above the tabs of the server config is cut.
-  [Entry](status/entries/2026-12-28-tab-names-notices-and-notifications.md)
-
 **Project**
 
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
