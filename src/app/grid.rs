@@ -8,7 +8,7 @@
 //! new execution unsurprising.
 
 use crate::app::list_window::ListWindow;
-use crate::query::number_order::NumberKey;
+use crate::query::number_order::{IntervalKey, MoneyKey, NumberKey};
 use crate::query::result::ResultSet;
 use crate::query::value::{Cell, display_width, sanitize_for_display, truncate_to_width};
 use std::cmp::Ordering;
@@ -545,15 +545,19 @@ impl ResultGridState {
         if rows.len() <= 1 {
             return rows.to_vec();
         }
-        let numeric = set
-            .column_type(sort.column)
-            .is_none_or(crate::analytics::is_numeric_pg_type);
+        let sort_kind = match set.column_type(sort.column) {
+            None => ColumnSortKind::Numeric,
+            Some(t) if crate::analytics::is_numeric_pg_type(t) => ColumnSortKind::Numeric,
+            Some(t) if crate::analytics::is_money_pg_type(t) => ColumnSortKind::Money,
+            Some(t) if crate::analytics::is_interval_pg_type(t) => ColumnSortKind::Interval,
+            Some(_) => ColumnSortKind::Other,
+        };
         let mut keyed: Vec<(usize, SortKey)> = rows
             .iter()
             .copied()
             .map(|row_index| {
                 let cell = set.rows.get(row_index).and_then(|row| row.get(sort.column));
-                (row_index, SortKey::from_cell(cell, numeric))
+                (row_index, SortKey::from_cell(cell, sort_kind))
             })
             .collect();
         keyed.sort_by(|(left_index, left_key), (right_index, right_key)| {
@@ -738,16 +742,26 @@ fn column_cost(width: usize, first: bool) -> usize {
     width.saturating_add(if first { 1 } else { 3 })
 }
 
-/// Precomputed sort key for one cell so sorting computes numeric keys and
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnSortKind {
+    Numeric,
+    Money,
+    Interval,
+    Other,
+}
+
+/// Precomputed sort key for one cell so sorting computes typed keys and
 /// lowercase text once per row (O(R)) instead of on every comparator call
 /// (O(R log R)).
 ///
-/// Order for non-NULL values: empty text comes first, then numbers by value,
-/// then all other text. NULL is handled explicitly by `sort_rows` so it stays
-/// last in both ascending and descending directions.
+/// Order for non-NULL values: empty text comes first, then typed values by
+/// server order, then all other text. NULL is handled explicitly by `sort_rows`
+/// so it stays last in both ascending and descending directions.
 enum SortKey {
     Empty,
     Number(NumberKey),
+    Money(MoneyKey),
+    Interval(IntervalKey),
     Text {
         /// Precomputed Unicode lowercase key when `display` contains non-ASCII
         /// characters; `None` when `display` is pure ASCII so no extra buffer
@@ -759,7 +773,7 @@ enum SortKey {
 }
 
 impl SortKey {
-    fn from_cell(cell: Option<&Cell>, numeric: bool) -> Self {
+    fn from_cell(cell: Option<&Cell>, sort_kind: ColumnSortKind) -> Self {
         let Some(cell) = cell.filter(|cell| !cell.is_null()) else {
             return Self::Null;
         };
@@ -767,13 +781,27 @@ impl SortKey {
         if raw.is_empty() {
             return Self::Empty;
         }
-        let parsed = if numeric {
-            NumberKey::parse(raw)
-        } else {
-            NumberKey::parse_finite(raw)
-        };
-        if let Some(number) = parsed {
-            return Self::Number(number);
+        match sort_kind {
+            ColumnSortKind::Numeric => {
+                if let Some(number) = NumberKey::parse(raw) {
+                    return Self::Number(number);
+                }
+            }
+            ColumnSortKind::Money => {
+                if let Some(money) = MoneyKey::parse(raw) {
+                    return Self::Money(money);
+                }
+            }
+            ColumnSortKind::Interval => {
+                if let Some(interval) = IntervalKey::parse(raw) {
+                    return Self::Interval(interval);
+                }
+            }
+            ColumnSortKind::Other => {
+                if let Some(number) = NumberKey::parse_finite(raw) {
+                    return Self::Number(number);
+                }
+            }
         }
         let display = cell.display();
         let lower = if display.is_ascii() {
@@ -790,8 +818,18 @@ impl SortKey {
             (Self::Empty, _) => Ordering::Less,
             (_, Self::Empty) => Ordering::Greater,
             (Self::Number(left), Self::Number(right)) => left.cmp(right),
-            (Self::Number(_), Self::Text { .. }) => Ordering::Less,
-            (Self::Text { .. }, Self::Number(_)) => Ordering::Greater,
+            (Self::Money(left), Self::Money(right)) => left.cmp(right),
+            (Self::Interval(left), Self::Interval(right)) => left.cmp(right),
+            (Self::Number(_), Self::Money(_) | Self::Interval(_)) => Ordering::Less,
+            (Self::Money(_), Self::Number(_)) => Ordering::Greater,
+            (Self::Money(_), Self::Interval(_)) => Ordering::Less,
+            (Self::Interval(_), Self::Number(_) | Self::Money(_)) => Ordering::Greater,
+            (Self::Number(_) | Self::Money(_) | Self::Interval(_), Self::Text { .. }) => {
+                Ordering::Less
+            }
+            (Self::Text { .. }, Self::Number(_) | Self::Money(_) | Self::Interval(_)) => {
+                Ordering::Greater
+            }
             (
                 Self::Text {
                     lower: left_lower,
@@ -850,29 +888,23 @@ pub fn parse_row_jump(raw: &str, visible_rows: usize) -> Result<usize, String> {
         return Err("Invalid row number; enter a positive integer (1 or greater).".to_owned());
     }
 
-    let mut digits = String::with_capacity(stripped.len());
-    let mut prev_comma = false;
-    let mut saw_digit = false;
-    for byte in stripped.bytes() {
-        match byte {
-            b'0'..=b'9' => {
-                digits.push(char::from(byte));
-                prev_comma = false;
-                saw_digit = true;
-            }
-            b',' if saw_digit && !prev_comma => {
-                prev_comma = true;
-            }
-            _ => {
-                return Err(
-                    "Invalid row number; enter a positive integer (1 or greater).".to_owned(),
-                );
-            }
+    let digits = if stripped.contains(',') {
+        let mut groups = stripped.split(',');
+        let first = groups.next().unwrap_or_default();
+        let valid_first = (1..=3).contains(&first.len())
+            && first.bytes().all(|b| b.is_ascii_digit())
+            && !first.starts_with('0');
+        let valid_rest = groups.all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()));
+        if !valid_first || !valid_rest {
+            return Err("Invalid row number; enter a positive integer (1 or greater).".to_owned());
         }
-    }
-    if prev_comma || digits.is_empty() {
-        return Err("Invalid row number; enter a positive integer (1 or greater).".to_owned());
-    }
+        stripped.replace(',', "")
+    } else {
+        if !stripped.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Invalid row number; enter a positive integer (1 or greater).".to_owned());
+        }
+        stripped.to_owned()
+    };
 
     let Ok(row) = digits.parse::<usize>() else {
         return Err(format!("Row {digits} is out of range (1-{visible_rows})."));

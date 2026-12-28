@@ -138,6 +138,23 @@ impl SeedStrategy {
 /// The values generated so far for each column that a foreign key points at.
 pub type ReferencePools = HashMap<(TableKey, String), Vec<String>>;
 
+/// Complete row tuples generated so far for each parent composite key.
+type CompositeReferencePools = HashMap<(TableKey, Vec<String>), Vec<Vec<String>>>;
+
+/// A multi-column foreign-key constraint whose columns must be sampled together
+/// as one complete tuple from the referenced parent table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompositeForeignKey {
+    /// Constraint name, used in diagnostics.
+    pub name: String,
+    /// Child column names in constraint declaration order (`conkey`).
+    pub columns: Vec<String>,
+    /// Referenced parent table.
+    pub parent_table: TableKey,
+    /// Referenced parent column names in the matching order (`confkey`).
+    pub parent_columns: Vec<String>,
+}
+
 /// Column metadata and assigned synthetic generation strategy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnGenerator {
@@ -594,6 +611,105 @@ pub fn refuse_unsupported_columns(tables: &[TableGenerator]) -> Result<(), Diagn
     .next_action("choose other tables with --table"))
 }
 
+/// Lists every composite foreign key that cannot be satisfied by complete
+/// parent tuples generated earlier in the given table order.
+#[must_use]
+pub fn unsupported_composite_fks(tables: &[TableGenerator]) -> Vec<String> {
+    let table_index: HashMap<&TableKey, (usize, &TableGenerator)> = tables
+        .iter()
+        .enumerate()
+        .map(|(index, table)| (&table.key, (index, table)))
+        .collect();
+    let mut issues = Vec::new();
+    for (child_idx, table) in tables.iter().enumerate() {
+        let child_cols: HashMap<&str, usize> = table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(idx, col)| (col.name.as_str(), idx))
+            .collect();
+        let mut claimed: HashMap<&str, &str> = HashMap::new();
+        for fk in &table.composite_foreign_keys {
+            let label = format!("{} ({})", table.key.display(), fk.name);
+            if fk.columns.len() < 2 || fk.columns.len() != fk.parent_columns.len() {
+                issues.push(format!(
+                    "{label}: composite foreign key columns and referenced columns must match and have at least 2 entries"
+                ));
+                continue;
+            }
+            let mut seen_child = std::collections::HashSet::new();
+            let mut bad_child = false;
+            for col in &fk.columns {
+                if !seen_child.insert(col.as_str()) {
+                    issues.push(format!("{label}: duplicate child column {col:?}"));
+                    bad_child = true;
+                } else if !child_cols.contains_key(col.as_str()) {
+                    issues.push(format!(
+                        "{label}: child column {col:?} is missing from the table plan"
+                    ));
+                    bad_child = true;
+                } else if let Some(other) = claimed.insert(col.as_str(), fk.name.as_str()) {
+                    issues.push(format!(
+                        "{label}: column {col:?} overlaps composite foreign key {other:?}"
+                    ));
+                    bad_child = true;
+                }
+            }
+            if bad_child {
+                continue;
+            }
+            if fk.parent_table == table.key {
+                issues.push(format!(
+                    "{label}: self-referential composite foreign keys are not supported"
+                ));
+                continue;
+            }
+            let Some(&(parent_idx, parent)) = table_index.get(&fk.parent_table) else {
+                issues.push(format!(
+                    "{label}: referenced parent table {} is not in the seed plan",
+                    fk.parent_table.display()
+                ));
+                continue;
+            };
+            if parent_idx > child_idx {
+                issues.push(format!(
+                    "{label}: referenced parent table {} is seeded after this table (cycle or ordering conflict)",
+                    fk.parent_table.display()
+                ));
+                continue;
+            }
+            for parent_col in &fk.parent_columns {
+                if !parent.columns.iter().any(|col| col.name == *parent_col) {
+                    issues.push(format!(
+                        "{label}: referenced column {parent_col:?} is missing from {}",
+                        fk.parent_table.display()
+                    ));
+                }
+            }
+        }
+    }
+    issues
+}
+
+/// Refuses composite foreign keys that cannot be seeded with complete parent tuples.
+///
+/// # Errors
+///
+/// Returns the refusal naming each unsupported composite foreign key constraint.
+pub fn refuse_unsupported_composite_fks(tables: &[TableGenerator]) -> Result<(), Diagnostic> {
+    let issues = unsupported_composite_fks(tables);
+    if issues.is_empty() {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        "nothing was inserted, because seed cannot satisfy some composite foreign keys",
+        "inserting synthetic fixtures",
+    )
+    .likely_cause(issues.join("; "))
+    .next_action("include referenced parent tables in dependency order or exclude the child table with --table"))
+}
+
 /// The value inside a generated literal, for the data exports.
 fn bare_value(literal: &str) -> String {
     let inside = |text: &str| {
@@ -624,6 +740,19 @@ pub struct TableGenerator {
     pub columns: Vec<ColumnGenerator>,
     /// Whether one of the columns is an identity column.
     pub has_identity: bool,
+    /// Multi-column foreign keys whose values are sampled as complete parent tuples.
+    #[serde(default)]
+    pub composite_foreign_keys: Vec<CompositeForeignKey>,
+}
+
+impl TableGenerator {
+    /// Whether `column_name` is assigned by a composite foreign key on this table.
+    #[must_use]
+    pub fn is_composite_fk_column(&self, column_name: &str) -> bool {
+        self.composite_foreign_keys
+            .iter()
+            .any(|fk| fk.columns.iter().any(|name| name == column_name))
+    }
 }
 
 /// Generated synthetic data rows for a single table.
@@ -813,6 +942,10 @@ impl FixtureReport {
 }
 
 /// Executes fixture generation across ordered tables using a deterministic PRNG.
+///
+/// Composite foreign keys are sampled as complete parent key tuples so child
+/// rows never mix values from different parent rows. Call
+/// [`refuse_unsupported_composite_fks`] before inserting into a live database.
 #[must_use]
 pub fn generate_fixtures(
     tables: &[TableGenerator],
@@ -834,22 +967,126 @@ pub fn generate_fixtures(
             _ => None,
         })
         .collect();
+    // Each parent column tuple referenced by a composite foreign key.
+    let mut composite_references: CompositeReferencePools = tables
+        .iter()
+        .flat_map(|table| &table.composite_foreign_keys)
+        .map(|fk| {
+            (
+                (fk.parent_table.clone(), fk.parent_columns.clone()),
+                Vec::new(),
+            )
+        })
+        .collect();
     let mut total_rows = 0;
 
     for table in tables {
         let mut table_rows = Vec::with_capacity(rows_per_table);
         let column_names: Vec<String> = table.columns.iter().map(|c| c.name.clone()).collect();
+        let col_index: HashMap<&str, usize> = table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| (column.name.as_str(), index))
+            .collect();
+        let composite_fk_cols: std::collections::HashSet<&str> = table
+            .composite_foreign_keys
+            .iter()
+            .flat_map(|fk| fk.columns.iter().map(String::as_str))
+            .collect();
+        // Record which composite reference pools this table populates after each row completes.
+        let parent_tuple_specs: Vec<(Vec<String>, Vec<usize>)> = composite_references
+            .keys()
+            .filter(|(parent_table, parent_columns)| {
+                parent_table == &table.key
+                    && parent_columns
+                        .iter()
+                        .all(|col| col_index.contains_key(col.as_str()))
+            })
+            .map(|(_, parent_columns)| {
+                let indices = parent_columns
+                    .iter()
+                    .map(|col| col_index[col.as_str()])
+                    .collect();
+                (parent_columns.clone(), indices)
+            })
+            .collect();
 
         for row_idx in 0..rows_per_table {
             let mut row_vals = Vec::with_capacity(table.columns.len());
             for col in &table.columns {
-                let val = col.generate_sql_literal(&mut prng, row_idx, &references);
-                if let Some(pool) = references.get_mut(&(table.key.clone(), col.name.clone())) {
+                let val = if composite_fk_cols.contains(col.name.as_str()) {
+                    String::new()
+                } else {
+                    col.generate_sql_literal(&mut prng, row_idx, &references)
+                };
+                if !composite_fk_cols.contains(col.name.as_str())
+                    && let Some(pool) = references.get_mut(&(table.key.clone(), col.name.clone()))
+                {
                     // At once, so that a table can refer to its own rows.
                     pool.push(val.clone());
                 }
                 row_vals.push(val);
             }
+
+            // Fill each composite FK atomically from one complete parent tuple.
+            for fk in &table.composite_foreign_keys {
+                if fk.columns.len() < 2 || fk.columns.len() != fk.parent_columns.len() {
+                    continue;
+                }
+                let child_indices: Option<Vec<usize>> = fk
+                    .columns
+                    .iter()
+                    .map(|name| col_index.get(name.as_str()).copied())
+                    .collect();
+                let Some(child_indices) = child_indices else {
+                    continue;
+                };
+                let all_nullable = child_indices
+                    .iter()
+                    .all(|&idx| table.columns[idx].is_nullable);
+                let chosen = composite_references
+                    .get(&(fk.parent_table.clone(), fk.parent_columns.clone()))
+                    .and_then(|pool| {
+                        choose_composite_tuple(pool, &table.columns, &child_indices, &mut prng)
+                    });
+                if let Some(tuple) = chosen {
+                    for (idx, value) in child_indices.into_iter().zip(tuple) {
+                        row_vals[idx] = value;
+                    }
+                } else if all_nullable {
+                    for idx in child_indices {
+                        row_vals[idx] = "NULL".to_owned();
+                    }
+                }
+            }
+
+            // Never leave an empty placeholder (e.g. for an unsupported, invalid-arity,
+            // missing-parent, or unfilled non-nullable composite FK) in emitted SQL or pools.
+            for (idx, col) in table.columns.iter().enumerate() {
+                if row_vals[idx].is_empty() {
+                    row_vals[idx] = col.generate_sql_literal(&mut prng, row_idx, &references);
+                }
+            }
+
+            // Record composite-FK-assigned columns into single-column reference pools too.
+            for col in &table.columns {
+                if composite_fk_cols.contains(col.name.as_str())
+                    && let Some(pool) = references.get_mut(&(table.key.clone(), col.name.clone()))
+                {
+                    pool.push(row_vals[col_index[col.name.as_str()]].clone());
+                }
+            }
+            // Record completed parent row tuples for downstream composite FKs.
+            for (parent_columns, indices) in &parent_tuple_specs {
+                let tuple = indices.iter().map(|&idx| row_vals[idx].clone()).collect();
+                if let Some(pool) =
+                    composite_references.get_mut(&(table.key.clone(), parent_columns.clone()))
+                {
+                    pool.push(tuple);
+                }
+            }
+
             table_rows.push(row_vals);
             total_rows += 1;
         }
@@ -869,6 +1106,25 @@ pub fn generate_fixtures(
         total_rows,
         duration_ms: start.elapsed().as_millis() as u64,
     }
+}
+
+/// Picks one complete parent tuple whose positions satisfy child nullability.
+fn choose_composite_tuple(
+    pool: &[Vec<String>],
+    columns: &[ColumnGenerator],
+    child_indices: &[usize],
+    prng: &mut DeterministicPrng,
+) -> Option<Vec<String>> {
+    let eligible: Vec<&Vec<String>> = pool
+        .iter()
+        .filter(|tuple| {
+            tuple.len() == child_indices.len()
+                && tuple.iter().zip(child_indices).all(|(value, &idx)| {
+                    columns[idx].is_nullable || !value.eq_ignore_ascii_case("NULL")
+                })
+        })
+        .collect();
+    prng.choose(&eligible).copied().cloned()
 }
 
 #[cfg(test)]

@@ -641,7 +641,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                             .first()
                             .and_then(|statement| statement.rows_affected);
                         match affected {
-                            Some(0) => "UPDATE matched 0 rows: the row was deleted or the observed cell value changed concurrently. Nothing was retried; refresh (F6) to read current data.".to_owned(),
+                            Some(0) => "UPDATE matched 0 rows: the row was deleted, the observed cell value changed, or a child table was attached concurrently. Nothing was retried; refresh (F6) to read current data.".to_owned(),
                             Some(affected) => format!(
                                 "UPDATE completed once; PostgreSQL reported {affected} row(s) affected. The prior result is a snapshot; run the SELECT again to read fresh data."
                             ),
@@ -1792,7 +1792,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         browser.page_rounded = browser.requested_rounded;
                         browser.page = Some(res.page);
                         browser.selected_row = 0;
-                        browser.selected_col = 0;
+                        browser.selected_col = browser
+                            .selected_col
+                            .min(browser.request.columns.len().saturating_sub(1));
                         browser.status_message = None;
                         browser.loaded_request = Some(browser.request.clone());
                     }
@@ -8533,12 +8535,35 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Insert('s' | 'S') => {
             let sort_req = if let Some(browser) = &mut model.data_browser {
-                if browser.request.sort_column.is_none()
-                    && let Some(page) = &browser.page
-                {
-                    browser.request.sort_column = page.columns.get(browser.selected_col).cloned();
+                let selected = browser
+                    .page
+                    .as_ref()
+                    .and_then(|page| page.columns.get(browser.selected_col).cloned());
+                match selected {
+                    Some(column)
+                        if browser.request.sort_column.as_deref() == Some(column.as_str()) =>
+                    {
+                        browser.request.sort_order = browser.request.sort_order.flipped();
+                    }
+                    Some(column) => {
+                        let matches_default_pk = browser.request.sort_column.is_none()
+                            && browser
+                                .page
+                                .as_ref()
+                                .and_then(|page| page.pk_columns.first())
+                                .map(String::as_str)
+                                == Some(column.as_str());
+                        browser.request.sort_column = Some(column);
+                        browser.request.sort_order = if matches_default_pk {
+                            browser.request.sort_order.flipped()
+                        } else {
+                            crate::crud::SortOrder::Asc
+                        };
+                    }
+                    None => {
+                        browser.request.sort_order = browser.request.sort_order.flipped();
+                    }
                 }
-                browser.request.sort_order = browser.request.sort_order.flipped();
                 browser.request.cursor = None;
                 browser.request.direction = crate::crud::PageDirection::Next;
                 browser.loading = true;

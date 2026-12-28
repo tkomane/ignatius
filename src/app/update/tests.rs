@@ -828,6 +828,7 @@ fn review_privacy_exact_update_keeps_intentionally_reviewed_literal_values() {
             ),
             secrecy::SecretString::from("7".to_owned()),
             secrecy::SecretString::from("old".to_owned()),
+            secrecy::SecretString::from("\"public\".\"orders\"".to_owned()),
         ],
     )
     .unwrap();
@@ -10043,6 +10044,8 @@ fn cell_update_reads_metadata_then_reviews_and_sends_one_parameterized_effect() 
     let reviewed = pending.plan.bound_sql().expect("review statement");
     assert!(reviewed.contains("new note"));
 
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::MoveBufferEnd)).is_empty());
     let effects = update(&mut model, Message::Action(Action::Activate));
     let [
         Effect::ExecuteParameterized {
@@ -10061,7 +10064,8 @@ fn cell_update_reads_metadata_then_reviews_and_sends_one_parameterized_effect() 
         &[
             "__ignatius_new_value",
             "__ignatius_key_0",
-            "__ignatius_old_value"
+            "__ignatius_old_value",
+            "__ignatius_relation",
         ]
     );
     let independently_bound = crate::query::discover_parameters(sql)
@@ -10077,7 +10081,10 @@ fn cell_update_reads_metadata_then_reviews_and_sends_one_parameterized_effect() 
 }
 
 fn pending_template() -> String {
-    "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NOT NULL AND pg_catalog.format('%s', \"note\") COLLATE pg_catalog.\"C\" OPERATOR(pg_catalog.=) :__ignatius_old_value".into()
+    format!(
+        "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NOT NULL AND pg_catalog.format('%s', \"note\") COLLATE pg_catalog.\"C\" OPERATOR(pg_catalog.=) :__ignatius_old_value AND EXISTS (SELECT 1 FROM pg_catalog.pg_class AS c WHERE c.oid = pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid AND {})",
+        crate::query::update::NO_INHERITANCE_CHILDREN_SQL
+    )
 }
 
 #[test]
@@ -10275,6 +10282,7 @@ fn a_generated_update_completion_keeps_the_snapshot_and_never_reruns_the_select(
         },
     );
     update(&mut model, Message::Action(Action::Activate));
+    update(&mut model, Message::Action(Action::MoveBufferEnd));
     let effects = update(&mut model, Message::Action(Action::Activate));
     let job = match effects.as_slice() {
         [Effect::ExecuteParameterized { job, .. }] => *job,
@@ -10293,7 +10301,7 @@ fn a_generated_update_completion_keeps_the_snapshot_and_never_reruns_the_select(
     assert_eq!(
         model.cell_update_notice.as_deref(),
         Some(
-            "UPDATE matched 0 rows: the row was deleted or the observed cell value changed concurrently. Nothing was retried; refresh (F6) to read current data."
+            "UPDATE matched 0 rows: the row was deleted, the observed cell value changed, or a child table was attached concurrently. Nothing was retried; refresh (F6) to read current data."
         )
     );
 }
@@ -10341,6 +10349,7 @@ fn cell_update_zero_rows_and_positive_rows_report_distinct_truthful_notices() {
         review_text.contains("Nothing has been sent yet."),
         "{review_text}"
     );
+    update(&mut conflict_model, Message::Action(Action::MoveBufferEnd));
     let effects = update(&mut conflict_model, Message::Action(Action::Activate));
     let [Effect::ExecuteParameterized { job, .. }] = effects.as_slice() else {
         panic!("expected generated update, got {effects:?}");
@@ -10354,7 +10363,7 @@ fn cell_update_zero_rows_and_positive_rows_report_distinct_truthful_notices() {
     assert_eq!(
         conflict_model.cell_update_notice.as_deref(),
         Some(
-            "UPDATE matched 0 rows: the row was deleted or the observed cell value changed concurrently. Nothing was retried; refresh (F6) to read current data."
+            "UPDATE matched 0 rows: the row was deleted, the observed cell value changed, or a child table was attached concurrently. Nothing was retried; refresh (F6) to read current data."
         )
     );
 
@@ -10375,6 +10384,7 @@ fn cell_update_zero_rows_and_positive_rows_report_distinct_truthful_notices() {
         },
     );
     update(&mut applied_model, Message::Action(Action::Activate));
+    update(&mut applied_model, Message::Action(Action::MoveBufferEnd));
     let effects = update(&mut applied_model, Message::Action(Action::Activate));
     let [Effect::ExecuteParameterized { job, .. }] = effects.as_slice() else {
         panic!("expected generated update, got {effects:?}");
@@ -16786,6 +16796,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         None,
                     )],
                     has_identity: false,
+                    composite_foreign_keys: Vec::new(),
                 }],
                 rows_per_table: 20,
                 loading: false,
@@ -20695,6 +20706,162 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
             assert!(status.contains(reason), "{status}");
         }
     }
+}
+
+#[test]
+fn the_data_browser_sorts_by_the_selected_column_and_keeps_selection_on_reload() {
+    let page = || {
+        let columns = vec!["id".to_owned(), "amount".to_owned(), "status".to_owned()];
+        crate::postgres::crud::BrowsePageResult {
+            page: crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns: columns.clone(),
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![
+                    Some("1".into()),
+                    Some("10".into()),
+                    Some("open".into()),
+                ]],
+                page_size: 50,
+                has_more: false,
+                has_prev: false,
+                next_cursor: None,
+                prev_cursor: None,
+                key_reach: crate::crud::KeyReach::OneRow,
+            },
+            result_set: crate::query::result::ResultSet::new(columns, 50),
+            sql: String::new(),
+            has_more: false,
+            next_cursor: None,
+            prev_cursor: None,
+        }
+    };
+    let press = |model: &mut Model, action: Action| {
+        update(model, Message::Action(action))
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::LoadBrowsePage { request, browse } => Some((request, browse)),
+                _ => None,
+            })
+    };
+    let answer = |model: &mut Model, request| {
+        update(
+            model,
+            Message::BrowsePageLoaded {
+                request,
+                result: Box::new(Ok(page())),
+            },
+        );
+    };
+
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
+    update(&mut model, Message::Action(Action::DataBrowser));
+    let initial_request = model.data_browser_request;
+    answer(&mut model, initial_request);
+
+    // First press on the default PK column flips displayed ASC to DESC.
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("sort pk");
+    assert_eq!(req.sort_column.as_deref(), Some("id"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Desc);
+    answer(&mut model, request);
+
+    // Pressing s again on the same column flips back to ASC.
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("flip pk");
+    assert_eq!(req.sort_column.as_deref(), Some("id"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Asc);
+    answer(&mut model, request);
+
+    // Moving right to amount and pressing s switches sort column and starts ASC.
+    press(&mut model, Action::Move(Direction::Right));
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("sort amount");
+    assert_eq!(req.sort_column.as_deref(), Some("amount"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Asc);
+    answer(&mut model, request);
+
+    // Reloading keeps the selected column so pressing s again flips amount to DESC.
+    assert_eq!(model.data_browser.as_ref().unwrap().selected_col, 1);
+    let (request, req) = press(&mut model, Action::Insert('s')).expect("flip amount");
+    assert_eq!(req.sort_column.as_deref(), Some("amount"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Desc);
+    answer(&mut model, request);
+
+    // Moving right to status switches again to status ASC.
+    press(&mut model, Action::Move(Direction::Right));
+    let (_request, req) = press(&mut model, Action::Insert('s')).expect("sort status");
+    assert_eq!(req.sort_column.as_deref(), Some("status"));
+    assert_eq!(req.sort_order, crate::crud::SortOrder::Asc);
+}
+
+#[test]
+fn qa_data_browser_sort_handles_no_pk_and_clamps_selected_col_on_shrink() {
+    let make_page = |columns: Vec<String>| crate::postgres::crud::BrowsePageResult {
+        page: crate::crud::BrowsePage {
+            schema: "public".into(),
+            table: "events".into(),
+            columns: columns.clone(),
+            pk_columns: Vec::new(),
+            rows: vec![columns.iter().map(|_| Some("v".into())).collect()],
+            page_size: 50,
+            has_more: false,
+            has_prev: false,
+            next_cursor: None,
+            prev_cursor: None,
+            key_reach: crate::crud::KeyReach::OneRow,
+        },
+        result_set: crate::query::result::ResultSet::new(columns, 50),
+        sql: String::new(),
+        has_more: false,
+        next_cursor: None,
+        prev_cursor: None,
+    };
+    let press = |model: &mut Model, action: Action| {
+        update(model, Message::Action(action))
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::LoadBrowsePage { request, browse } => Some((request, browse)),
+                _ => None,
+            })
+    };
+    let answer = |model: &mut Model, request, cols: Vec<String>| {
+        update(
+            model,
+            Message::BrowsePageLoaded {
+                request,
+                result: Box::new(Ok(make_page(cols))),
+            },
+        );
+    };
+
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "events");
+    update(&mut model, Message::Action(Action::DataBrowser));
+    let init_req = model.data_browser_request;
+    answer(
+        &mut model,
+        init_req,
+        vec!["a".into(), "b".into(), "c".into()],
+    );
+
+    // No PK: moving to column 2 ("c") and pressing S sorts by "c" ASC, then DESC.
+    press(&mut model, Action::Move(Direction::Right));
+    press(&mut model, Action::Move(Direction::Right));
+    let (req1, browse1) = press(&mut model, Action::Insert('S')).expect("sort c asc");
+    assert_eq!(browse1.sort_column.as_deref(), Some("c"));
+    assert_eq!(browse1.sort_order, crate::crud::SortOrder::Asc);
+    answer(&mut model, req1, vec!["a".into(), "b".into(), "c".into()]);
+    assert_eq!(model.data_browser.as_ref().unwrap().selected_col, 2);
+
+    let (req2, browse2) = press(&mut model, Action::Insert('s')).expect("sort c desc");
+    assert_eq!(browse2.sort_column.as_deref(), Some("c"));
+    assert_eq!(browse2.sort_order, crate::crud::SortOrder::Desc);
+    // Schema shrank to 2 columns on reload: selected_col clamps from 2 to 1.
+    answer(&mut model, req2, vec!["a".into(), "b".into()]);
+    assert_eq!(model.data_browser.as_ref().unwrap().selected_col, 1);
+
+    // Pressing s now sorts by the new selected column ("b") starting ASC.
+    let (_req3, browse3) = press(&mut model, Action::Insert('s')).expect("sort b asc");
+    assert_eq!(browse3.sort_column.as_deref(), Some("b"));
+    assert_eq!(browse3.sort_order, crate::crud::SortOrder::Asc);
 }
 
 #[test]

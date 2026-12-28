@@ -7257,6 +7257,15 @@ fn run_seed(
             )
             .map_err(io_diagnostic)?;
         }
+        let fk_issues = crate::seed::unsupported_composite_fks(&tables);
+        if !fk_issues.is_empty() {
+            writeln!(
+                err,
+                "Notice: seed cannot satisfy these composite foreign keys: {}",
+                crate::query::value::sanitize_for_display(&fk_issues.join("; "))
+            )
+            .map_err(io_diagnostic)?;
+        }
     }
     let report = crate::seed::generate_fixtures(&tables, args.rows, args.seed);
 
@@ -9299,59 +9308,66 @@ pub struct BrowseArgs {
 }
 
 fn parse_browse_table_name(raw: &str) -> Result<(String, String), Diagnostic> {
+    let usage = |message: String, next: &'static str| {
+        Diagnostic::new(DiagnosticKind::Usage, message, "parsing browse table name")
+            .next_action(next)
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "table name cannot be empty",
-            "parsing browse table name",
-        )
-        .next_action("pass --table <table> or --table <schema>.<table>"));
+        return Err(usage(
+            "table name cannot be empty".to_owned(),
+            "pass --table <table> or --table <schema>.<table>",
+        ));
     }
 
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut characters = trimmed.chars().peekable();
-    while let Some(character) = characters.next() {
-        if quoted {
-            match character {
-                '"' if characters.peek() == Some(&'"') => {
-                    current.push('"');
-                    characters.next();
-                }
-                '"' => quoted = false,
-                other => current.push(other),
-            }
-        } else if character == '"' {
-            quoted = true;
-        } else if character == '.' {
-            parts.push(std::mem::take(&mut current));
+    let (schema, table) =
+        crate::query::identifiers::parse_object_name(trimmed).map_err(|error| {
+            usage(
+                format!("--table must be <table> or <schema>.<table>: {raw} ({error})"),
+                "pass a table name such as users, public.users, or \"my.table\"",
+            )
+        })?;
+
+    // parse_object_name intentionally preserves stray quotes and trailing dots
+    // inside unquoted names; browse requires strictly <table> or
+    // <schema>.<table> with quotes enclosing any dot or double quote.
+    let reject_unquoted = |part: &str| {
+        if part.contains('"') || part.contains('.') {
+            Err(usage(
+                format!("--table must be <table> or <schema>.<table>: {raw}"),
+                "quote any identifier part that contains a dot or double quote",
+            ))
         } else {
-            current.push(character);
+            Ok(())
         }
-    }
-    if quoted {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!("unterminated quoted identifier in {raw}"),
-            "parsing browse table name",
-        )
-        .next_action("close the quoted identifier"));
-    }
-    parts.push(current);
-
-    match parts.as_slice() {
-        [table] if !table.is_empty() => Ok(("public".to_owned(), table.clone())),
-        [schema, table] if !schema.is_empty() && !table.is_empty() => {
-            Ok((schema.clone(), table.clone()))
+    };
+    if let Some(first) = schema.as_deref() {
+        let rest = if trimmed.starts_with('"') {
+            let (_, after) = crate::query::identifiers::take_quoted_part(trimmed).map_err(|e| {
+                usage(
+                    format!("--table must be <table> or <schema>.<table>: {raw} ({e})"),
+                    "close the quoted identifier",
+                )
+            })?;
+            after
+                .trim_start()
+                .strip_prefix('.')
+                .map_or("", str::trim_start)
+        } else {
+            reject_unquoted(first)?;
+            trimmed
+                .split_once('.')
+                .map_or("", |(_, tail)| tail.trim_start())
+        };
+        if !rest.starts_with('"') {
+            reject_unquoted(&table)?;
         }
-        _ => Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!("--table must be <table> or <schema>.<table>: {raw}"),
-            "parsing browse table name",
-        )
-        .next_action("pass a table name such as users or public.users")),
+        Ok((first.to_owned(), table))
+    } else {
+        if !trimmed.starts_with('"') {
+            reject_unquoted(&table)?;
+        }
+        Ok(("public".to_owned(), table))
     }
 }
 

@@ -191,7 +191,7 @@ fn split_signature(raw: &str) -> Option<(&str, &str)> {
 }
 
 /// Takes the quoted identifier `text` opens with, and what follows it.
-fn take_quoted_part(text: &str) -> Result<(String, &str), ObjectNameError> {
+pub(crate) fn take_quoted_part(text: &str) -> Result<(String, &str), ObjectNameError> {
     let body = &text[1..];
     let mut name = String::new();
     let mut characters = body.char_indices().peekable();
