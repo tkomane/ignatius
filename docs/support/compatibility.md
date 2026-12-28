@@ -80,8 +80,8 @@ meet in use. None is known to change data in your database by itself.
 
 - `audit`, `diagram`, `growth` and `partition` give an empty report for
   `--schema information_schema` and `pg_catalog`.
-- `seed --insert` fails, and rolls back, for a foreign key of several columns, a `CHECK`
-  constraint, and a unique column that is no integer key.
+- `seed --insert` fails, and rolls back, for a `CHECK` constraint and for a unique column that is
+  no integer key. A foreign key of several columns to its own table is refused.
 - `diagram` marks a column that a unique index only includes, or one of several columns that are
   unique together, with `UQ`.
 - `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
@@ -89,8 +89,7 @@ meet in use. None is known to change data in your database by itself.
 - `docs` in Mermaid draws a foreign key with a unique index as "many".
 - `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
-- `browse --table` accepts text around a quoted name, and `browse --after` refuses a text key
-  that holds a comma.
+- `browse --after` refuses a text key that holds a comma.
 - `analytics` leaves `NaN` out of the mean and the percentiles.
 - `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
   does.
@@ -104,14 +103,12 @@ meet in use. None is known to change data in your database by itself.
   seconds.
 - An import cannot be cancelled on the import screen while it runs.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
-- In the data browser, `s` keeps the first column that you sorted by until you close it.
 - A statement that you draft from a result row is written at the cursor, also behind other text
   on the same line.
 - The Pub/Sub screen uses only the channel `events`.
 - The object tree lists procedures and aggregates under functions.
 - The routine runner does not scroll to all notices of a call. It counts the others.
 - The preview of the test data generator starts at the first table, not at the selected one.
-- "Go to row" reads `1,2,3` as 123.
 - A click in the empty space after the last column of the results selects nothing.
 
 **Looks**
@@ -1949,8 +1946,9 @@ them. With `--insert`, any other type, such as `jsonb`, an array, `inet` or
 Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
 unique column that is not an integer key, a `CHECK` constraint, a partition key
-outside every partition, a composite foreign key, and a foreign key to a table
-that is not part of the run.
+outside every partition, and a foreign key to a table that is not part of the
+run. A composite foreign key gets whole key values of a parent row. One that
+cannot, such as a key to its own table, is refused before anything is inserted.
 
 ## Schema comparison and DDL scripts
 

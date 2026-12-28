@@ -52,6 +52,11 @@ source can generate user-facing notes.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 - Fixed: The table copies of the results line up when a column holds wide characters, such as Japanese.
 - Improved: Completion in a large SQL buffer takes less work.
+- Fixed: The results sort `money` and `interval` columns by value. They were sorted as text.
+- Fixed: `ignatius browse --table` refuses other text around a quoted name, such as `app.a"b"`, which it read as `app.ab`. **A script that wrote it so** gets exit code 2.
+- Fixed: In the data browser, `s` sorts by the selected column. It kept the first one. "Go to row" refuses `1,2,3`, which it read as 123.
+- New: `ignatius seed` fills foreign keys of several columns with the values of one parent row. With `--insert` it refuses one that it cannot fill, such as a key to its own table, before anything is inserted.
+- Security: The reviewed update of one cell checks again, inside the statement, that no table inherits from the one you change. One attached during the review could be changed too.
 - Fixed: A click in a scrolled editor moved the text under the pointer.
 - Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 

@@ -17,7 +17,7 @@
 - **For scripts**: each line of that part of the notes was tried with the published
   `0.1.0-rc.3` and this version, side by side on PostgreSQL 18.7, the cut lists with 52
   databases, 51 pools, 55 waiting clients and 501 foreign servers.
-- **Known faults**: the notes list the 22 that can mislead someone about data or safety, or stop
+- **Known faults**: the notes list the 20 that can mislead someone about data or safety, or stop
   a common task. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc4). Each was looked for in
   this version first, except these, which come from the documents or the code: the Azure and
