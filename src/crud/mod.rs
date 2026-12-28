@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::quote_identifier;
-use crate::query::statements::{closed_double_quoted, closed_single_quoted};
+use crate::query::lexer::{Kind as LexemeKind, lexemes};
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 
 /// Default number of rows requested per keyset page.
@@ -1119,65 +1119,76 @@ fn validate_filter_predicate(predicate: &str) -> Result<(), Diagnostic> {
         )
         .next_action("remove NUL bytes from the filter expression"));
     }
-    if predicate.contains(';') {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "filter predicate cannot contain semicolons (`;`)",
-            "validating filter predicate",
-        )
-        .likely_cause("semicolons can terminate statements and introduce multi-statement SQL")
-        .next_action("enter a single boolean WHERE expression without semicolons"));
-    }
-    if predicate.contains("--") || predicate.contains("/*") || predicate.contains("*/") {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "filter predicate cannot contain SQL comment delimiters (`--`, `/*`, `*/`)",
-            "validating filter predicate",
-        )
-        .next_action("remove SQL comments from the filter expression"));
-    }
 
     let mut paren_depth: usize = 0;
-    let mut chars = predicate.char_indices().peekable();
-    while let Some((index, ch)) = chars.next() {
-        match ch {
-            // Strings end where the server ends them, escape strings included.
-            '\'' => {
-                let Some(end) = closed_single_quoted(predicate, index) else {
-                    return Err(Diagnostic::new(
-                        DiagnosticKind::Usage,
-                        "filter predicate has an unterminated string literal",
-                        "validating filter predicate",
-                    )
-                    .next_action(
-                        "close all single-quoted string literals in the filter expression",
-                    ));
-                };
-                while chars.next_if(|&(next, _)| next < end).is_some() {}
+    for piece in lexemes(predicate) {
+        match piece.kind {
+            LexemeKind::LineComment | LexemeKind::BlockComment => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "filter predicate cannot contain SQL comment delimiters (`--`, `/*`, `*/`)",
+                    "validating filter predicate",
+                )
+                .next_action("remove SQL comments from the filter expression"));
             }
-            '"' => {
-                let Some(end) = closed_double_quoted(predicate, index) else {
-                    return Err(Diagnostic::new(
-                        DiagnosticKind::Usage,
-                        "filter predicate has an unterminated quoted name",
-                        "validating filter predicate",
-                    )
-                    .next_action("close all double-quoted names in the filter expression"));
-                };
-                while chars.next_if(|&(next, _)| next < end).is_some() {}
+            LexemeKind::Operator if predicate[piece.start..piece.end].contains("*/") => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "filter predicate cannot contain SQL comment delimiters (`--`, `/*`, `*/`)",
+                    "validating filter predicate",
+                )
+                .next_action("remove SQL comments from the filter expression"));
             }
-            '(' => paren_depth += 1,
-            ')' => {
-                if paren_depth == 0 {
+            LexemeKind::String if !piece.closed => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "filter predicate has an unterminated string literal",
+                    "validating filter predicate",
+                )
+                .next_action("close all single-quoted string literals in the filter expression"));
+            }
+            LexemeKind::QuotedIdentifier if !piece.closed => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "filter predicate has an unterminated quoted name",
+                    "validating filter predicate",
+                )
+                .next_action("close all double-quoted names in the filter expression"));
+            }
+            LexemeKind::DollarQuoted if !piece.closed => {
+                return Err(Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    "filter predicate has an unterminated dollar-quoted literal",
+                    "validating filter predicate",
+                )
+                .next_action("close all dollar-quoted string literals in the filter expression"));
+            }
+            LexemeKind::Symbol => match &predicate[piece.start..piece.end] {
+                ";" => {
                     return Err(Diagnostic::new(
                         DiagnosticKind::Usage,
-                        "filter predicate has an unmatched closing parenthesis `)`",
+                        "filter predicate cannot contain semicolons (`;`)",
                         "validating filter predicate",
                     )
-                    .next_action("balance all parentheses in the filter expression"));
+                    .likely_cause(
+                        "semicolons can terminate statements and introduce multi-statement SQL",
+                    )
+                    .next_action("enter a single boolean WHERE expression without semicolons"));
                 }
-                paren_depth -= 1;
-            }
+                "(" => paren_depth += 1,
+                ")" => {
+                    if paren_depth == 0 {
+                        return Err(Diagnostic::new(
+                            DiagnosticKind::Usage,
+                            "filter predicate has an unmatched closing parenthesis `)`",
+                            "validating filter predicate",
+                        )
+                        .next_action("balance all parentheses in the filter expression"));
+                    }
+                    paren_depth -= 1;
+                }
+                _ => {}
+            },
             _ => {}
         }
     }

@@ -975,6 +975,16 @@ pub(crate) fn merge_tables(findings: Vec<ProfileFinding>) -> Vec<ProfileFinding>
     merged
 }
 
+/// Builds a `SET LOCAL statement_timeout` statement for a bounded routine call.
+///
+/// PostgreSQL stores `statement_timeout` as a signed 32-bit millisecond count,
+/// so values above `i32::MAX` are clamped rather than rejected as out of range.
+#[must_use]
+pub fn local_statement_timeout_sql(timeout_ms: u64) -> String {
+    let clamped = timeout_ms.min(i32::MAX as u64);
+    format!("SET LOCAL statement_timeout = '{clamped}ms';")
+}
+
 /// Builds a test harness execution statement wrapping routine invocation in a savepoint rollback.
 #[must_use]
 pub fn build_test_harness_sql(
@@ -982,18 +992,49 @@ pub fn build_test_harness_sql(
     args: &BTreeMap<String, RoutineArgument>,
     rollback: bool,
 ) -> String {
-    let call_sql = build_routine_call_sql(routine, args);
-    if !rollback {
-        return call_sql;
-    }
+    build_test_harness_sql_with_timeout(routine, args, rollback, None)
+}
 
-    format!(
-        "BEGIN;\n\
-         SAVEPOINT ignatius_routine_test;\n\
-         {call_sql}\n\
-         ROLLBACK TO SAVEPOINT ignatius_routine_test;\n\
-         ROLLBACK;"
-    )
+/// Builds the full SQL transcript for a routine call, including optional savepoint rollback
+/// and `SET LOCAL statement_timeout`.
+#[must_use]
+pub fn build_test_harness_sql_with_timeout(
+    routine: &RoutineSignature,
+    args: &BTreeMap<String, RoutineArgument>,
+    rollback: bool,
+    timeout_ms: Option<u64>,
+) -> String {
+    let call_sql = build_routine_call_sql(routine, args);
+    match (rollback, timeout_ms) {
+        (false, None) => call_sql,
+        (true, None) => format!(
+            "BEGIN;\n\
+             SAVEPOINT ignatius_routine_test;\n\
+             {call_sql}\n\
+             ROLLBACK TO SAVEPOINT ignatius_routine_test;\n\
+             ROLLBACK;"
+        ),
+        (true, Some(ms)) => {
+            let timeout_sql = local_statement_timeout_sql(ms);
+            format!(
+                "BEGIN;\n\
+                 {timeout_sql}\n\
+                 SAVEPOINT ignatius_routine_test;\n\
+                 {call_sql}\n\
+                 ROLLBACK TO SAVEPOINT ignatius_routine_test;\n\
+                 ROLLBACK;"
+            )
+        }
+        (false, Some(ms)) => {
+            let timeout_sql = local_statement_timeout_sql(ms);
+            format!(
+                "BEGIN;\n\
+                 {timeout_sql}\n\
+                 {call_sql}\n\
+                 COMMIT;"
+            )
+        }
+    }
 }
 
 /// Performs static analysis on routine source code to detect common PL/pgSQL pitfalls

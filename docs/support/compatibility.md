@@ -320,8 +320,8 @@ Other commands set a limit when the flag, connection string, profile and
   `migrate apply --dry-run`, `profile-queries`, `index-advisor`, `wal-stats`,
   `pool-stats` and `mask-rules`.
 - **30 seconds, for short statements**: `listen`, `notify` and `seed`.
-  `profile-routine` also calls the routine once, and its report says when that
-  call was cut off.
+  `profile-routine` also calls the routine once, for 10 seconds at most, and its
+  report says when that call was cut off.
 
 `--statement-timeout` replaces the 30 seconds, and `0` means no limit.
 `plan-history capture` always holds each of its statements to 10 seconds.
@@ -1309,12 +1309,17 @@ connection these open a review that needs the exact database name typed:
 Each approval covers one run on one connection, and nothing carries over to the
 next. Other maintenance, and a routine call with rollback on, runs at once. The
 CLI applies the same rule through `--confirm-production` on `maintain` and
-`run-routine`; it has no `CLUSTER` command. Rollback undoes only what
+`run-routine`; it has no `CLUSTER` command. `profile-routine` always needs the flag
+there, and so does `runbook --allow-writes` when a cell that would run writes. On a
+read-only connection `maintain` and the maintenance screen run nothing but the progress
+view. PostgreSQL itself allows it there, so `VACUUM` in `query` or a runbook still runs. Rollback undoes only what
 PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
 
 Where a routine call runs depends on rollback:
 
-- **Off**: on your own session, under its timeouts. It is refused while a
+- **Off**: on your own session. A function call ends after 30 seconds, or sooner
+  when the session has a lower limit, and its changes are rolled back. A procedure follows the timeouts of the session, because it may commit by
+  itself. The call is refused while a
   statement is running there, while a transaction is open or has failed, and
   when the session is read-only. The screen stays open until the call ends, and
   `Ctrl+C` asks PostgreSQL to cancel it. If the connection is lost, the screen
@@ -1929,8 +1934,10 @@ so do its YAML and TOML copies.
 writes no file and exits `9`. `analytics` reads one result set and refuses more.
 
 `--format insert` is deliberately explicit: it requires a non-empty
-`--insert-table TABLE` and rejects `--no-header`. The table and every result
-column are quoted as identifiers; NULL becomes SQL `NULL`; and every non-NULL
+`--insert-table TABLE` and rejects `--no-header`. `TABLE` is `name` or
+`schema.name`. The first dot ends the schema, so a table `a.b` without a schema needs
+double quotes: `'"a.b"'`. Each part
+and every result column are quoted as identifiers; NULL becomes SQL `NULL`; and every non-NULL
 cell is emitted as an escaped PostgreSQL text literal. The client does not infer
 source types. Duplicate column labels and NUL-containing text are refused
 before output, and multiple result sets become separate INSERT statements.

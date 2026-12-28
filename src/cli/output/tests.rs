@@ -819,3 +819,128 @@ fn json_refuses_repeated_names_before_the_first_byte() {
         .columns(&mut out, vec!["a".into(), "a".into()])
         .expect_err("refused before any row");
 }
+
+#[test]
+fn insert_quotes_schema_qualified_and_quoted_table_names() {
+    let mut set = ResultSet::new(vec!["id".into()], 10);
+    set.push(vec![Cell::Text("1".into())]);
+    let exec = execution(vec![set.clone()]);
+
+    for (raw_table, expected_target) in [
+        ("orders", "\"orders\""),
+        ("public.orders", "\"public\".\"orders\""),
+        ("\"my.schema\".\"my.table\"", "\"my.schema\".\"my.table\""),
+        ("\"MySchema\".\"MyTable\"", "\"MySchema\".\"MyTable\""),
+        ("MySchema.MyTable", "\"MySchema\".\"MyTable\""),
+        ("\"my\"\"table\"", "\"my\"\"table\""),
+        ("\"my.table\"", "\"my.table\""),
+    ] {
+        let options = OutputOptions {
+            format: Format::Insert,
+            insert_table: Some(raw_table.into()),
+            ..OutputOptions::default()
+        };
+        validate_options(&options).unwrap_or_else(|e| panic!("{raw_table}: {e:?}"));
+
+        let expected = format!("INSERT INTO {expected_target} (\"id\") VALUES (E'1');\n");
+
+        let mut buffered = Vec::new();
+        write_execution(&mut buffered, &exec, &options).expect("buffered insert");
+        assert_eq!(
+            String::from_utf8(buffered).expect("utf8"),
+            expected,
+            "buffered: {raw_table}"
+        );
+
+        let mut streamed = Vec::new();
+        let mut writer = StreamWriter::new(options).expect("stream writer");
+        writer
+            .columns(&mut streamed, set.columns.clone())
+            .expect("columns");
+        writer.row(&mut streamed, &set.rows[0]).expect("row");
+        assert_eq!(
+            String::from_utf8(streamed).expect("utf8"),
+            expected,
+            "streamed: {raw_table}"
+        );
+    }
+}
+
+#[test]
+fn insert_refuses_malformed_table_names() {
+    let mut set = ResultSet::new(vec!["id".into()], 10);
+    set.push(vec![Cell::Text("1".into())]);
+    let exec = execution(vec![set]);
+
+    for bad in [
+        ".orders",
+        "public.",
+        "\"unclosed",
+        "\"a\" trailing",
+        "public.bad\0name",
+    ] {
+        let options = OutputOptions {
+            format: Format::Insert,
+            insert_table: Some(bad.into()),
+            ..OutputOptions::default()
+        };
+        assert_eq!(
+            validate_options(&options)
+                .expect_err(&format!("validate_options must reject {bad:?}"))
+                .exit_code(),
+            crate::ExitCode::Usage
+        );
+        assert_eq!(
+            StreamWriter::new(options.clone())
+                .expect_err(&format!("StreamWriter::new must reject {bad:?}"))
+                .exit_code(),
+            crate::ExitCode::Usage
+        );
+        let mut out = Vec::new();
+        let err = write_execution(&mut out, &exec, &options)
+            .expect_err(&format!("write_execution must reject {bad:?}"));
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(out.is_empty(), "refusal must not write partial SQL");
+    }
+}
+
+#[test]
+fn qa_insert_table_handles_whitespace_embedded_quotes_and_hostile_names() {
+    let mut set = ResultSet::new(vec!["id".into()], 10);
+    set.push(vec![Cell::Text("1".into())]);
+    let exec = execution(vec![set]);
+
+    for (raw_table, expected_target) in [
+        ("  public . orders  ", "\"public\".\"orders\""),
+        ("\"\"\"a\".\"b\"\"\"", "\"\"\"a\".\"b\"\"\""),
+        (
+            "\"a; DROP TABLE x; --\".\"b\"",
+            "\"a; DROP TABLE x; --\".\"b\"",
+        ),
+        ("a.b.c", "\"a\".\"b.c\""),
+    ] {
+        let options = OutputOptions {
+            format: Format::Insert,
+            insert_table: Some(raw_table.into()),
+            ..OutputOptions::default()
+        };
+        validate_options(&options).unwrap_or_else(|e| panic!("{raw_table}: {e:?}"));
+        let mut out = Vec::new();
+        write_execution(&mut out, &exec, &options).expect("buffered insert");
+        assert_eq!(
+            String::from_utf8(out).expect("utf8"),
+            format!("INSERT INTO {expected_target} (\"id\") VALUES (E'1');\n"),
+            "{raw_table}"
+        );
+    }
+
+    for bad in ["", "   ", "\"\"", "\"\".t", "s.\"\""] {
+        let options = OutputOptions {
+            format: Format::Insert,
+            insert_table: Some(bad.into()),
+            ..OutputOptions::default()
+        };
+        assert!(validate_options(&options).is_err(), "{bad:?}");
+        assert!(StreamWriter::new(options).is_err(), "{bad:?}");
+    }
+}

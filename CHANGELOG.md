@@ -16,6 +16,16 @@ source can generate user-facing notes.
 - Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
 - Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
 - Improved: Row numbers with several digits and error messages have space at the left.
+- Security: `ignatius runbook --allow-writes` ran write, DDL and destructive cells on a production-classified target without asking. It now also needs `--confirm-production`, and is refused before it connects. **A script that relies on this** gets exit `2` until it passes the flag.
+- Security: `ignatius profile-routine` needs `--confirm-production` on a production-classified target, because it calls the routine once, and rollback does not undo everything. **Scripts need the flag too.**
+- Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
+- Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
+- Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
+- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
+- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
+- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 
 ## [0.1.0-rc.3]
 
