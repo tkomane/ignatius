@@ -26,8 +26,14 @@ const NOTICE_TRUNCATION_SUFFIX: &str = " ... [notice truncated]";
 
 /// Maximum entries admitted in one notice observation window.
 pub const MAX_NOTICE_COUNT: usize = 256;
-/// Maximum retained UTF-8 notice fields in one observation window.
+/// Maximum retained UTF-8 severity, message and SQLSTATE in one observation window.
 pub const MAX_NOTICE_TEXT_BYTES: usize = 1024 * 1024;
+/// Maximum retained UTF-8 detail, hint and context in one observation window. It
+/// is separate, so that none of them can push out a message.
+pub const MAX_NOTICE_REMARK_BYTES: usize = 1024 * 1024;
+/// Largest context retained with a notice. That of a recursive routine names
+/// every call, innermost first.
+pub const MAX_NOTICE_CONTEXT_BYTES: usize = 1024;
 
 /// Precision of an observed client-side count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,7 +256,7 @@ impl NoticeReport {
     /// Additive value-free stderr representation.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({"scope":self.scope.label(),"observed_only":true,"retained":self.retained,"omitted":self.counts.omitted.to_json(),"shortened":self.counts.shortened.to_json(),"abandoned":self.counts.abandoned.to_json(),"limits":{"count":MAX_NOTICE_COUNT,"text_bytes":MAX_NOTICE_TEXT_BYTES,"message_bytes":MAX_NOTICE_MESSAGE_BYTES}})
+        serde_json::json!({"scope":self.scope.label(),"observed_only":true,"retained":self.retained,"omitted":self.counts.omitted.to_json(),"shortened":self.counts.shortened.to_json(),"abandoned":self.counts.abandoned.to_json(),"limits":{"count":MAX_NOTICE_COUNT,"text_bytes":MAX_NOTICE_TEXT_BYTES,"remark_bytes":MAX_NOTICE_REMARK_BYTES,"message_bytes":MAX_NOTICE_MESSAGE_BYTES}})
     }
 }
 
@@ -264,7 +270,7 @@ pub struct Reported<T> {
 }
 
 /// A message the server sent alongside a result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Notice {
     /// Server severity, for example `NOTICE` or `WARNING`.
     pub severity: String,
@@ -272,33 +278,84 @@ pub struct Notice {
     pub message: String,
     /// SQLSTATE, when the server supplied one.
     pub code: Option<String>,
+    /// More about it, such as `RAISE ... USING DETAIL` gives.
+    pub detail: Option<String>,
+    /// What to do about it, such as `RAISE ... USING HINT` gives.
+    pub hint: Option<String>,
+    /// Where it was raised, as the server's call stack.
+    pub context: Option<String>,
+}
+
+impl Notice {
+    /// The labelled parts that follow the message, in the order `psql` has
+    /// them. The text is the server's own, so escape it before display.
+    ///
+    /// The context is left out, as `psql` leaves it out for all but errors.
+    pub fn remarks(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        notice_remarks(self.detail.as_deref(), self.hint.as_deref())
+    }
+
+    /// Whether both say the same thing, wherever each was raised.
+    #[must_use]
+    pub fn says_the_same_as(&self, other: &Self) -> bool {
+        self.severity == other.severity
+            && self.message == other.message
+            && self.code == other.code
+            && self.detail == other.detail
+            && self.hint == other.hint
+    }
+
+    /// The message with its [remarks](Self::remarks), each on a line of its own.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        let mut text = self.message.clone();
+        for (label, remark) in self.remarks() {
+            text.push_str(&format!("\n{label}: {remark}"));
+        }
+        text
+    }
+}
+
+/// [`Notice::remarks`] for a message that is held in another type.
+pub(crate) fn notice_remarks<'a>(
+    detail: Option<&'a str>,
+    hint: Option<&'a str>,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    [("Detail", detail), ("Hint", hint)]
+        .into_iter()
+        .filter_map(|(label, text)| text.map(|text| (label, text)))
 }
 
 /// Retains a notice message without allowing one server message to dominate
 /// the execution model. The suffix makes the loss visible.
 #[must_use]
 pub fn bounded_notice_message(message: &str) -> String {
-    if message.len() <= MAX_NOTICE_MESSAGE_BYTES {
-        return message.to_owned();
+    bounded_notice_text(message, MAX_NOTICE_MESSAGE_BYTES)
+}
+
+/// [`bounded_notice_message`] with a limit of the caller's.
+pub(crate) fn bounded_notice_text(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
     }
 
-    let end = notice_prefix_end(message);
+    let end = notice_prefix_end(text, limit);
     let mut bounded = String::with_capacity(end + NOTICE_TRUNCATION_SUFFIX.len());
-    bounded.push_str(&message[..end]);
+    bounded.push_str(&text[..end]);
     bounded.push_str(NOTICE_TRUNCATION_SUFFIX);
     bounded
 }
 
 /// Retained message byte length without allocating another application copy.
-pub(crate) fn bounded_notice_message_len(message: &str) -> usize {
-    if message.len() <= MAX_NOTICE_MESSAGE_BYTES {
-        return message.len();
+pub(crate) fn bounded_notice_text_len(text: &str, limit: usize) -> usize {
+    if text.len() <= limit {
+        return text.len();
     }
-    notice_prefix_end(message) + NOTICE_TRUNCATION_SUFFIX.len()
+    notice_prefix_end(text, limit) + NOTICE_TRUNCATION_SUFFIX.len()
 }
 
-fn notice_prefix_end(message: &str) -> usize {
-    let mut end = MAX_NOTICE_MESSAGE_BYTES
+fn notice_prefix_end(message: &str, limit: usize) -> usize {
+    let mut end = limit
         .saturating_sub(NOTICE_TRUNCATION_SUFFIX.len())
         .min(message.len());
     while end > 0 && !message.is_char_boundary(end) {

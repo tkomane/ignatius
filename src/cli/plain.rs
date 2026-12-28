@@ -665,6 +665,7 @@ pub fn run(
                     crate::query::sanitize_for_display(&notice.message)
                 )
                 .ok();
+                crate::cli::write_notice_remarks(err, notice).ok();
             }
         }
         write_plain_unattributed(err, &execution.notice_report)?;
@@ -1020,6 +1021,7 @@ fn write_plain_unattributed(
                 crate::query::sanitize_for_display(&notice.message)
             )
             .map_err(crate::cli::io_diagnostic)?;
+            crate::cli::write_notice_remarks(err, notice).map_err(crate::cli::io_diagnostic)?;
         }
     }
     Ok(())

@@ -244,21 +244,12 @@ pub(super) fn private_notice(code: Option<&str>) -> Notice {
         severity: "NOTICE".to_owned(),
         message: PRIVATE_NOTICE_MESSAGE.to_owned(),
         code: code.and_then(safe_sqlstate).map(str::to_owned),
+        ..Notice::default()
     }
 }
 
 fn activate_notice_privacy(notices: &Notices, privacy: &AtomicBool) {
     notices.activate_privacy(privacy);
-}
-
-fn retain_notice(
-    notices: &Notices,
-    privacy: &AtomicBool,
-    severity: &str,
-    message: &str,
-    code: &str,
-) {
-    notices.retain(privacy, severity, message, code);
 }
 
 /// Plan result and the existing post-request transaction facts.
@@ -2582,9 +2573,9 @@ impl Session {
             .map(|n| crate::routine::RoutineNotice {
                 severity: n.severity,
                 message: n.message,
-                detail: None,
-                hint: None,
-                context: None,
+                detail: n.detail,
+                hint: n.hint,
+                context: n.context,
             })
             .collect();
 
@@ -2946,7 +2937,7 @@ impl Session {
                     executed_sql: sql,
                     success: outcome != crate::ops::MaintenanceOutcome::TargetSkipped,
                     elapsed_ms,
-                    notices: captured.into_iter().map(|n| n.message).collect(),
+                    notices: captured.into_iter().map(Notice::into_text).collect(),
                     message: outcome.message(elapsed_ms),
                 })
             }
@@ -5083,13 +5074,7 @@ where
                         notice.detail(),
                     ) => {}
                 Ok(AsyncMessage::Notice(notice)) => {
-                    retain_notice(
-                        &task_notices,
-                        &notice_privacy,
-                        notice.severity(),
-                        notice.message(),
-                        notice.code().code(),
-                    );
+                    task_notices.retain(&notice_privacy, (&notice).into());
                 }
                 Ok(AsyncMessage::Notification(n)) => {
                     let event = crate::ops::PubSubNotification {

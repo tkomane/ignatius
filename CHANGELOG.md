@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The detail and hint of a notice, such as `RAISE NOTICE ... USING HINT` gives, were lost. `run-routine`, `profile-routine`, `query`, `maintain`, plain mode and the routine runner now show them under the notice. The JSON of `query`, `run-routine` and `profile-routine` has `detail`, `hint` and `context`. After a statement with parameters all three stay hidden, as the message does.
+- Improved: The routine runner shows the returned rows before the notices, and counts the lines that do not fit. Its profile tab lists the notices of the sample call.
+- Fixed: `run-routine`, `profile-routine` and `maintain` kept only the first 256 notices and did not say so. They now say on stderr how many are missing. When the call of `run-routine` or `profile-routine` fails, stderr shows the notices that came before the error.
 - Fixed: On a table with inheritance children, `Ctrl+K u` in the Results pane could change a child's row together with the selected one, when both held the same key and the same old value. It is now refused before you type a value.
 - Fixed: On a table with inheritance children, `Enter` and `d` in the data browser drafted an `UPDATE` or `DELETE` by key that also reached a child's row with the same key. The data browser now refuses it and says why.
 - Fixed: Paging through a table with inheritance children, in `ignatius browse` and the data browser, could miss rows when the table and a child hold the same key. The cursor of such a table now also has `tableoid` and `ctid`. **A script that passes only the key to `browse --after`** gets exit `2` when several rows have that key: pass every value of `next_cursor`. Other tables are read as before.

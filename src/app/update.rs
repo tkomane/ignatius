@@ -980,6 +980,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         severity: "WROTE".to_owned(),
                         message,
                         code: None,
+                        ..crate::query::result::Notice::default()
                     });
                     if model.allows_motion() {
                         model.motion.begin_notice_settle();
