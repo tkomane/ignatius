@@ -6818,6 +6818,12 @@ fn postgres_listen_notify_and_maintenance_operations() {
     );
     assert_eq!(matched.unwrap().payload, payload);
 
+    // Reading keeps them. Forgetting what was read keeps only what is new.
+    let log = fx.session.notification_log();
+    assert_eq!(log.events, fx.session.notification_log().events);
+    fx.session.forget_notifications(log.through);
+    assert!(fx.session.notification_log().events.is_empty());
+
     // 4. Unlisten from channel
     let unlisten_res = fx.block_on(fx.session.unlisten_channel(channel));
     assert!(

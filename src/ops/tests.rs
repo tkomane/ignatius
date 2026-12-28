@@ -355,6 +355,12 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
     (1..=5).for_each(|n| queue.push(event(n)));
     assert_eq!(payloads(&queue.waiting()), ["3", "4", "5"]);
 
+    let log = queue.log();
+    assert_eq!(
+        (payloads(&log.events), log.dropped),
+        (payloads(&queue.waiting()), 2)
+    );
+
     let taken = queue.take();
     assert_eq!(payloads(&taken.events), ["3", "4", "5"]);
     assert_eq!(taken.dropped, 2);
@@ -367,4 +373,36 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
         (payloads(&taken.events), taken.dropped),
         (vec!["3".into()], 2)
     );
+}
+
+#[test]
+fn forgetting_what_was_seen_keeps_what_arrived_since() {
+    let event = |payload: usize| PubSubNotification {
+        timestamp: "2026-12-28 01:00:00 UTC".into(),
+        channel: "orders".into(),
+        sender_pid: 7,
+        payload: payload.to_string(),
+    };
+    let state = |queue: &NotificationQueue| {
+        let log = queue.log();
+        let payloads: Vec<String> = log.events.into_iter().map(|event| event.payload).collect();
+        (payloads.join(" "), log.dropped)
+    };
+    let mut queue = NotificationQueue::new(3);
+    (1..=2).for_each(|n| queue.push(event(n)));
+    let seen = queue.log().through;
+    queue.push(event(3));
+    queue.forget(seen);
+    assert_eq!(state(&queue), ("3".into(), 0));
+
+    // Two that were never shown gave way to newer ones, and that stays known.
+    let seen = queue.log().through;
+    (4..=8).for_each(|n| queue.push(event(n)));
+    queue.forget(seen);
+    assert_eq!(state(&queue), ("6 7 8".into(), 2));
+
+    let seen = queue.log().through;
+    queue.forget(seen);
+    queue.forget(seen);
+    assert_eq!(state(&queue), (String::new(), 0));
 }

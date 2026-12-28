@@ -1436,6 +1436,14 @@ async fn event_loop(
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
+                Effect::ForgetNotifications { through } => {
+                    let slot = reader(&session, &metadata);
+                    tokio::spawn(async move {
+                        if let Some(session) = slot.read().await.as_ref() {
+                            session.forget_notifications(through);
+                        }
+                    });
+                }
                 Effect::PollNotifications { request } => {
                     spawn_poll_notifications(
                         tx.clone(),
@@ -3901,16 +3909,13 @@ fn spawn_poll_notifications(
         let Some(session) = opened else {
             return;
         };
-        let notifications = session.notifications().await;
+        let log = session.notification_log();
         if !connection_generation_is_current(&generation, request_generation) {
             return;
         }
         let _ = tx.send(connection_message(
             request_generation,
-            Message::NotificationsPolled {
-                request,
-                notifications,
-            },
+            Message::NotificationsPolled { request, log },
         ));
     });
 }

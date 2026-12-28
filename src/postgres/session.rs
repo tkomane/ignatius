@@ -2780,6 +2780,18 @@ impl Session {
         self.notifications.queue().waiting()
     }
 
+    /// The same notifications, with what [`Self::forget_notifications`] needs.
+    #[must_use]
+    pub fn notification_log(&self) -> crate::ops::NotificationLog {
+        self.notifications.queue().log()
+    }
+
+    /// Drops the notifications that a reader has seen, up to
+    /// [`crate::ops::NotificationLog::through`].
+    pub fn forget_notifications(&self, through: u64) {
+        self.notifications.queue().forget(through);
+    }
+
     /// Takes the notifications that arrived since the last call, with a count of
     /// those that were dropped because too many were waiting.
     pub fn take_notifications(&self) -> crate::ops::TakenNotifications {

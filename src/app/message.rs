@@ -2189,12 +2189,12 @@ pub enum Message {
         /// Result.
         result: Box<Result<(), Diagnostic>>,
     },
-    /// Pub/Sub notifications polled from session buffer.
+    /// The notifications that the session keeps.
     NotificationsPolled {
         /// Which request this answers, so a late answer is discarded.
         request: u64,
-        /// Newly received notifications.
-        notifications: Vec<crate::ops::PubSubNotification>,
+        /// All that it keeps, also those that an earlier answer held.
+        log: crate::ops::NotificationLog,
     },
     /// Query benchmark statistics loaded for Baseline (A) or Candidate (B).
     QueryBenchLoaded {
@@ -2619,10 +2619,15 @@ pub enum Effect {
         /// Optional payload string.
         payload: Option<String>,
     },
-    /// Poll unread notifications from session buffer.
+    /// Read the notifications that the session keeps.
     PollNotifications {
         /// Identity used to reject a late response.
         request: u64,
+    },
+    /// Have the session drop the notifications that were shown.
+    ForgetNotifications {
+        /// The number of the last one shown.
+        through: u64,
     },
     /// Load query performance snapshot from pg_stat_statements.
     LoadQueryPerformance {

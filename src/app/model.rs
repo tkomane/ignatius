@@ -1394,8 +1394,8 @@ pub struct MaintenanceOpsState {
     pub payload_input: String,
     /// Editing mode for input buffers: 0 = channel, 1 = payload, 2 = target table.
     pub edit_focus: usize,
-    /// Log of received notifications.
-    pub notifications: Vec<crate::ops::PubSubNotification>,
+    /// The notifications that the session kept when it was last asked.
+    pub notifications: crate::ops::NotificationLog,
     /// Selected index in notification log or progress table.
     pub selected_idx: usize,
     /// Maintenance operation kind (Vacuum, Analyze, Reindex).
@@ -1428,7 +1428,7 @@ impl Default for MaintenanceOpsState {
             channel_input: "events".to_owned(),
             payload_input: String::new(),
             edit_focus: 0,
-            notifications: Vec::new(),
+            notifications: crate::ops::NotificationLog::default(),
             selected_idx: 0,
             maintenance_kind: crate::ops::MaintenanceKind::Vacuum {
                 full: false,
@@ -1486,7 +1486,7 @@ impl MaintenanceOpsState {
     /// Moves selection in the notification log or progress list.
     pub fn move_selection(&mut self, delta: isize) {
         let total = match self.step {
-            MaintenanceOpsStep::PubSub => self.notifications.len(),
+            MaintenanceOpsStep::PubSub => self.notifications.events.len(),
             MaintenanceOpsStep::Maintain => 0,
             MaintenanceOpsStep::Progress => self.progress.len(),
         };

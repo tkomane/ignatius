@@ -16979,12 +16979,16 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
         (
             |model| {
                 model.maintenance_ops = Some(MaintenanceOpsState {
-                    notifications: vec![crate::ops::PubSubNotification {
-                        timestamp: "10:00:00".into(),
-                        channel: "events".into(),
-                        sender_pid: 7,
-                        payload: "ready".into(),
-                    }],
+                    notifications: crate::ops::NotificationLog {
+                        events: vec![crate::ops::PubSubNotification {
+                            timestamp: "10:00:00".into(),
+                            channel: "events".into(),
+                            sender_pid: 7,
+                            payload: "ready".into(),
+                        }],
+                        dropped: 0,
+                        through: 1,
+                    },
                     ..Default::default()
                 });
             },
@@ -18274,11 +18278,21 @@ fn maintenance_ops_lifecycle_navigation_execution_and_editor_load() {
         &mut model,
         Message::NotificationsPolled {
             request: req,
-            notifications: sample_notifications,
+            log: crate::ops::NotificationLog {
+                events: sample_notifications,
+                dropped: 0,
+                through: 1,
+            },
         },
     );
     assert_eq!(
-        model.maintenance_ops.as_ref().unwrap().notifications.len(),
+        model
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .notifications
+            .events
+            .len(),
         1
     );
 
@@ -20100,6 +20114,46 @@ fn cluster_config_overlay_filters_tabs_and_inserts_reviewed_ddl() {
     let _ = update(&mut model, Message::Action(Action::Activate));
     assert!(model.cluster_config.is_none());
     assert!(model.editor.text().contains("ALTER EXTENSION"));
+}
+
+#[test]
+fn a_poll_shows_each_notification_once_and_clearing_makes_the_session_forget() {
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    let log = |count: u64| crate::ops::NotificationLog {
+        events: (0..count)
+            .map(|payload| crate::ops::PubSubNotification {
+                timestamp: "2026-12-28 01:00:00 UTC".into(),
+                channel: "events".into(),
+                sender_pid: 7,
+                payload: payload.to_string(),
+            })
+            .collect(),
+        dropped: 0,
+        through: count,
+    };
+    for count in [1, 2, 2] {
+        update(&mut model, Message::Action(Action::Insert('r')));
+        let request = model.maintenance_ops_request;
+        update(
+            &mut model,
+            Message::NotificationsPolled {
+                request,
+                log: log(count),
+            },
+        );
+        let ops = model.maintenance_ops.as_ref().expect("the screen");
+        assert_eq!(ops.notifications, log(count));
+    }
+
+    update(&mut model, Message::Action(Action::Move(Direction::Down)));
+    let effects = update(&mut model, Message::Action(Action::Insert('c')));
+    assert!(
+        matches!(effects[..], [Effect::ForgetNotifications { through: 2 }]),
+        "{effects:?}"
+    );
+    let ops = model.maintenance_ops.as_ref().expect("the screen");
+    assert!(ops.notifications.events.is_empty());
 }
 
 #[test]

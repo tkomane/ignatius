@@ -4521,7 +4521,13 @@ pub(crate) fn render_maintenance_ops(
                     theme.style(Token::Muted),
                 ),
                 Span::styled(
-                    state.notifications.len().to_string(),
+                    match state.notifications.dropped {
+                        0 => state.notifications.events.len().to_string(),
+                        dropped => format!(
+                            "{} (the oldest {dropped} are gone)",
+                            state.notifications.events.len() as u64 + dropped
+                        ),
+                    },
                     theme.style(Token::Info),
                 ),
             ]));
@@ -4530,9 +4536,16 @@ pub(crate) fn render_maintenance_ops(
                 theme.style(Token::Border),
             )));
 
-            if state.notifications.is_empty() {
+            if state.notifications.events.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "No notifications received yet. Press [l] to LISTEN on target channel, [n] to NOTIFY, [r] to poll.",
+                    "No notifications yet. [l] LISTEN, [n] NOTIFY, [r] poll.",
+                    theme.style(Token::Muted),
+                )));
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "This screen uses one channel, {}. For another: ignatius listen TARGET CHANNEL",
+                        sanitize_for_display(&state.channel_input)
+                    ),
                     theme.style(Token::Muted),
                 )));
             } else {
@@ -4565,6 +4578,7 @@ pub(crate) fn render_maintenance_ops(
 
                 for (idx, n) in state
                     .notifications
+                    .events
                     .iter()
                     .enumerate()
                     .skip(skip)

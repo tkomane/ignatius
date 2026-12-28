@@ -1460,17 +1460,15 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Message::NotificationsPolled {
-            request,
-            notifications,
-        } => {
+        Message::NotificationsPolled { request, log } => {
             if request != model.maintenance_ops_request {
                 return Vec::new();
             }
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.executing = false;
-                for notification in notifications {
-                    ops.notifications.push(notification);
+                ops.notifications = log;
+                if ops.step == crate::app::model::MaintenanceOpsStep::PubSub {
+                    ops.move_selection(0);
                 }
             }
             Vec::new()
@@ -7611,9 +7609,11 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Insert('c' | 'C') => {
             if let Some(ops) = &mut model.maintenance_ops {
-                ops.notifications.clear();
+                let through = ops.notifications.through;
+                ops.notifications = crate::ops::NotificationLog::default();
                 ops.selected_idx = 0;
                 ops.status_message = Some("Notifications cleared".to_owned());
+                return vec![Effect::ForgetNotifications { through }];
             }
         }
         Action::Insert('l' | 'L') => {
