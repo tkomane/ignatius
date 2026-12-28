@@ -2743,3 +2743,16 @@ fn a_statement_that_reads_differently_with_the_setting_off_is_not_wrapped() {
     );
     assert!(wrap_statement_in_count_at(r"SELECT 'C:\temp\'", 0).is_ok());
 }
+
+#[test]
+fn explain_toggles_after_a_block_comment_and_leaves_the_comment_whole() {
+    let plain = "/* daily\n   report */\nSELECT 1";
+    let explained = "/* daily\n   report */\nEXPLAIN SELECT 1";
+    let off = toggle_statement_explain_at(explained, 0).unwrap();
+    assert_eq!(off.replacement, plain);
+    let on = toggle_statement_explain_at(plain, 0).unwrap();
+    assert_eq!(
+        on.replacement,
+        "/* daily\n   report */\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT 1"
+    );
+}

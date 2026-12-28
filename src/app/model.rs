@@ -2652,15 +2652,23 @@ pub struct PlanDiffState {
 }
 
 impl PlanDiffState {
+    /// The plan that is shown while there is only one.
+    pub(crate) fn single_plan(&self) -> Option<&crate::plandiff::PlanSnapshot> {
+        self.baseline.as_ref().or(self.candidate.as_ref())
+    }
+
     /// Returns item count in the currently active tab.
     #[must_use]
     pub fn current_tab_len(&self) -> usize {
         match self.active_tab {
             0 => self.report.as_ref().map_or(0, |r| r.findings.len()),
-            1 => self.report.as_ref().map_or(0, |r| r.node_changes.len()),
-            2 => self.report.as_ref().map_or(
-                self.baseline.as_ref().map_or(0, |p| p.settings.len()),
-                |r| r.setting_changes.len(),
+            1 => self.report.as_ref().map_or_else(
+                || self.single_plan().map_or(0, |plan| plan.nodes.len()),
+                |report| report.node_changes.len(),
+            ),
+            2 => self.report.as_ref().map_or_else(
+                || self.single_plan().map_or(0, |plan| plan.settings.len()),
+                |report| report.setting_changes.len(),
             ),
             _ => 0,
         }

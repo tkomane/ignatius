@@ -5551,6 +5551,8 @@ SELECT shared_id, right_marker FROM {schema}.using_left
                          \"col\u{1b}[7m\" := 'v' || chr(27) || '[2J' || chr(10) || '(9 rows)';
                          RETURN NEXT;
                      END $$;
+                     CREATE FUNCTION {schema}.nothing() RETURNS TABLE (id int, label text)
+                         LANGUAGE sql AS 'SELECT 1, NULL::text WHERE false';
                      CREATE FUNCTION {schema}.fails() RETURNS text LANGUAGE plpgsql AS $$
                      BEGIN
                          RAISE EXCEPTION '%', 'no' || chr(27) || '[2J' || chr(10) || 'Rollback: NO';
@@ -5598,6 +5600,16 @@ SELECT shared_id, right_marker FROM {schema}.using_left
             serde_json::from_str(&run("run-routine", &["--format", "json"])).expect("valid JSON");
         assert_eq!(json["rows"], serde_json::json!([["v\u{1b}[2J\n(9 rows)"]]));
         assert_eq!(json["columns"], serde_json::json!(["col\u{1b}[7m"]));
+
+        // No row came back, and the result still has its columns.
+        let empty: serde_json::Value = serde_json::from_str(&run_routine(
+            "run-routine",
+            "nothing",
+            &["--format", "json"],
+        ))
+        .expect("valid JSON");
+        assert_eq!(empty["columns"], serde_json::json!(["id", "label"]));
+        assert_eq!(empty["rows"], serde_json::json!([]));
         let message = "\u{1b}[31mred\n[ERROR] forged";
         assert_eq!(json["notices"][0]["message"], message);
         let json: serde_json::Value =

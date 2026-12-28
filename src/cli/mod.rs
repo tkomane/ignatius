@@ -7165,6 +7165,9 @@ pub enum SnippetAction {
         /// Inline SQL statement for the snippet.
         #[arg(short = 's', long, value_name = "SQL", conflicts_with = "file")]
         sql: Option<String>,
+        /// Replace your own snippet of that name.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -7306,6 +7309,7 @@ fn run_snippet(
             category,
             file,
             sql,
+            force,
         } => {
             let content = if let Some(raw_sql) = sql {
                 raw_sql.clone()
@@ -7356,6 +7360,7 @@ fn run_snippet(
                 cat,
                 &content,
                 Some(&snippets_dir),
+                *force,
             )?;
 
             if let Some(ref path) = saved.path {
@@ -7717,7 +7722,9 @@ fn run_partition_status(
         )
         .await
         .value?;
-        let result = session.partition_snapshot(args.schema.as_deref()).await;
+        let result = session
+            .partition_snapshot(args.schema.as_deref(), None)
+            .await;
         drop(session);
         result
     })?;
@@ -7762,20 +7769,13 @@ fn run_partition_plan(
         )
         .await
         .value?;
-        let result = session.partition_snapshot(Some(&schema)).await;
+        let result = session
+            .partition_snapshot(Some(&schema), Some(&table))
+            .await;
         drop(session);
         result
     })?;
-    let parent = snapshot.find(&schema, &table).ok_or_else(|| {
-        Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!("no partitioned table matches {schema}.{table}"),
-            "planning partition changes",
-        )
-        .likely_cause("the table is not partitioned, is outside the schema, or the name is quoted incorrectly")
-        .next_action("run `ignatius partition status` for this schema and use its qualified name")
-    })?;
-
+    let parent = partition_to_plan(&snapshot, &schema, &table)?;
     let plan = crate::partition::plan_partitions(
         parent,
         args.period.into_domain(),
@@ -7796,6 +7796,35 @@ fn run_partition_plan(
     )
     .map_err(io_diagnostic)?;
     Ok(ExitCode::Success)
+}
+
+/// The table that a plan is for, unless some of its partitions were left out.
+fn partition_to_plan<'a>(
+    snapshot: &'a crate::partition::PartitionSnapshot,
+    schema: &str,
+    table: &str,
+) -> Result<&'a crate::partition::PartitionParent, Diagnostic> {
+    let parent = snapshot.find(schema, table).ok_or_else(|| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("no partitioned table matches {schema}.{table}"),
+            "planning partition changes",
+        )
+        .likely_cause("the table is not partitioned, is outside the schema, or the name is quoted incorrectly")
+        .next_action("run `ignatius partition status` for this schema and use its qualified name")
+    })?;
+    if snapshot.truncated_partitions {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "{schema}.{table} has more than {} partitions, so a plan could miss some",
+                crate::partition::MAX_PARTITIONS
+            ),
+            "planning partition changes",
+        )
+        .next_action("write the plan for this table by hand"));
+    }
+    Ok(parent)
 }
 
 fn partition_plan_diagnostic(error: crate::partition::PlanError) -> Diagnostic {

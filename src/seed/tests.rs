@@ -472,3 +472,62 @@ fn a_foreign_key_gets_values_of_the_column_it_references() {
         assert!(made(0).contains(&&row[1]), "{row:?}");
     }
 }
+
+/// One table with one text column that holds `literal`.
+fn report_of(name: &str, literal: &str) -> FixtureReport {
+    FixtureReport {
+        tables: vec![GeneratedTableData {
+            key: TableKey::new("public", "t"),
+            columns: vec![name.to_owned()],
+            sets_identity: false,
+            rows: vec![vec![literal.to_owned()]],
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_exported_value_is_the_one_the_insert_writes() {
+    for value in ["", "'", "O'Brien", "'quoted'", "it's\\", "\\'", "plain"] {
+        let report = report_of("name", &quote_literal(value));
+        let line: serde_json::Value =
+            serde_json::from_str(report.render_jsonl().trim()).expect("json");
+        assert_eq!(line["data"]["name"], value);
+    }
+    assert!(report_of("n", "42").render_csv().contains("n\n42\n"));
+}
+
+#[test]
+fn a_csv_export_quotes_names_and_line_breaks() {
+    let csv = report_of("a,\"b\"", &quote_literal("one\ntwo")).render_csv();
+    assert!(csv.contains("\"a,\"\"b\"\"\"\n\"one\ntwo\"\n"), "{csv}");
+}
+
+/// The low bits of the generator repeat after a few steps, and with two draws a
+/// row a choice of two was the same in every row.
+#[test]
+fn a_choice_of_two_takes_both_values_in_a_table_of_two_columns() {
+    let choice = |name: &str| ColumnGenerator {
+        name: name.to_owned(),
+        data_type: "text".to_owned(),
+        is_nullable: false,
+        is_primary_key: false,
+        strategy: SeedStrategy::EnumChoice {
+            choices: vec!["yes".to_owned(), "no".to_owned()],
+        },
+    };
+    let table = TableGenerator {
+        key: TableKey::new("public", "answers"),
+        columns: vec![choice("first"), choice("second")],
+        has_identity: false,
+    };
+    let report = generate_fixtures(&[table], 100, 42);
+    for column in 0..2 {
+        let yes = report.tables[0]
+            .rows
+            .iter()
+            .filter(|row| row[column] == "'yes'")
+            .count();
+        assert!((25..=75).contains(&yes), "column {column}: {yes} of 100");
+    }
+}

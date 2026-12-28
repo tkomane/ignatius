@@ -935,8 +935,7 @@ fn strip_prefix_ascii_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
 
 fn normalize_tag(raw: &str) -> String {
     let trimmed = raw.trim().trim_start_matches('#');
-    let sanitized = crate::query::sanitize_for_display(trimmed);
-    sanitized.trim().to_lowercase()
+    display_preview_text(trimmed).trim().to_lowercase()
 }
 
 /// The first line worth showing from a saved query.

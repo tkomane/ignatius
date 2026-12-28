@@ -15,6 +15,9 @@
   the server now. A profile that relied on the old reading needs quotes.
 - **`.pgpass`**: psql 18.7 signs in with a password that ends in a space. So does Ignatius.
 - **Pub/sub**: the list of channels comes from `pg_listening_channels()`.
+- **This closes** two open points of the
+  [entry on numbers, names and limits](2026-12-28-numbers-names-and-limits.md): the grants
+  that a plain role sees, and the channels that are still listened to.
 - **Still open**, without harm to data:
   - Row jump reads `1,2,3` as 123.
   - `ignatius browse --table 'a"b"'` joins the parts instead of refusing them.
