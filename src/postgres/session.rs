@@ -4257,9 +4257,12 @@ impl Session {
 
     /// Describes one already-received result without replaying its SQL.
     ///
-    /// Match the count and names, plus the type OID and modifier when the
-    /// original workbench descriptor is available. A failed prepare or
-    /// mismatch leaves the result available as server text.
+    /// When the simple-query `RowDescription` already matches the retained
+    /// columns and every column's OID is a built-in PostgreSQL type, those
+    /// types are resolved locally without sending a `PREPARE` round-trip.
+    /// Otherwise, if `sql` is available (idle outside a transaction), a
+    /// separate `prepare` looks up custom, domain, or extension types; a failed
+    /// prepare or mismatch leaves the result available as server text.
     ///
     /// Without `sql` no lookup is sent. The types then come from the
     /// descriptor that arrived with the rows, which numbers them: the built-in
@@ -4272,36 +4275,41 @@ impl Session {
         original: &[SimpleColumn],
         structure: Option<super::structured::EditSettings>,
     ) {
-        let types: Vec<Option<Type>> = match sql {
-            Some(sql) => {
-                let Ok(statement) = self.client.prepare(sql).await else {
-                    return;
-                };
-                let columns = statement.columns();
-                if columns.len() != set.columns.len()
-                    || columns
+        let types: Vec<Option<Type>> =
+            if let Some(local) = resolve_local_wire_types(original, &set.columns) {
+                local
+            } else {
+                match sql {
+                    Some(sql) => {
+                        let Ok(statement) = self.client.prepare(sql).await else {
+                            return;
+                        };
+                        let columns = statement.columns();
+                        if columns.len() != set.columns.len()
+                            || columns
+                                .iter()
+                                .zip(&set.columns)
+                                .any(|(column, name)| column.name() != name)
+                            || structure.is_some()
+                                && (original.len() != columns.len()
+                                    || original.iter().zip(columns).any(|(wire, prepared)| {
+                                        wire.type_oid() != prepared.type_().oid()
+                                            || wire.type_modifier() != prepared.type_modifier()
+                                    }))
+                        {
+                            return;
+                        }
+                        columns
+                            .iter()
+                            .map(|column| Some(column.type_().clone()))
+                            .collect()
+                    }
+                    None => original
                         .iter()
-                        .zip(&set.columns)
-                        .any(|(column, name)| column.name() != name)
-                    || structure.is_some()
-                        && (original.len() != columns.len()
-                            || original.iter().zip(columns).any(|(wire, prepared)| {
-                                wire.type_oid() != prepared.type_().oid()
-                                    || wire.type_modifier() != prepared.type_modifier()
-                            }))
-                {
-                    return;
+                        .map(|column| Type::from_oid(column.type_oid()))
+                        .collect(),
                 }
-                columns
-                    .iter()
-                    .map(|column| Some(column.type_().clone()))
-                    .collect()
-            }
-            None => original
-                .iter()
-                .map(|column| Type::from_oid(column.type_oid()))
-                .collect(),
-        };
+            };
         if types.len() != set.columns.len()
             || !matches!(
                 budget.admit_type_names(
@@ -4796,6 +4804,37 @@ fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Dia
          streaming export as csv, tsv, ndjson or insert, or select a smaller value.",
     )
     .technical("Limit", limit.to_string())
+}
+
+/// Resolves built-in column types directly from wire type OIDs without a
+/// `PREPARE` round-trip. Returns `None` when the count differs or any OID is
+/// not built-in (custom enum, domain, composite, or extension type).
+fn resolve_local_type_oids(
+    oids: impl ExactSizeIterator<Item = u32>,
+    expected_len: usize,
+) -> Option<Vec<Option<Type>>> {
+    if oids.len() != expected_len {
+        return None;
+    }
+    oids.map(|oid| Type::from_oid(oid).map(Some)).collect()
+}
+
+fn resolve_local_wire_types(
+    original: &[SimpleColumn],
+    expected_columns: &[String],
+) -> Option<Vec<Option<Type>>> {
+    if original.len() != expected_columns.len()
+        || original
+            .iter()
+            .zip(expected_columns)
+            .any(|(wire, name)| wire.name() != name)
+    {
+        return None;
+    }
+    resolve_local_type_oids(
+        original.iter().map(SimpleColumn::type_oid),
+        expected_columns.len(),
+    )
 }
 
 /// Refuses maintenance when the session is read-only or when a locking

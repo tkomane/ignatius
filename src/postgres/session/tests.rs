@@ -1441,3 +1441,47 @@ fn maintenance_session_guards_refuse_read_only_and_unconfirmed_production() {
         );
     }
 }
+
+#[test]
+fn resolve_local_type_oids_skips_prepare_for_builtins_and_falls_back_for_custom_oids() {
+    let builtin_oids = [
+        Type::INT4.oid(),
+        Type::TEXT.oid(),
+        Type::JSONB.oid(),
+        Type::UUID.oid(),
+        Type::NUMERIC.oid(),
+        Type::TIMESTAMPTZ.oid(),
+        Type::INT4_ARRAY.oid(),
+    ];
+    let resolved = resolve_local_type_oids(builtin_oids.into_iter(), builtin_oids.len())
+        .expect("all built-in OIDs resolve locally without PREPARE");
+    let names: Vec<Option<&str>> = resolved
+        .iter()
+        .map(|ty| ty.as_ref().map(Type::name))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            Some("int4"),
+            Some("text"),
+            Some("jsonb"),
+            Some("uuid"),
+            Some("numeric"),
+            Some("timestamptz"),
+            Some("_int4"),
+        ]
+    );
+
+    // Any unknown OID (custom enum, domain, extension type) forces fallback to PREPARE.
+    let with_custom = [Type::INT4.oid(), 999_999, Type::JSONB.oid()];
+    assert!(
+        resolve_local_type_oids(with_custom.into_iter(), with_custom.len()).is_none(),
+        "unknown OID must fall back to prepare(sql)"
+    );
+
+    // Column count mismatch forces fallback to PREPARE.
+    assert!(
+        resolve_local_type_oids(builtin_oids.into_iter(), builtin_oids.len() + 1).is_none(),
+        "column count mismatch must fall back to prepare(sql)"
+    );
+}
