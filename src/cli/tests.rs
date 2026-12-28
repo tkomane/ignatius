@@ -1494,10 +1494,32 @@ fn browse_table_name_and_m13_cli_helpers_validate_and_render() {
         parse_browse_table_name("\"my.table\"").unwrap(),
         ("public".to_owned(), "my.table".to_owned())
     );
-    for invalid in ["", "   ", "a.b.c", ".users", "public.", "\"unterminated"] {
-        let diag = parse_browse_table_name(invalid).expect_err("invalid table name");
-        assert_eq!(diag.kind, DiagnosticKind::Usage);
+    for invalid in [
+        "",
+        "   ",
+        "a.b.c",
+        ".users",
+        "public.",
+        "\"unterminated",
+        "a\"b\"",
+        "a\"b",
+        "\"a\"b",
+        "a.\"b\"c",
+        "\"a\"b.c",
+        "a\"b.c",
+        "a.b\"c\"",
+        "\"a\".\"b\".\"c\"",
+        "\"\"",
+        "\"\".\"t\"",
+        "\"s\".\"\"",
+    ] {
+        let diag = parse_browse_table_name(invalid).expect_err(invalid);
+        assert_eq!(diag.kind, DiagnosticKind::Usage, "{invalid}");
     }
+    assert_eq!(
+        parse_browse_table_name("\"a\"\"b\"").unwrap(),
+        ("public".to_owned(), "a\"b".to_owned())
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let base_path = dir.path().join("base.sql");
