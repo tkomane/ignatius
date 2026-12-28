@@ -7025,6 +7025,29 @@ fn run_sync(
             &env,
             &loaded.config.connection,
         )?;
+        if !args.dry_run && args.connection.read_only {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "sync --read-only covers the source only, and this sync would write to the destination",
+                "checking whether sync can write to the destination",
+            )
+            .likely_cause("sync never writes to its source, so the option was meant for the destination")
+            .next_action("pass --dry-run to write nothing, or leave out --read-only"));
+        }
+        if !args.dry_run
+            && args.connection.environment.is_some()
+            && src_target.environment.is_production()
+            && args.target_environment.is_none()
+            && !tgt_str.starts_with('@')
+        {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "--environment classifies the source, and nothing says what the destination is",
+                "checking whether sync can write to the destination",
+            )
+            .likely_cause("the production classification may have been meant for the destination")
+            .next_action("add --target-environment, for example --target-environment staging"));
+        }
         if !args.dry_run && tgt_target.environment.is_production() && !args.confirm_production {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,

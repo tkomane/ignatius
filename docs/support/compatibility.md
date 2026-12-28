@@ -1809,7 +1809,9 @@ production-classified destination. An unconfirmed write stops before the
 source or destination authenticates or connects. Dry runs are available
 without that confirmation. `--target @profile` uses the profile's
 environment. For a literal destination, use `--target-environment`.
-The existing `--environment` flag classifies the source.
+The `--environment` and `--read-only` options are about the source. A sync that would
+write is refused with `--read-only`, and with `--environment production` when nothing
+says what a literal destination is.
 
 `--statement-timeout` limits only the source. The destination takes its limit
 from its own address or profile, or from the configuration. With none set, a
