@@ -82,9 +82,9 @@ connected() {
   [[ "$storage" == "$root" || -e "$storage/$MARK" ]]
 }
 
-# On another disk macOS decides for each program. In the schedule it refuses bash and what
-# bash starts, without a question, and it asks the owner about Tart. So nothing here may read
-# a file on that disk, and this asks Tart. Refused, Tart lists no images and reports no error.
+# On another disk macOS decides for each program. In the schedule it refuses bash and the
+# tools of macOS that bash starts, without a question, and it asks the owner about Tart. So
+# in a round only Tart may read that disk. Refused, it lists no images and reports no error.
 tart_sees_image() {
   local images
   images="$(tart list --source oci --quiet 2>/dev/null || true)"
@@ -319,6 +319,11 @@ check() {
     return 0
   fi
   if [[ "$storage" != "$root" ]] && ! tart_sees_image; then
+    # Tart can wait for the owner's answer for hours, and the disk can be gone by then.
+    if ! connected; then
+      say "$storage is not connected. ${commit:0:8} waits."
+      return 0
+    fi
     notify access "Tart does not see its image in $storage, so ${commit:0:8} waits. Allow tart in System Settings, Privacy & Security, Files & Folders, Removable Volumes. If it is allowed, run install again."
     return 0
   fi
