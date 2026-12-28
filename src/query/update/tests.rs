@@ -623,3 +623,38 @@ fn a_keyword_used_as_a_name_is_read_as_that_name() {
         assert!(parse_source(sql, &labels, 0).is_err(), "{sql}");
     }
 }
+
+#[test]
+fn unterminated_quotes_and_comments_are_refused_without_panicking() {
+    let labels = ["id".to_owned()];
+    for sql in [
+        "SELECT \"",
+        "SELECT \"é",
+        "SELECT id FROM \"orders",
+        "SELECT id FROM orders WHERE note = '",
+        "SELECT id FROM orders WHERE note = 'é",
+        r"SELECT id FROM orders WHERE note = E'a\'",
+        "SELECT id FROM orders WHERE note = $$open",
+        "SELECT id FROM orders WHERE note = $tag$open",
+        "SELECT id FROM orders /* unclosed",
+        "SELECT id FROM orders /* outer /* inner */",
+    ] {
+        assert!(!may_update_source(sql), "{sql}");
+        assert!(
+            matches!(
+                parse_source(sql, &labels, 0),
+                Err(UpdateRefusal::UnsupportedSource(_))
+            ),
+            "{sql}"
+        );
+        assert_eq!(map_insert_columns(sql, &labels, &[0]), Ok(None), "{sql}");
+    }
+
+    assert!(may_update_source(
+        "SELECT id FROM orders -- trailing comment"
+    ));
+    let unicode_ident = source("SELECT \"é\" FROM \"public\".\"orders\"", &["é"], 0);
+    assert_eq!(unicode_ident.relation.schema.as_deref(), Some("public"));
+    assert_eq!(unicode_ident.relation.relation, "orders");
+    assert_eq!(unicode_ident.target_column, "é");
+}
