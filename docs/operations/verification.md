@@ -67,8 +67,8 @@ happened to 99 of 333 jobs from 14 to 24 December 2026. In a trial on 27 Decembe
 
 What this gives up: a fault that only Apple silicon shows is not found with the
 change. The [check on the owner's Mac](mac-check.md) finds it after the merge, when that Mac
-is on. So the commit that is to be tagged needs the green status of that Mac, or a run of
-`macos.yml` started by hand, which uses Apple silicon. A local `cargo xtask verify` on an
+is on. So the commit that is to be tagged needs its green status `Tests on Apple silicon`, or
+a run of `macos.yml` started by hand, which uses Apple silicon. A local `cargo xtask verify` on an
 Apple silicon Mac runs the same tests. The release archive for Apple silicon is
 [built on an Intel Mac](release.md#where-the-apple-silicon-archive-is-built) too. Only
 the runtime check of the release starts it on Apple silicon.

@@ -86,9 +86,9 @@ What remains:
 
 ## Set it up
 
-This changes the owner's Mac, so it needs the owner's yes. It takes a download of 27 GB, 31 GB
-of disk, and while a test runs about 5 GB more, four processors and 8 GB of memory, at low
-priority.
+This changes the owner's Mac, so it needs the owner's yes. It takes a download of 27 GB and 31 GB
+of disk. A test starts only with 30 GB more free, of which it uses about 5 GB. While it runs it
+takes four processors and 8 GB of memory, at low priority.
 
 1. Install [Tart](https://tart.run), which brings Softnet. Its
    [licence](https://github.com/openai/tart/blob/main/LICENSE) allows this use.
