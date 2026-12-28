@@ -3698,3 +3698,49 @@ fn a_cut_notice_ends_in_an_ellipsis_whatever_width_its_characters_have() {
         assert!(lines[2].to_string().ends_with("Hint: whole"));
     }
 }
+
+#[test]
+fn every_tab_and_badge_of_a_report_screen_is_whole_or_shortened() {
+    let tabs = || {
+        [
+            OverlayTab::counted("Pool Allocations & Queues", "Pools", 12),
+            OverlayTab::new("Server Connections & Saturation", "Servers"),
+            OverlayTab::counted("Client Wait Forensics", "Waiting", "unknown"),
+        ]
+    };
+    let presentation = Presentation::new(
+        Theme::new(crate::config::ThemeChoice::Dark, false),
+        Glyphs::new(GlyphTier::Ascii),
+        true,
+    );
+    let row = |width: u16, open: usize, badge: Option<&str>| {
+        let area = Rect::new(0, 0, width, 1);
+        let mut buf = Buffer::empty(area);
+        render_overlay_tabs(
+            &tabs(),
+            open,
+            badge.map(|badge| (badge.to_owned(), Token::Info)),
+            &presentation,
+            area,
+            &mut buf,
+        );
+        (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>()
+    };
+    let whole = " [1] Pool Allocations & Queues (12)  |  [2] Server Connections & Saturation  |  [3] Client Wait Forensics (unknown) ";
+    assert_eq!(row(116, 0, None).trim_end(), whole.trim_end());
+    assert_eq!(
+        row(74, 0, None).trim_end(),
+        " [1] Pools (12)  |  [2] Servers  |  [3] Waiting (unknown)"
+    );
+    // The badge is worth more than the long names.
+    assert_eq!(
+        row(74, 0, Some("[MODE: X]")).trim_end(),
+        " [1] Pools (12)  |  [2] Servers  |  [3] Waiting (unknown)    [MODE: X]"
+    );
+    assert_eq!(
+        row(52, 0, None).trim_end(),
+        "[1] Pools (12) | [2] Servers | [3] Waiting (unknown)"
+    );
+    // Too narrow for three names, the open one keeps its own.
+    assert_eq!(row(36, 2, None).trim_end(), "[1]|[2]|[3] Waiting (unknown)");
+}

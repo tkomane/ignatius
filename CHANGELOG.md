@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The tab names of a report screen are no longer cut. In a narrow terminal they get shorter, so that every tab and the badge after them can be read. At 80x24 the third tab of the index advisor, WAL stats and connection pool was cut, and so was the `ANALYZE` or `ESTIMATE` mode of the plan diff.
+- Fixed: The maintenance runner scrolls to all notices of a run, with the arrow and page keys, `Home` and `End`, and says which rows it shows. At 80x24 it showed the first two notices of `VACUUM VERBOSE` and no way to the others.
+- Fixed: On the Pub/Sub screen, `r` added every notification again that was already shown. Each is now shown once. When more than 500 arrived, the screen says how many older ones were dropped. `c` clears for good: the next `r` no longer brings them back.
+- Fixed: A long list on the live progress screen follows the selected row, and a long payload on the Pub/Sub screen ends in an ellipsis where it is cut.
 - Fixed: Profiling in the routine runner (`p`) ignored the values that you set and called the routine with its defaults or `NULL`. It now uses them, shows the call it made, and clears the report when you change a value.
 - New: `ignatius profile-routine` takes argument values with `-a`, as `run-routine` does.
 - Fixed: The detail and hint of a notice, such as `RAISE NOTICE ... USING HINT` gives, were lost. `run-routine`, `profile-routine`, `query`, `maintain`, plain mode and the routine runner now show them under the notice. The JSON of `query`, `run-routine` and `profile-routine` has `detail`, `hint` and `context`. After a statement with parameters all three stay hidden, as the message does.
