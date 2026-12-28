@@ -17812,14 +17812,21 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
     }
 
     if let Some(prompt) = model.password_prompt.as_mut() {
-        for character in text.chars() {
+        // A password manager or a file often adds the line break after it. The
+        // field is masked, so it would be sent unseen and refused.
+        for character in text.trim_end_matches('\n').chars() {
             prompt.push(character);
         }
         model.paste_notice = None;
         return Vec::new();
     }
     if let Some(prompt) = model.parameter_prompt.as_mut() {
-        for character in text.chars() {
+        // As above for one line. In a longer text the last line break may be meant.
+        let line = text
+            .strip_suffix('\n')
+            .filter(|line| !line.contains('\n'))
+            .unwrap_or(&text);
+        for character in line.chars() {
             prompt.push(character);
         }
         model.paste_notice = None;

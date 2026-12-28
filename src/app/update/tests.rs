@@ -20182,6 +20182,24 @@ fn a_poll_shows_each_notification_once_and_clearing_makes_the_session_forget() {
     assert!(ops.notifications.events.is_empty());
 }
 
+#[test]
+fn a_pasted_answer_leaves_out_the_line_break_after_it() {
+    let mut model = connected();
+    model.password_prompt = Some(crate::app::model::PasswordPrompt::new("target", "reason"));
+    update(&mut model, Message::Pasted("synthetic\r\n".into()));
+    let prompt = model.password_prompt.as_mut().expect("the prompt");
+    assert_eq!(prompt.take(), "synthetic");
+
+    for (pasted, length) in [("42\n", 2), ("two\nlines\n", 10)] {
+        let mut model = connected();
+        model.editor.set_text("SELECT :value");
+        update(&mut model, Message::Action(Action::RunBuffer));
+        update(&mut model, Message::Pasted(pasted.into()));
+        let prompt = model.parameter_prompt.as_ref().expect("the prompt");
+        assert_eq!(prompt.typed_length(), length, "{pasted:?}");
+    }
+}
+
 fn execution_with(set: ResultSet) -> Execution {
     Execution {
         job: JobId(41),
