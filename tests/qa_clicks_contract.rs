@@ -231,7 +231,7 @@ fn random_step(model: &mut Model, dice: &mut Dice) -> String {
             click(model, x, y);
             assert_eq!(
                 region_at(model, area(model), x, y),
-                Some(region.clone()),
+                Some(region),
                 "{step} moved the list, size {:?}",
                 model.size
             );

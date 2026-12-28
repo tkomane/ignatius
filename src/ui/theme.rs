@@ -486,9 +486,9 @@ impl Theme {
     ///
     /// With colour disabled, emphasis is carried by modifiers so focus and
     /// selection remain visible in a monochrome terminal. At 16-colour depth
-    /// the foreground comes from [`basic_16`] and no background is painted, so
-    /// emphasis and elevation follow the colour-off rules, and a warning is
-    /// bold because no yellow is readable on both black and white.
+    /// the foreground comes from one table for every theme and no background is
+    /// painted, so emphasis and elevation follow the colour-off rules, and a
+    /// warning is bold because no yellow is readable on both black and white.
     #[must_use]
     pub fn style(&self, token: Token) -> Style {
         if !self.color || self.depth == ColorDepth::None {
