@@ -77,7 +77,8 @@ impl ColumnQuickStats {
         let mut total_rows = 0usize;
         let mut non_null = 0usize;
         let mut null_count = 0usize;
-        let mut distinct_values: HashSet<&str> = HashSet::new();
+        let mut distinct_values: HashSet<&str> =
+            HashSet::with_capacity(visible_rows.len().min(MAX_QUICK_STATS_DISTINCT));
         let mut distinct_capped = false;
         let mut all_numeric = true;
         let mut min = f64::INFINITY;
@@ -272,17 +273,22 @@ pub fn automatic_column_width(set: &ResultSet, index: usize) -> usize {
         },
         |name| display_width(&sanitize_for_display(name)),
     );
-    let values = set
-        .rows
-        .iter()
-        .filter_map(|row| row.get(index))
-        .map(|cell| display_width(&cell.display()))
-        .max()
-        .unwrap_or(0);
-    header
-        .max(type_name)
-        .max(values)
-        .clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
+    let mut width = header.max(type_name);
+    if width >= MAX_COLUMN_WIDTH {
+        return MAX_COLUMN_WIDTH;
+    }
+    for row in &set.rows {
+        if let Some(cell) = row.get(index) {
+            let cell_width = display_width(&cell.display());
+            if cell_width > width {
+                width = cell_width;
+                if width >= MAX_COLUMN_WIDTH {
+                    return MAX_COLUMN_WIDTH;
+                }
+            }
+        }
+    }
+    width.max(MIN_COLUMN_WIDTH)
 }
 
 /// The local direction applied to one source column.
@@ -533,13 +539,41 @@ impl ResultGridState {
     /// Orders source-row indices without changing the server-owned result.
     #[must_use]
     pub fn sort_rows(&self, rows: &[usize], set: &ResultSet) -> Vec<usize> {
-        let mut ordered = rows.to_vec();
         let Some(sort) = self.sort else {
-            return ordered;
+            return rows.to_vec();
         };
-        ordered
-            .sort_by(|left, right| compare_rows(*left, *right, set, sort.column, sort.direction));
-        ordered
+        if rows.len() <= 1 {
+            return rows.to_vec();
+        }
+        let numeric = set
+            .column_type(sort.column)
+            .is_none_or(crate::analytics::is_numeric_pg_type);
+        let mut keyed: Vec<(usize, SortKey)> = rows
+            .iter()
+            .copied()
+            .map(|row_index| {
+                let cell = set.rows.get(row_index).and_then(|row| row.get(sort.column));
+                (row_index, SortKey::from_cell(cell, numeric))
+            })
+            .collect();
+        keyed.sort_by(|(left_index, left_key), (right_index, right_key)| {
+            let directed = match (left_key, right_key) {
+                (SortKey::Null, SortKey::Null) => Ordering::Equal,
+                // NULL is intentionally last in both directions. A direction changes
+                // values, not the meaning of absence.
+                (SortKey::Null, _) => Ordering::Greater,
+                (_, SortKey::Null) => Ordering::Less,
+                _ => {
+                    let ord = left_key.cmp_non_null(right_key);
+                    match sort.direction {
+                        SortDirection::Ascending => ord,
+                        SortDirection::Descending => ord.reverse(),
+                    }
+                }
+            };
+            directed.then(left_index.cmp(right_index))
+        });
+        keyed.into_iter().map(|(row_index, _)| row_index).collect()
     }
 
     /// The source columns on screen, in the order they are drawn.
@@ -704,85 +738,104 @@ fn column_cost(width: usize, first: bool) -> usize {
     width.saturating_add(if first { 1 } else { 3 })
 }
 
-fn compare_rows(
-    left_index: usize,
-    right_index: usize,
-    set: &ResultSet,
-    column: usize,
-    direction: SortDirection,
-) -> Ordering {
-    let left = set.rows.get(left_index).and_then(|row| row.get(column));
-    let right = set.rows.get(right_index).and_then(|row| row.get(column));
-    let left_null = left.is_none_or(Cell::is_null);
-    let right_null = right.is_none_or(Cell::is_null);
-    let numeric = set
-        .column_type(column)
-        .is_none_or(crate::analytics::is_numeric_pg_type);
-    let value_order = compare_cells(left, right, numeric);
-    let directed = if left_null != right_null {
-        // NULL is last in both directions. Only comparable non-NULL values
-        // reverse when descending.
-        value_order
-    } else {
-        match direction {
-            SortDirection::Ascending => value_order,
-            SortDirection::Descending => value_order.reverse(),
-        }
-    };
-    directed.then(left_index.cmp(&right_index))
+/// Precomputed sort key for one cell so sorting computes numeric keys and
+/// lowercase text once per row (O(R)) instead of on every comparator call
+/// (O(R log R)).
+///
+/// Order for non-NULL values: empty text comes first, then numbers by value,
+/// then all other text. NULL is handled explicitly by `sort_rows` so it stays
+/// last in both ascending and descending directions.
+enum SortKey {
+    Empty,
+    Number(NumberKey),
+    Text {
+        /// Precomputed Unicode lowercase key when `display` contains non-ASCII
+        /// characters; `None` when `display` is pure ASCII so no extra buffer
+        /// is allocated.
+        lower: Option<String>,
+        display: String,
+    },
+    Null,
 }
 
-/// Orders two cells. The empty text comes first, then numbers by value, then all
-/// other text, so a column that mixes them has one order. `numeric` is whether the column can hold `Infinity` or
-/// `NaN` as numbers.
-fn compare_cells(left: Option<&Cell>, right: Option<&Cell>, numeric: bool) -> Ordering {
-    let left_null = left.is_none_or(Cell::is_null);
-    let right_null = right.is_none_or(Cell::is_null);
-    match (left_null, right_null) {
-        (true, true) => return Ordering::Equal,
-        // NULL is intentionally last in both directions. A direction changes
-        // values, not the meaning of absence.
-        (true, false) => return Ordering::Greater,
-        (false, true) => return Ordering::Less,
-        (false, false) => {}
-    }
-
-    let left_text = left.and_then(Cell::raw).unwrap_or_default();
-    let right_text = right.and_then(Cell::raw).unwrap_or_default();
-    let key = |text| {
-        if numeric {
-            NumberKey::parse(text)
+impl SortKey {
+    fn from_cell(cell: Option<&Cell>, numeric: bool) -> Self {
+        let Some(cell) = cell.filter(|cell| !cell.is_null()) else {
+            return Self::Null;
+        };
+        let raw = cell.raw().unwrap_or_default();
+        if raw.is_empty() {
+            return Self::Empty;
+        }
+        let parsed = if numeric {
+            NumberKey::parse(raw)
         } else {
-            NumberKey::parse_finite(text)
+            NumberKey::parse_finite(raw)
+        };
+        if let Some(number) = parsed {
+            return Self::Number(number);
         }
-    };
-    match (key(left_text), key(right_text)) {
-        _ if left_text.is_empty() || right_text.is_empty() => {
-            right_text.is_empty().cmp(&left_text.is_empty())
+        let display = cell.display();
+        let lower = if display.is_ascii() {
+            None
+        } else {
+            Some(display.to_lowercase())
+        };
+        Self::Text { lower, display }
+    }
+
+    fn cmp_non_null(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Empty, Self::Empty) => Ordering::Equal,
+            (Self::Empty, _) => Ordering::Less,
+            (_, Self::Empty) => Ordering::Greater,
+            (Self::Number(left), Self::Number(right)) => left.cmp(right),
+            (Self::Number(_), Self::Text { .. }) => Ordering::Less,
+            (Self::Text { .. }, Self::Number(_)) => Ordering::Greater,
+            (
+                Self::Text {
+                    lower: left_lower,
+                    display: left_display,
+                },
+                Self::Text {
+                    lower: right_lower,
+                    display: right_display,
+                },
+            ) => compare_text_keys(
+                left_lower.as_deref(),
+                left_display,
+                right_lower.as_deref(),
+                right_display,
+            ),
+            // NULL is handled by the caller so it always sorts last.
+            (Self::Null, Self::Null) => Ordering::Equal,
+            (Self::Null, _) => Ordering::Greater,
+            (_, Self::Null) => Ordering::Less,
         }
-        // Numerically equal spellings, such as `2` and `2.00`, remain equal so
-        // the row comparator can preserve their source order.
-        (Some(left), Some(right)) => left.cmp(&right),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => match (left, right) {
-            (Some(left), Some(right)) => {
-                compare_text(left, right).then_with(|| left.display().cmp(&right.display()))
-            }
-            // The NULL cases returned above. This fallback is still total for
-            // malformed or future Cell variants and keeps sorting a renderer
-            // safety boundary rather than a panic boundary.
-            _ => Ordering::Equal,
-        },
     }
 }
 
-fn compare_text(left: &Cell, right: &Cell) -> Ordering {
-    let left_display = left.display();
-    let right_display = right.display();
-    left_display
-        .to_lowercase()
-        .cmp(&right_display.to_lowercase())
+fn compare_text_keys(
+    left_lower: Option<&str>,
+    left_display: &str,
+    right_lower: Option<&str>,
+    right_display: &str,
+) -> Ordering {
+    let folded = match (left_lower, right_lower) {
+        (None, None) => left_display
+            .bytes()
+            .map(|b| b.to_ascii_lowercase())
+            .cmp(right_display.bytes().map(|b| b.to_ascii_lowercase())),
+        (Some(left), Some(right)) => left.cmp(right),
+        (None, Some(right)) => left_display
+            .chars()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(right.chars()),
+        (Some(left), None) => left
+            .chars()
+            .cmp(right_display.chars().map(|c| c.to_ascii_lowercase())),
+    };
+    folded.then_with(|| left_display.cmp(right_display))
 }
 
 /// Parses a 1-based visible row jump request (allowing optional leading `#`

@@ -1501,8 +1501,14 @@ fn plan_header_detail_strip_and_review_modal_craft_across_depths() {
     let rail_pos = find_word("Enter/Ctrl+R to run this UPDATE once");
     assert_eq!(
         rbuf[rail_pos].bg,
+        nerd.theme.keycap(Token::Focus).bg.unwrap(),
+        "review modal rail key chip must elevate onto SurfaceOverlay"
+    );
+    let rail_prose_pos = find_word("to run this UPDATE once");
+    assert_eq!(
+        rbuf[rail_prose_pos].bg,
         nerd.theme.surface(Token::SurfaceAlt).bg.unwrap(),
-        "review modal action rail must sit on SurfaceAlt"
+        "review modal action rail prose must sit on SurfaceAlt"
     );
     for disclosure in [
         "Primary-key identity: id",
@@ -2402,14 +2408,17 @@ fn unified_modal_chrome_styles_titles_tables_chords_bench_deltas_and_review_rail
     let r_area = Rect::new(0, 0, 110, 26);
     let mut rbuf = Buffer::empty(r_area);
     render_update_review(&review_model, &pres, r_area, &mut rbuf);
+    let keycap_bg = pres.theme.keycap(Token::Focus).bg.unwrap();
     let enter_cell = cell_at(&rbuf, "Enter");
-    assert_eq!(enter_cell.bg, stripe_bg);
+    assert_eq!(enter_cell.bg, keycap_bg);
     assert_eq!(enter_cell.fg, focus_fg);
     assert!(enter_cell.modifier.contains(Modifier::BOLD));
     let esc_cell = cell_at(&rbuf, "Esc");
-    assert_eq!(esc_cell.bg, stripe_bg);
+    assert_eq!(esc_cell.bg, keycap_bg);
     assert_eq!(esc_cell.fg, focus_fg);
     assert!(esc_cell.modifier.contains(Modifier::BOLD));
+    let rail_prose_cell = cell_at(&rbuf, "to cancel.");
+    assert_eq!(rail_prose_cell.bg, stripe_bg);
 }
 
 #[test]
@@ -4159,6 +4168,61 @@ fn the_server_config_shows_every_count_on_a_narrow_screen() {
                 shown.contains(count),
                 "{count} at {width}x{height}:\n{shown}"
             );
+        }
+    }
+}
+
+#[test]
+fn sending_review_rail_styles_keys_with_theme_keycap_across_depths() {
+    use crate::ui::review::Kind;
+
+    let mut model = Model::new(50);
+    model.size = (80, 24);
+    model.pending_run = Some(PendingRun {
+        sql: "UPDATE orders SET total = 0;".to_owned(),
+        impact: crate::query::Impact::Write,
+        typed: String::new(),
+        required: String::new(),
+        source: None,
+    });
+    let area = Rect::new(0, 0, 80, 24);
+
+    for (depth, color, tier) in [
+        (ColorDepth::TrueColor, true, GlyphTier::Unicode),
+        (ColorDepth::Basic16, true, GlyphTier::Unicode),
+        (ColorDepth::None, false, GlyphTier::Ascii),
+    ] {
+        let pres = Presentation::new(
+            Theme::new(ThemeChoice::Dark, color).with_depth(depth),
+            Glyphs::new(tier),
+            false,
+        );
+        let mut buf = Buffer::empty(area);
+        render_sending_review(&model, Kind::Production, &pres, area, &mut buf);
+        let expected_key = pres.theme.keycap(Token::Focus);
+        let enter_cell = cell_at(&buf, "Enter");
+        assert_eq!(
+            enter_cell.fg,
+            expected_key.fg.unwrap_or(Color::Reset),
+            "{depth:?}/{tier:?} Enter fg"
+        );
+        assert_eq!(
+            enter_cell.bg,
+            expected_key.bg.unwrap_or(Color::Reset),
+            "{depth:?}/{tier:?} Enter bg"
+        );
+        assert_eq!(
+            enter_cell.modifier, expected_key.add_modifier,
+            "{depth:?}/{tier:?} Enter modifiers"
+        );
+        let esc_cell = cell_at(&buf, "Esc");
+        assert_eq!(
+            esc_cell.bg,
+            expected_key.bg.unwrap_or(Color::Reset),
+            "{depth:?}/{tier:?} Esc bg"
+        );
+        if tier == GlyphTier::Ascii {
+            assert!(buffer_to_string(&buf).is_ascii());
         }
     }
 }

@@ -374,12 +374,16 @@ fn multi_buffer_tab_bar_renders_status_capsule_and_tabs() {
         .join("\n");
 
     assert!(
-        rendered_text.contains("[BUFFERS: 2/16]"),
-        "Must render [BUFFERS: 2/16] status capsule in tab bar:\n{rendered_text}"
+        rendered_text.contains(" Buffers 2/16 "),
+        "Must render editorial Buffers 2/16 pill in TrueColor Unicode tab bar:\n{rendered_text}"
     );
     assert!(
-        rendered_text.contains("[2: query-2.sql"),
-        "Must render active tab [2: query-2.sql] highlighted:\n{rendered_text}"
+        rendered_text.contains(" 2: query-2.sql "),
+        "Must render active tab pill 2: query-2.sql without brackets in TrueColor Unicode:\n{rendered_text}"
+    );
+    assert!(
+        !rendered_text.contains("[BUFFERS: 2/16]") && !rendered_text.contains("[2: query-2.sql]"),
+        "TrueColor Unicode tab bar must use editorial pills instead of square brackets:\n{rendered_text}"
     );
     assert!(
         rendered_text.contains("1: buffer-1.sql"),
@@ -420,8 +424,8 @@ fn split_mode_renders_separator_and_panes() {
         .join("\n");
 
     assert!(
-        rendered_text.contains("[SPLIT: VERTICAL]"),
-        "Must render split mode capsule in tab bar:\n{rendered_text}"
+        rendered_text.contains(" Split VERTICAL "),
+        "Must render editorial split pill in TrueColor Unicode tab bar:\n{rendered_text}"
     );
     assert!(
         rendered_text.contains("│") || rendered_text.contains("|"),
@@ -509,7 +513,7 @@ fn recovery_capsule_sits_above_the_tab_bar_with_ascii_wording_and_keys() {
     );
     let tab_bar = rows
         .iter()
-        .position(|row| row.contains("[+]"))
+        .position(|row| row.contains(" Buffers 2/16 "))
         .expect("the tab bar is still rendered");
     assert!(
         capsule < tab_bar,
@@ -877,19 +881,19 @@ fn sixteen_tab_narrow_bar_keeps_active_tab_and_new_tab_button_visible() {
     );
     let tab_row = rows
         .iter()
-        .find(|r| r.contains("[BUFFERS: 16/16]"))
+        .find(|r| r.contains(" Buffers 16/16 "))
         .expect("tab bar row present");
     assert!(
         tab_row.contains("< "),
         "left overflow marker must appear when active_idx is near the end: {tab_row}"
     );
     assert!(
-        tab_row.contains("[16: q-16.sql]"),
+        tab_row.contains(" 16: q-16.sql "),
         "active tab near end must remain visible: {tab_row}"
     );
     assert!(
-        tab_row.contains("[+]"),
-        "new-tab [+] indicator must remain visible without clipping: {tab_row}"
+        tab_row.contains(" + "),
+        "new-tab pill indicator must remain visible without clipping: {tab_row}"
     );
 }
 
@@ -1096,10 +1100,10 @@ fn the_completion_keys_are_keycaps_from_the_keymap() {
     let (y, row) = text
         .lines()
         .enumerate()
-        .find(|(_, row)| row.contains("Enter accepts"))
+        .find(|(_, row)| row.contains("Enter Accept"))
         .unwrap_or_else(|| panic!("no key row: {text}"));
     assert!(
-        row.contains("Enter accepts  Esc cancels  Up/Down moves"),
+        row.contains("Enter Accept \u{00b7}  Esc Cancel \u{00b7}  Up/Down Move"),
         "{row}"
     );
     let keycap = pres.theme.recessed_pill(Token::Focus);
@@ -1111,7 +1115,7 @@ fn the_completion_keys_are_keycaps_from_the_keymap() {
         "the key sits on a recessed keycap"
     );
     assert_eq!(Some(cell.fg), keycap.fg);
-    let label_x = row[..row.find("accepts").expect("label")].chars().count() as u16;
+    let label_x = row[..row.find("Accept").expect("label")].chars().count() as u16;
     assert_eq!(
         Some(buf[(label_x, y as u16)].fg),
         pres.theme.style(Token::Text).fg,
@@ -1134,7 +1138,7 @@ fn a_narrow_completion_key_row_drops_whole_pairs() {
             .map(|span| span.content.as_ref())
             .collect();
         assert!(text.chars().count() <= width, "{width}: {text:?}");
-        for pair in [" Enter accepts", " Esc cancels", " Up/Down moves"] {
+        for pair in [" Enter Accept", " Esc Cancel", " Up/Down Move"] {
             let key = pair.split_whitespace().next().expect("key");
             assert_eq!(text.contains(key), text.contains(pair), "{width}: {text:?}");
         }
@@ -1163,8 +1167,8 @@ fn compact_psql_completion_keeps_its_candidate_and_matching_keys_visible() {
                 .completion
                 .defer(crate::postgres::session::CatalogueDeferral::Busy);
             for (input, expected, key) in [
-                (r"\dt", r"\dt", "Enter accepts"),
-                (r"\invalid", "No matching psql commands.", "Esc cancels"),
+                (r"\dt", r"\dt", "Enter Accept"),
+                (r"\invalid", "No matching psql commands.", "Esc Cancel"),
             ] {
                 model.editor.set_text(input);
                 let result = model.completion.candidates_at(input, model.editor.cursor());
@@ -1186,7 +1190,7 @@ fn compact_psql_completion_keeps_its_candidate_and_matching_keys_visible() {
                 }
                 assert!(!text.contains("Catalogue deferred"), "{text}");
                 if input == r"\invalid" {
-                    assert!(!text.contains("Enter accepts"), "{text}");
+                    assert!(!text.contains("Enter Accept"), "{text}");
                 }
             }
         }
@@ -1402,12 +1406,15 @@ fn tab_bar_badges_and_split_dividers_follow_token_hierarchy() {
     let v_text = buffer_to_string(&vertical);
     let tab_y = v_text
         .lines()
-        .position(|line| line.contains("BUFFERS:"))
+        .position(|line| line.contains("Buffers 2/16"))
         .expect("tab bar row") as u16;
     let buffers_x = (0..area.width)
         .find(|&x| vertical[(x, tab_y)].symbol() == "B")
-        .expect("BUFFERS pill start");
-    check_style(&vertical[(buffers_x, tab_y)], pres.theme.pill(Token::Muted));
+        .expect("Buffers pill start");
+    check_style(
+        &vertical[(buffers_x, tab_y)],
+        pres.theme.recessed_pill(Token::Muted),
+    );
     let secondary_x = v_text
         .lines()
         .nth(usize::from(tab_y))
@@ -1656,10 +1663,23 @@ fn pinned_tab_marker_renders_and_hit_testing_matches_rendered_columns() {
         let mut buf = Buffer::empty(area);
         render_editor(&model, &keymap, &pres, area, &mut buf);
 
+        let editorial = tier != GlyphTier::Ascii;
+        let expected_buffers = if editorial {
+            " Buffers 3/16 "
+        } else {
+            "[BUFFERS: 3/16]"
+        };
+        let expected_active = if editorial {
+            " 2: second.sql "
+        } else {
+            "[2: second.sql]"
+        };
+        let expected_plus = if editorial { " + " } else { "[+]" };
+
         let rows = rendered_rows(&buf, area);
         let tab_y = rows
             .iter()
-            .position(|r| r.contains("[BUFFERS: 3/16]"))
+            .position(|r| r.contains(expected_buffers))
             .expect("tab bar row") as u16;
         let tab_row = &rows[usize::from(tab_y)];
         assert!(
@@ -1667,7 +1687,7 @@ fn pinned_tab_marker_renders_and_hit_testing_matches_rendered_columns() {
             "{tier:?} inactive pinned tab missing:\n{tab_row}"
         );
         assert!(
-            tab_row.contains("[2: second.sql]"),
+            tab_row.contains(expected_active),
             "{tier:?} active unpinned tab missing:\n{tab_row}"
         );
         assert!(
@@ -1685,7 +1705,9 @@ fn pinned_tab_marker_renders_and_hit_testing_matches_rendered_columns() {
         let tab3_col = tab_row[..tab_row.find("3: third.sql").unwrap()]
             .chars()
             .count() as u16;
-        let plus_col = tab_row[..tab_row.find("[+]").unwrap()].chars().count() as u16;
+        let plus_col = tab_row[..tab_row.find(expected_plus).unwrap()]
+            .chars()
+            .count() as u16;
 
         assert_eq!(
             super::tab_bar_hit(&model, &pres, bar_rect, tab1_col),
@@ -1860,4 +1882,203 @@ fn compact_ascii_completion_keeps_join_sources_distinguishable() {
     let text = buffer_to_string(&buf);
     assert!(text.contains(r#""left_side"."shared_id""#), "{text}");
     assert!(text.contains(r#"> "right_side"."shared_id""#), "{text}");
+}
+
+#[test]
+fn error_gutter_separates_bang_from_sql_without_shifting_text_columns() {
+    let mut model = Model::new(100);
+    model.focus = crate::app::model::Focus::Editor;
+    model
+        .editor
+        .set_text("SELECT broken FROM orders;\nSELECT 2;");
+    model.error_location = Some(crate::query::error_location::ErrorLocation {
+        cursor: 7,
+        token: Some(7..13),
+        line: 1,
+        column: 8,
+        character: 8,
+        statement_number: 1,
+    });
+    let area = Rect::new(0, 0, 60, 8);
+    let keymap = Keymap::new();
+
+    for (tier, color, depth) in [
+        (GlyphTier::Unicode, true, ColorDepth::TrueColor),
+        (GlyphTier::Ascii, false, ColorDepth::None),
+    ] {
+        let pres = Presentation::new(
+            Theme::new(ThemeChoice::Dark, color).with_depth(depth),
+            Glyphs::new(tier),
+            false,
+        );
+        let mut buf = Buffer::empty(area);
+        render_editor(&model, &keymap, &pres, area, &mut buf);
+        let rows = rendered_rows(&buf, area);
+        assert!(
+            rows[1].contains(" 1! SELECT broken"),
+            "error gutter must separate `!` from SQL ({tier:?}): {}",
+            rows[1]
+        );
+        assert!(
+            !rows[1].contains("!SELECT"),
+            "error `!` must never collide with SQL ({tier:?}): {}",
+            rows[1]
+        );
+        // Column 5 (border 1 + gutter 2 + 2) is 'S' on BOTH error line 1 and normal line 2.
+        assert_eq!(buf[(5, 1)].symbol(), "S");
+        assert_eq!(buf[(5, 2)].symbol(), "S");
+        assert_eq!(buf[(3, 1)].symbol(), "!");
+        assert_eq!(buf[(4, 1)].symbol(), " ");
+        assert!(buf[(3, 1)].modifier.contains(Modifier::BOLD));
+    }
+}
+
+#[test]
+fn tab_bar_preserves_brackets_in_ascii_no_color_basic16_and_high_contrast() {
+    let mut model = Model::new(100);
+    model.connection = ConnectionState::Connected(session());
+    model.editor.set_text("SELECT 1;");
+    model.sync_active_buffer_from_editor();
+    model
+        .buffers
+        .new_buffer(Some("orders.sql".into()), Some("SELECT 2;".into()));
+    model.sync_editor_from_active_buffer();
+    let keymap = Keymap::new();
+    let area = Rect::new(0, 0, 80, 12);
+
+    for (choice, color, depth, tier) in [
+        (ThemeChoice::Dark, false, ColorDepth::None, GlyphTier::Ascii),
+        (
+            ThemeChoice::Dark,
+            true,
+            ColorDepth::Basic16,
+            GlyphTier::Unicode,
+        ),
+        (
+            ThemeChoice::Dark,
+            false,
+            ColorDepth::None,
+            GlyphTier::Unicode,
+        ),
+        (
+            ThemeChoice::HighContrast,
+            true,
+            ColorDepth::TrueColor,
+            GlyphTier::Unicode,
+        ),
+    ] {
+        let pres = Presentation::new(
+            Theme::new(choice, color).with_depth(depth),
+            Glyphs::new(tier),
+            false,
+        );
+        let mut buf = Buffer::empty(area);
+        render_editor(&model, &keymap, &pres, area, &mut buf);
+        let text = buffer_to_string(&buf);
+        assert!(
+            text.contains("[BUFFERS: 2/16]")
+                && text.contains("[2: orders.sql]")
+                && text.contains("[+]"),
+            "degraded/high-contrast tab bar must retain bracket delimiters ({choice:?}/{depth:?}/{tier:?}):\n{text}"
+        );
+    }
+}
+
+#[test]
+fn completion_footer_uses_concise_catalog_freshness_without_truncating_year() {
+    let mut model = Model::new(100);
+    model.size = (80, 24);
+    model.focus = crate::app::model::Focus::Editor;
+    model.editor.set_text("SELECT * FROM ");
+    model.editor.move_buffer_end();
+    model.completion.catalog = crate::app::completion::CatalogStatus::Ready {
+        catalog: crate::query::completion::CompletionCatalog {
+            objects: vec![crate::query::completion::CatalogObject {
+                kind: crate::query::completion::CatalogObjectKind::Table,
+                schema: "public".into(),
+                name: "orders".into(),
+                readable: true,
+                detail: None,
+            }],
+            relations: Vec::new(),
+            truncated: false,
+        },
+        loaded_at: "2026-12-28 09:45:12 +00:00".into(),
+    };
+    let result = model
+        .completion
+        .candidates_at(model.editor.text(), model.editor.cursor());
+    model.completion.menu = Some(CompletionMenu::new(result, true));
+
+    let area = Rect::new(0, 0, 80, 24);
+    let pres = presentation(ColorDepth::TrueColor);
+    let mut buf = Buffer::empty(area);
+    render_completion(&model, &pres, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(
+        text.contains("snapshot 09:45"),
+        "expected concise HH:MM freshness in completion footer:\n{text}"
+    );
+    assert!(
+        !text.contains("at 2..."),
+        "completion footer must never truncate ISO year:\n{text}"
+    );
+
+    assert_eq!(
+        super::compact_catalog_freshness(&crate::app::completion::CatalogStatus::Ready {
+            catalog: crate::query::completion::CompletionCatalog::default(),
+            loaded_at: "just now".into(),
+        }),
+        "snapshot ready"
+    );
+    assert_eq!(
+        super::compact_catalog_freshness(&crate::app::completion::CatalogStatus::NotLoaded),
+        "snapshot not loaded"
+    );
+    assert_eq!(
+        super::compact_catalog_freshness(&crate::app::completion::CatalogStatus::Loading {
+            request: 1,
+            previous: None,
+        }),
+        "loading snapshot"
+    );
+}
+
+#[test]
+fn the_completion_list_says_that_its_snapshot_was_cut() {
+    for width in [40, 60, 80, 120] {
+        let mut model = Model::new(100);
+        model.size = (width, 24);
+        model.focus = crate::app::model::Focus::Editor;
+        model.editor.set_text("SELECT * FROM ");
+        model.editor.move_buffer_end();
+        let shown = |model: &mut Model, truncated: bool| {
+            model.completion.catalog = crate::app::completion::CatalogStatus::Ready {
+                catalog: crate::query::completion::CompletionCatalog {
+                    objects: vec![crate::query::completion::CatalogObject {
+                        kind: crate::query::completion::CatalogObjectKind::Table,
+                        schema: "public".into(),
+                        name: "orders".into(),
+                        readable: true,
+                        detail: None,
+                    }],
+                    truncated,
+                    ..Default::default()
+                },
+                loaded_at: "2026-12-28 09:45:12 +00:00".into(),
+            };
+            let result = model
+                .completion
+                .candidates_at(model.editor.text(), model.editor.cursor());
+            model.completion.menu = Some(CompletionMenu::new(result, true));
+            let area = Rect::new(0, 0, width, 24);
+            let mut buf = Buffer::empty(area);
+            render_completion(model, &presentation(ColorDepth::TrueColor), area, &mut buf);
+            buffer_to_string(&buf)
+        };
+        let whole = shown(&mut model, false);
+        assert!(!whole.contains("partial"), "{width}\n{whole}");
+        let cut = shown(&mut model, true);
+        assert!(cut.contains("partial snapshot"), "{width}\n{cut}");
+    }
 }

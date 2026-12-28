@@ -1390,6 +1390,18 @@ pub(crate) fn heartbeat_line(
     Line::from(spans)
 }
 
+/// Width of the row-number gutter, keeping at least 1 cell of left breathing
+/// room for multi-digit row counts when the viewport can spare it.
+pub(crate) fn grid_gutter(set: &crate::query::result::ResultSet, grid_width: usize) -> usize {
+    let digits = set.rows.len().max(1).to_string().len();
+    let base = digits.max(2);
+    if digits >= 2 && grid_width >= base + 20 {
+        digits + 1
+    } else {
+        base
+    }
+}
+
 /// Draws the result grid: row numbers, headers, striped rows, and a scroll bar.
 fn render_grid(
     model: &Model,
@@ -1422,7 +1434,7 @@ fn render_grid(
         .result_grid
         .window
         .start(model.selected_row, rows.len(), visible_rows);
-    let gutter = set.rows.len().max(1).to_string().len().max(2);
+    let gutter = grid_gutter(set, grid_width);
     let available =
         grid_width.saturating_sub(gutter + usize::from(presentation.spacing().grid_cell_padding));
     let automatic_widths: Vec<usize> = (0..set.columns.len())
@@ -1939,37 +1951,57 @@ fn render_quick_stats_bar(
     } else {
         format!("{} distinct", format_grouped_count(stats.distinct))
     };
-    let mut summary = format!(
-        "{col_name}: {} rows | {} non-null | {} null | {distinct_text}",
-        format_grouped_count(stats.total_rows),
-        format_grouped_count(stats.non_null),
-        format_grouped_count(stats.null_count),
-    );
+    let prefix = format!("{col_name}: ");
+    let mut segments = vec![
+        format!("{} rows", format_grouped_count(stats.total_rows)),
+        format!("{} non-null", format_grouped_count(stats.non_null)),
+        format!("{} null", format_grouped_count(stats.null_count)),
+        distinct_text,
+    ];
     if let Some(num) = stats.numeric {
-        summary.push_str(&format!(
-            " | min {} .. {} | sum {} | avg {}",
+        segments.push(format!(
+            "min {} .. {}",
             format_quick_stat_number(num.min),
             format_quick_stat_number(num.max),
-            format_quick_stat_number(num.sum),
-            format_quick_stat_number(num.avg),
         ));
+        segments.push(format!("sum {}", format_quick_stat_number(num.sum)));
+        segments.push(format!("avg {}", format_quick_stat_number(num.avg)));
     }
 
-    let fitted = truncate_to_width(&summary, usize::from(area.width), unicode);
+    // Fit whole trailing segments so numeric values are never sliced mid-digit
+    // (for example `sum 5...`). Only truncate the column label itself if it
+    // alone exceeds the bar width.
+    let width = usize::from(area.width);
+    let prefix_width = display_width(&prefix);
     let mut spans = Vec::new();
-    if let Some((prefix, rest)) = fitted.split_once(": ") {
+    if prefix_width > width {
         spans.push(Span::styled(
-            format!("{prefix}: "),
+            truncate_to_width(&prefix, width, unicode),
             theme.on_stripe(Token::Info),
         ));
-        for (idx, part) in rest.split(" | ").enumerate() {
+    } else {
+        let mut used = prefix_width;
+        let mut kept: Vec<&str> = Vec::with_capacity(segments.len());
+        for segment in &segments {
+            let sep_width = if kept.is_empty() { 0 } else { 3 }; // " | "
+            let seg_width = display_width(segment);
+            if used.saturating_add(sep_width).saturating_add(seg_width) <= width {
+                kept.push(segment.as_str());
+                used = used.saturating_add(sep_width).saturating_add(seg_width);
+            } else {
+                break;
+            }
+        }
+        spans.push(Span::styled(prefix, theme.on_stripe(Token::Info)));
+        for (idx, part) in kept.iter().enumerate() {
             if idx > 0 {
                 spans.push(Span::styled(" | ", theme.on_stripe(Token::Border)));
             }
-            spans.push(Span::styled(part.to_owned(), theme.on_stripe(Token::Text)));
+            spans.push(Span::styled(
+                (*part).to_owned(),
+                theme.on_stripe(Token::Text),
+            ));
         }
-    } else {
-        spans.push(Span::styled(fitted.clone(), theme.on_stripe(Token::Info)));
     }
     let used_width: usize = spans.iter().map(|s| display_width(&s.content)).sum();
     let pad = usize::from(area.width).saturating_sub(used_width);
@@ -2135,35 +2167,44 @@ fn push_error_marker_lines(
     editor_text: &str,
     location: &crate::query::error_location::ErrorLocation,
     marker: &str,
+    margin: &'static str,
     inner_width: usize,
     presentation: &Presentation,
 ) {
     let theme = &presentation.theme;
     let col_sep = format!(" {} ", presentation.glyphs.column_rule());
     for raw_line in marker.lines() {
-        let line_width = display_width(raw_line);
-        let mut spans = if let Some((line_num, sql_part)) = raw_line.split_once(" | ") {
-            let mut row = vec![
-                Span::styled(line_num.to_owned(), theme.on_stripe(Token::Muted)),
-                Span::styled(col_sep.clone(), theme.on_stripe(Token::Border)),
-            ];
-            row.extend(error_sql_spans(editor_text, location, sql_part, theme));
-            row
+        let line_width = margin.len() + display_width(raw_line);
+        let mut spans = Vec::new();
+        if !margin.is_empty() {
+            spans.push(Span::styled(margin, theme.stripe()));
+        }
+        if let Some((line_num, sql_part)) = raw_line.split_once(" | ") {
+            spans.push(Span::styled(
+                line_num.to_owned(),
+                theme.on_stripe(Token::Muted),
+            ));
+            spans.push(Span::styled(
+                col_sep.clone(),
+                theme.on_stripe(Token::Border),
+            ));
+            spans.extend(error_sql_spans(editor_text, location, sql_part, theme));
         } else if let Some(caret_pos) = raw_line.rfind('^') {
-            vec![
-                // Leading spaces must survive Wrap { trim: false } so ^ stays under the column.
-                Span::styled(raw_line[..caret_pos].to_owned(), theme.stripe()),
-                Span::styled(
-                    raw_line[caret_pos..].to_owned(),
-                    theme.on_stripe(Token::Danger).add_modifier(Modifier::BOLD),
-                ),
-            ]
+            // Leading spaces must survive Wrap { trim: false } so ^ stays under the column.
+            spans.push(Span::styled(
+                raw_line[..caret_pos].to_owned(),
+                theme.stripe(),
+            ));
+            spans.push(Span::styled(
+                raw_line[caret_pos..].to_owned(),
+                theme.on_stripe(Token::Danger).add_modifier(Modifier::BOLD),
+            ));
         } else {
-            vec![Span::styled(
+            spans.push(Span::styled(
                 raw_line.to_owned(),
                 theme.on_stripe(Token::Warning),
-            )]
-        };
+            ));
+        }
         if line_width < inner_width {
             spans.push(Span::styled(
                 " ".repeat(inner_width - line_width),
@@ -2197,15 +2238,20 @@ pub(crate) fn render_error(
     );
     let inner_width = usize::from(block.inner(area).width);
 
+    // Consistent 1-cell left margin across every error row when width allows.
+    let margin = if inner_width >= 12 { " " } else { "" };
     // Every labelled row starts with the same gutter, an icon where the row
     // has one and blank cells where it does not, so `Likely cause:` and
     // `Next:` line up with `While:` and `Location:`. In ASCII icons are empty
-    // and so is the gutter, which keeps the rows aligned there too.
+    // and only the shared margin remains, keeping every row aligned there too.
     let gutter = |icon: Option<Icon>, token: Token| -> Span<'static> {
         match icon {
-            _ if presentation.glyphs.is_ascii() => Span::raw(""),
-            Some(icon) => Span::styled(presentation.icon(icon), theme.style(token)),
-            None => Span::raw("  "),
+            _ if presentation.glyphs.is_ascii() => Span::raw(margin),
+            Some(icon) => Span::styled(
+                format!("{margin}{}", presentation.icon(icon)),
+                theme.style(token),
+            ),
+            None => Span::raw(format!("{margin}  ")),
         }
     };
     let labelled = |label: &'static str, label_token: Token, value: Span<'static>| {
@@ -2217,7 +2263,7 @@ pub(crate) fn render_error(
     };
     let headline = sanitize_for_display(&error.headline);
     let headline = if !model.error_expanded
-        && display_width(&headline) > inner_width
+        && display_width(&headline) > inner_width.saturating_sub(margin.len())
         && model.last_execution.as_ref().is_some_and(|execution| {
             execution.status == ExecutionStatus::ConnectionLost
                 && execution.error.as_ref() == Some(error)
@@ -2227,7 +2273,10 @@ pub(crate) fn render_error(
         headline
     };
     let mut lines = vec![
-        Line::from(Span::styled(headline, theme.style(Token::Danger))),
+        Line::from(vec![
+            Span::raw(margin),
+            Span::styled(headline, theme.style(Token::Danger)),
+        ]),
         labelled(
             "While: ",
             Token::Header,
@@ -2278,6 +2327,7 @@ pub(crate) fn render_error(
                 model.editor.text(),
                 location,
                 &marker,
+                margin,
                 inner_width,
                 presentation,
             );
@@ -2324,7 +2374,7 @@ pub(crate) fn render_error(
     let key_hint = |verb: &'static str| -> Vec<Span<'static>> {
         detail_key.clone().map_or_else(Vec::new, |key| {
             vec![
-                Span::styled(key, theme.style(Token::Info).add_modifier(Modifier::BOLD)),
+                Span::styled(key, theme.keycap(Token::Info)),
                 Span::styled(verb, theme.style(Token::Muted)),
             ]
         })
@@ -2332,8 +2382,9 @@ pub(crate) fn render_error(
     if model.error_expanded {
         for field in &error.technical {
             lines.push(Line::from(vec![
+                gutter(None, Token::Muted),
                 Span::styled(
-                    format!("  {:<12}", sanitize_for_display(&field.label)),
+                    format!("{:<12}", sanitize_for_display(&field.label)),
                     theme.style(Token::Muted),
                 ),
                 Span::styled(sanitize_for_display(&field.value), theme.style(Token::Text)),
@@ -2364,10 +2415,10 @@ pub(crate) fn render_error(
         .filter(|execution| execution.error.as_ref() == Some(error))
         .and_then(|execution| execution.notice_report.left_behind.as_deref());
     if let Some(warning) = left_behind {
-        lines.push(Line::from(Span::styled(
-            sanitize_for_display(warning),
-            theme.style(Token::Warning),
-        )));
+        lines.push(Line::from(vec![
+            Span::raw(margin),
+            Span::styled(sanitize_for_display(warning), theme.style(Token::Warning)),
+        ]));
     }
 
     Paragraph::new(lines)

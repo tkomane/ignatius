@@ -18,7 +18,7 @@ pub enum SetupStep {
     Theme,
     /// Step 3: Density, mouse capture, and motion ergonomics.
     Ergonomics,
-    /// Step 4: `[ui]` TOML preview, Save & launch, or Skip & write defaults.
+    /// Step 4: `[ui]` TOML preview, Save & launch, or Write defaults.
     Review,
 }
 
