@@ -1304,6 +1304,8 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "--test parameter_semantics_contract",
         "--test runtime_privacy_contract",
         "--test notice_retention_contract",
+        "--test sql_rewrite_server_contract",
+        "--test qa_editor_rewrites_contract",
         "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
         "cargo test --locked --lib postgres::session",
         "sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt",
