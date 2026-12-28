@@ -5551,6 +5551,8 @@ SELECT shared_id, right_marker FROM {schema}.using_left
                          \"col\u{1b}[7m\" := 'v' || chr(27) || '[2J' || chr(10) || '(9 rows)';
                          RETURN NEXT;
                      END $$;
+                     CREATE FUNCTION {schema}.nothing() RETURNS TABLE (id int, label text)
+                         LANGUAGE sql AS 'SELECT 1, NULL::text WHERE false';
                      CREATE FUNCTION {schema}.fails() RETURNS text LANGUAGE plpgsql AS $$
                      BEGIN
                          RAISE EXCEPTION '%', 'no' || chr(27) || '[2J' || chr(10) || 'Rollback: NO';
@@ -5598,6 +5600,16 @@ SELECT shared_id, right_marker FROM {schema}.using_left
             serde_json::from_str(&run("run-routine", &["--format", "json"])).expect("valid JSON");
         assert_eq!(json["rows"], serde_json::json!([["v\u{1b}[2J\n(9 rows)"]]));
         assert_eq!(json["columns"], serde_json::json!(["col\u{1b}[7m"]));
+
+        // No row came back, and the result still has its columns.
+        let empty: serde_json::Value = serde_json::from_str(&run_routine(
+            "run-routine",
+            "nothing",
+            &["--format", "json"],
+        ))
+        .expect("valid JSON");
+        assert_eq!(empty["columns"], serde_json::json!(["id", "label"]));
+        assert_eq!(empty["rows"], serde_json::json!([]));
         let message = "\u{1b}[31mred\n[ERROR] forged";
         assert_eq!(json["notices"][0]["message"], message);
         let json: serde_json::Value =
@@ -5765,6 +5777,22 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         );
         let progress_str = stdout(&progress_out);
         assert!(progress_str.starts_with('[') || progress_str.contains("[]"));
+
+        // The other actions have no report, so an option for one is refused.
+        let directory = tempfile::tempdir().expect("temp dir");
+        let report = directory.path().join("report");
+        let path = report.to_str().expect("UTF-8 path");
+        for option in [["--output", path], ["--format", "json"]] {
+            let refused = binary()
+                .args(["maintain", &uri])
+                .args(option)
+                .arg("analyze")
+                .output()
+                .expect("run ignatius maintain analyze");
+            assert_eq!(code(&refused), 2, "{option:?}: {}", stderr(&refused));
+            assert!(stderr(&refused).contains("nothing was run"));
+            assert!(!report.exists());
+        }
     }
 
     /// An `ignatius listen` that is running in the background.
@@ -8123,5 +8151,23 @@ fn a_malformed_object_name_is_refused_before_connecting() {
                 stderr(&output)
             );
         }
+    }
+}
+
+#[test]
+fn a_log_that_cannot_start_says_so_and_changes_nothing_else() {
+    for (level, warns) in [("verbose", true), ("debug", false)] {
+        let output = binary()
+            .env("IGNATIUS_LOG", level)
+            .args(["config", "paths"])
+            .output()
+            .expect("run ignatius config paths");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        assert_eq!(
+            stderr(&output).contains("no log is written: IGNATIUS_LOG must be one of"),
+            warns,
+            "{level}: {}",
+            stderr(&output)
+        );
     }
 }

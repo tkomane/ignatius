@@ -102,6 +102,30 @@ fn distinguishes_sql_null_empty_string_and_literal_null_text() {
 }
 
 #[test]
+fn infinity_nan_and_long_numbers_keep_the_order_of_the_server_in_min_and_max() {
+    for (pg_type, values, least, most) in [
+        ("float8", ["2", "10", "Infinity"], "2", "Infinity"),
+        ("numeric", ["2", "NaN", "10"], "2", "NaN"),
+        ("float8", ["-3", "-Infinity", "-20"], "-Infinity", "-3"),
+        (
+            "int8",
+            ["9007199254740993", "9007199254740992", "9007199254740994"],
+            "9007199254740992",
+            "9007199254740994",
+        ),
+    ] {
+        let rows = values
+            .iter()
+            .map(|value| vec![Cell::Text((*value).to_owned())])
+            .collect();
+        let set = make_set(vec!["v"], vec![Some(pg_type)], rows, 100);
+        let column = &profile_result_set(&set).columns[0];
+        assert_eq!(column.min_value.as_deref(), Some(least), "{values:?}");
+        assert_eq!(column.max_value.as_deref(), Some(most), "{values:?}");
+    }
+}
+
+#[test]
 fn computes_numeric_statistics_percentiles_and_numeric_minmax() {
     let rows = vec![
         vec![Cell::Text("2".to_owned())],

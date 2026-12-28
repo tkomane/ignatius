@@ -360,7 +360,10 @@ fn expiry_and_timestamptz_literals_are_generated_without_execution() {
         sql.contains(&format!("DROP TABLE \"{schema}\".\"events_p2024_12\";")),
         "{sql}"
     );
-    assert!(!sql.contains("events_p2026_11;\nDROP"));
+    assert!(
+        !sql.contains("events_p2026_11"),
+        "a partition after the cutoff was touched: {sql}"
+    );
 
     let timestamps = run_plan(
         &root,
@@ -384,4 +387,39 @@ fn expiry_and_timestamptz_literals_are_generated_without_execution() {
     );
 
     cleanup(&root, &uri, &schema);
+}
+
+#[test]
+fn a_partition_below_another_partition_is_never_expired_from_the_top() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let root = root();
+    let schema = schema_name();
+    let made = query(
+        &root,
+        &uri,
+        &format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.ev (d date NOT NULL, loaded date NOT NULL)
+                 PARTITION BY RANGE (d);
+             CREATE TABLE {schema}.ev_11 PARTITION OF {schema}.ev
+                 FOR VALUES FROM ('2026-11-01') TO ('2026-12-01') PARTITION BY RANGE (loaded);
+             CREATE TABLE {schema}.ev_11_old PARTITION OF {schema}.ev_11
+                 FOR VALUES FROM ('2020-01-01') TO ('2021-01-01');"
+        ),
+    );
+    assert_eq!(code(&made), 0, "seed: {}", stderr(&made));
+
+    let options = "--period monthly --start 2026-12-01 --count 1 --expire-before 2026-01-01";
+    let options: Vec<&str> = options.split(' ').collect();
+    let top = run_plan(&root, &uri, &format!("{schema}.ev"), &options);
+    let below = run_plan(&root, &uri, &format!("{schema}.ev_11"), &options);
+    cleanup(&root, &uri, &schema);
+
+    assert_eq!(code(&top), 0, "stderr: {}", stderr(&top));
+    assert!(!stdout(&top).contains("DROP TABLE"), "{}", stdout(&top));
+    assert_eq!(code(&below), 0, "stderr: {}", stderr(&below));
+    assert!(stdout(&below).contains("ev_11_old"), "{}", stdout(&below));
 }

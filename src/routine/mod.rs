@@ -9,6 +9,7 @@ mod tests;
 
 use crate::diagnostics::Diagnostic;
 use crate::query::identifiers::{is_identifier_start, quote_identifier, unquoted_identifier_end};
+use crate::query::lexer;
 use crate::query::value::{Cell, sanitize_for_display};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -1001,14 +1002,17 @@ pub fn build_test_harness_sql(
 pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileFinding> {
     let mut findings = Vec::new();
 
-    let lines: Vec<&str> = routine.source.lines().collect();
-    for (line_idx, line) in lines.iter().enumerate() {
+    let mut line_start = 0;
+    for (line_idx, line) in routine.source.split_inclusive('\n').enumerate() {
         let line_num = line_idx + 1;
         let trimmed = line.trim();
+        // What the line begins may go on below it.
+        let statement = &routine.source[line_start + line.len() - line.trim_start().len()..];
+        line_start += line.len();
 
         // 1. Detect dynamic SQL without USING or quote_ident/quote_literal
-        if trimmed.to_uppercase().contains("EXECUTE ")
-            && !trimmed.to_uppercase().contains("USING")
+        if let Some(execute) = trimmed.to_ascii_uppercase().find("EXECUTE ")
+            && !has_top_level_word(&statement[execute..], "USING")
             && (trimmed.contains("||") || trimmed.contains("format("))
         {
             findings.push(ProfileFinding {
@@ -1044,8 +1048,10 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
 
         // 3. Detect unindexed sequential full-table DELETE or UPDATE without WHERE
         let upper = trimmed.to_uppercase();
-        if (upper.starts_with("DELETE FROM") || upper.starts_with("UPDATE "))
-            && !upper.contains("WHERE ")
+        // `UPDATE SET` is the end of an `ON CONFLICT DO`, for one row.
+        if (upper.starts_with("DELETE FROM")
+            || (upper.starts_with("UPDATE ") && !upper.starts_with("UPDATE SET ")))
+            && !has_top_level_word(statement, "WHERE")
             && !upper.contains("RETURNING ")
         {
             findings.push(ProfileFinding {
@@ -1063,10 +1069,16 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
         }
     }
 
-    // 4. Check for declared parameters not referenced in the source
+    // 4. Check for declared parameters not referenced in the source. A body that
+    // uses `$1` may mean any of them, and case does not count in a bare name.
+    let by_number = lexer::lexemes(&routine.source).any(|piece| {
+        piece.kind == lexer::Kind::Parameter && routine.source[piece.start..].starts_with('$')
+    });
+    let source = routine.source.to_lowercase();
     for param in &routine.params {
-        if !param.name.is_empty()
-            && !routine.source.contains(&param.name)
+        if !by_number
+            && !param.name.is_empty()
+            && !source.contains(&param.name.to_lowercase())
             && matches!(param.mode, ParamMode::In | ParamMode::InOut)
         {
             findings.push(ProfileFinding {
@@ -1086,6 +1098,23 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
     }
 
     findings
+}
+
+/// Whether `text`, up to the `;` that ends its first statement, has `word`
+/// outside parentheses, strings and comments.
+fn has_top_level_word(text: &str, word: &str) -> bool {
+    let mut depth = 0_i32;
+    lexer::lexemes(text)
+        .map(|piece| &text[piece.start..piece.end])
+        .take_while(|piece| *piece != ";")
+        .any(|piece| {
+            match piece {
+                "(" => depth += 1,
+                ")" => depth -= 1,
+                _ => {}
+            }
+            depth == 0 && piece.eq_ignore_ascii_case(word)
+        })
 }
 
 /// Adds one line to a table for the terminal.

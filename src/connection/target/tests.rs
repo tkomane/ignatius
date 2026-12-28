@@ -1220,12 +1220,18 @@ fn search_path_parser_quotes_safely_and_enforces_bounds() {
         ]
     );
 
+    // PostgreSQL folds a name that is not quoted.
+    assert_eq!(
+        parse_search_path("Sales, \"Sales\"").expect("two names"),
+        vec!["sales".to_owned(), "Sales".to_owned()]
+    );
+
     // SQL injection payload stays safely inside a single quoted identifier.
-    let injected = parse_search_path("public; DROP TABLE users; --").expect("quoted safely");
-    assert_eq!(injected, vec!["public; DROP TABLE users; --".to_owned()]);
+    let injected = parse_search_path("public; drop table users; --").expect("quoted safely");
+    assert_eq!(injected, vec!["public; drop table users; --".to_owned()]);
     assert_eq!(
         format_set_search_path_sql(&injected),
-        "SET search_path TO \"public; DROP TABLE users; --\""
+        "SET search_path TO \"public; drop table users; --\""
     );
     assert_eq!(
         format_set_search_path_sql(&["$user".to_owned(), "public".to_owned()]),
@@ -3431,4 +3437,52 @@ fn a_backslash_keeps_the_whole_character_after_it() {
         let parsed = parse_connection_string(input).expect(input);
         assert_eq!(parsed["sslrootcert"], expected, "{input}");
     }
+}
+
+#[test]
+fn connect_timeout_is_read_as_libpq_reads_it() {
+    let limit = |value: &str| {
+        resolve(
+            Some(&format!("host=localhost connect_timeout='{value}'")),
+            &ConnectionArgs::default(),
+            &EnvSnapshot::default(),
+            &ConnectionConfig::default(),
+        )
+        .map(|target| target.connect_timeout)
+    };
+    assert_eq!(limit(" 5 ").expect("seconds"), Duration::from_secs(5));
+    for unlimited in ["0", "-1"] {
+        assert_eq!(limit(unlimited).expect("no limit"), NO_CONNECT_LIMIT);
+    }
+    for invalid in ["abc", "", "5x", "5s", "99999999999"] {
+        let error = limit(invalid).expect_err(invalid);
+        assert!(
+            error.headline.starts_with("invalid connect_timeout"),
+            "{error:?}"
+        );
+    }
+
+    let from_environment = resolve(
+        Some("host=localhost"),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::from_pairs(&[("PGCONNECT_TIMEOUT", "soon")]),
+        &ConnectionConfig::default(),
+    );
+    assert!(from_environment.is_err());
+}
+
+#[test]
+fn a_configured_connect_timeout_of_zero_waits_without_a_limit() {
+    let defaults = ConnectionConfig {
+        connect_timeout_seconds: 0,
+        ..ConnectionConfig::default()
+    };
+    let target = resolve(
+        Some("host=localhost"),
+        &ConnectionArgs::default(),
+        &EnvSnapshot::default(),
+        &defaults,
+    )
+    .expect("a target");
+    assert_eq!(target.connect_timeout, NO_CONNECT_LIMIT);
 }

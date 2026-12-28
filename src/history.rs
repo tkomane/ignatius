@@ -665,6 +665,63 @@ fn csv_escape(field: &str) -> String {
     }
 }
 
+/// `sql` as a script needs it: ended by its `;`, so that the next entry does not
+/// become part of it. An entry that would take in the rest of the file, such as one
+/// that never closes a quote, is written as a comment.
+fn closed_sql(sql: &str) -> String {
+    use crate::query::statements;
+    const NEXT: &str = "SELECT 1";
+    let closed = match statements::split(sql).last() {
+        Some(last) if !last.terminated => statements::terminated(sql, "\n"),
+        _ => sql.to_owned(),
+    };
+    let next_stands_alone = statements::split(&format!("{closed}\n;{NEXT}"))
+        .last()
+        .is_some_and(|last| last.start == closed.len() + "\n;".len());
+    if next_stands_alone && !psql_reads_on(sql) {
+        return closed;
+    }
+    let mut out = String::from("-- Not to be run, because it would take in what follows:");
+    for line in statements::lines(sql) {
+        out.push_str("\n-- ");
+        out.push_str(line);
+    }
+    out
+}
+
+/// Whether `psql` would take what follows `sql` for a part of it where the server
+/// would not. An open parenthesis keeps a `;` from ending a statement, a backslash
+/// starts one of its own commands, and `COPY ... FROM STDIN` reads the rest as rows.
+fn psql_reads_on(sql: &str) -> bool {
+    use crate::query::lexer::{Kind, lexemes};
+    let mut open = 0usize;
+    let mut copy = false;
+    let mut before = "";
+    for piece in lexemes(sql) {
+        let text = &sql[piece.start..piece.end];
+        match piece.kind {
+            Kind::Space | Kind::LineComment | Kind::BlockComment => continue,
+            Kind::Symbol => match text {
+                "(" => open += 1,
+                ")" => open = open.saturating_sub(1),
+                "\\" => return true,
+                _ => {}
+            },
+            Kind::Word if matches!(before, "" | ";") => copy = text.eq_ignore_ascii_case("copy"),
+            Kind::Word
+                if copy
+                    && before.eq_ignore_ascii_case("from")
+                    && text.eq_ignore_ascii_case("stdin") =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+        before = text;
+    }
+    open > 0
+}
+
 /// Formats sanitized history entries for offline export.
 ///
 /// Re-applies [`mentions_a_credential`] filtering and [`redact_text`] defense-in-depth.
@@ -720,7 +777,7 @@ pub fn format_history_export(
                     entry.outcome.label(),
                     entry.elapsed_ms
                 ));
-                out.push_str(entry.sql.trim_end());
+                out.push_str(&closed_sql(entry.sql.trim_end()));
                 out.push_str("\n\n");
             }
         }

@@ -499,6 +499,51 @@ fn stats_and_export_formats_handle_latencies_csv_quoting_and_redaction() {
 }
 
 #[test]
+fn a_sql_export_keeps_every_statement_apart_from_the_next() {
+    let sent = [
+        "SELECT 1",
+        "SELECT 2;",
+        "SELECT 3 -- the last one",
+        "SELECT 4; -- done",
+        "SELECT ';' ; SELECT 5",
+        "-- nothing to run",
+        "SELECT 'never closed\nDELETE FROM t",
+        "/* open",
+        "SELECT 6",
+    ];
+    let entries: Vec<Entry> = sent.iter().map(|sql| entry(sql)).collect();
+    let script = String::from_utf8(
+        format_history_export(&entries, HistoryExportFormat::Sql).expect("sql export"),
+    )
+    .expect("utf8");
+
+    let statements = crate::query::split(&script);
+    let read: Vec<String> = statements
+        .iter()
+        .map(|statement| {
+            assert!(statement.terminated, "{script}");
+            crate::query::statements::strip_comments(&statement.text)
+                .trim()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            "SELECT 1",
+            "SELECT 2",
+            "SELECT 3",
+            "SELECT 4",
+            "SELECT ';'",
+            "SELECT 5",
+            "SELECT 6"
+        ],
+        "{script}"
+    );
+    assert!(script.contains("\n-- DELETE FROM t\n"), "{script}");
+}
+
+#[test]
 fn parses_status_export_format_and_since_timestamps() {
     assert_eq!(Outcome::parse("OK").unwrap(), Outcome::Succeeded);
     assert_eq!(Outcome::parse("succeeded").unwrap(), Outcome::Succeeded);

@@ -117,7 +117,8 @@ then, and `null` in JSON, never zero.
   of their own, rows with the same key can still be missed.
 - **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a
   view, with only a warning. If you named it, the exit code is `7`. For the whole
-  database it is `0`, and the message says that tables were skipped.
+  database it is `0`, and the message says that tables were skipped. `--output` and
+  `--format json` work only with `progress` and are refused with exit `2` elsewhere.
 
 ## Authentication
 
@@ -271,6 +272,10 @@ that ends TLS the group describes the leg to the proxy.
 `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
 `search_path`, and the part of `options` described
 [below](#server-options-and-refused-parameters).
+
+`connect_timeout` is a whole number of seconds, as in libpq. `0` or a negative number
+waits without a limit, and anything else, such as `10s`, is refused. The same goes for
+`PGCONNECT_TIMEOUT`.
 
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
@@ -481,7 +486,8 @@ value last confirmed by a session control.
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
 quoted identifiers) via `--search-path`, URI or keyword/service `search_path`,
 and profile `search-path`. Ignatius validates the schema list without empty
-segments or control characters and applies `SET search_path TO ...` using
+segments or control characters, folds a name without quotes to lower case as
+PostgreSQL does, and applies `SET search_path TO ...` using
 `quote_identifier` before reading `current_setting('search_path')` into
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
@@ -498,7 +504,9 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows.
+Windows. A space at the end of a `.pgpass` line belongs to the password, as in libpq.
+Where a service file has a service or a parameter twice, the first one counts,
+as in libpq.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
@@ -512,7 +520,7 @@ from version 16.
 
 - `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`,
   in PostgreSQL's units. A bare number is milliseconds here.
-- `search_path`, with names folded to lower case unless they are quoted.
+- `search_path`.
 - `default_transaction_read_only=on`, which works like `--read-only`.
 
 A flag, a profile field, or a connection parameter of the same name wins. Anything
@@ -903,6 +911,10 @@ such as `value::text` and existing `$1` text remain unchanged. Up to 64 distinct
 names are accepted, in first-use order, and repeated occurrences share one
 answer.
 
+In an array slice a name right after a number, `)` or `]`, as in `a[1:n]`, is a
+column and not a placeholder. After a word the two look alike: write `a[low : high]`
+with a space after the colon for columns.
+
 The full-screen prompt and plain mode ask for hidden values after any required
 production confirmation. Empty text is valid, values are treated as literal
 text data, and NUL is refused before the statement is sent. Values are escaped
@@ -984,7 +996,8 @@ bytes that supplied the preview, including bytes beyond the visible portion.
 If the file changed or cannot be verified, reopen the library to review it
 again. An existing recovery sibling is preserved. Rename the moved file to
 its original name to recover it. User snippets follow the same confirmation
-and recovery rules in the snippet library (`Ctrl+K ;`).
+and recovery rules in the snippet library (`Ctrl+K ;`). `ignatius snippet add`
+refuses a name that you already use, with exit `2`, unless `--force` is given.
 [Keymap](../design/keymap.md#chords)
 
 ## Adaptive chord guide and buffer tabs
@@ -1044,6 +1057,8 @@ from a retained result set and diff it against a later retained result in a
 scrollable `ResultDiff` overlay. Snapshots are bounded at 10,000 rows, 512
 columns, and 64 KiB per cell, never touch disk or crash-recovery journals, and
 clear automatically on connection target switches, profile switches, or quit.
+The result compared with it gets the same bounds. A longer cell is shown by its
+start, its length and a digest of all of it, so a change further on still counts.
 
 Row matching prefers a unique non-NULL shared key column (`Keyed`) and falls
 back explicitly to `Positional { reason }` alignment when no unique non-NULL key
@@ -1184,9 +1199,23 @@ as it found it:
   session itself: for the subscription, for the lock that keeps two runs of
   `migrate apply` apart, and for the index. They are refused, the two commands with
   exit `4`. So is a subscription in the client.
-- **SQL that you type or run from a file** is sent as it is. `SET`, `RESET`, `LISTEN`,
-  `PREPARE`, `CREATE TEMP TABLE` and `set_config` can leave something for other
-  clients there. Use `SET LOCAL` and `ON COMMIT DROP` in a transaction.
+- **SQL that you type or run from a file** is sent as it is. When it leaves something
+  that other clients can get, the client, plain mode, `query`, `analytics` and
+  `runbook` say so once it stays: at once, or when the transaction
+  commits. The warning covers `SET`, `RESET`, `set_config`, `SET ROLE`,
+  `DISCARD ALL`, `LISTEN`, `PREPARE`, temporary objects, session advisory locks and
+  cursors `WITH HOLD`. There is none for `SET LOCAL`, `ON COMMIT DROP`, a transaction
+  that was rolled back, or a setting that the proxy shows it keeps for each client.
+  The warning reads the SQL, so it does not see what `EXECUTE`, a function, a procedure
+  or a `DO` block does inside. To find out about the proxy it needs a second connection
+  for a moment, and a full pool can hold back the result for up to 5 seconds, also
+  after `Ctrl+C`. The warning then says "may". So it does when `query --output` gives
+  up early, as at a second result set or a full disk, and the server is not done 5
+  seconds later. The two waits can follow each other.
+
+Ignatius does not read the admin console of PgBouncer. `pool-stats` and the
+connection pool screen show the sessions that PostgreSQL itself lists, so connect
+them to a database, and ask the console `SHOW POOLS` with `psql`.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:
@@ -1212,7 +1241,20 @@ pool has no session free for it, Ignatius cannot tell after 5 seconds and treats
 session as shared. A pooler that runs as several processes, or behind a load
 balancer, can be taken for one in session mode if it does not rename prepared
 statements. PgBouncer does so by default in both versions above, and not with
-`max_prepared_statements = 0`. No proxy other than PgBouncer was tried.
+`max_prepared_statements = 0`.
+
+Three other poolers were tried by hand on 28 December 2026, with PostgreSQL 18.7 and
+without TLS. Ignatius told a shared session from one of its own on each of them:
+
+| Pooler | Mode | What typed SQL leaves | `--read-only` or a time limit for a script |
+| --- | --- | --- | --- |
+| Supavisor 2.10.6 | transaction | everything reaches other clients, `TimeZone` too | refused, exit `4` |
+| Supavisor 2.10.6 | session | nothing | works |
+| PgCat 1.1 | transaction | it resets a `SET` after the transaction, so your own next statement does not have it either. `set_config`, `LISTEN`, temporary tables and advisory locks reach other clients | refused, exit `4` |
+| Pgpool-II 4.3.7 | its own, one session for each client | nothing | works |
+
+On all four, one data statement in `query` was held to `--read-only` and to its time
+limit. Not tried: Odyssey, PgDog, Amazon RDS Proxy, and any of these with TLS.
 
 ## Production safety
 
@@ -1878,7 +1920,8 @@ execution remains exit zero even when client retention is explicitly limited.
 `--format json` and `ndjson` refuse a result in which two columns have the same
 name, with exit `2`, because a JSON object keeps one value for each name. Give each
 column a name with `AS`. The refusal comes after the SQL was sent, as the names are
-not known before. The JSON copies and exports of the Results pane refuse it too.
+not known before. The JSON copies and exports of the Results pane refuse it too, and
+so do its YAML and TOML copies.
 `csv` and `tsv` keep every column.
 
 `ignatius analytics --format parquet` holds the result in memory, up to
@@ -2054,7 +2097,7 @@ ASCII separators when colour or Unicode styling is unavailable.
   `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
-  visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
+  visible columns, with quotes around text that YAML 1.1 or 1.2 reads as a number), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
   cells as `<em>NULL</em>`), `copy-row-toml` (single-row TOML 1.0 key-value
   document commenting NULL fields as `# key = null`), `copy-row-xml` (XML
   `<row>` element with entity-escaped values and `null="true"` attributes),
@@ -2071,7 +2114,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `VALUES (...), (...)` tuple stream), `copy-table-toml` (bounded TOML 1.0
   `[[rows]]` array of tables commenting NULL fields as `# key = null`),
   `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
-  `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
+  `null="true"`). The XML forms write a line break or tab as a character reference, and
+  the HTML forms write a line break as `<br>`. Other control characters become a
+  visible escape such as `\x1B`. Also `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
   tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
   `copy-row-psql-expanded` (single-row `psql \x` expanded record),
   `copy-row-copy-stdin` (single-row PostgreSQL `COPY ... FROM STDIN;` text block),
@@ -2111,7 +2156,7 @@ ASCII separators when colour or Unicode styling is unavailable.
   `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE),
   `insert-column-values-cte` (deduplicated `WITH vals("col") AS (VALUES ...)`
   CTE), `insert-column-between-clause` / `insert-column-not-between-clause`
-  (numeric when finite `f64`, otherwise
+  (by value when every value is a number, `Infinity` and `NaN` included, otherwise
   lexicographical `WHERE "col" [NOT] BETWEEN '<min>' AND '<max>'`),
   `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and
@@ -2144,7 +2189,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `col:null`, `col:!null`/`col:notnull`, `col:empty`/`col:!empty`, numeric
   `col:>N`/`>=`/`<`/`<=`/`min..max`). Unknown column names render an explicit
   warning in Results via `Theme`/`Token` and return zero rows rather than
-  falling back. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
+  falling back. A filter past a limit is applied up to it, and Results says so.
+  Text is compared without regard to case, also in the SQL that
+  `insert-filter-where-clause` drafts. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
   `filter-column-not-null` apply or compose structured terms within the `16`
   term / `1024` byte cap; `clear-result-filter` and `Esc` clear an active filter
   in Results without running SQL.
@@ -2272,7 +2319,10 @@ ASCII separators when colour or Unicode styling is unavailable.
   query). Filtering supports substring search, `--database`, `--environment`,
   `--status`, and `--since`. Credential-mentioning statements
   (`mentions_a_credential`) are omitted and targets/SQL pass through
-  `redact_text` defense-in-depth. Writing via `--output` refuses symlinks and
+  `redact_text` defense-in-depth. The `sql` format ends each statement with its `;`,
+  and writes one that would take in the next as a comment: an open quote, comment or
+  parenthesis, a backslash command, or `COPY ... FROM STDIN`.
+  Writing via `--output` refuses symlinks and
   non-regular files, refuses overwriting existing files without `--force`, and
   publishes atomically (`jsonl`, `csv`, or `sql`).
 - **TUI History palette (`open-history`)**: `Palette::from_history_entries` adds

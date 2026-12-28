@@ -133,6 +133,8 @@ fn snapshot_bounding_and_json_rendering_are_deterministic() {
     assert_eq!(snapshot.truncated_from, Some(MAX_ACTIVITY_BACKENDS + 15));
 
     let json = snapshot.render_json();
+    let read: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+    assert_eq!(read["backends_truncated_from"], MAX_ACTIVITY_BACKENDS + 15);
     assert!(json.contains("\"database\": \"ignatius_demo\""));
     assert!(json.contains("\"cache_hit_ratio\": \"99.80%\""));
 }

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::quote_identifier;
-use crate::query::statements::closed_single_quoted;
+use crate::query::statements::{closed_double_quoted, closed_single_quoted};
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 
 /// Default number of rows requested per keyset page.
@@ -1152,6 +1152,17 @@ fn validate_filter_predicate(predicate: &str) -> Result<(), Diagnostic> {
                     .next_action(
                         "close all single-quoted string literals in the filter expression",
                     ));
+                };
+                while chars.next_if(|&(next, _)| next < end).is_some() {}
+            }
+            '"' => {
+                let Some(end) = closed_double_quoted(predicate, index) else {
+                    return Err(Diagnostic::new(
+                        DiagnosticKind::Usage,
+                        "filter predicate has an unterminated quoted name",
+                        "validating filter predicate",
+                    )
+                    .next_action("close all double-quoted names in the filter expression"));
                 };
                 while chars.next_if(|&(next, _)| next < end).is_some() {}
             }

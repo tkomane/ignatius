@@ -3,7 +3,7 @@
 use crate::query::identifiers::quote_identifier;
 use crate::query::value::ReportText;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 pub mod preflight;
 
@@ -121,69 +121,64 @@ impl DependencyGraph {
     }
 
     /// Computes topological dependency order for insertion and truncation.
+    ///
+    /// Tables in a cycle have no such order among themselves. Every other table
+    /// still comes after its parents, also one that references a cycle.
     #[must_use]
     pub fn compute_sync_plan(&self) -> SyncPlan {
-        let all_keys: HashSet<TableKey> = self.nodes.iter().map(|n| n.key.clone()).collect();
+        let mut nodes: Vec<&DependencyNode> = self.nodes.iter().collect();
+        nodes.sort_by_key(|node| (&node.key.schema, &node.key.table));
+        let positions: HashMap<&TableKey, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(position, node)| (&node.key, position))
+            .collect();
 
-        // In-degree for insertion: number of parents inside this synchronization set
-        let mut in_degree: HashMap<TableKey, usize> = HashMap::new();
-        let mut children_map: HashMap<TableKey, Vec<TableKey>> = HashMap::new();
-
-        for node in &self.nodes {
-            let mut internal_parents = 0;
-            for parent in &node.parents {
-                if all_keys.contains(parent) && parent != &node.key {
-                    internal_parents += 1;
-                    children_map
-                        .entry(parent.clone())
-                        .or_default()
-                        .push(node.key.clone());
+        // Only parents inside this synchronization set count.
+        let mut parents: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for (child, node) in nodes.iter().enumerate() {
+            for parent in node.parents.iter().filter_map(|key| positions.get(key)) {
+                if *parent != child {
+                    parents[child].push(*parent);
+                    children[*parent].push(child);
                 }
             }
-            in_degree.insert(node.key.clone(), internal_parents);
         }
 
-        // Kahn's algorithm: queue tables with 0 internal dependencies (roots)
-        let mut queue: VecDeque<TableKey> = VecDeque::new();
-        let mut sorted_keys: Vec<TableKey> = self.nodes.iter().map(|n| n.key.clone()).collect();
-        sorted_keys.sort_by(|a, b| (&a.schema, &a.table).cmp(&(&b.schema, &b.table)));
-
-        for k in &sorted_keys {
-            if in_degree.get(k).copied().unwrap_or(0) == 0 {
-                queue.push_back(k.clone());
-            }
-        }
-
-        let mut insert_order = Vec::with_capacity(self.nodes.len());
-        while let Some(current) = queue.pop_front() {
-            insert_order.push(current.clone());
-
-            if let Some(children) = children_map.get(&current) {
-                let mut sorted_children = children.clone();
-                sorted_children.sort_by(|a, b| (&a.schema, &a.table).cmp(&(&b.schema, &b.table)));
-                for child in sorted_children {
-                    if let Some(deg) = in_degree.get_mut(&child) {
-                        *deg = deg.saturating_sub(1);
-                        if *deg == 0 {
-                            queue.push_back(child);
-                        }
+        // Kahn's algorithm, starting with the tables that reference no other.
+        let mut missing: Vec<usize> = parents.iter().map(Vec::len).collect();
+        let mut queue: VecDeque<usize> = (0..nodes.len()).filter(|n| missing[*n] == 0).collect();
+        let mut placed = vec![false; nodes.len()];
+        let mut order = Vec::with_capacity(nodes.len());
+        let mut cyclic = BTreeSet::new();
+        loop {
+            while let Some(current) = queue.pop_front() {
+                placed[current] = true;
+                order.push(current);
+                for child in &children[current] {
+                    missing[*child] = missing[*child].saturating_sub(1);
+                    if missing[*child] == 0 && !placed[*child] {
+                        queue.push_back(*child);
                     }
                 }
             }
+            // Each table left waits for another, so there is a cycle. Its first
+            // table goes next, and the ones below it still wait for their parents.
+            let Some(waiting) = placed.iter().position(|placed| !placed) else {
+                break;
+            };
+            let cycle = topmost_cycle(waiting, &parents, &children, &placed);
+            queue.extend(cycle.first());
+            cyclic.extend(cycle);
         }
 
-        let has_cycles = insert_order.len() < self.nodes.len();
-        let mut cyclic_tables = Vec::new();
-
-        if has_cycles {
-            // Append remaining cycle tables in deterministic order
-            for node in &self.nodes {
-                if !insert_order.contains(&node.key) {
-                    cyclic_tables.push(node.key.clone());
-                    insert_order.push(node.key.clone());
-                }
-            }
-        }
+        let keys = |positions: &mut dyn Iterator<Item = usize>| -> Vec<TableKey> {
+            positions.map(|n| nodes[n].key.clone()).collect()
+        };
+        let has_cycles = !cyclic.is_empty();
+        let cyclic_tables = keys(&mut cyclic.into_iter());
+        let insert_order = keys(&mut order.into_iter());
 
         let mut truncate_order = insert_order.clone();
         truncate_order.reverse();
@@ -193,6 +188,38 @@ impl DependencyGraph {
             truncate_order,
             has_cycles,
             cyclic_tables,
+        }
+    }
+}
+
+/// The tables of a cycle that references no other table which is not placed yet.
+/// It is reached from `start` by going up, where every table has such a parent.
+fn topmost_cycle(
+    mut start: usize,
+    parents: &[Vec<usize>],
+    children: &[Vec<usize>],
+    placed: &[bool],
+) -> BTreeSet<usize> {
+    let reach = |start: usize, next: &[Vec<usize>]| {
+        let mut seen = BTreeSet::new();
+        let mut open = vec![start];
+        while let Some(current) = open.pop() {
+            open.extend(
+                next[current]
+                    .iter()
+                    .filter(|table| !placed[**table])
+                    .filter(|table| seen.insert(**table)),
+            );
+        }
+        seen
+    };
+    loop {
+        let above = reach(start, parents);
+        let below = reach(start, children);
+        // A table above that is not also below lies outside this cycle.
+        match above.difference(&below).next() {
+            Some(higher) => start = *higher,
+            None => return above,
         }
     }
 }

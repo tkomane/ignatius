@@ -177,3 +177,18 @@ fn no_note_or_debug_output_ever_contains_the_password() {
     );
     assert!(outcome.note().unwrap_or_default().is_empty());
 }
+
+#[test]
+fn a_space_at_the_end_belongs_to_the_password() {
+    // psql 18.7 signs in with both lines.
+    let (_dir, path) = write_passfile("db:5432:orders:app:secret \r\ndb:5432:orders:two:tab\t\n");
+    for (user, password) in [("app", "secret "), ("two", "tab\t")] {
+        assert_eq!(
+            lookup(&path, "db", 5432, "orders", user)
+                .password()
+                .expect("matched")
+                .expose_secret(),
+            password
+        );
+    }
+}

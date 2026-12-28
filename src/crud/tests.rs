@@ -678,3 +678,22 @@ fn a_role_that_may_not_read_the_row_address_is_not_asked_for_it() {
         assert_eq!(next.contains("\"id\" IS NULL"), nullable, "{next}");
     }
 }
+
+#[test]
+fn a_quoted_name_in_a_filter_may_hold_quotes_and_parentheses() {
+    let validate = super::validate_filter_predicate;
+    for filter in [
+        r#""customer's note" = 'a'"#,
+        r#""size (cm)" > 3 AND ("a)" = 1)"#,
+        r#""a""(" = 1"#,
+    ] {
+        assert!(validate(filter).is_ok(), "{filter}");
+    }
+    for filter in [
+        r#""open = 1"#,
+        // The apostrophe is in the name, so both parentheses count.
+        r#""a'" = 1) OR (b = 'x'"#,
+    ] {
+        assert!(validate(filter).is_err(), "{filter}");
+    }
+}

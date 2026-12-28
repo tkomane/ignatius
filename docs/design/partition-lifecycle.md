@@ -19,6 +19,11 @@ It reports the parent, strategy, key definition, each child bound, child size
 and planner row estimate. A default partition is listed with bound `DEFAULT`
 and marked in the parent header.
 
+A partition that is partitioned itself has its own partitions listed under the top
+table too, and again under its own heading. The header counts them apart, as
+`1 partition(s), 4 below them`, and JSON gives each its `level`, where 1 is a
+partition of the table itself.
+
 The read is bounded to 500 partitioned parents and 5000 child partitions. The
 report states when either bound truncated the snapshot. Partitions detached
 with `DETACH PARTITION` are ordinary tables and no longer appear here.
@@ -49,7 +54,14 @@ quoted in the generated SQL.
 
 `timestamptz` keys use explicit `+00` literals. The server interprets those in
 UTC; a database whose partition boundaries are local-time based needs its own
-review before applying the plan.
+review before applying the plan. PostgreSQL writes the existing bounds in the time
+zone of the session. The plan compares them as moments, so the zone of the server,
+database or role changes nothing. `--start` and `--expire-before` are midnight UTC
+for these keys.
+
+Only the partitions of the named table itself count for overlaps, the default
+partition and expiry. To plan for a partition that is partitioned itself, name it
+with `--table`.
 
 ### Default partitions
 

@@ -51,10 +51,11 @@ fn connected(tier: GlyphTier) -> Model {
     model
 }
 
-/// Opens the screen behind `Ctrl+K` and `key`. The import asks for a table first.
+/// Opens the screen behind `Ctrl+K` and `key`. The import and the data browser ask
+/// for a table first.
 fn open(tier: GlyphTier, key: char) -> Model {
     let mut model = connected(tier);
-    if key == '<' {
+    if matches!(key, '<' | '_') {
         select_a_table(&mut model);
     }
     update(

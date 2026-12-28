@@ -48,6 +48,20 @@ fn keys_are_case_insensitive_and_values_keep_their_case() {
 }
 
 #[test]
+fn the_first_of_two_parameters_or_services_counts_as_in_libpq() {
+    let (_dir, path) =
+        write("[a]\nhost=first\nhost=second\n\n[b]\nport=1\n\n[a]\nhost=third\nsslmode=disable\n");
+    let file = load(&path).expect("parse");
+    let service = file.service("a").expect("service");
+    assert_eq!(service["host"], "first");
+    assert!(
+        !service.contains_key("sslmode"),
+        "a later section of the same name adds nothing: {service:?}"
+    );
+    assert_eq!(file.service("b").expect("service")["port"], "1");
+}
+
+#[test]
 fn whitespace_and_comments_are_ignored() {
     let (_dir, path) =
         write("\n   # a comment\n\n  [spaced]  \n  host = db  \n\n# another\n  port=5432\n");

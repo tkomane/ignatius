@@ -1129,3 +1129,52 @@ fn names_in_an_argument_refusal_cannot_control_the_terminal() {
         assert_eq!(message, sanitize_for_display(&message));
     }
 }
+
+fn findings_of(source: &str, declared: &[Declared<'_>]) -> Vec<(String, Option<usize>)> {
+    let mut routine = sample_function();
+    routine.source = source.to_owned();
+    routine.params = params(declared);
+    static_inspect_routine_source(&routine)
+        .into_iter()
+        .map(|finding| (finding.code, finding.line))
+        .collect()
+}
+
+#[test]
+fn a_statement_is_judged_to_its_end_and_not_by_its_first_line() {
+    for whole in [
+        "UPDATE t\nSET a = 1\nWHERE id = 2;",
+        "DELETE FROM t\nWHERE id = 2;",
+        "WITH gone AS (\n  DELETE FROM t\n  WHERE id = 2 RETURNING id\n) SELECT 1;",
+        "INSERT INTO t VALUES (1) ON CONFLICT (id) DO\nUPDATE SET a = 1;",
+        "EXECUTE format('SELECT %I', c)\n  USING x;",
+        "IF a THEN b := 1; EXECUTE format('SELECT %I', c) USING x; END IF;",
+    ] {
+        assert_eq!(findings_of(whole, &[]), [], "{whole}");
+    }
+    for (every_row, line) in [
+        ("UPDATE t\nSET a = 1;\nSELECT 1 FROM t WHERE id = 2;", 1),
+        (
+            "BEGIN\n  UPDATE t\n  SET a = (SELECT 1 WHERE true);\nEND",
+            2,
+        ),
+        ("DELETE FROM t -- WHERE id = 2\n;", 1),
+    ] {
+        assert_eq!(
+            findings_of(every_row, &[]),
+            [("unbounded_mutation".to_owned(), Some(line))],
+            "{every_row}"
+        );
+    }
+}
+
+#[test]
+fn a_parameter_used_by_number_or_in_another_case_is_not_unused() {
+    let declared = [("i", "", "int", None), ("i", "p_id", "int", None)];
+    assert_eq!(findings_of("RETURN $1 + p_id;", &declared), []);
+    assert_eq!(findings_of("RETURN P_ID;", &declared[1..]), []);
+    assert_eq!(
+        findings_of("RETURN 1;", &declared[1..]),
+        [("unused_parameter".to_owned(), None)]
+    );
+}

@@ -916,8 +916,17 @@ pub fn parse_key(text: &str) -> Result<(KeyCode, KeyModifiers), String> {
             }
         }
     }
-    code.map(|code| (code, modifiers))
-        .ok_or_else(|| format!("{text:?} names modifiers but no key"))
+    let code = code.ok_or_else(|| format!("{text:?} names modifiers but no key"))?;
+    if modifiers == KeyModifiers::SHIFT
+        && let KeyCode::Char(character) = code
+        && !has_a_capital(character)
+    {
+        return Err(format!(
+            "a terminal sends the character that {text:?} types, not the key: bind that \
+             character, or add ctrl+ or alt+"
+        ));
+    }
+    Ok((code, modifiers))
 }
 
 fn parse_code(text: &str) -> Result<KeyCode, String> {
@@ -951,6 +960,36 @@ fn parse_code(text: &str) -> Result<KeyCode, String> {
             }
         }
     })
+}
+
+/// Whether a letter has a capital that `fires` reads back as that letter. A digit
+/// has none, and neither has the German sharp s, whose key types a question mark.
+fn has_a_capital(character: char) -> bool {
+    let capital: Vec<char> = character.to_uppercase().collect();
+    matches!(capital[..], [capital] if capital != character
+        && capital.to_lowercase().eq([character]))
+}
+
+/// Whether an event is the key of a binding.
+fn fires(binding: &Binding, event: &KeyEvent) -> bool {
+    if binding.code == event.code && binding.modifiers == event.modifiers {
+        return true;
+    }
+    let shift = event.modifiers.contains(KeyModifiers::SHIFT);
+    match (binding.code, event.code) {
+        // A terminal has a code of its own for Shift+Tab.
+        (KeyCode::Tab, KeyCode::BackTab) => shift && binding.modifiers == event.modifiers,
+        (KeyCode::Char(bound), KeyCode::Char(sent)) if shift => {
+            // With Shift it sends the capital letter. For another character some
+            // add the Shift that typed it.
+            (binding.modifiers == event.modifiers && sent.to_lowercase().eq([bound]))
+                || (event.modifiers == KeyModifiers::SHIFT
+                    && binding.modifiers.is_empty()
+                    && bound == sent
+                    && !bound.is_alphabetic())
+        }
+        _ => false,
+    }
 }
 
 /// The set of active bindings.
@@ -1410,19 +1449,12 @@ impl Keymap {
         &self.bindings
     }
 
-    /// A rebound plain Space or Palette continuation reaches the prefix
-    /// reducer as its bound action instead of a printable second key.
+    /// The second keys that work. One that the file binds by itself reaches
+    /// the prefix reducer as that action instead of a printable key.
     pub(crate) fn chords(&self) -> impl Iterator<Item = &'static (char, Action, &'static str)> {
-        let space_bound = self
-            .bindings
-            .iter()
-            .any(|binding| binding.code == KeyCode::Char(' ') && binding.modifiers.is_empty());
-        CHORDS.iter().filter(move |(key, action, _)| match action {
-            Action::OpenPalette => {
-                self.resolve(&KeyEvent::new(KeyCode::Char(*key), KeyModifiers::NONE))
-                    == Some(Action::Insert(*key))
-            }
-            _ => *key != ' ' || !space_bound,
+        CHORDS.iter().filter(move |(key, _, _)| {
+            self.resolve(&KeyEvent::new(KeyCode::Char(*key), KeyModifiers::NONE))
+                == Some(Action::Insert(*key))
         })
     }
 
@@ -1569,7 +1601,7 @@ impl Keymap {
             return None;
         }
         for binding in &self.bindings {
-            if binding.code == event.code && binding.modifiers == event.modifiers {
+            if fires(binding, event) {
                 return Some(binding.action.clone());
             }
         }
