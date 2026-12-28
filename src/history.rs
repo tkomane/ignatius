@@ -301,7 +301,9 @@ impl History {
         let mut file = options
             .open(&self.path)
             .map_err(|err| self.failure("opening", &err))?;
-        writeln!(file, "{line}").map_err(|err| self.failure("writing to", &err))?;
+        // One write for the line and its end, so that two clients cannot mix them.
+        file.write_all(format!("{line}\n").as_bytes())
+            .map_err(|err| self.failure("writing to", &err))?;
 
         self.prune()?;
         Ok(Recorded::Written)
@@ -326,10 +328,17 @@ impl History {
 
     /// The most recent entries, newest first.
     pub fn recent(&self, limit: usize) -> Result<Vec<Entry>, Diagnostic> {
-        let mut entries = self.entries()?;
-        entries.reverse();
-        entries.truncate(limit);
-        Ok(entries)
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(self.failure("reading", &err)),
+        };
+        Ok(text
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<Entry>(line).ok())
+            .take(limit)
+            .collect())
     }
 
     /// Returns entries matching `filter`, newest first, bounded by [`MAX_HISTORY_QUERY_LIMIT`].
@@ -358,25 +367,56 @@ impl History {
     }
 
     /// Keeps the file to its configured length, newest kept.
+    ///
+    /// Fast paths avoid JSON parsing when raw line count is already within the
+    /// bound, and validate/slice raw JSONL lines from the end without
+    /// deserializing or re-serializing kept entries when trimming is needed.
     fn prune(&self) -> Result<(), Diagnostic> {
         if self.max_entries == 0 {
             return Ok(());
         }
-        let entries = self.entries()?;
-        if entries.len() <= self.max_entries {
+        let raw = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(self.failure("reading", &err)),
+        };
+        let raw_lines: Vec<&[u8]> = raw
+            .split(|&byte| byte == b'\n')
+            .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+            .filter(|line| !line.is_empty())
+            .collect();
+        if raw_lines.len() <= self.max_entries {
             return Ok(());
         }
-        let kept = &entries[entries.len() - self.max_entries..];
-        let mut text = String::new();
-        for entry in kept {
-            if let Ok(line) = serde_json::to_string(entry) {
-                text.push_str(&line);
-                text.push('\n');
+
+        // Scan from the newest line backwards, validating exact `Entry` JSON
+        // shape without heap-allocating its string fields. Stop as soon as we
+        // know more than `max_entries` valid lines exist.
+        let mut kept_rev: Vec<&[u8]> = Vec::with_capacity(self.max_entries);
+        let mut has_excess = false;
+        for &line in raw_lines.iter().rev() {
+            if serde_json::from_slice::<EntryShape>(line).is_ok() {
+                if kept_rev.len() < self.max_entries {
+                    kept_rev.push(line);
+                } else {
+                    has_excess = true;
+                    break;
+                }
             }
+        }
+        if !has_excess {
+            return Ok(());
+        }
+
+        let total_bytes: usize = kept_rev.iter().map(|line| line.len() + 1).sum();
+        let mut output = Vec::with_capacity(total_bytes);
+        for line in kept_rev.iter().rev() {
+            output.extend_from_slice(line);
+            output.push(b'\n');
         }
         // Written through a temporary file and renamed, so an interruption
         // leaves the old history rather than half of a new one.
-        crate::platform::write_atomic(&self.path, text.as_bytes())
+        crate::platform::write_atomic(&self.path, &output)
             .map_err(|err| self.failure("rewriting", &err))?;
         Ok(())
     }
@@ -783,6 +823,56 @@ pub fn format_history_export(
         }
     }
     Ok(out.into_bytes())
+}
+
+/// Zero-allocation validator for JSON string fields inside [`EntryShape`].
+struct JsonString;
+
+impl<'de> Deserialize<'de> for JsonString {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = JsonString;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON string")
+            }
+
+            fn visit_str<E>(self, _value: &str) -> Result<Self::Value, E> {
+                Ok(JsonString)
+            }
+
+            fn visit_string<E>(self, _value: String) -> Result<Self::Value, E> {
+                Ok(JsonString)
+            }
+        }
+
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
+/// Allocation-free mirror of [`Entry`] used by [`History::prune`] to validate
+/// JSONL lines without cloning strings or re-serializing kept lines.
+#[derive(Deserialize)]
+struct EntryShape {
+    #[serde(rename = "at")]
+    _at: JsonString,
+    #[serde(rename = "target")]
+    _target: JsonString,
+    #[serde(rename = "database")]
+    _database: JsonString,
+    #[serde(rename = "environment")]
+    _environment: JsonString,
+    #[serde(rename = "sql")]
+    _sql: JsonString,
+    #[serde(rename = "outcome")]
+    _outcome: Outcome,
+    #[serde(rename = "elapsed_ms")]
+    _elapsed_ms: u64,
 }
 
 #[cfg(test)]

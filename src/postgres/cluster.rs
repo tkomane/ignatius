@@ -253,13 +253,15 @@ pub async fn cluster_report(client: &Client) -> Result<ClusterReport, Diagnostic
         });
     }
 
+    let mut truncated_foreign_servers = false;
     if !fdws.is_empty() {
-        let server_limit = MAX_FOREIGN_SERVERS as i64;
+        let server_limit = (MAX_FOREIGN_SERVERS + 1) as i64;
         let server_rows = client
             .query(FOREIGN_SERVERS_SQL, &[&(MAX_FDWS as i64), &server_limit])
             .await
             .map_err(|error| from_query_error(&error, 6))?;
-        for row in &server_rows {
+        truncated_foreign_servers = server_rows.len() > MAX_FOREIGN_SERVERS;
+        for row in server_rows.iter().take(MAX_FOREIGN_SERVERS) {
             let fdw_oid: u32 = get(row, "fdw_oid")?;
             let Some(index) = index_by_oid.get(&fdw_oid).copied() else {
                 continue;
@@ -286,6 +288,7 @@ pub async fn cluster_report(client: &Client) -> Result<ClusterReport, Diagnostic
         truncated_extensions,
         truncated_tablespaces,
         truncated_fdws,
+        truncated_foreign_servers,
         hba_access_restricted,
     }
     .bounded())

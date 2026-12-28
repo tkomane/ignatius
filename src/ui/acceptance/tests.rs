@@ -1499,6 +1499,7 @@ fn showcase_completion_catalog() -> crate::query::completion::CompletionCatalog 
                 ],
             ),
         ],
+        ..CompletionCatalog::default()
     }
 }
 

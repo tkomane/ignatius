@@ -224,3 +224,50 @@ fn no_limit_is_invented_when_the_server_did_not_give_one() {
     assert!(json["server_stats"].is_null(), "{json}");
     assert!(json["waiting_clients"].is_null(), "{json}");
 }
+
+#[test]
+fn truncated_pools_and_waiting_clients_are_disclosed_in_text_and_json() {
+    let report = PoolReport {
+        pools: vec![PgBouncerPool {
+            database: "app".to_owned(),
+            user: "svc".to_owned(),
+            pool_mode: "direct".to_owned(),
+            ..Default::default()
+        }],
+        waiting_clients: vec![ClientWaitMetric {
+            pid: 42,
+            database: "app".to_owned(),
+            user: "svc".to_owned(),
+            state: "active".to_owned(),
+            ..Default::default()
+        }],
+        truncated_pools: true,
+        truncated_waiting_clients: true,
+        ..Default::default()
+    };
+
+    let text = report.render_table(PoolSection::All);
+    assert!(text.contains("Pool list truncated at 1 entries"), "{text}");
+    assert!(
+        text.contains("Showing top 1 pools (truncated at catalog bound)."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Showing top 1 waiting clients (truncated at catalog bound)."),
+        "{text}"
+    );
+
+    let json: serde_json::Value = serde_json::from_str(&report.render_json()).expect("JSON");
+    assert_eq!(json["truncated_pools"], true);
+    assert_eq!(json["truncated_waiting_clients"], true);
+
+    let legacy_json = r#"{
+        "is_pgbouncer": false,
+        "server_stats": null,
+        "pools": [],
+        "waiting_clients": []
+    }"#;
+    let parsed: PoolReport = serde_json::from_str(legacy_json).expect("legacy json");
+    assert!(!parsed.truncated_pools);
+    assert!(!parsed.truncated_waiting_clients);
+}

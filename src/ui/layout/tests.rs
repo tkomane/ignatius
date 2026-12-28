@@ -670,6 +670,7 @@ fn completion_menu_is_cursor_adjacent_and_readable_in_ascii_mode() {
                 detail: None,
             }],
             relations: Vec::new(),
+            ..Default::default()
         },
         loaded_at: "2026-09-04 10:00:00 +02:00".into(),
     };
@@ -714,6 +715,7 @@ fn deferred_completion_shows_recovery_and_the_cached_choice_at_narrow_sizes() {
                 detail: None,
             }],
             relations: Vec::new(),
+            ..CompletionCatalog::default()
         },
         loaded_at: "previous snapshot".into(),
     };
@@ -2900,6 +2902,7 @@ fn object_context_is_quoted_and_catalogue_claims_are_bounded_by_a_match() {
                     data_type: "bigint".into(),
                 }],
             }],
+            ..Default::default()
         },
         loaded_at: "2026-09-04 12:00:00 +02:00".into(),
     };
@@ -5381,6 +5384,7 @@ fn the_completion_popup_never_recedes_the_editor_it_annotates() {
                 detail: None,
             }],
             relations: Vec::new(),
+            ..Default::default()
         },
         loaded_at: "2026-11-23 10:00:00 +02:00".into(),
     };

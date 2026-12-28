@@ -3159,6 +3159,7 @@ fn completion_catalog() -> crate::query::completion::CompletionCatalog {
                 data_type: "bigint".into(),
             }],
         }],
+        ..Default::default()
     }
 }
 
@@ -20391,6 +20392,7 @@ fn cluster_config_overlay_filters_tabs_and_inserts_reviewed_ddl() {
         truncated_extensions: false,
         truncated_tablespaces: false,
         truncated_fdws: false,
+        truncated_foreign_servers: false,
         hba_access_restricted: false,
     };
     let _ = update(
@@ -35709,6 +35711,163 @@ fn a_selected_schema_with_capitals_is_offered_in_quotes() {
 }
 
 #[test]
+fn maintenance_is_refused_on_read_only_sessions() {
+    use crate::ops::MaintenanceKind;
+
+    for (env, kind) in [
+        (Environment::Local, vacuum(false)),
+        (Environment::Local, vacuum(true)),
+        (Environment::Production, reindex(false)),
+        (
+            Environment::Production,
+            MaintenanceKind::Analyze { verbose: false },
+        ),
+        (
+            Environment::Local,
+            MaintenanceKind::Cluster { verbose: false },
+        ),
+    ] {
+        let mut model = maintenance_review_model(env, kind);
+        model.maintenance_ops.as_mut().unwrap().target =
+            crate::ops::MaintenanceTarget::Relation("public.orders".into());
+        let ConnectionState::Connected(info) = &mut model.connection else {
+            panic!("expected connected session");
+        };
+        info.read_only = true;
+
+        let blocker = maintenance_blocker(&model).expect("read-only session must block");
+        assert!(
+            blocker.contains("read-only") && blocker.contains("PostgreSQL runs maintenance"),
+            "unexpected blocker: {blocker}"
+        );
+
+        let effects = update(&mut model, Message::Action(Action::Activate));
+        assert!(
+            effects.is_empty(),
+            "read-only maintenance must send nothing, got {effects:?}"
+        );
+        assert!(
+            model.pending_operation.is_none(),
+            "read-only refusal must happen before production confirmation"
+        );
+        let ops = model.maintenance_ops.as_ref().expect("overlay stays open");
+        assert!(ops.run.is_none());
+        assert!(!ops.executing);
+        let status = ops.status_message.as_deref().expect("truthful status");
+        assert!(
+            status.contains("read-only") && status.contains("Nothing was sent."),
+            "unexpected status: {status}"
+        );
+    }
+
+    // Even if read-only is turned on after opening a production review, accepting
+    // the review still refuses before emitting ExecuteMaintenance.
+    let mut model = maintenance_review_model(Environment::Production, vacuum(true));
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(model.pending_operation.is_some());
+    if let ConnectionState::Connected(info) = &mut model.connection {
+        info.read_only = true;
+    }
+    type_import_name(&mut model, "review_db");
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(effects.is_empty(), "must not execute on read-only session");
+    let ops = model.maintenance_ops.as_ref().expect("overlay stays open");
+    assert!(ops.run.is_none());
+    assert!(
+        ops.status_message.as_deref().is_some_and(
+            |status| status.contains("read-only") && status.contains("Nothing was sent.")
+        )
+    );
+}
+
+#[test]
+fn connection_lost_clears_maintenance_state_and_rejects_late_replies() {
+    // 1. Active maintenance run on the user's session.
+    let mut model = maintenance_review_model(Environment::Local, vacuum(true));
+    let effects = update(&mut model, Message::Action(Action::Activate));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::ExecuteMaintenance { .. }]
+    ));
+    let ops_request = model.maintenance_ops_request;
+    let limits_request = model.maintenance_limits_request;
+    assert!(model.overlay_holds_session());
+    assert!(model.maintenance_ops.as_ref().unwrap().executing);
+
+    update(&mut model, Message::ConnectionLost);
+    assert!(
+        !model.overlay_holds_session(),
+        "disconnect must release the session hold"
+    );
+    let ops = model.maintenance_ops.as_ref().expect("overlay stays open");
+    assert!(ops.run.is_none());
+    assert!(!ops.executing);
+    assert_eq!(
+        ops.status_message.as_deref(),
+        Some("The connection ended during maintenance; its outcome is unknown.")
+    );
+    assert_ne!(model.maintenance_ops_request, ops_request);
+    assert_ne!(model.maintenance_limits_request, limits_request);
+
+    // Late limits and execution replies from the dropped connection are discarded.
+    update(
+        &mut model,
+        Message::MaintenanceLimitsLoaded {
+            request: limits_request,
+            result: Ok(crate::ops::MaintenanceLimits {
+                statement_timeout: "0".into(),
+                lock_timeout: "0".into(),
+                transaction_timeout: None,
+            }),
+        },
+    );
+    assert!(model.maintenance_ops.as_ref().unwrap().limits.is_none());
+
+    // 2. Non-run maintenance operation (e.g. progress/pubsub) in flight on disconnect.
+    let mut pubsub = connected();
+    update(&mut pubsub, Message::Action(Action::MaintenanceOps));
+    update(&mut pubsub, Message::Action(Action::Insert('3')));
+    let progress_effects = update(&mut pubsub, Message::Action(Action::Insert('r')));
+    let [Effect::LoadMaintenanceProgress { request: stale_req }] = progress_effects.as_slice()
+    else {
+        panic!("expected progress load, got {progress_effects:?}");
+    };
+    let stale_req = *stale_req;
+    assert!(pubsub.maintenance_ops.as_ref().unwrap().executing);
+
+    update(&mut pubsub, Message::ConnectionLost);
+    let ops = pubsub.maintenance_ops.as_ref().expect("overlay stays open");
+    assert!(
+        !ops.executing,
+        "in-flight progress/pubsub operation must not stay stuck executing"
+    );
+    assert!(
+        ops.status_message
+            .as_deref()
+            .is_some_and(|status| status.contains("connection ended"))
+    );
+    assert_ne!(pubsub.maintenance_ops_request, stale_req);
+
+    update(
+        &mut pubsub,
+        Message::MaintenanceProgressLoaded {
+            request: stale_req,
+            result: Box::new(Ok(Vec::new())),
+        },
+    );
+    assert!(
+        pubsub
+            .maintenance_ops
+            .as_ref()
+            .unwrap()
+            .status_message
+            .as_deref()
+            .is_some_and(|status| status.contains("connection ended")),
+        "stale progress reply must not overwrite disconnect status"
+    );
+}
+
+#[test]
 fn the_pubsub_screen_lists_the_channels_that_the_server_names() {
     let mut model = connected();
     let channels = |model: &Model| {
@@ -35761,4 +35920,230 @@ fn the_pubsub_screen_lists_the_channels_that_the_server_names() {
         assert_eq!(ops.status_message.as_deref(), Some(said));
         assert!(!ops.executing);
     }
+}
+
+#[test]
+fn switching_profile_clears_connection_overlays_and_rejects_stale_responses() {
+    use crate::app::model::{
+        ClusterConfigState, ConnectionPoolState, DataBrowserState, DataMaskingState, DataSyncState,
+        FindReplaceState, ImportWizardState, IndexAdvisorState, LintFindingsState,
+        LogicalReplicationState, MaintenanceOpsState, ParameterPrompt, PlanDiffState,
+        QueryBenchState, QueryPerformanceState, ResultAnalyticsState, RoutineRunnerState,
+        SchemaDiffState, SchemaSnapshotState, SnippetLibraryState, SyntheticSeedState,
+        WalObservabilityState,
+    };
+
+    let mut model = connected();
+    model.editor.set_text("SELECT 'keep my draft';");
+    model.sync_active_buffer_from_editor();
+
+    // Populate local, non-connection-scoped state that MUST survive profile switch.
+    model.snippet_library = Some(SnippetLibraryState::new());
+    model.lint_findings = Some(LintFindingsState::new(Vec::new()));
+    model.find_replace = Some(FindReplaceState::default());
+
+    // Populate all connection-scoped overlays.
+    model.parameter_prompt = Some(ParameterPrompt::new(
+        "SELECT :id".into(),
+        None,
+        vec!["id".into()],
+    ));
+    model.schema_diagram = Some(crate::app::model::SchemaDiagramState::new(
+        crate::diagram::SchemaGraph::default(),
+        true,
+    ));
+    model.server_activity = Some(crate::app::model::ServerActivityState::new(
+        crate::activity::ServerActivitySnapshot::default(),
+        true,
+    ));
+    model.security_audit = Some(crate::app::model::SecurityAuditState::new(
+        crate::audit::SecurityAuditSnapshot::default(),
+        true,
+    ));
+    model.schema_diff = Some(SchemaDiffState::new(
+        None,
+        "public".into(),
+        "staging".into(),
+        true,
+    ));
+    model.import_wizard = Some(ImportWizardState::new("public".into(), "orders".into()));
+    model.routine_runner = Some(RoutineRunnerState {
+        step: crate::app::model::RoutineRunnerStep::Routines,
+        routines: Vec::new(),
+        selected_routine_idx: 0,
+        args: BTreeMap::new(),
+        selected_arg_idx: 0,
+        arg_input: None,
+        rollback_savepoint: true,
+        last_result: None,
+        last_profile: None,
+        executing: false,
+        live_call: false,
+        cancelling: false,
+        status_message: None,
+        profile_scroll: 0,
+        filter: String::new(),
+    });
+    model.maintenance_ops = Some(MaintenanceOpsState::default());
+    model.query_performance = Some(QueryPerformanceState::default());
+    model.index_advisor = Some(IndexAdvisorState::default());
+    model.wal_observability = Some(WalObservabilityState::default());
+    model.connection_pool = Some(ConnectionPoolState::default());
+    model.data_masking = Some(DataMaskingState::default());
+    model.data_sync = Some(DataSyncState::default());
+    model.synthetic_seed = Some(SyntheticSeedState::default());
+    model.logical_replication = Some(LogicalReplicationState::default());
+    model.cluster_config = Some(ClusterConfigState::default());
+    model.data_browser = Some(DataBrowserState::new("public", "orders"));
+    model.plan_diff = Some(PlanDiffState::default());
+    model.result_analytics = Some(ResultAnalyticsState::from_result(&small_result()));
+    model.query_bench = Some(QueryBenchState::default());
+    model.schema_snapshot = Some(SchemaSnapshotState::default());
+
+    let old_schema_diagram_req = model.schema_diagram_request;
+    let old_server_activity_req = model.server_activity_request;
+    let old_security_audit_req = model.security_audit_request;
+    let old_schema_diff_req = model.schema_diff_request;
+    let old_import_wizard_req = model.import_wizard_request;
+    let old_routine_runner_req = model.routine_runner_request;
+    let old_maintenance_ops_req = model.maintenance_ops_request;
+    let old_maintenance_limits_req = model.maintenance_limits_request;
+    let old_query_performance_req = model.query_performance_request;
+    let old_index_advisor_req = model.index_advisor_request;
+    let old_wal_observability_req = model.wal_observability_request;
+    let old_connection_pool_req = model.connection_pool_request;
+    let old_data_masking_req = model.data_masking_request;
+    let old_data_sync_req = model.data_sync_request;
+    let old_synthetic_seed_req = model.synthetic_seed_request;
+    let old_logical_replication_req = model.logical_replication_request;
+    let old_cluster_config_req = model.cluster_config_request;
+    let old_data_browser_req = model.data_browser_request;
+    let old_plan_diff_req = model.plan_diff_request;
+    let old_query_bench_req = model.query_bench_request;
+    let old_schema_snapshot_req = model.schema_snapshot_request;
+
+    let effects = begin_connection(&mut model, Some("staging".into()));
+    assert_eq!(
+        effects,
+        vec![Effect::ConnectProfile {
+            profile: Some("staging".into()),
+        }]
+    );
+
+    // Every connection-scoped overlay is closed.
+    assert!(model.parameter_prompt.is_none());
+    assert!(model.schema_diagram.is_none());
+    assert!(model.server_activity.is_none());
+    assert!(model.security_audit.is_none());
+    assert!(model.schema_diff.is_none());
+    assert!(model.import_wizard.is_none());
+    assert!(model.routine_runner.is_none());
+    assert!(model.maintenance_ops.is_none());
+    assert!(model.query_performance.is_none());
+    assert!(model.index_advisor.is_none());
+    assert!(model.wal_observability.is_none());
+    assert!(model.connection_pool.is_none());
+    assert!(model.data_masking.is_none());
+    assert!(model.data_sync.is_none());
+    assert!(model.synthetic_seed.is_none());
+    assert!(model.logical_replication.is_none());
+    assert!(model.cluster_config.is_none());
+    assert!(model.data_browser.is_none());
+    assert!(model.plan_diff.is_none());
+    assert!(model.result_analytics.is_none());
+    assert!(model.query_bench.is_none());
+    assert!(model.schema_snapshot.is_none());
+
+    // Every connection-scoped request counter advanced.
+    assert_ne!(model.schema_diagram_request, old_schema_diagram_req);
+    assert_ne!(model.server_activity_request, old_server_activity_req);
+    assert_ne!(model.security_audit_request, old_security_audit_req);
+    assert_ne!(model.schema_diff_request, old_schema_diff_req);
+    assert_ne!(model.import_wizard_request, old_import_wizard_req);
+    assert_ne!(model.routine_runner_request, old_routine_runner_req);
+    assert_ne!(model.maintenance_ops_request, old_maintenance_ops_req);
+    assert_ne!(model.maintenance_limits_request, old_maintenance_limits_req);
+    assert_ne!(model.query_performance_request, old_query_performance_req);
+    assert_ne!(model.index_advisor_request, old_index_advisor_req);
+    assert_ne!(model.wal_observability_request, old_wal_observability_req);
+    assert_ne!(model.connection_pool_request, old_connection_pool_req);
+    assert_ne!(model.data_masking_request, old_data_masking_req);
+    assert_ne!(model.data_sync_request, old_data_sync_req);
+    assert_ne!(model.synthetic_seed_request, old_synthetic_seed_req);
+    assert_ne!(
+        model.logical_replication_request,
+        old_logical_replication_req
+    );
+    assert_ne!(model.cluster_config_request, old_cluster_config_req);
+    assert_ne!(model.data_browser_request, old_data_browser_req);
+    assert_ne!(model.plan_diff_request, old_plan_diff_req);
+    assert_ne!(model.query_bench_request, old_query_bench_req);
+    assert_ne!(model.schema_snapshot_request, old_schema_snapshot_req);
+
+    // Local drafts and non-connection overlays survive untouched.
+    assert_eq!(model.editor.text(), "SELECT 'keep my draft';");
+    assert_eq!(
+        model.buffers.active_editor().text(),
+        "SELECT 'keep my draft';"
+    );
+    assert!(model.snippet_library.is_some());
+    assert!(model.lint_findings.is_some());
+    assert!(model.find_replace.is_some());
+
+    // Reopen overlays on the new connection and verify stale responses from the
+    // previous connection are discarded.
+    model.data_browser = Some(DataBrowserState::new("public", "accounts"));
+    model.data_browser.as_mut().unwrap().loading = true;
+    update(
+        &mut model,
+        Message::BrowsePageLoaded {
+            request: old_data_browser_req,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                "stale error from previous DB",
+                "browsing data",
+            ))),
+        },
+    );
+    let browser = model.data_browser.as_ref().unwrap();
+    assert!(browser.loading, "stale response must be ignored");
+    assert!(browser.status_message.is_none());
+
+    model.query_performance = Some(QueryPerformanceState {
+        loading: true,
+        ..QueryPerformanceState::default()
+    });
+    update(
+        &mut model,
+        Message::QueryPerformanceLoaded {
+            request: old_query_performance_req,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                "stale perf error",
+                "loading performance",
+            ))),
+        },
+    );
+    let perf = model.query_performance.as_ref().unwrap();
+    assert!(perf.loading, "stale response must be ignored");
+    assert!(perf.status_message.is_none());
+
+    model.cluster_config = Some(ClusterConfigState {
+        loading: true,
+        ..ClusterConfigState::default()
+    });
+    update(
+        &mut model,
+        Message::ClusterConfigLoaded {
+            request: old_cluster_config_req,
+            result: Box::new(Err(Diagnostic::new(
+                DiagnosticKind::Query,
+                "stale cluster error",
+                "loading cluster config",
+            ))),
+        },
+    );
+    let cluster = model.cluster_config.as_ref().unwrap();
+    assert!(cluster.loading, "stale response must be ignored");
+    assert!(cluster.status_message.is_none());
 }

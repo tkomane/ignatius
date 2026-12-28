@@ -8,6 +8,25 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The maintenance runner says that the session is read-only and starts nothing there.
+- Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.
+- Improved: Saving the history, recovery copies, exports, saved queries and snippets no longer holds up typing. A quit waits until the files that you asked for are written, and up to two seconds for the history. When such a file fails after the quit, the message is on stderr.
+- Security: `ignatius runbook --allow-writes` ran write, DDL and destructive cells on a production-classified target without asking. It now also needs `--confirm-production`, and is refused before it connects. **A script that relies on this** gets exit `2` until it passes the flag.
+- Security: `ignatius profile-routine` needs `--confirm-production` on a production-classified target, because it calls the routine once, and rollback does not undo everything. **Scripts need the flag too.**
+- Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
+- Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
+- Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
+- Fixed: `partition`, `growth`, `diagram` and `audit` match a schema name exactly. With `App` and `app` in one database they mixed the two. **A script that writes the name in another case**, such as `--schema PUBLIC`, now gets exit `2`.
+- Fixed: These four commands refuse a schema that does not exist. They gave an empty report with exit `0`, so a check in CI passed without checking anything.
+- Fixed: `diagram` no longer draws a one-to-one relation from an invalid unique index, and does not mark a column as unique for a partial one.
+- Fixed: `docs` keeps every foreign key of a column that has several, reads quoted names with a dot, and removes characters that reverse the reading direction from Markdown and Mermaid. `references` in its JSON then lists the targets with a comma between them, and quotes a name that needs it.
+- Fixed: `wal-stats`, `pool-stats` and `cluster` say when they show only the first databases, pools, waiting clients or foreign servers. Their JSON has `truncated_databases`, `truncated_pools`, `truncated_waiting_clients` and `truncated_foreign_servers`, and the screens show `50+`.
+- Improved: Completion reads at most 25,000 relations and functions together, relations first, and 100,000 columns. The workbench and plain mode say so when the database has more.
+- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
+- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
+- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 - Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
 - Improved: Reviews break lines between words, and their keys look like the keys elsewhere.
 - Improved: First-run setup says everywhere that `Esc` writes the defaults, and no longer lists the keys of its last step twice.
@@ -16,16 +35,6 @@ source can generate user-facing notes.
 - Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
 - Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
 - Improved: Row numbers with several digits and error messages have space at the left.
-- Security: `ignatius runbook --allow-writes` ran write, DDL and destructive cells on a production-classified target without asking. It now also needs `--confirm-production`, and is refused before it connects. **A script that relies on this** gets exit `2` until it passes the flag.
-- Security: `ignatius profile-routine` needs `--confirm-production` on a production-classified target, because it calls the routine once, and rollback does not undo everything. **Scripts need the flag too.**
-- Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
-- Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
-- Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
-- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
-- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
-- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
-- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
-- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 
 ## [0.1.0-rc.3]
 

@@ -61,6 +61,7 @@ fn connection_lost_cleanup(model: &mut Model) {
     if let Some(bench) = &mut model.query_bench
         && bench.loading
     {
+        model.query_bench_request = model.query_bench_request.wrapping_add(1);
         bench.loading = false;
         bench.cancelling = false;
         bench.queued_candidate = None;
@@ -6995,6 +6996,11 @@ fn maintenance_blocker(model: &Model) -> Option<&'static str> {
         || model.overlay_holds_session()
     {
         return Some("the query connection is busy");
+    }
+    if model.connection.info().is_some_and(|info| info.read_only) {
+        return Some(
+            "this session is read-only; PostgreSQL runs maintenance even on read-only sessions",
+        );
     }
     matches!(
         model.transaction,
@@ -18328,6 +18334,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     clear_error_location(model);
     model.password_prompt = None;
     model.pending_run = None;
+    model.parameter_prompt = None;
     model.pending_plan = None;
     model.pending_copy = None;
     model.update_lookup = None;
@@ -18342,10 +18349,47 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.inspector = None;
     model.definition = None;
     model.schema_diagram = None;
+    model.schema_diagram_request = model.schema_diagram_request.wrapping_add(1);
     model.server_activity = None;
+    model.server_activity_request = model.server_activity_request.wrapping_add(1);
     model.security_audit = None;
+    model.security_audit_request = model.security_audit_request.wrapping_add(1);
+    model.schema_diff = None;
+    model.schema_diff_request = model.schema_diff_request.wrapping_add(1);
+    model.import_wizard = None;
+    model.import_wizard_request = model.import_wizard_request.wrapping_add(1);
+    model.routine_runner = None;
+    model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
+    model.maintenance_ops = None;
+    model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
+    model.maintenance_limits_request = model.maintenance_limits_request.wrapping_add(1);
+    model.query_performance = None;
+    model.query_performance_request = model.query_performance_request.wrapping_add(1);
+    model.index_advisor = None;
+    model.index_advisor_request = model.index_advisor_request.wrapping_add(1);
+    model.wal_observability = None;
+    model.wal_observability_request = model.wal_observability_request.wrapping_add(1);
+    model.connection_pool = None;
+    model.connection_pool_request = model.connection_pool_request.wrapping_add(1);
+    model.data_masking = None;
+    model.data_masking_request = model.data_masking_request.wrapping_add(1);
+    model.data_sync = None;
+    model.data_sync_request = model.data_sync_request.wrapping_add(1);
+    model.synthetic_seed = None;
+    model.synthetic_seed_request = model.synthetic_seed_request.wrapping_add(1);
+    model.logical_replication = None;
+    model.logical_replication_request = model.logical_replication_request.wrapping_add(1);
+    model.cluster_config = None;
+    model.cluster_config_request = model.cluster_config_request.wrapping_add(1);
+    model.data_browser = None;
+    model.data_browser_request = model.data_browser_request.wrapping_add(1);
+    model.plan_diff = None;
+    model.plan_diff_request = model.plan_diff_request.wrapping_add(1);
+    model.result_analytics = None;
     model.query_bench = None;
     model.query_bench_request = model.query_bench_request.wrapping_add(1);
+    model.schema_snapshot = None;
+    model.schema_snapshot_request = model.schema_snapshot_request.wrapping_add(1);
     model.pending_dependencies = None;
     model.connection_details = false;
     model.result_filter.clear();

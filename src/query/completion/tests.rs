@@ -46,6 +46,7 @@ fn catalog() -> CompletionCatalog {
                 },
             ],
         }],
+        ..CompletionCatalog::default()
     }
 }
 
@@ -264,6 +265,7 @@ fn explicit_column_binding_obeys_case_in_every_part_of_the_relation() {
             }],
         })
         .collect(),
+        ..CompletionCatalog::default()
     };
 
     for (reference, expected) in [
@@ -666,6 +668,7 @@ fn join_catalog() -> CompletionCatalog {
             })
             .collect(),
         relations: relations.to_vec(),
+        ..CompletionCatalog::default()
     }
 }
 

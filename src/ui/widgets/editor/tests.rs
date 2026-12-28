@@ -2001,6 +2001,7 @@ fn completion_footer_uses_concise_catalog_freshness_without_truncating_year() {
                 detail: None,
             }],
             relations: Vec::new(),
+            truncated: false,
         },
         loaded_at: "2026-12-28 09:45:12 +00:00".into(),
     };
