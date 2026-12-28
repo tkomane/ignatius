@@ -671,6 +671,8 @@ pub fn run(
         write_plain_unattributed(err, &execution.notice_report)?;
         crate::cli::write_notice_counts(err, execution.notice_report.counts)
             .map_err(crate::cli::io_diagnostic)?;
+        crate::cli::write_left_behind(err, &execution.notice_report)
+            .map_err(crate::cli::io_diagnostic)?;
         if let Some(error) = &execution.error {
             write!(err, "{}", error.render_plain(true)).ok();
             write_error_location(err, &sql, error, parameters.is_some());

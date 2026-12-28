@@ -2038,12 +2038,20 @@ fn write_query_execution(
             status["source"] = "client".into();
             status["notice_report"] = execution.notice_report.to_json();
         }
+        if let Some(warning) = &execution.notice_report.left_behind {
+            if status.get("kind").is_none() {
+                status["kind"] = "shared_session".into();
+                status["source"] = "client".into();
+            }
+            status["shared_session_warning"] = warning.as_str().into();
+        }
         if status.get("kind").is_some() {
             writeln!(err, "{status}").map_err(io_diagnostic)?;
         }
     } else {
         write_server_notices(err, notices).map_err(io_diagnostic)?;
         write_notice_counts(err, execution.notice_report.counts).map_err(io_diagnostic)?;
+        write_left_behind(err, &execution.notice_report).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
@@ -2131,12 +2139,27 @@ fn write_query_failure(
         if !notices.is_empty() {
             value["notices"] = notices_json(&notices);
         }
+        if let Some(warning) = &report.left_behind {
+            value["shared_session_warning"] = warning.as_str().into();
+        }
         writeln!(err, "{value}").map_err(io_diagnostic)?;
         Ok(diagnostic.exit_code())
     } else {
         write_server_notices(err, notices).map_err(io_diagnostic)?;
         write_notice_counts(err, report.counts).map_err(io_diagnostic)?;
+        write_left_behind(err, report).map_err(io_diagnostic)?;
         Err(diagnostic)
+    }
+}
+
+/// Warns of what the SQL left on a server session that other clients get too.
+pub(crate) fn write_left_behind(
+    err: &mut impl Write,
+    report: &crate::query::result::NoticeReport,
+) -> std::io::Result<()> {
+    match &report.left_behind {
+        Some(warning) => writeln!(err, "Warning: {warning}"),
+        None => Ok(()),
     }
 }
 
@@ -9848,6 +9871,7 @@ fn run_analytics(
         },
     )?;
 
+    write_left_behind(err, &execution.notice_report).map_err(io_diagnostic)?;
     let result_set = extract_analytics_result_set(execution)?;
 
     match args.format {
@@ -10788,7 +10812,11 @@ async fn execute_runbook_live(
         let job = JobId((cell.index + 1) as u64);
         let execution = session.execute(&cell.sql, row_cap, job).await;
         let duration_ms = u64::try_from(execution.elapsed.as_millis()).unwrap_or(u64::MAX);
-        let record = evaluate_runbook_cell_execution(cell, &execution, duration_ms);
+        let mut record = evaluate_runbook_cell_execution(cell, &execution, duration_ms);
+        if let Some(warning) = &execution.notice_report.left_behind {
+            let before = record.message.map_or_else(String::new, |said| said + "; ");
+            record.message = Some(format!("{before}warning: {warning}"));
+        }
 
         // A statement timeout ends a cell in the same way, and the next one runs.
         cancelled |= execution.status == ExecutionStatus::Cancelled && cancellation.is_cancelled();

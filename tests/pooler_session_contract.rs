@@ -344,3 +344,126 @@ fn a_session_of_ones_own_can_be_changed_and_keeps_the_change() {
         }
     });
 }
+
+/// Runs SQL as it is typed, and returns the client's warning about it.
+async fn warning(session: &Session, sql: &str) -> Option<String> {
+    let execution = session.execute(sql, 10, JobId(9901)).await;
+    assert_eq!(
+        execution.status,
+        ExecutionStatus::Succeeded,
+        "{sql}: {execution:?}"
+    );
+    execution.notice_report.left_behind
+}
+
+/// Typed SQL, and what the warning about it has to name.
+const TYPED: &[(&str, &str)] = &[
+    ("SET work_mem = '7MB'", "work_mem"),
+    ("BEGIN; SET lock_timeout = '7s'; COMMIT", "lock_timeout"),
+    ("SELECT set_config('jit', 'off', false)", "jit"),
+    ("SET ROLE pg_monitor", "the role"),
+    ("LISTEN typed_channel", "the subscription"),
+    ("SELECT pg_advisory_lock(4711)", "an advisory lock"),
+    ("RESET work_mem", "work_mem"),
+];
+
+#[test]
+fn typed_sql_that_reaches_another_client_of_the_proxy_is_warned_about() {
+    let uri = uri_or_skip!();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let target = pooled(&uri, 1, Lends::Transaction);
+        let ours = open(&target, Duration::ZERO).await;
+        let other = open(&target, Duration::ZERO).await;
+        for (sql, named) in TYPED {
+            let before = run(&other, LEFT_BEHIND).await;
+            let said = warning(&ours, sql).await.unwrap_or_default();
+            assert!(said.starts_with(named), "{sql}: {said}");
+            assert!(said.contains("can reach other clients"), "{sql}: {said}");
+            // And it is true.
+            assert_ne!(run(&other, LEFT_BEHIND).await, before, "{sql}");
+        }
+        // Said once, not with every statement after it.
+        assert_eq!(warning(&ours, "SELECT 1").await, None);
+
+        // It happened, whatever came after it.
+        let failed = ours
+            .execute("SET geqo = off; SELECT 1 / 0", 10, JobId(9902))
+            .await;
+        assert_eq!(failed.status, ExecutionStatus::Failed);
+        let said = failed.notice_report.left_behind.unwrap_or_default();
+        assert!(said.starts_with("geqo can reach"), "{said}");
+    });
+}
+
+#[test]
+fn typed_sql_that_reaches_nobody_is_not_warned_about() {
+    let uri = uri_or_skip!();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        for target in [target(&uri), pooled(&uri, 4, Lends::Connection)] {
+            let ours = open(&target, Duration::ZERO).await;
+            for (sql, _) in TYPED {
+                assert_eq!(warning(&ours, sql).await, None, "{sql}");
+            }
+        }
+
+        let shared = pooled(&uri, 1, Lends::Transaction);
+        let ours = open(&shared, Duration::ZERO).await;
+        let before = run(&ours, LEFT_BEHIND).await;
+        for sql in [
+            "BEGIN; SET LOCAL work_mem = '7MB'; COMMIT",
+            "BEGIN; SET work_mem = '7MB'; ROLLBACK",
+            "BEGIN; SET work_mem = '7MB'; RESET work_mem; COMMIT",
+            "BEGIN; CREATE TEMP TABLE t (a int) ON COMMIT DROP; COMMIT",
+            "SELECT pg_advisory_xact_lock(4711)",
+        ] {
+            assert_eq!(warning(&ours, sql).await, None, "{sql}");
+        }
+        assert_eq!(run(&ours, LEFT_BEHIND).await, before);
+
+        let keeping = pooled(&uri, 1, Lends::TransactionKeeping(&["TimeZone"]));
+        let ours = open(&keeping, Duration::ZERO).await;
+        assert_eq!(warning(&ours, "SET TimeZone = 'Asia/Tokyo'").await, None);
+        let said = warning(&ours, "SET TimeZone = 'GMT'; SET work_mem = '7MB'").await;
+        let said = said.unwrap_or_default();
+        assert!(said.starts_with("work_mem can reach"), "{said}");
+    });
+}
+
+/// The end of the transaction decides, also when it is sent on its own.
+#[test]
+fn an_open_transaction_is_warned_about_when_it_commits() {
+    let uri = uri_or_skip!();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let target = pooled(&uri, 2, Lends::Transaction);
+        let ours = open(&target, Duration::ZERO).await;
+        for (end, warns) in [("ROLLBACK", false), ("COMMIT", true)] {
+            assert_eq!(warning(&ours, "BEGIN").await, None);
+            assert_eq!(warning(&ours, "SET work_mem = '7MB'").await, None);
+            assert_eq!(warning(&ours, end).await.is_some(), warns, "{end}");
+        }
+    });
+}
+
+/// The only server session is busy again before the proxy could be asked.
+#[test]
+fn a_warning_that_could_not_be_checked_says_so() {
+    let uri = uri_or_skip!();
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let target = pooled(&uri, 1, Lends::Transaction);
+        let ours = open(&target, Duration::ZERO).await;
+        let busy = open(&target, Duration::ZERO).await;
+        let hold = async {
+            // Waits for the SET, then keeps the session for longer than the check.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            run(&busy, "SELECT pg_sleep(7)").await;
+        };
+        let set = warning(&ours, "SET work_mem = '7MB'; SELECT pg_sleep(1)");
+        let (said, ()) = tokio::join!(set, hold);
+        let said = said.unwrap_or_default();
+        assert!(said.starts_with("work_mem may reach"), "{said}");
+    });
+}

@@ -17,6 +17,7 @@ pub mod outline;
 pub mod parameters;
 pub mod plan;
 pub mod result;
+pub(crate) mod session_state;
 pub mod statement_ops;
 pub mod tx;
 pub mod update;
