@@ -265,6 +265,42 @@ pub enum MetadataPayload {
     },
 }
 
+/// Cached flattened projection of [`ObjectTree::roots`] and
+/// [`ObjectTree::filter`].
+///
+/// Because `roots` and `filter` are public fields mutated directly by callers,
+/// cache hits are verified in-place with zero allocations against the live tree
+/// before reuse. Internal mutators also clear the slot lock-free via
+/// `get_mut()`.
+struct RowsCache {
+    filter_raw: String,
+    filter_lower: String,
+    rows: Vec<TreeRow>,
+}
+
+#[derive(Default)]
+struct RowsCacheSlot(std::sync::Mutex<Option<RowsCache>>);
+
+impl Clone for RowsCacheSlot {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for RowsCacheSlot {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RowsCacheSlot {}
+
+impl std::fmt::Debug for RowsCacheSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RowsCacheSlot").finish_non_exhaustive()
+    }
+}
+
 /// The object tree and its selection.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObjectTree {
@@ -284,9 +320,17 @@ pub struct ObjectTree {
     pub error: Option<Diagnostic>,
     /// Counter handing out request identities.
     next_request: u64,
+    /// Self-validating cache of flattened rows.
+    rows_cache: RowsCacheSlot,
 }
 
 impl ObjectTree {
+    fn invalidate_rows_cache(&mut self) {
+        if let Ok(slot) = self.rows_cache.0.get_mut() {
+            *slot = None;
+        }
+    }
+
     /// Clears server-derived state while preserving the request counter.
     ///
     /// A connection switch can leave a metadata task in flight. Keeping the
@@ -300,6 +344,7 @@ impl ObjectTree {
         self.loading = false;
         self.error = None;
         self.next_request = self.next_request.wrapping_add(1).max(1);
+        self.invalidate_rows_cache();
     }
 
     /// Hands out the next request identity.
@@ -326,6 +371,7 @@ impl ObjectTree {
         self.loading = false;
         self.error = None;
         self.selected = 0;
+        self.invalidate_rows_cache();
     }
 
     /// Records a failure to load the tree.
@@ -357,28 +403,55 @@ impl ObjectTree {
         Some(node)
     }
 
+    fn with_rows<R>(&self, f: impl FnOnce(&[TreeRow]) -> R) -> R {
+        let filter_raw = self.filter.trim();
+        let mut guard = self
+            .rows_cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache_valid = guard
+            .as_ref()
+            .is_some_and(|cache| cache_matches(self, filter_raw, cache));
+        if !cache_valid {
+            let filter_lower = filter_raw.to_ascii_lowercase();
+            let mut rows = Vec::new();
+            let mut path = Vec::new();
+            for (index, node) in self.roots.iter().enumerate() {
+                path.push(index);
+                collect_rows(node, &mut path, 0, &filter_lower, &mut rows);
+                path.pop();
+            }
+            *guard = Some(RowsCache {
+                filter_raw: filter_raw.to_owned(),
+                filter_lower,
+                rows,
+            });
+        }
+        let rows = guard
+            .as_ref()
+            .map_or(&[][..], |cache| cache.rows.as_slice());
+        f(rows)
+    }
+
     /// The rows to draw, in order, honouring expansion and the filter.
     #[must_use]
     pub fn rows(&self) -> Vec<TreeRow> {
-        let mut rows = Vec::new();
-        let filter = self.filter.trim().to_ascii_lowercase();
-        for (index, node) in self.roots.iter().enumerate() {
-            collect_rows(node, vec![index], 0, &filter, &mut rows);
-        }
-        rows
+        self.with_rows(<[TreeRow]>::to_vec)
     }
 
     /// The currently selected row, if any.
     #[must_use]
     pub fn selected_row(&self) -> Option<TreeRow> {
-        let rows = self.rows();
-        rows.get(self.selected.min(rows.len().saturating_sub(1)))
-            .cloned()
+        self.with_rows(|rows| {
+            rows.get(self.selected.min(rows.len().saturating_sub(1)))
+                .cloned()
+        })
     }
 
     /// Moves the selection, clamped to the visible rows.
     pub fn move_selection(&mut self, delta: isize) {
-        let count = self.rows().len();
+        let count = self.with_rows(<[TreeRow]>::len);
         if count == 0 {
             self.selected = 0;
             return;
@@ -397,17 +470,19 @@ impl ObjectTree {
         if !row.expandable {
             return None;
         }
-        let path = row.path.clone();
+        let path = row.path;
         let query = self.query_for(&path)?;
 
         let request = self.allocate_request();
         let node = self.node_mut(&path)?;
         node.expanded = true;
         if node.loaded || node.pending.is_some() {
+            self.invalidate_rows_cache();
             return None;
         }
         node.pending = Some(request);
         node.children.clear();
+        self.invalidate_rows_cache();
         Some((request, path, query))
     }
 
@@ -416,16 +491,17 @@ impl ObjectTree {
         let Some(row) = self.selected_row() else {
             return;
         };
-        let path = row.path.clone();
+        let path = row.path;
         if row.expanded {
             if let Some(node) = self.node_mut(&path) {
                 node.expanded = false;
+                self.invalidate_rows_cache();
             }
             return;
         }
         if path.len() > 1 {
             let parent = &path[..path.len() - 1];
-            if let Some(index) = self.rows().iter().position(|r| r.path == parent) {
+            if let Some(index) = self.with_rows(|rows| rows.iter().position(|r| r.path == parent)) {
                 self.selected = index;
             }
         }
@@ -446,9 +522,10 @@ impl ObjectTree {
         for root in &mut self.roots {
             collapsed += collapse_node_recursive(root);
         }
+        self.invalidate_rows_cache();
         // A filter hides roots, so a root's index is not its row.
         self.selected = selected_root
-            .and_then(|root| self.rows().iter().position(|row| row.path == [root]))
+            .and_then(|root| self.with_rows(|rows| rows.iter().position(|row| row.path == [root])))
             .unwrap_or(0);
         collapsed
     }
@@ -462,16 +539,18 @@ impl ObjectTree {
         let selected_path = self.selected_row().map(|row| row.path);
         self.filter.clear();
         self.filtering = false;
-        let rows = self.rows();
-        self.selected = selected_path
-            .as_deref()
-            .and_then(|path| {
-                (1..=path.len())
-                    .rev()
-                    .find_map(|len| rows.iter().position(|row| row.path == path[..len]))
-            })
-            .unwrap_or(0)
-            .min(rows.len().saturating_sub(1));
+        self.invalidate_rows_cache();
+        self.selected = self.with_rows(|rows| {
+            selected_path
+                .as_deref()
+                .and_then(|path| {
+                    (1..=path.len())
+                        .rev()
+                        .find_map(|len| rows.iter().position(|row| row.path == path[..len]))
+                })
+                .unwrap_or(0)
+                .min(rows.len().saturating_sub(1))
+        });
         true
     }
 
@@ -516,6 +595,7 @@ impl ObjectTree {
             node.children
                 .push(Node::new(NodeKind::Message("nothing here".to_owned())));
         }
+        self.invalidate_rows_cache();
         true
     }
 
@@ -530,6 +610,7 @@ impl ObjectTree {
         node.pending = None;
         node.loaded = true;
         node.children = vec![Node::new(NodeKind::Message(reason.to_owned()))];
+        self.invalidate_rows_cache();
         true
     }
 
@@ -546,6 +627,7 @@ impl ObjectTree {
             .into_iter()
             .map(|line| Node::new(NodeKind::Message(line.to_owned())))
             .collect();
+            self.invalidate_rows_cache();
         }
     }
 
@@ -582,6 +664,7 @@ impl ObjectTree {
             node.children = vec![Node::new(NodeKind::Message(
                 "no permission to use this schema".to_owned(),
             ))];
+            self.invalidate_rows_cache();
             return true;
         }
         let schema = summary.name.clone();
@@ -605,6 +688,7 @@ impl ObjectTree {
         } else {
             groups
         };
+        self.invalidate_rows_cache();
         true
     }
 
@@ -655,34 +739,217 @@ impl ObjectTree {
     }
 }
 
-/// Flattens a node and its visible descendants.
-fn collect_rows(node: &Node, path: NodePath, depth: usize, filter: &str, rows: &mut Vec<TreeRow>) {
-    let label = node.label();
-    let matches = filter.is_empty() || label.to_ascii_lowercase().contains(filter);
+fn node_to_row(node: &Node, path: &[usize], depth: usize) -> TreeRow {
+    TreeRow {
+        depth,
+        label: node.label(),
+        detail: node.detail(),
+        row_kind: node.row_kind(),
+        expandable: node.is_expandable(),
+        expanded: node.expanded,
+        loading: node.pending.is_some(),
+        path: path.to_vec(),
+    }
+}
 
-    let mut child_rows = Vec::new();
-    if node.expanded || !filter.is_empty() {
+/// Flattens a node and its visible descendants without per-node temporary
+/// child vectors or path clones for skipped subtrees.
+fn collect_rows(
+    node: &Node,
+    path: &mut Vec<usize>,
+    depth: usize,
+    filter: &str,
+    rows: &mut Vec<TreeRow>,
+) {
+    let matches = filter.is_empty() || node_label_contains_ascii_icase(&node.kind, filter);
+    if matches {
+        rows.push(node_to_row(node, path, depth));
+        if node.expanded || !filter.is_empty() {
+            for (index, child) in node.children.iter().enumerate() {
+                path.push(index);
+                collect_rows(child, path, depth + 1, filter, rows);
+                path.pop();
+            }
+        }
+    } else if !filter.is_empty() {
+        let insert_at = rows.len();
         for (index, child) in node.children.iter().enumerate() {
-            let mut child_path = path.clone();
-            child_path.push(index);
-            collect_rows(child, child_path, depth + 1, filter, &mut child_rows);
+            path.push(index);
+            collect_rows(child, path, depth + 1, filter, rows);
+            path.pop();
+        }
+        // A node is shown when something beneath it matches, keeping a filtered
+        // tree navigable instead of showing orphaned leaves.
+        if rows.len() > insert_at {
+            rows.insert(insert_at, node_to_row(node, path, depth));
         }
     }
+}
 
-    // A node is shown when it matches, or when something beneath it does. That
-    // keeps a filtered tree navigable instead of showing orphaned leaves.
-    if matches || !child_rows.is_empty() {
-        rows.push(TreeRow {
-            depth,
-            label,
-            detail: node.detail(),
-            row_kind: node.row_kind(),
-            expandable: node.is_expandable(),
-            expanded: node.expanded,
-            loading: node.pending.is_some(),
-            path,
-        });
-        rows.append(&mut child_rows);
+fn cache_matches(tree: &ObjectTree, filter_raw: &str, cache: &RowsCache) -> bool {
+    if cache.filter_raw != filter_raw {
+        return false;
+    }
+    let mut path = Vec::new();
+    let mut cursor = 0usize;
+    for (index, node) in tree.roots.iter().enumerate() {
+        path.push(index);
+        let ok = subtree_matches_cached(
+            node,
+            &mut path,
+            0,
+            &cache.filter_lower,
+            &cache.rows,
+            &mut cursor,
+        );
+        path.pop();
+        if ok.is_none() {
+            return false;
+        }
+    }
+    cursor == cache.rows.len()
+}
+
+fn subtree_matches_cached(
+    node: &Node,
+    path: &mut Vec<usize>,
+    depth: usize,
+    filter_lower: &str,
+    rows: &[TreeRow],
+    cursor: &mut usize,
+) -> Option<bool> {
+    if filter_lower.is_empty() {
+        let row = rows.get(*cursor)?;
+        if !node_matches_row(node, path, depth, row) {
+            return None;
+        }
+        *cursor += 1;
+        if node.expanded {
+            for (index, child) in node.children.iter().enumerate() {
+                path.push(index);
+                let ok = subtree_matches_cached(child, path, depth + 1, filter_lower, rows, cursor);
+                path.pop();
+                ok?;
+            }
+        }
+        return Some(true);
+    }
+
+    let label_hit = node_label_contains_ascii_icase(&node.kind, filter_lower);
+    let self_in_cache = rows
+        .get(*cursor)
+        .is_some_and(|row| node_matches_row(node, path, depth, row));
+    if label_hit && !self_in_cache {
+        return None;
+    }
+    if self_in_cache {
+        *cursor += 1;
+    }
+    let mut child_hit = false;
+    for (index, child) in node.children.iter().enumerate() {
+        path.push(index);
+        let ok = subtree_matches_cached(child, path, depth + 1, filter_lower, rows, cursor);
+        path.pop();
+        child_hit |= ok?;
+    }
+    let should_be_shown = label_hit || child_hit;
+    (should_be_shown == self_in_cache).then_some(should_be_shown)
+}
+
+fn node_matches_row(node: &Node, path: &[usize], depth: usize, row: &TreeRow) -> bool {
+    row.depth == depth
+        && row.expanded == node.expanded
+        && row.loading == node.pending.is_some()
+        && row.expandable == node.is_expandable()
+        && row.path == path
+        && row.row_kind == node.row_kind()
+        && label_matches(&node.kind, &row.label)
+        && detail_matches(&node.kind, row.detail.as_deref())
+}
+
+fn label_matches(kind: &NodeKind, label: &str) -> bool {
+    match kind {
+        NodeKind::Schema(summary) => label == summary.name,
+        NodeKind::Group { kind, count, .. } => label
+            .strip_prefix(kind.plural())
+            .and_then(|rest| rest.strip_prefix(" ("))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|digits| digits.parse::<i64>().ok() == Some(*count)),
+        NodeKind::Object(object) => label == object.name,
+        NodeKind::Column(column) => label == column.name,
+        NodeKind::Extensions => label == "extensions",
+        NodeKind::Message(text) => label == text,
+    }
+}
+
+fn detail_matches(kind: &NodeKind, detail: Option<&str>) -> bool {
+    match kind {
+        NodeKind::Schema(summary) => {
+            if summary.usable {
+                detail.is_none()
+            } else {
+                detail == Some("no permission")
+            }
+        }
+        NodeKind::Group { .. } | NodeKind::Message(_) | NodeKind::Extensions => detail.is_none(),
+        NodeKind::Object(object) => {
+            if object.readable {
+                detail == object.detail.as_deref()
+            } else {
+                detail == Some("not readable")
+            }
+        }
+        NodeKind::Column(column) => {
+            let Some(detail) = detail else {
+                return false;
+            };
+            let Some(rest) = detail.strip_prefix(&column.data_type) else {
+                return false;
+            };
+            if column.primary_key {
+                rest == ", primary key"
+            } else if !column.nullable {
+                rest == ", not null"
+            } else {
+                rest.is_empty()
+            }
+        }
+    }
+}
+
+fn contains_ascii_icase(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    let n = lower_needle.as_bytes();
+    h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn node_label_contains_ascii_icase(kind: &NodeKind, lower_filter: &str) -> bool {
+    match kind {
+        NodeKind::Schema(summary) => contains_ascii_icase(&summary.name, lower_filter),
+        NodeKind::Group { kind, count, .. } => {
+            use std::io::Write;
+            let mut count_buf = [0u8; 24];
+            let mut cursor = std::io::Cursor::new(&mut count_buf[..]);
+            let _ = write!(cursor, " ({count})");
+            let count_len = cursor.position() as usize;
+            let count_str = std::str::from_utf8(&count_buf[..count_len]).unwrap_or("");
+            let plural = kind.plural();
+            if contains_ascii_icase(plural, lower_filter)
+                || contains_ascii_icase(count_str, lower_filter)
+            {
+                return true;
+            }
+            // Match across the boundary between `plural` and ` ({count})`.
+            let full = format!("{plural}{count_str}");
+            contains_ascii_icase(&full, lower_filter)
+        }
+        NodeKind::Object(object) => contains_ascii_icase(&object.name, lower_filter),
+        NodeKind::Column(column) => contains_ascii_icase(&column.name, lower_filter),
+        NodeKind::Extensions => contains_ascii_icase("extensions", lower_filter),
+        NodeKind::Message(text) => contains_ascii_icase(text, lower_filter),
     }
 }
 

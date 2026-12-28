@@ -13,6 +13,9 @@ source can generate user-facing notes.
 - Improved: First-run setup says the same about `Esc` everywhere, and no longer lists the keys of its last step twice.
 - Improved: The selected row of the object tree stays visible when another pane has the focus.
 - Improved: The error marker in the editor stands apart from the SQL, the buffer tabs are quieter, and the completion list gives the age of its names in fewer words.
+- Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
+- Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
+- Improved: Row numbers with several digits and error messages have space at the left.
 
 ## [0.1.0-rc.3]
 

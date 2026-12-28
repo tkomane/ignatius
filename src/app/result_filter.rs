@@ -57,24 +57,65 @@ enum ColumnFilterOp {
     NumericRange { min: f64, max: f64 },
 }
 
+fn contains_case_insensitive(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && lower_needle.is_ascii() {
+        let h = haystack.as_bytes();
+        let n = lower_needle.as_bytes();
+        return h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n));
+    }
+    haystack.to_lowercase().contains(lower_needle)
+}
+
+fn equals_case_insensitive(value: &str, lower_needle: &str) -> bool {
+    if value.is_ascii() && lower_needle.is_ascii() {
+        return value.eq_ignore_ascii_case(lower_needle);
+    }
+    value.to_lowercase() == lower_needle
+}
+
+fn starts_with_case_insensitive(value: &str, lower_prefix: &str) -> bool {
+    if value.is_ascii() && lower_prefix.is_ascii() {
+        return value
+            .as_bytes()
+            .get(..lower_prefix.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(lower_prefix.as_bytes()));
+    }
+    value.to_lowercase().starts_with(lower_prefix)
+}
+
+fn ends_with_case_insensitive(value: &str, lower_suffix: &str) -> bool {
+    if value.is_ascii() && lower_suffix.is_ascii() {
+        let v = value.as_bytes();
+        let s = lower_suffix.as_bytes();
+        return v
+            .len()
+            .checked_sub(s.len())
+            .is_some_and(|start| v[start..].eq_ignore_ascii_case(s));
+    }
+    value.to_lowercase().ends_with(lower_suffix)
+}
+
 impl ColumnFilterOp {
     fn matches_cell(&self, cell: &Cell) -> bool {
         match self {
-            Self::Contains(needle) => cell.display().to_lowercase().contains(needle),
+            Self::Contains(needle) => contains_case_insensitive(&cell.display(), needle),
             Self::Equals(needle) => match cell {
-                Cell::Text(raw) => raw.to_lowercase() == *needle,
+                Cell::Text(raw) => equals_case_insensitive(raw, needle),
                 Cell::Null => false,
             },
             Self::NotEquals(needle) => match cell {
-                Cell::Text(raw) => raw.to_lowercase() != *needle,
+                Cell::Text(raw) => !equals_case_insensitive(raw, needle),
                 Cell::Null => true,
             },
             Self::StartsWith(prefix) => match cell {
-                Cell::Text(raw) => raw.to_lowercase().starts_with(prefix),
+                Cell::Text(raw) => starts_with_case_insensitive(raw, prefix),
                 Cell::Null => false,
             },
             Self::EndsWith(suffix) => match cell {
-                Cell::Text(raw) => raw.to_lowercase().ends_with(suffix),
+                Cell::Text(raw) => ends_with_case_insensitive(raw, suffix),
                 Cell::Null => false,
             },
             Self::IsNull => matches!(cell, Cell::Null),
@@ -216,10 +257,10 @@ impl ParsedResultFilter {
         self.terms.iter().all(|term| match term {
             FilterTerm::AnyContains(needle) => row
                 .iter()
-                .any(|cell| cell.display().to_lowercase().contains(needle)),
+                .any(|cell| contains_case_insensitive(&cell.display(), needle)),
             FilterTerm::AnyExcludes(needle) => !row
                 .iter()
-                .any(|cell| cell.display().to_lowercase().contains(needle)),
+                .any(|cell| contains_case_insensitive(&cell.display(), needle)),
             FilterTerm::Column { columns, op } => columns
                 .iter()
                 .any(|&index| row.get(index).is_some_and(|cell| op.matches_cell(cell))),

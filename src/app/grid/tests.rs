@@ -605,3 +605,63 @@ fn column_quick_stats_render_summary_formats_numeric_filtered_and_sanitized_head
     assert!(text_summary.contains("rows: 1\nnon_null: 1"));
     assert!(!text_summary.contains("min:"));
 }
+
+#[test]
+fn automatic_column_width_caps_at_max_when_header_or_early_row_hits_limit() {
+    let long_header = "h".repeat(MAX_COLUMN_WIDTH + 10);
+    let mut header_set = ResultSet::new(vec![long_header], 10);
+    header_set.push(vec![Cell::Text("tiny".into())]);
+    assert_eq!(automatic_column_width(&header_set, 0), MAX_COLUMN_WIDTH);
+
+    let mut row_set = ResultSet::new(vec!["col".into()], 10);
+    row_set.push(vec![Cell::Text("x".repeat(MAX_COLUMN_WIDTH))]);
+    row_set.push(vec![Cell::Text("z".repeat(MAX_COLUMN_WIDTH + 50))]);
+    assert_eq!(automatic_column_width(&row_set, 0), MAX_COLUMN_WIDTH);
+}
+
+#[test]
+fn schwartzian_text_sort_matches_unicode_and_ascii_folding_including_kelvin_sign() {
+    // U+212A (KELVIN SIGN) lowercases to ASCII 'k', so ASCII-vs-Unicode
+    // comparison must fold identically to full Unicode lowercasing.
+    let mut result = ResultSet::new(vec!["v".into()], 20);
+    result.push(vec![Cell::Text("mango".into())]);
+    result.push(vec![Cell::Text("\u{212a}ilo".into())]);
+    result.push(vec![Cell::Text("Kite".into())]);
+    result.push(vec![Cell::Text("alpha".into())]);
+    result.push(vec![Cell::Text("éclair".into())]);
+    result.push(vec![Cell::Text("".into())]);
+    result.push(vec![Cell::Null]);
+
+    let mut state = ResultGridState::new();
+    state.toggle_sort(0);
+    let asc = state.sort_rows(&(0..7).collect::<Vec<_>>(), &result);
+    assert_eq!(asc, vec![5, 3, 1, 2, 0, 4, 6]);
+
+    state.toggle_sort(0);
+    let desc = state.sort_rows(&(0..7).collect::<Vec<_>>(), &result);
+    assert_eq!(desc, vec![4, 0, 2, 1, 3, 5, 6]);
+}
+
+#[test]
+fn qa_schwartzian_sort_preserves_tie_breakers_mixed_types_and_null_last_in_both_directions() {
+    let mut result = ResultSet::new(vec!["v".into()], 20);
+    result.push(vec![Cell::Text("10".into())]);
+    result.push(vec![Cell::Null]);
+    result.push(vec![Cell::Text("2".into())]);
+    result.push(vec![Cell::Text("abc".into())]);
+    result.push(vec![Cell::Text("ABC".into())]);
+    result.push(vec![Cell::Text("".into())]);
+    result.push(vec![Cell::Null]);
+    result.push(vec![Cell::Text("2.0".into())]);
+
+    let mut state = ResultGridState::new();
+    state.toggle_sort(0);
+    let asc = state.sort_rows(&(0..8).collect::<Vec<_>>(), &result);
+    // Empty first, then numbers (2/2.0 tied by source index, then 10), then text (ABC < abc), then NULLs in index order.
+    assert_eq!(asc, vec![5, 2, 7, 0, 4, 3, 1, 6]);
+
+    state.toggle_sort(0);
+    let desc = state.sort_rows(&(0..8).collect::<Vec<_>>(), &result);
+    // Reversed non-NULL values, NULLs remain last in stable source-index order.
+    assert_eq!(desc, vec![3, 4, 0, 2, 7, 5, 1, 6]);
+}
