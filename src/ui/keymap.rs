@@ -919,7 +919,7 @@ pub fn parse_key(text: &str) -> Result<(KeyCode, KeyModifiers), String> {
     let code = code.ok_or_else(|| format!("{text:?} names modifiers but no key"))?;
     if modifiers == KeyModifiers::SHIFT
         && let KeyCode::Char(character) = code
-        && !character.is_lowercase()
+        && !has_a_capital(character)
     {
         return Err(format!(
             "a terminal sends the character that {text:?} types, not the key: bind that \
@@ -960,6 +960,14 @@ fn parse_code(text: &str) -> Result<KeyCode, String> {
             }
         }
     })
+}
+
+/// Whether a letter has a capital that `fires` reads back as that letter. A digit
+/// has none, and neither has the German sharp s, whose key types a question mark.
+fn has_a_capital(character: char) -> bool {
+    let capital: Vec<char> = character.to_uppercase().collect();
+    matches!(capital[..], [capital] if capital != character
+        && capital.to_lowercase().eq([character]))
 }
 
 /// Whether an event is the key of a binding.

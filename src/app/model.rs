@@ -1885,6 +1885,11 @@ impl DataMaskingState {
 
     /// Cycles the masking rule for the currently selected candidate column.
     pub fn cycle_rule(&mut self) {
+        // The SQL tab shows no selected column, so none may change there.
+        if self.active_tab != 0 {
+            self.status_message = Some("Press 1 to choose the column to change.".to_owned());
+            return;
+        }
         let Some(report) = &mut self.report else {
             return;
         };

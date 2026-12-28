@@ -377,7 +377,8 @@ and columns, configuring deterministic masking transformations, and previewing
 safe anonymized view DDL. Inside the overlay:
 - `1`, `2` switch between tabs (`Sensitive Columns & Rules`, `Generated Masked Views SQL`).
 - `Up` / `Down` or `k` / `j` navigates discovered PII columns.
-- `Space` or `Enter` cycles the masking rule for the selected column.
+- `Space` or `Enter` cycles the masking rule for the selected column, on the tab that
+  lists the columns.
 - `c` copies the generated masked views SQL script via OSC 52.
 - `r` refreshes PII heuristics and table column candidates from the catalog.
 - `Esc` closes the overlay without side effects.
@@ -1439,7 +1440,8 @@ modifiers followed by one key: a single character, `f1` to `f24`, or one of
 
 `shift+` alone works with a letter and with the named keys. A terminal sends
 `Shift+1` as the character it types, which depends on the keyboard, so `shift+1` is
-refused: bind that character instead. A bound capital letter no longer types itself.
+refused: bind that character instead. A letter without a capital of its own, such as
+`ß`, is refused too. A bound capital letter no longer types itself.
 
 The bindable action names are the authority in `src/ui/keymap.rs`:
 `run-buffer`, `run-statement`, `refresh-result`, `cancel`, `quit`, `toggle-help`,

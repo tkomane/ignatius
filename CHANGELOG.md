@@ -50,8 +50,8 @@ source can generate user-facing notes.
 - Fixed: `ignatius runbook` refuses a file with more than 200 SQL cells. It ran the first 200, left out the rest without a word and exited `0`.
 - Fixed: `ignatius seed` gives a foreign key values of the column it references. It always took them from the primary key, so a key to another unique column failed.
 - Fixed: `sync` and `seed` place a table after its parents also when a parent is part of a foreign-key cycle. It could come first, and the copy or insert then failed.
-- Fixed: A key bound with `shift+` and a letter, `shift+tab` or `alt+shift+` and a letter now works. Such a line in the configuration was accepted and did nothing. `shift+1` and the like are refused, because a terminal sends the character instead.
-- Fixed: The import wizard's column list, and the lists of the Data Masking, Data Sync, Synthetic Seed and Connection Pool screens, keep the selected row on screen. `Space` could skip a column, or change a masking rule, that was not shown. The preview of the masking SQL says when there is more of it.
+- Fixed: A key bound with `shift+` and a letter, `shift+tab` or `alt+shift+` and a letter now works. Such a line in the configuration was accepted and did nothing. `shift+1` and the like are refused, because a terminal sends the character instead, and so is a letter without a capital of its own, such as `shift+ß`.
+- Fixed: The import wizard's column list, and the lists of the Data Masking, Data Sync, Synthetic Seed and Connection Pool screens, keep the selected row on screen. `Space` could skip a column, or change a masking rule, that was not shown. The preview of the masking SQL says when there is more of it, and `Space` no longer changes a rule there, where no column is shown.
 - Fixed: Connection details scroll in a terminal too short for them, and the border says which rows are shown. At 80x24 the TLS and authentication facts were cut off without a sign.
 - Fixed: `a[1:n]` is an array slice again. Ignatius asked for a parameter `:n`.
 - Fixed: `cargo xtask install` installs the binary that Cargo just built, also with another target directory. It could install an older one from `target/`.
