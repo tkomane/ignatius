@@ -539,8 +539,8 @@ fn the_reported_keys_answer_after_a_format_and_after_a_paste() {
 }
 
 /// Copying reads the retained value, and an error or a failed transaction over the grid
-/// does not stop it. When copying is off, that is the reason, and not the transaction:
-/// `ROLLBACK` would take away the rows that the user wants to copy.
+/// does not stop it. When copying is off, that is the reason, and not the transaction.
+/// Typing and running `ROLLBACK` would replace the rows that the user wants to copy.
 #[test]
 fn a_copy_that_is_switched_off_does_not_ask_for_a_rollback() {
     for (name, mut state) in states() {
