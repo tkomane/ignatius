@@ -193,18 +193,18 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     if settles_motion(&message) {
         model.motion.settle();
     }
-    if answers_quit_question(&message) {
-        model.quit_question = match model.quit_question {
-            QuitQuestion::Asked => QuitQuestion::Answering,
-            _ => QuitQuestion::Unasked,
-        };
+    let answers_quit = answers_quit_question(&message);
+    if answers_quit && model.quit_question == QuitQuestion::Asked {
+        model.quit_question = QuitQuestion::Answering;
     }
     let said = footer_words(model);
     let answers = result_answers(model);
     let effects = reduce(model, message);
-    if model.quit_question == QuitQuestion::Answering || model.unfinished_work().is_none() {
-        model.quit_question = QuitQuestion::Unasked;
-    }
+    model.quit_question = match model.quit_question {
+        QuitQuestion::Asked if model.unfinished_work().is_none() => QuitQuestion::Outrun,
+        QuitQuestion::Answering | QuitQuestion::Outrun if answers_quit => QuitQuestion::Unasked,
+        unchanged => unchanged,
+    };
     say_new_answers(model, &answers);
     // The footer has room for one message, and draws a paste or a format result
     // before the words of a later key. The newest one is the one to read.
@@ -237,7 +237,7 @@ const fn answers_quit_question(message: &Message) -> bool {
 /// Asks before the first quit while the user's own work still runs, and says
 /// whether it asked. The next quit always leaves, whatever the server does.
 fn asked_before_quitting(model: &mut Model) -> bool {
-    let asks = model.quit_question != QuitQuestion::Answering && model.unfinished_work().is_some();
+    let asks = model.quit_question == QuitQuestion::Unasked && model.unfinished_work().is_some();
     if asks {
         model.quit_question = QuitQuestion::Asked;
     }
@@ -3502,13 +3502,18 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
     if action == Action::Quit && asked_before_quitting(model) {
         return Vec::new();
     }
-    // The question says that this key cancels the statement, so it does, even
-    // where the screen underneath keeps the key for itself.
-    if action == Action::Cancel
-        && model.quit_question == QuitQuestion::Answering
-        && matches!(model.phase, QueryPhase::Running { .. })
-    {
-        return cancel_query(model);
+    if model.quit_question == QuitQuestion::Answering {
+        match action {
+            // It closes one layer, and the question is the top one.
+            Action::Dismiss => return Vec::new(),
+            // The question says that this key cancels, so it does, even where
+            // the screen or the key guide underneath keeps it for itself.
+            Action::Cancel if matches!(model.phase, QueryPhase::Running { .. }) => {
+                return cancel_query(model);
+            }
+            Action::Cancel => model.prefix_pending = false,
+            _ => {}
+        }
     }
     if matches!(action, Action::SwitchTheme) {
         return switch_theme_action(model);
@@ -10050,6 +10055,17 @@ fn handle_mouse(
     // A drag ends on Up of any button, regardless of modifiers or position.
     if matches!(kind, MouseKind::Up(_)) {
         model.mouse.drag = None;
+        return Vec::new();
+    }
+
+    // The question lies over everything. A click takes it away and reaches
+    // nothing that it covers.
+    if matches!(
+        model.quit_question,
+        QuitQuestion::Asked | QuitQuestion::Answering
+    ) {
+        model.mouse.drag = None;
+        model.mouse.last_click = None;
         return Vec::new();
     }
 

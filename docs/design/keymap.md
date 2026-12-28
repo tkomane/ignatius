@@ -1328,7 +1328,7 @@ else. Quitting is `Ctrl+Q`, which is deliberate rather than reflexive.
 **Quitting while work runs asks once.** The server goes on with a statement after
 the client is gone, so the first quit names the work and the key that cancels it.
 The second always leaves, whatever the server does. From the command palette, press
-`Enter` on Quit a second time.
+`Enter` on Quit a second time. `Esc` stays and does nothing else.
 
 **Chords for execution, with a direct refresh key.** Function keys are routinely
 claimed before a terminal program ever sees them: an operating system shortcut,

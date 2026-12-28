@@ -34804,7 +34804,7 @@ fn the_quit_question_goes_away_when_the_statement_ends() {
         &mut model,
         Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"])),
     );
-    assert_eq!(model.quit_question, QuitQuestion::Unasked);
+    assert_eq!(model.quit_question, QuitQuestion::Outrun);
     assert!(!split_frame(&model).contains("still running"));
     assert_eq!(
         update(&mut model, Message::Action(Action::Quit)),
@@ -34873,7 +34873,7 @@ fn a_disconnected_session_never_holds_a_quit() {
     let (mut model, _) = running_write();
     asked_to_quit(&mut model);
     update(&mut model, Message::ConnectionLost);
-    assert_eq!(model.quit_question, QuitQuestion::Unasked);
+    assert_eq!(model.quit_question, QuitQuestion::Outrun);
     assert_eq!(
         update(&mut model, Message::Action(Action::Quit)),
         vec![Effect::Quit]

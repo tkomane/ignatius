@@ -1394,11 +1394,13 @@ the payload exactly, so read them with a program rather than in a terminal.
 Quitting the workbench does not stop work on the server. While your own work runs
 there, the first quit therefore stays, says what still runs and how to cancel it,
 and says that the server may still finish it. A second quit in a row always leaves
-at once, also when the connection hangs. Any other key, or the end of the work,
-takes the question away. It covers a statement, a plan, a benchmark, a maintenance
-command, a routine call, an import, a transaction command and an analyzed plan
-comparison whose screen is open. It does not cover the client's own reads, such as
-the object tree and completion. A closed terminal window and `SIGTERM` leave
+at once, also when the connection hangs. `Esc` or a click only closes the question.
+Any other key closes it and does its usual work, and the end of the work closes it
+too. A terminal sends a held key as many presses, so holding `Ctrl+Q` leaves. The
+question covers a statement, a plan, a benchmark, a maintenance command, an import
+and a transaction command. It also covers a routine call, a page of the data browser
+and an analyzed plan comparison while their screen is open. It does not cover the
+client's own reads, such as the object tree and completion. A closed terminal window and `SIGTERM` leave
 without a question, and plain mode does not ask.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches

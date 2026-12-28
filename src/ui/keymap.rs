@@ -1573,6 +1573,11 @@ impl Keymap {
                 return Some(binding.action.clone());
             }
         }
+        // Without the Kitty keyboard protocol a terminal sends Ctrl+/ as the
+        // byte 0x1F, which is read as Ctrl+7.
+        if event.code == KeyCode::Char('7') && event.modifiers == KeyModifiers::CONTROL {
+            return self.resolve(&KeyEvent::new(KeyCode::Char('/'), event.modifiers));
+        }
         if (event.modifiers == (KeyModifiers::ALT | KeyModifiers::SHIFT)
             || event.modifiers == (KeyModifiers::CONTROL | KeyModifiers::SHIFT)
             || event.modifiers == KeyModifiers::CONTROL)

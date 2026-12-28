@@ -5068,6 +5068,9 @@ pub(crate) enum QuitQuestion {
     /// The input being handled is the first one after the question. Quitting
     /// now leaves at once; anything else takes the question away.
     Answering,
+    /// The work ended before an answer, so nothing is on screen. Quitting next
+    /// still leaves at once, even if a watched query has started again.
+    Outrun,
 }
 
 /// What `Cancel` does for work that still runs on the server.
@@ -5866,6 +5869,13 @@ impl Model {
             .is_some_and(|diff| diff.loading && diff.analyze_mode)
         {
             return work("An analyzed plan", CancelRoute::None);
+        }
+        if self
+            .data_browser
+            .as_ref()
+            .is_some_and(|browser| browser.loading)
+        {
+            return work("A data browser read", CancelRoute::None);
         }
         None
     }

@@ -567,10 +567,23 @@ pub(crate) fn render_quit_question(
         )),
         Line::from(work.after),
     ];
-    let block = overlay_block(" Still running ".to_owned(), presentation);
+    let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
+        let key = sanitize_for_display(&key);
+        format!(" Still running  {key} to stay ")
+    });
+    let title = stay.unwrap_or_else(|| " Still running ".to_owned());
+    let block = overlay_block(title, presentation);
     let widest = prompt_box(area, presentation, (72, 5));
     let rows = wrapped_line_count(&lines, block.inner(widest).width);
-    let box_area = prompt_box(area, presentation, (72, rows.saturating_add(2)));
+    // It may use every row, so that the way out shows in the smallest terminal.
+    let height = rows.saturating_add(2).min(area.height);
+    let box_area = overlay_box(
+        area,
+        presentation,
+        (72, height),
+        height,
+        OverlayAnchor::Center,
+    );
     ratatui::widgets::Clear.render(box_area, buf);
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
@@ -609,11 +622,9 @@ pub(crate) fn render_password_prompt(
     } else {
         "\u{2022}"
     };
-    let lines = vec![
-        Line::from(Span::styled(
-            sanitize_for_display(&prompt.reason),
-            theme.style(Token::Danger),
-        )),
+    let reason = sanitize_for_display(&prompt.reason);
+    let mut lines = vec![
+        Line::from(Span::styled(reason.clone(), theme.style(Token::Danger))),
         Line::from(Span::styled(
             sanitize_for_display(&prompt.target),
             theme.style(Token::Muted),
@@ -633,8 +644,18 @@ pub(crate) fn render_password_prompt(
     ];
 
     // A long reason from the server makes the box taller, so that it never
-    // pushes the end of the promise out of sight.
-    let rows = wrapped_line_count(&lines, block.inner(usual).width).saturating_add(2);
+    // pushes the end of the promise out of sight. One that is longer than the
+    // terminal is shortened: the error behind the box has all of it.
+    let width = block.inner(usual).width;
+    let most = area.height.saturating_sub(4);
+    let mut shown = usize::from(width) * usize::from(most);
+    while wrapped_line_count(&lines, width) > most && shown > usize::from(width) {
+        shown -= usize::from(width);
+        let unicode = !presentation.glyphs.is_ascii();
+        let short = crate::query::value::truncate_to_width(&reason, shown, unicode);
+        lines[0] = Line::from(Span::styled(short, theme.style(Token::Danger)));
+    }
+    let rows = wrapped_line_count(&lines, width).saturating_add(2);
     let box_area = prompt_box(area, presentation, (72, rows.max(9)));
     ratatui::widgets::Clear.render(box_area, buf);
     Paragraph::new(lines)

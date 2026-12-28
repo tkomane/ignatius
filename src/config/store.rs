@@ -312,7 +312,7 @@ color-depth = "auto"
 mouse = true
 # Replaces animated feedback with static text.
 reduced-motion = false
-# Opens a local schema-completion menu while typing. Ctrl+Space always opens it.
+# Opens a local schema-completion menu while typing. Ctrl+K, then Space, always opens it.
 completion = true
 
 [query]
