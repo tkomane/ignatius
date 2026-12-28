@@ -717,7 +717,7 @@ async fn event_loop(
         None => crate::app::ConnectionState::Disconnected,
     };
     if !preload_files.is_empty() {
-        model.buffers.load_files(preload_files);
+        model.buffers.load_files(preload_files)?;
         model.sync_editor_from_active_buffer();
     } else {
         model.editor.set_text(starter_query());
@@ -1422,8 +1422,14 @@ async fn event_loop(
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
-                Effect::UnsubscribeChannel { request: _, channel } => {
-                    spawn_unsubscribe_channel(reader(&session, &metadata), channel);
+                Effect::UnsubscribeChannel { request, channel } => {
+                    spawn_unsubscribe_channel(
+                        tx.clone(),
+                        reader(&session, &metadata),
+                        request,
+                        channel,
+                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                    );
                 }
                 Effect::DispatchNotification {
                     request,
@@ -1445,17 +1451,17 @@ async fn event_loop(
                         tx.clone(),
                         reader(&session, &metadata),
                         request,
-                        0,
                         Arc::clone(&connection_generation),
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
                 Effect::ClearNotifications { request, received } => {
+                    let slot = reader(&session, &metadata);
+                    forget_notifications(&slot, received).await;
                     spawn_poll_notifications(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        slot,
                         request,
-                        received,
                         Arc::clone(&connection_generation),
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
@@ -3319,10 +3325,14 @@ fn export_visible_rows(
 /// the working directory happens to be, which is a mess someone finds weeks
 /// later.
 fn expand_home(path: &str) -> std::path::PathBuf {
-    let Some(rest) = path.strip_prefix('~') else {
+    // `~name` is the home of another user, never a folder in this one.
+    let Some(rest) = path
+        .strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with(std::path::is_separator))
+    else {
         return std::path::PathBuf::from(path);
     };
-    let rest = rest.trim_start_matches(['/', '\\']);
+    let rest = rest.trim_start_matches(std::path::is_separator);
     directories::BaseDirs::new().map_or_else(
         || std::path::PathBuf::from(path),
         |dirs| dirs.home_dir().join(rest),
@@ -3854,8 +3864,11 @@ fn spawn_subscribe_channel(
 }
 
 fn spawn_unsubscribe_channel(
+    tx: mpsc::UnboundedSender<Message>,
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
+    request: u64,
     channel: String,
+    request_generation: u64,
 ) {
     tokio::spawn(async move {
         let opened = {
@@ -3865,7 +3878,16 @@ fn spawn_unsubscribe_channel(
         let Some(session) = opened else {
             return;
         };
-        let _ = session.unlisten_channel(&channel).await;
+        let result = session.unlisten_channel(&channel).await;
+        send_connection_message(
+            &tx,
+            request_generation,
+            Message::ChannelUnsubscribed {
+                request,
+                channel,
+                result: Box::new(result),
+            },
+        );
     });
 }
 
@@ -3901,13 +3923,22 @@ fn spawn_dispatch_notification(
     });
 }
 
-/// Reads the notifications that the session holds, after it forgot the first
-/// `forget` of them.
+/// Forgets the first `received` notifications that the session holds. The event
+/// loop waits for this, because a read that overtook it would show them again.
+async fn forget_notifications(
+    slot: &tokio::sync::RwLock<Option<Arc<InstalledSession>>>,
+    received: u64,
+) {
+    if let Some(session) = slot.read().await.as_ref() {
+        session.forget_notifications(received);
+    }
+}
+
+/// Reads the notifications that the session holds.
 fn spawn_poll_notifications(
     tx: mpsc::UnboundedSender<Message>,
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
-    forget: u64,
     generation: Arc<std::sync::atomic::AtomicU64>,
     request_generation: u64,
 ) {
@@ -3919,7 +3950,8 @@ fn spawn_poll_notifications(
         let Some(session) = opened else {
             return;
         };
-        session.forget_notifications(forget);
+        // Asked first: the server delivers what is waiting before it answers.
+        let channels = session.listening_channels().await;
         let notifications = session.notifications().await;
         if !connection_generation_is_current(&generation, request_generation) {
             return;
@@ -3929,6 +3961,7 @@ fn spawn_poll_notifications(
             Message::NotificationsPolled {
                 request,
                 notifications,
+                channels,
             },
         ));
     });

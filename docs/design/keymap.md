@@ -223,7 +223,8 @@ remains ordinary editor input outside the chord.
 With an object selected in the sidebar, `Ctrl+K d` (`show-definition`) opens
 the Definition / DDL overlay synthesizing a deterministic PostgreSQL DDL script
 from `pg_catalog`. Inside the DDL overlay, pressing `d` triggers Toggle DROP
-(adding or removing `DROP ... IF EXISTS ... CASCADE;`), while pressing `e` or
+(adding or removing `DROP ... IF EXISTS ... CASCADE;`, for a routine one for each
+overload), while pressing `e` or
 `Enter` triggers Load in Editor (loading the generated DDL script directly into
 the SQL editor buffer as an undoable edit). Pressing `Esc` dismisses the overlay.
 The printable `d` remains ordinary editor input outside the chord and overlay.
@@ -314,6 +315,7 @@ Inside the overlay:
 - `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
 - `l` issues `LISTEN` on the channel `events`, the only one that this screen uses. For another channel, use `ignatius listen` and `ignatius notify`.
+- `u` issues `UNLISTEN` on it and says when that fails. `Active Channels` is what the server says the connection listens on, a `LISTEN` typed in the editor included. `r` reads it again.
 - `n` dispatches `NOTIFY` on that channel, with an empty payload. On a production connection it sends nothing and says so: run `NOTIFY` in the editor, which asks first.
 - `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.
 - `Ctrl+C` asks PostgreSQL to cancel the running maintenance command. Maintenance runs on the query connection, so the overlay stays open until the server answers. Live Progress Telemetry still refreshes meanwhile.

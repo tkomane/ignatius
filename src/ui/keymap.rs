@@ -1449,19 +1449,12 @@ impl Keymap {
         &self.bindings
     }
 
-    /// A rebound plain Space or Palette continuation reaches the prefix
-    /// reducer as its bound action instead of a printable second key.
+    /// The second keys that work. One that the file binds by itself reaches
+    /// the prefix reducer as that action instead of a printable key.
     pub(crate) fn chords(&self) -> impl Iterator<Item = &'static (char, Action, &'static str)> {
-        let space_bound = self
-            .bindings
-            .iter()
-            .any(|binding| binding.code == KeyCode::Char(' ') && binding.modifiers.is_empty());
-        CHORDS.iter().filter(move |(key, action, _)| match action {
-            Action::OpenPalette => {
-                self.resolve(&KeyEvent::new(KeyCode::Char(*key), KeyModifiers::NONE))
-                    == Some(Action::Insert(*key))
-            }
-            _ => *key != ' ' || !space_bound,
+        CHORDS.iter().filter(move |(key, _, _)| {
+            self.resolve(&KeyEvent::new(KeyCode::Char(*key), KeyModifiers::NONE))
+                == Some(Action::Insert(*key))
         })
     }
 

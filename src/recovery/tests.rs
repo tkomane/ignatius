@@ -106,7 +106,9 @@ fn assert_cleared_file_recovery(remaining: &str) {
     std::fs::write(&file_path, &original).expect("create source file");
 
     let mut manager = BufferManager::new();
-    manager.load_files(std::slice::from_ref(&file_path));
+    manager
+        .load_files(std::slice::from_ref(&file_path))
+        .expect("load");
     let editor = &mut manager.active_buffer_mut().editor;
     editor.set_cursor(original.len());
     editor.backspace();

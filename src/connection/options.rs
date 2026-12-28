@@ -58,7 +58,7 @@ impl ServerOptions {
                         Some(timeout(value).map_err(invalid)?);
                 }
                 "search_path" => {
-                    let schemas = super::target::parse_search_path(&fold_unquoted(value));
+                    let schemas = super::target::parse_search_path(value);
                     out.search_path = Some(schemas.map_err(invalid)?);
                 }
                 // `off` is refused below: the role's default can be `on`, and this
@@ -94,18 +94,6 @@ fn split(raw: &str) -> Vec<String> {
     }
     words.extend(word);
     words
-}
-
-/// Lower-cases what stands outside double quotes, as PostgreSQL does with names.
-fn fold_unquoted(value: &str) -> String {
-    let mut quoted = false;
-    value
-        .chars()
-        .map(|ch| {
-            quoted ^= ch == '"';
-            if quoted { ch } else { ch.to_ascii_lowercase() }
-        })
-        .collect()
 }
 
 /// Reads a duration as PostgreSQL does, where a bare number is milliseconds.

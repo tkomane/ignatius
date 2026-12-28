@@ -158,7 +158,8 @@ pub fn lookup(path: &Path, host: &str, port: u16, database: &str, user: &str) ->
     let mut entries = 0usize;
 
     for (index, raw) in contents.lines().enumerate() {
-        let line = raw.trim_end();
+        // A space at the end belongs to the password, as in libpq.
+        let line = raw.trim_end_matches('\r');
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }

@@ -823,7 +823,7 @@ impl PlanDocument {
         let execution = format_optional_yaml_float(self.execution_time_ms, 2);
         let mut out = format!(
             "mode: {}\nanalyzed: {}\ntruncated: {}\nnode_count: {}\nplanning_time_ms: {planning}\nexecution_time_ms: {execution}\nnodes:",
-            format_plan_yaml_str(mode)?,
+            format_plan_yaml_str(mode),
             self.analyzed,
             self.truncated,
             self.node_count,
@@ -1624,55 +1624,12 @@ fn append_node_dot(
     Ok(())
 }
 
-fn format_plan_yaml_str(raw: &str) -> Result<String, &'static str> {
-    let cleaned = crate::query::value::sanitize_for_display(raw);
-    let trimmed = cleaned.trim();
-    let is_keyword = matches!(
-        cleaned.to_ascii_lowercase().as_str(),
-        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off"
-    );
-    let needs_quotes = cleaned.is_empty()
-        || trimmed.len() != cleaned.len()
-        || is_keyword
-        || cleaned.parse::<i64>().is_ok()
-        || cleaned.parse::<f64>().is_ok()
-        || cleaned.chars().any(|ch| {
-            ch.is_control()
-                || matches!(
-                    ch,
-                    ':' | '#'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | ','
-                        | '&'
-                        | '*'
-                        | '!'
-                        | '|'
-                        | '>'
-                        | '\''
-                        | '"'
-                        | '%'
-                        | '@'
-                        | '`'
-                        | '?'
-                        | '-'
-                        | '\\'
-                )
-        });
-    if needs_quotes {
-        serde_json::to_string(&cleaned).map_err(|_| "failed to format plan YAML string")
-    } else {
-        Ok(cleaned)
-    }
+fn format_plan_yaml_str(raw: &str) -> String {
+    crate::query::copy_sql::yaml_scalar(&crate::query::value::sanitize_for_display(raw))
 }
 
-fn format_optional_yaml_str(raw: Option<&str>) -> Result<String, &'static str> {
-    match raw {
-        Some(value) => format_plan_yaml_str(value),
-        None => Ok("null".to_owned()),
-    }
+fn format_optional_yaml_str(raw: Option<&str>) -> String {
+    raw.map_or_else(|| "null".to_owned(), format_plan_yaml_str)
 }
 
 fn format_optional_yaml_float(value: Option<f64>, decimals: usize) -> String {
@@ -1690,9 +1647,9 @@ fn append_node_yaml(
     out: &mut String,
 ) -> Result<(), &'static str> {
     *row_num += 1;
-    let node_type = format_plan_yaml_str(&node.node_type)?;
-    let relation = format_optional_yaml_str(node.relation.as_deref())?;
-    let index_name = format_optional_yaml_str(node.index.as_deref())?;
+    let node_type = format_plan_yaml_str(&node.node_type);
+    let relation = format_optional_yaml_str(node.relation.as_deref());
+    let index_name = format_optional_yaml_str(node.index.as_deref());
     let total_cost = format_optional_yaml_float(node.total_cost, 2);
     let self_cost = format_optional_yaml_float(node.exclusive_cost(), 2);
     let plan_rows = format_optional_yaml_float(node.plan_rows, 0);

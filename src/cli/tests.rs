@@ -2805,3 +2805,34 @@ fn one_captured_plan_shows_the_names_in_it_escaped() {
         );
     }
 }
+
+#[test]
+fn a_partitioned_table_is_named_in_full_or_refused() {
+    let read = |raw: &str| parse_qualified_name(raw).ok();
+    let named = |schema: &str, table: &str| Some((schema.to_owned(), table.to_owned()));
+    assert_eq!(read("billing.invoices"), named("billing", "invoices"));
+    assert_eq!(read(r#""My.S"."a""b""#), named("My.S", r#"a"b"#));
+    // Joined, these would name another table.
+    for raw in [r#""s"x.t"#, r#"s."t"x"#, r#"s."t"#, "t", "s."] {
+        assert_eq!(read(raw), None, "{raw}");
+    }
+}
+
+/// A partition that was not read could be one that the plan should expire.
+#[test]
+fn a_partition_plan_needs_every_partition_of_the_table() {
+    use crate::partition::{PartitionParent, PartitionSnapshot, PartitionStrategy};
+    let mut snapshot = PartitionSnapshot::empty();
+    snapshot.parents.push(PartitionParent {
+        schema: "s".into(),
+        table: "events".into(),
+        strategy: PartitionStrategy::Range,
+        key_def: "RANGE (day)".into(),
+        key_type: Some("date".into()),
+        partitions: Vec::new(),
+    });
+    assert!(partition_to_plan(&snapshot, "s", "events").is_ok());
+    snapshot.truncated_partitions = true;
+    let refusal = partition_to_plan(&snapshot, "s", "events").expect_err("cut short");
+    assert!(refusal.headline.contains("more than 5000"), "{refusal:?}");
+}

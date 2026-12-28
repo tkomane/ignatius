@@ -2590,6 +2590,35 @@ fn dependencies_are_read_in_both_directions_and_say_what_they_cannot_see() {
     assert!(found.is_empty());
 }
 
+/// The list of partitions has a limit, and the other tables of a schema must not
+/// use it up for the one table that a plan is for.
+#[test]
+fn partitions_can_be_read_for_one_table_alone() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("one_table_{}", std::process::id());
+    let setup = format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.a (d int) PARTITION BY RANGE (d);
+         CREATE TABLE {schema}.a_1 PARTITION OF {schema}.a FOR VALUES FROM (1) TO (2);
+         CREATE TABLE {schema}.b (d int) PARTITION BY RANGE (d);
+         CREATE TABLE {schema}.b_1 PARTITION OF {schema}.b FOR VALUES FROM (1) TO (2)"
+    );
+    let made = fx.block_on(fx.session.execute(&setup, 10, JobId(1)));
+    assert_eq!(made.status, ExecutionStatus::Succeeded, "{made:?}");
+    let read = |table| fx.block_on(fx.session.partition_snapshot(Some(&schema), table));
+    let (all, one) = (read(None), read(Some("b")));
+    let _ = fx.block_on(
+        fx.session
+            .execute(&format!("DROP SCHEMA {schema} CASCADE"), 10, JobId(2)),
+    );
+
+    assert_eq!(all.expect("both tables").parents.len(), 2);
+    let one = one.expect("one table").parents;
+    assert_eq!(one.len(), 1);
+    assert_eq!((one[0].table.as_str(), one[0].partitions.len()), ("b", 1));
+}
+
 /// The tree lists each overload under the same name, so no single one can be shown
 /// as the one that was chosen.
 #[test]
@@ -2625,17 +2654,22 @@ fn a_definition_shows_every_overload_of_a_function() {
             detail: None,
         }))
         .expect("definition")
-        .text
+        .full_script(true)
     };
     let (several, alone) = (definition("f"), definition("alone"));
-    // What is shown can be edited and run, so it must still be SQL.
+    // What is shown can be edited and run, so it must still be SQL. The drops in
+    // front name each routine, or PostgreSQL refuses them as ambiguous.
     run(&several);
+    run(&alone);
     run(&format!("DROP SCHEMA {schema} CASCADE"));
 
     assert!(
-        several.starts_with("-- 4 routines have this name.\n"),
+        several.contains("\n\n-- 4 routines have this name.\n"),
         "{several}"
     );
+    assert_eq!(several.matches("DROP FUNCTION IF EXISTS").count(), 2);
+    assert_eq!(several.matches("DROP PROCEDURE IF EXISTS").count(), 1);
+    assert!(!several.contains("DROP AGGREGATE"), "{several}");
     for part in [
         "SELECT 1",
         "SELECT a",
@@ -2644,7 +2678,11 @@ fn a_definition_shows_every_overload_of_a_function() {
     ] {
         assert!(several.contains(part), "{part}: {several}");
     }
-    assert!(alone.starts_with("CREATE OR REPLACE FUNCTION"), "{alone}");
+    let dropped = format!("DROP FUNCTION IF EXISTS \"{schema}\".\"alone\"() CASCADE;\n\n");
+    assert!(
+        alone.starts_with(&format!("{dropped}CREATE OR REPLACE FUNCTION")),
+        "{alone}"
+    );
 }
 
 #[test]
@@ -3427,6 +3465,37 @@ fn w03_concurrent_column_drop_between_review_and_send_reports_clean_server_error
     );
 }
 
+/// The document said nothing of the constraints past the limit.
+#[test]
+fn a_document_of_more_constraints_than_the_limit_says_that_it_is_incomplete() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("many_checks_{}", std::process::id());
+    let checks = |count: usize| {
+        let one = |n: usize| format!("CONSTRAINT c_{n} CHECK (id > {n})");
+        (0..count).map(one).collect::<Vec<_>>().join(", ")
+    };
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 10, JobId(1)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{:?}", done.error);
+    };
+    run(&format!(
+        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (id int, {})",
+        checks(5000)
+    ));
+    let at_limit = fx.block_on(fx.session.schema_documentation(&schema));
+    run(&format!(
+        "ALTER TABLE {schema}.t ADD CONSTRAINT z CHECK (id > 0)"
+    ));
+    let over = fx.block_on(fx.session.schema_documentation(&schema));
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+
+    assert!(!at_limit.expect("5000").truncated);
+    let over = over.expect("5001");
+    assert!(over.truncated);
+    assert_eq!(over.relations[0].constraints.len(), 5000);
+}
+
 fn verify_schema_graph_cardinality(schema: &str) {
     use ignatius::diagram::{Cardinality, DiagramFormat};
 
@@ -3447,8 +3516,10 @@ fn verify_schema_graph_cardinality(schema: &str) {
          CREATE TABLE {schema}.orders (\
              order_id bigint PRIMARY KEY,\
              customer_id integer NOT NULL REFERENCES {schema}.customers(customer_id),\
-             notes text\
-         );"
+             notes text,\
+             is_open boolean NOT NULL DEFAULT true\
+         );\
+         CREATE UNIQUE INDEX one_open_order ON {schema}.orders (customer_id) WHERE is_open;"
     );
     let setup_res = fx.block_on(fx.session.execute(&setup_sql, 100, JobId(9001)));
     assert_eq!(
@@ -3480,6 +3551,7 @@ fn verify_schema_graph_cardinality(schema: &str) {
         .iter()
         .find(|e| e.source_table == "orders" && e.target_table == "customers")
         .expect("orders -> customers edge");
+    // The partial unique index allows many closed orders for one customer.
     assert_eq!(order_edge.cardinality, Cardinality::OneToMany);
 
     let mermaid = graph.render(DiagramFormat::Mermaid);
@@ -3642,7 +3714,7 @@ fn ddl_generator_reconstructs_enums_sequences_tables_constraints_indexes_trigger
         .expect("contains DROP TYPE");
 
     assert!(
-        drop_fn_pos < drop_view_pos || drop_view_pos < drop_table_pos,
+        drop_fn_pos < drop_table_pos && drop_view_pos < drop_table_pos,
         "views and functions must be dropped before tables"
     );
     assert!(

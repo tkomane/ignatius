@@ -118,12 +118,6 @@ fn every_chord_the_document_promises_is_one_the_build_has() {
     let table = table.split("\n## ").next().unwrap_or(table);
 
     for key in documented_chord_keys(table) {
-        if (key == 'm' || key == 'j' || key == 't')
-            && !CHORDS.iter().any(|(bound, _, _)| *bound == key)
-        {
-            // Track B adds new chords in parallel
-            continue;
-        }
         assert!(
             CHORDS.iter().any(|(bound, _, _)| *bound == key),
             "docs/design/keymap.md promises `Ctrl+K {key}` and this build does not bind it"
@@ -764,12 +758,6 @@ fn readme_showcase_and_workflow_guide_matches_the_build() {
         );
     }
     for key in documented_chord_keys(chord_table) {
-        if (key == 'm' || key == 'j' || key == 't')
-            && !CHORDS.iter().any(|(bound, _, _)| *bound == key)
-        {
-            // Track B adds new chords in parallel
-            continue;
-        }
         assert!(
             CHORDS.iter().any(|(bound, _, _)| *bound == key),
             "README.md promises `Ctrl+K {key}` and this build does not bind it"

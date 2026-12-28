@@ -1220,12 +1220,18 @@ fn search_path_parser_quotes_safely_and_enforces_bounds() {
         ]
     );
 
+    // PostgreSQL folds a name that is not quoted.
+    assert_eq!(
+        parse_search_path("Sales, \"Sales\"").expect("two names"),
+        vec!["sales".to_owned(), "Sales".to_owned()]
+    );
+
     // SQL injection payload stays safely inside a single quoted identifier.
-    let injected = parse_search_path("public; DROP TABLE users; --").expect("quoted safely");
-    assert_eq!(injected, vec!["public; DROP TABLE users; --".to_owned()]);
+    let injected = parse_search_path("public; drop table users; --").expect("quoted safely");
+    assert_eq!(injected, vec!["public; drop table users; --".to_owned()]);
     assert_eq!(
         format_set_search_path_sql(&injected),
-        "SET search_path TO \"public; DROP TABLE users; --\""
+        "SET search_path TO \"public; drop table users; --\""
     );
     assert_eq!(
         format_set_search_path_sql(&["$user".to_owned(), "public".to_owned()]),

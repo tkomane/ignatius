@@ -34,7 +34,9 @@ impl DeterministicPrng {
             .state
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        self.state
+        // The low bits of this generator repeat after a few steps, and a choice
+        // between a few values uses only those.
+        self.state ^ (self.state >> 32)
     }
 
     /// Generates next integer in range `[min, max]`.
@@ -273,7 +275,7 @@ impl ColumnGenerator {
         match text_limit(&self.data_type) {
             // The quotes make this count generous, and then nothing is cut.
             Some(limit) if literal.chars().count() > limit => {
-                let value = bare_value(&literal).replace("''", "'");
+                let value = bare_value(&literal);
                 quote_literal(&value.chars().take(limit).collect::<String>())
             }
             _ => literal,
@@ -594,12 +596,22 @@ pub fn refuse_unsupported_columns(tables: &[TableGenerator]) -> Result<(), Diagn
 
 /// The value inside a generated literal, for the data exports.
 fn bare_value(literal: &str) -> String {
-    match literal
-        .strip_prefix("E'")
-        .and_then(|rest| rest.strip_suffix('\''))
-    {
+    let inside = |text: &str| {
+        let inner = text.strip_prefix('\'')?.strip_suffix('\'')?;
+        Some(inner.replace("''", "'"))
+    };
+    match literal.strip_prefix('E').and_then(inside) {
         Some(escaped) => escaped.replace("\\\\", "\\"),
-        None => literal.trim_matches('\'').to_string(),
+        None => inside(literal).unwrap_or_else(|| literal.to_string()),
+    }
+}
+
+/// One field of the CSV export, quoted where a reader would otherwise split it.
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
     }
 }
 
@@ -738,21 +750,19 @@ impl FixtureReport {
     pub fn render_csv(&self) -> String {
         let mut out = String::new();
         for table in &self.tables {
-            let _ = writeln!(out, "# Table: {}", table.key.display());
-            let _ = writeln!(out, "{}", table.columns.join(","));
+            let _ = writeln!(
+                out,
+                "# Table: {}",
+                sanitize_for_display(&table.key.display())
+            );
+            let names: Vec<String> = table.columns.iter().map(|name| csv_field(name)).collect();
+            let _ = writeln!(out, "{}", names.join(","));
             for row in &table.rows {
-                let clean_row: Vec<String> = row
+                let fields: Vec<String> = row
                     .iter()
-                    .map(|v| {
-                        let inner = bare_value(v);
-                        if inner.contains(',') || inner.contains('"') {
-                            format!("\"{}\"", inner.replace('"', "\"\""))
-                        } else {
-                            inner
-                        }
-                    })
+                    .map(|literal| csv_field(&bare_value(literal)))
                     .collect();
-                let _ = writeln!(out, "{}", clean_row.join(","));
+                let _ = writeln!(out, "{}", fields.join(","));
             }
             let _ = writeln!(out);
         }
@@ -776,12 +786,12 @@ impl FixtureReport {
         let _ = writeln!(
             out,
             "{:<16} {:<24} {:>10} {:>10} {:<30}",
-            "SCHEMA", "TABLE", "COLUMNS", "ROWS", "SAMPLE PRIMARY KEY"
+            "SCHEMA", "TABLE", "COLUMNS", "ROWS", "FIRST COLUMN SAMPLE"
         );
         let _ = writeln!(out, "{}", "-".repeat(94));
 
         for t in &self.tables {
-            let sample_pk = t
+            let sample = t
                 .rows
                 .first()
                 .and_then(|r| r.first())
@@ -794,7 +804,7 @@ impl FixtureReport {
                 crate::sync::truncate_str(&t.key.table, 24),
                 t.columns.len(),
                 t.rows.len(),
-                crate::sync::truncate_str(&sample_pk, 30)
+                crate::sync::truncate_str(&sample, 30)
             );
         }
         let _ = writeln!(out);
