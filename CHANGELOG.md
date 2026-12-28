@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Improved: `ignatius listen` writes each notification when it arrives, to the terminal, a pipe or the `--output` file. Before, it showed nothing until the wait ended.
 - Fixed: `ignatius listen` kept only the newest 500 notifications and did not say that it dropped older ones. It now writes all of them. When the program that reads the output is too slow and more than 10000 are waiting, it says how many are missing and exits `9`.
 - Fixed: `listen`, `profile-routine`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `maintain`, `restore-drill`, `bench` and the other commands that write a report noticed an `--output` path that cannot be written only at the end, and lost the result. They now refuse it with exit `2` before they connect.

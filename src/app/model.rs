@@ -5057,6 +5057,41 @@ pub struct LastFindQuery {
     pub case_sensitive: bool,
 }
 
+/// The question asked when the user quits while their work still runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum QuitQuestion {
+    /// Nothing is asked.
+    #[default]
+    Unasked,
+    /// The question is on screen.
+    Asked,
+    /// The input being handled is the first one after the question. Quitting
+    /// now leaves at once; anything else takes the question away.
+    Answering,
+}
+
+/// What `Cancel` does for work that still runs on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CancelRoute {
+    /// It asks the server to cancel.
+    Available,
+    /// It was used, and the server has not confirmed.
+    Requested,
+    /// This work has no cancel.
+    None,
+}
+
+/// Work that the user started and the server may finish after the client left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnfinishedWork {
+    /// What runs, as the start of a sentence.
+    pub subject: &'static str,
+    /// Whether it can be cancelled.
+    pub cancel: CancelRoute,
+    /// What can happen to it after leaving, as a sentence.
+    pub after: &'static str,
+}
+
 /// The complete application state.
 #[derive(Debug, Clone, Default)]
 pub struct Model {
@@ -5149,6 +5184,8 @@ pub struct Model {
     pub result_grid: ResultGridState,
     /// Set when the application should exit.
     pub should_quit: bool,
+    /// Whether the client asked about work that still runs before it leaves.
+    pub(crate) quit_question: QuitQuestion,
     /// Counter used to hand out job identities.
     pub next_job: u64,
     /// Counter used to reject late update-metadata responses.
@@ -5768,6 +5805,69 @@ impl Model {
                 .maintenance_ops
                 .as_ref()
                 .is_some_and(|ops| ops.run.is_some())
+    }
+
+    /// The user's own work that the server may still be running.
+    ///
+    /// Leaving the client does not stop it. Reads that the client makes for
+    /// its own screens are not listed, and neither is a file export, which is
+    /// written before the next key is handled.
+    #[must_use]
+    pub(crate) fn unfinished_work(&self) -> Option<UnfinishedWork> {
+        let route = |requested| {
+            if requested {
+                CancelRoute::Requested
+            } else {
+                CancelRoute::Available
+            }
+        };
+        let work = |subject, cancel| {
+            Some(UnfinishedWork {
+                subject,
+                cancel,
+                after: "The server may still finish it.",
+            })
+        };
+        if self.phase.is_busy() {
+            let requested = matches!(self.phase, QueryPhase::CancellationRequested { .. });
+            return work("A statement", route(requested));
+        }
+        if let Some(bench) = self.query_bench.as_ref().filter(|bench| bench.loading) {
+            return Some(UnfinishedWork {
+                subject: "A benchmark",
+                cancel: route(bench.cancelling),
+                after: "That stops later runs, but the server may still finish the current one.",
+            });
+        }
+        if let Some(run) = self
+            .maintenance_ops
+            .as_ref()
+            .and_then(|ops| ops.run.as_ref())
+        {
+            return work("A maintenance command", route(run.cancelling));
+        }
+        if let Some(runner) = &self.routine_runner {
+            if runner.live_call {
+                return work("A routine", route(runner.cancelling));
+            }
+            if runner.executing && !runner.routines.is_empty() {
+                return work("The last routine request", CancelRoute::None);
+            }
+        }
+        if self.import_in_flight.is_some() {
+            return work("An import", CancelRoute::None);
+        }
+        if self.tx_control_in_flight.is_some() {
+            return work("A transaction command", CancelRoute::None);
+        }
+        if self
+            .plan_diff
+            .as_ref()
+            .is_some_and(|diff| diff.loading && diff.analyze_mode)
+        {
+            return work("An analyzed plan", CancelRoute::None);
+        }
+        None
     }
 
     /// The environment classification of the current connection.

@@ -1378,6 +1378,16 @@ code says how the wait ended:
 A path that cannot be written is refused with exit `2` before it connects. The table escapes control characters in a payload. `jsonl` and `plain` give
 the payload exactly, so read them with a program rather than in a terminal.
 
+Quitting the workbench does not stop work on the server. While your own work runs
+there, the first quit therefore stays, says what still runs and how to cancel it,
+and says that the server may still finish it. A second quit in a row always leaves
+at once, also when the connection hangs. Any other key, or the end of the work,
+takes the question away. It covers a statement, a plan, a benchmark, a maintenance
+command, a routine call, an import, a transaction command and an analyzed plan
+comparison whose screen is open. It does not cover the client's own reads, such as
+the object tree and completion. A closed terminal window and `SIGTERM` leave
+without a question, and plain mode does not ask.
+
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. A statement that is not a read
 is refused on a production connection in either mode, because a run that is
@@ -1398,7 +1408,7 @@ executes `ROLLBACK` before releasing the session so nothing commits. Failed
 cancel delivery keeps cancellation pending so `Ctrl+C` can be retried; the
 benchmark overlay stays open (`Esc` waits) until the run reports (or the
 connection is lost), so no benchmark can be left running unseen behind a closed
-overlay. Quitting Ignatius stops later runs, but a statement already executing
+overlay. Quitting Ignatius, which asks first, stops later runs, but a statement already executing
 may still finish on the server. An analysed plan comparison (`EXPLAIN ANALYZE` in plan
 diff) takes the session the same way and refuses to start inside a transaction
 for the same reason. On a production connection it is refused for a statement that

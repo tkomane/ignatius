@@ -2507,7 +2507,7 @@ fn spawn_signal_watcher(tx: mpsc::UnboundedSender<Message>, #[cfg(unix)] mut ter
     #[cfg(not(unix))]
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = tx.send(Message::Action(crate::app::Action::Quit));
+            let _ = tx.send(Message::InterruptSignal);
         }
     });
 }

@@ -6192,3 +6192,33 @@ fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     assert!(activity.server_activity.is_none());
     assert_eq!(activity.buffer_notice, None, "its own key still closes it");
 }
+
+/// The words inside the bordered box with this title, joined across its rows.
+pub(crate) fn boxed_words(frame: &str, title: &str) -> String {
+    let rows: Vec<Vec<char>> = frame.lines().map(|row| row.chars().collect()).collect();
+    let (top, row) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.iter().collect::<String>().contains(title))
+        .expect("the box is on screen");
+    let text: String = row.iter().collect();
+    let at = text[..text.find(title).unwrap_or(0)].chars().count();
+    let left = (0..at)
+        .rev()
+        .find(|&x| "\u{256d}\u{250c}\u{250f}+".contains(row[x]))
+        .expect("a top left corner");
+    let right = (at..row.len())
+        .find(|&x| "\u{256e}\u{2510}\u{2513}+".contains(row[x]))
+        .expect("a top right corner");
+    rows[top + 1..]
+        .iter()
+        .take_while(|row| !"\u{2570}\u{2514}\u{2517}+".contains(row[left]))
+        .map(|row| row[left + 1..right].iter().collect::<String>())
+        .flat_map(|row| {
+            row.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}

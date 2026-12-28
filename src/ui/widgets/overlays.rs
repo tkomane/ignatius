@@ -535,6 +535,49 @@ pub(crate) fn render_parameter_prompt(
     );
 }
 
+/// Says what still runs when the user quits, how to cancel it, and that
+/// quitting again leaves without waiting for the server.
+pub(crate) fn render_quit_question(
+    work: crate::app::model::UnfinishedWork,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    use crate::app::model::CancelRoute;
+
+    let theme = &presentation.theme;
+    let key = |action| sanitize_for_display(&action_key_label(keymap, action));
+    let cancel = match work.cancel {
+        CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
+        CancelRoute::Requested => {
+            "Cancellation was requested, and the server has not confirmed it.".to_owned()
+        }
+        CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
+    };
+    let lines = vec![
+        Line::from(Span::styled(
+            format!("{} is still running.", work.subject),
+            theme.style(Token::Warning),
+        )),
+        Line::from(cancel),
+        Line::from(format!(
+            "To leave anyway, quit again with {}.",
+            key(&Action::Quit)
+        )),
+        Line::from(work.after),
+    ];
+    let block = overlay_block(" Still running ".to_owned(), presentation);
+    let widest = prompt_box(area, presentation, (72, 5));
+    let rows = wrapped_line_count(&lines, block.inner(widest).width);
+    let box_area = prompt_box(area, presentation, (72, rows.saturating_add(2)));
+    ratatui::widgets::Clear.render(box_area, buf);
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .block(block)
+        .render(box_area, buf);
+}
+
 /// Asks for a password the server has demanded.
 ///
 /// The field shows how many characters have been typed and nothing else: no
