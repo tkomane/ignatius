@@ -35330,3 +35330,24 @@ fn the_quit_question_is_whole_at_80_by_24_and_names_the_configured_keys() {
     assert!(frame.contains("quit again with Ctrl+X"), "{frame}");
     assert!(!frame.contains("Press Ctrl+C"), "{frame}");
 }
+
+#[test]
+fn a_selected_schema_with_capitals_is_offered_in_quotes() {
+    let mut model = connected();
+    model.sidebar_visible = true;
+    model.focus = Focus::Objects;
+    model.tree.set_schemas(vec![crate::postgres::SchemaSummary {
+        name: "Sales".to_owned(),
+        usable: true,
+        counts: std::collections::BTreeMap::new(),
+    }]);
+    update(&mut model, Message::Action(Action::SetSearchPath));
+    let generation = model.connection_generation;
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::SetSearchPath {
+            generation,
+            schemas: vec!["Sales".to_owned()],
+        }]
+    );
+}

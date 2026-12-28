@@ -480,7 +480,8 @@ pub const MAX_TIMEOUT_DURATION: Duration = Duration::from_secs(86_400);
 pub const MAX_SEARCH_PATH_SCHEMAS: usize = 32;
 
 /// Parses a comma-separated PostgreSQL `search_path` list into unquoted schema
-/// names (preserving `$user` as `"$user"`).
+/// names (preserving `$user` as `"$user"`). A name without quotes becomes lower
+/// case, as in PostgreSQL.
 pub fn parse_search_path(raw: &str) -> Result<Vec<String>, String> {
     if raw.trim().is_empty() {
         return Err("search_path cannot be empty".to_owned());
@@ -560,7 +561,7 @@ pub fn parse_search_path(raw: &str) -> Result<Vec<String>, String> {
             }
             out
         } else {
-            trimmed.to_owned()
+            trimmed.to_ascii_lowercase()
         };
         schemas.push(normalized);
     }

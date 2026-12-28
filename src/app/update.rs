@@ -11500,11 +11500,9 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
                 .and_then(|row| model.tree.node(&row.path))
                 .and_then(|node| match &node.kind {
                     crate::app::tree::NodeKind::Schema(summary) => {
-                        if summary
-                            .name
-                            .chars()
-                            .any(|ch| ch.is_whitespace() || ch == ',' || ch == '"')
-                        {
+                        if summary.name.chars().any(|ch| {
+                            ch.is_whitespace() || ch.is_ascii_uppercase() || ch == ',' || ch == '"'
+                        }) {
                             Some(crate::query::quote_identifier(&summary.name))
                         } else {
                             Some(summary.name.clone())

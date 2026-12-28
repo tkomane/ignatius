@@ -480,7 +480,8 @@ value last confirmed by a session control.
 32 schema names (`MAX_SEARCH_PATH_SCHEMAS`, including `$user` / `"$user"` and
 quoted identifiers) via `--search-path`, URI or keyword/service `search_path`,
 and profile `search-path`. Ignatius validates the schema list without empty
-segments or control characters and applies `SET search_path TO ...` using
+segments or control characters, folds a name without quotes to lower case as
+PostgreSQL does, and applies `SET search_path TO ...` using
 `quote_identifier` before reading `current_setting('search_path')` into
 `SessionInfo::search_path`. Inside the TUI, `set-search-path` updates the active
 session's `search_path` (prefilled from a selected schema in Objects or the
@@ -497,7 +498,8 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows. Where a service file has a service or a parameter twice, the first one counts,
+Windows. A space at the end of a `.pgpass` line belongs to the password, as in libpq.
+Where a service file has a service or a parameter twice, the first one counts,
 as in libpq.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
@@ -512,7 +514,7 @@ from version 16.
 
 - `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout`,
   in PostgreSQL's units. A bare number is milliseconds here.
-- `search_path`, with names folded to lower case unless they are quoted.
+- `search_path`.
 - `default_transaction_read_only=on`, which works like `--read-only`.
 
 A flag, a profile field, or a connection parameter of the same name wins. Anything
