@@ -560,6 +560,59 @@ fn an_export_that_meets_a_copy_ends_and_says_what_it_left() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The server also carries out what follows a COPY that the export refused, and that
+/// decides what stays. A COPY that waits for rows never ends, and the export does.
+#[test]
+fn what_follows_a_refused_copy_decides_what_stays() {
+    let Some(uri) = uri_or_skip() else { return };
+    let copy = "COPY (SELECT 1) TO STDOUT";
+    let mut wrong = Vec::new();
+    for (sql, expected) in [
+        // The end of the request undoes it.
+        (format!("{SET}; {copy}; SELECT 1 / 0"), None),
+        (format!("BEGIN; {SET}; {copy}; ROLLBACK"), None),
+        // The client leaves with the transaction open.
+        (format!("BEGIN; {SET}; {copy}"), None),
+        (
+            format!("BEGIN; {SET}; {copy}; COMMIT; SELECT 1 / 0"),
+            Some("can reach other clients"),
+        ),
+        (
+            format!("BEGIN; {SET}; COMMIT; COPY rendering_cases FROM STDIN"),
+            Some("may reach other clients"),
+        ),
+    ] {
+        let shared = pooled(&uri, 1, Lends::Transaction);
+        for (uri, expected, limit) in [(&shared, expected, 20), (&uri, None, 5)] {
+            let directory = tempfile::tempdir().expect("a directory");
+            let file = directory.path().join("rows.csv");
+            let file = file.to_str().expect("a printable path");
+            let started = Instant::now();
+            let ran = ignatius(
+                &[
+                    "query", uri, "--format", "csv", "--output", file, "-c", &sql,
+                ],
+                "",
+                &[],
+            );
+            let took = started.elapsed();
+            let err = text(&ran.stderr);
+            assert_ne!(ran.status.code(), Some(0), "{sql}: {err}");
+            let said = err.lines().find(|line| line.contains("other clients"));
+            let right = match expected {
+                Some(words) => said.is_some_and(|line| line.contains(words)),
+                None => said.is_none(),
+            };
+            if !right || took > Duration::from_secs(limit) {
+                wrong.push(format!(
+                    "{sql}: after {took:?}, expected {expected:?}: {err}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// To name a temporary object is not to make one, and `ON COMMIT DROP` is what the
 /// warning itself advises.
 #[test]
