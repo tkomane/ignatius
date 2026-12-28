@@ -171,6 +171,7 @@ impl<'a> LineView<'a> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Viewport {
     pub offset: usize,
+    pub follow: usize,
     pub caret_cell: usize,
     pub blank_caret: bool,
     /// First source scalar of the caret's displayed unit, even for a blank.
@@ -178,28 +179,74 @@ pub(crate) struct Viewport {
 }
 
 impl Viewport {
-    fn from_parts(cell: usize, width: usize, column: usize, capacity: usize) -> Self {
+    fn from_parts(
+        cell: usize,
+        width: usize,
+        column: usize,
+        capacity: usize,
+        held: Option<usize>,
+    ) -> Self {
         let blank_caret = width == 0 || width > capacity;
         let shown = if blank_caret { 1 } else { width };
-        let offset = cell.saturating_add(shown).saturating_sub(capacity);
+        let follow = cell.saturating_add(shown).saturating_sub(capacity);
+        let offset = if capacity == 0 {
+            follow
+        } else {
+            held.map_or(follow, |held| held.clamp(follow, cell))
+        };
         Self {
             offset,
+            follow,
             caret_cell: cell.saturating_sub(offset),
             blank_caret,
             caret_column: column,
         }
     }
 
-    /// Finds the caret in one scan, retaining only three scalar facts.
-    pub fn for_source(source: &str, cursor: usize, capacity: usize) -> Self {
+    fn caret_span(source: &str, cursor: usize) -> (usize, usize, usize) {
         let mut caret = None;
         let (width, end_column) = scan(source, |unit| {
             if unit.source.contains(&cursor) {
                 caret = Some((unit.cell, unit.width, unit.column));
             }
         });
-        let (cell, width, column) = caret.unwrap_or((width, 0, end_column));
-        Self::from_parts(cell, width, column, capacity)
+        caret.unwrap_or((width, 0, end_column))
+    }
+
+    /// Finds the caret in one scan, keeping `held` as the left edge when the
+    /// caret fits inside `[held, held + capacity)`.
+    pub fn for_source_held(
+        source: &str,
+        cursor: usize,
+        capacity: usize,
+        held: Option<usize>,
+    ) -> Self {
+        let (cell, width, column) = Self::caret_span(source, cursor);
+        Self::from_parts(cell, width, column, capacity, held)
+    }
+
+    /// Returns the horizontal offset to hold after a click moves the caret.
+    ///
+    /// Keeps `old_offset` when the caret stays inside it, shifts only enough
+    /// to show a wide or escaped unit straddling the left edge, and releases
+    /// the hold when a short line ended strictly off-screen to the left.
+    pub fn hold_after_click(
+        source: &str,
+        cursor: usize,
+        capacity: usize,
+        old_offset: usize,
+    ) -> Option<usize> {
+        if capacity == 0 {
+            return None;
+        }
+        let (cell, width, column) = Self::caret_span(source, cursor);
+        let view = Self::from_parts(cell, width, column, capacity, Some(old_offset));
+        let target = if view.offset == old_offset || cell.saturating_add(width) > old_offset {
+            view.offset
+        } else {
+            view.follow
+        };
+        (target != view.follow).then_some(target)
     }
 
     #[cfg(test)]
@@ -210,13 +257,14 @@ impl Viewport {
             unit.map_or(0, |unit| unit.width),
             unit.map_or(line.end_column, |unit| unit.column),
             capacity,
+            None,
         )
     }
 }
 
 pub(crate) fn viewport(editor: &Editor, capacity: usize) -> Viewport {
     let (source, cursor) = editor.caret_line();
-    Viewport::for_source(source, cursor, capacity)
+    Viewport::for_source_held(source, cursor, capacity, editor.held_column)
 }
 
 #[cfg(test)]
