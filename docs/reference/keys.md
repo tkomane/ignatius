@@ -102,4 +102,4 @@ When an unsaved crash-recovery journal is waiting at startup, `Ctrl+K r` restore
 
 ### Mouse
 
-Mouse capture is enabled by default. Click to focus a pane or select a cell, double-click to expand or inspect, click a column header to cycle its local sort, drag a column divider or pane split to resize, and scroll with the wheel (`Shift` scrolls results horizontally). Hold `Shift` while dragging to let your terminal select text directly. Set `ui.mouse = false` to hand every gesture back to the terminal without losing any capability.
+Mouse capture is enabled by default. Click to focus a pane or select a cell, double-click to expand or inspect (a click never scrolls the object tree or the results), click a column header to cycle its local sort, drag a column divider or pane split to resize, and scroll with the wheel (`Shift` scrolls results horizontally). Hold `Shift` while dragging to let your terminal select text directly. Set `ui.mouse = false` to hand every gesture back to the terminal without losing any capability.

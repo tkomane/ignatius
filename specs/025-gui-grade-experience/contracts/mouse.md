@@ -80,6 +80,10 @@ mean two things.
   count, and any non-mouse user input or click on a different region clears
   the tracker. Resizing, dragging, scrolling the popup or refreshing its
   candidates clears a pending completion click.
+- A click on a visible sidebar row or results cell never scrolls the list,
+  down or sideways, so both clicks of a pair land on the same row and column.
+  After it the list scrolls only as far as the selection needs. When the
+  selection reaches the bottom row, the list follows it again.
 - After confirming psql removal with the pointer, follow-up clicks on the
   painted action area during the same 400 ms interval belong to that
   confirmation. The editor keeps focus and Undo is available immediately.

@@ -1317,8 +1317,9 @@ pub(crate) fn heartbeat_line(
     } else {
         HEARTBEAT_TAIL_INDEXED
     };
-    // At 16 colours the head is bold as well as coloured; with no colour at
-    // all it is shape alone, the heavy glyph on the light track.
+    // At 16 colours the head is bold, because its ink can be the terminal's own
+    // like the track's; with no colour at all it is shape alone, the heavy glyph
+    // on the light track.
     let head_style = match depth {
         ColorDepth::Basic16 => theme.style(ink).add_modifier(Modifier::BOLD),
         _ => theme.style(ink),
@@ -1383,8 +1384,9 @@ fn render_grid(
     // Keep the selection on screen. The window moves; rows never reorder, and
     // hidden columns leave source positions untouched.
     let offset = model
-        .selected_row
-        .saturating_sub(visible_rows.saturating_sub(1));
+        .result_grid
+        .window
+        .start(model.selected_row, rows.len(), visible_rows);
     let gutter = set.rows.len().max(1).to_string().len().max(2);
     let available =
         grid_width.saturating_sub(gutter + usize::from(presentation.spacing().grid_cell_padding));
@@ -1402,13 +1404,11 @@ fn render_grid(
         .copied()
         .find(|index| *index == model.selected_column)
         .or_else(|| visible_columns.first().copied());
-    let window = grid::column_window(
+    let window = model.result_grid.column_window(
         &visible_columns,
         selected_column.unwrap_or(0),
         &widths,
         available,
-        model.result_grid.freeze_first,
-        model.result_grid.horizontal_start,
     );
     let alignment = column_alignment(set);
 
