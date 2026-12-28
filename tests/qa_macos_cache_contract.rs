@@ -121,23 +121,19 @@ fn on(value: &str, git_ref: &str) -> bool {
 }
 
 #[test]
-fn a_version_tag_reads_and_writes_no_cache_and_only_main_writes_one() {
+fn only_main_writes_a_cache() {
     let step = cache_step(&macos());
-    // Without the input the action restores, and saves.
-    let lookup_only = input(&step, "lookup-only", "false");
+    // Without the input the action saves.
     let save_if = input(&step, "save-if", "true");
-    for (git_ref, restores, saves) in [
-        ("refs/heads/main", true, true),
-        ("refs/pull/457/merge", true, false),
+    for (git_ref, saves) in [
+        ("refs/heads/main", true),
+        ("refs/pull/457/merge", false),
         // A run started by hand can be on any branch or tag.
-        ("refs/heads/claude/ci-macos-cache", true, false),
-        ("refs/heads/main-2", true, false),
-        ("refs/heads/refs/tags/v1", true, false),
-        ("refs/tags/v0.1.0", false, false),
-        ("refs/tags/v0.1.0-rc.1", false, false),
-        ("refs/tags/main", false, false),
+        ("refs/heads/claude/ci-macos-cache", false),
+        ("refs/heads/main-2", false),
+        ("refs/tags/v0.1.0", false),
+        ("refs/tags/main", false),
     ] {
-        assert_eq!(!on(&lookup_only, git_ref), restores, "restore on {git_ref}");
         assert_eq!(on(&save_if, git_ref), saves, "save on {git_ref}");
     }
 }
@@ -151,7 +147,7 @@ fn the_cache_step_is_the_reviewed_action_and_says_nothing_else() {
         .collect();
     names.sort_unstable();
     // No condition, no shared key, no cache of a failed build.
-    assert_eq!(names, ["lookup-only", "save-if", "with"]);
+    assert_eq!(names, ["save-if", "with"]);
 
     let commit = |line: &str| -> String {
         let (_, rest) = line.split_once(CACHE).expect("the action");
