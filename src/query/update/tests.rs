@@ -219,7 +219,9 @@ fn plan_quotes_identifiers_binds_literal_values_and_keeps_debug_safe() {
     let plan = plan(value);
     assert_eq!(
         plan.sql_template,
-        "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NOT NULL AND pg_catalog.format('%s', \"note\") COLLATE pg_catalog.\"C\" OPERATOR(pg_catalog.=) :__ignatius_old_value"
+        format!(
+            "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NOT NULL AND pg_catalog.format('%s', \"note\") COLLATE pg_catalog.\"C\" OPERATOR(pg_catalog.=) :__ignatius_old_value AND EXISTS (SELECT 1 FROM pg_catalog.pg_class AS c WHERE c.oid = pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid AND {NO_INHERITANCE_CHILDREN_SQL})"
+        )
     );
     assert!(plan.optimistic_guard);
     assert!(!plan.guarded);
@@ -228,13 +230,19 @@ fn plan_quotes_identifiers_binds_literal_values_and_keeps_debug_safe() {
         &[
             "__ignatius_new_value",
             "__ignatius_key_0",
-            "__ignatius_old_value"
+            "__ignatius_old_value",
+            "__ignatius_relation",
         ]
     );
     let bound = plan.bound_sql().expect("bound SQL");
     assert!(bound.contains("new \\\' note"), "{bound}");
     assert!(bound.contains("\\\\ line\\n"), "{bound}");
     assert!(bound.contains("E'prior-cell-value'"), "{bound}");
+    assert!(
+        bound.contains("pg_catalog.to_regclass(E'\"public\".\"orders\"')::pg_catalog.oid"),
+        "{bound}"
+    );
+    assert!(!plan.sql_template.contains("tableoid"));
     let debug = format!("{plan:?}");
     assert!(debug.contains("sql_template"));
     assert!(debug.contains("optimistic_guard"));
@@ -261,11 +269,17 @@ fn null_and_non_null_observed_cells_produce_optimistic_predicates_and_respect_li
     .expect("null observed plan");
     assert_eq!(
         null_plan.sql_template,
-        "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NULL"
+        format!(
+            "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NULL AND EXISTS (SELECT 1 FROM pg_catalog.pg_class AS c WHERE c.oid = pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid AND {NO_INHERITANCE_CHILDREN_SQL})"
+        )
     );
     assert_eq!(
         null_plan.parameters.names(),
-        &["__ignatius_new_value", "__ignatius_key_0"]
+        &[
+            "__ignatius_new_value",
+            "__ignatius_key_0",
+            "__ignatius_relation",
+        ]
     );
     assert!(null_plan.optimistic_guard);
     assert!(!null_plan.guarded);
@@ -688,4 +702,67 @@ fn qa_update_lexer_handles_escaped_quotes_unicode_idents_and_multibyte_dollar_ta
         assert!(may_update_source(valid), "{valid}");
         assert!(parse_source(valid, &labels, 0).is_ok(), "{valid}");
     }
+}
+
+#[test]
+fn plain_and_guarded_updates_share_target_inheritance_predicate_and_quote_relation_param() {
+    let selected = source("SELECT order_id, note FROM t", &["order_id", "note"], 1);
+    let schema = "My.Schema's";
+    let relation = "Order\"Items\\1";
+    let plain = plan_update(
+        &selected,
+        schema,
+        relation,
+        &["order_id".into(), "note".into()],
+        &[Cell::Text("1".into()), Cell::Text("old".into())],
+        &columns(),
+        "new",
+    )
+    .expect("plain plan");
+    assert!(plain.sql_template.contains(NO_INHERITANCE_CHILDREN_SQL));
+    assert!(
+        plain
+            .sql_template
+            .contains("pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid")
+    );
+    assert!(!plain.sql_template.contains("tableoid"));
+    let expected_target = format!(
+        "{}.{}",
+        quote_identifier(schema),
+        quote_identifier(relation)
+    );
+    let bound = plain.bound_sql().expect("bound SQL");
+    let escaped_target = expected_target.replace('\\', "\\\\").replace('\'', "\\'");
+    assert!(
+        bound.contains(&format!(
+            "pg_catalog.to_regclass(E'{escaped_target}')::pg_catalog.oid"
+        )),
+        "{bound}"
+    );
+
+    let guarded = plan_guarded_update(
+        &selected,
+        schema,
+        relation,
+        &["order_id".into(), "note".into()],
+        &[Cell::Text("1".into()), Cell::Text("{\"a\":1}".into())],
+        &columns(),
+        GuardedValue {
+            text: "{\"a\":2}",
+            origin: crate::structured::Origin {
+                table: 42,
+                attribute: 2,
+                type_oid: 3802,
+                typmod: -1,
+            },
+            kind: crate::structured::Kind::Jsonb,
+        },
+    )
+    .expect("guarded plan");
+    assert!(guarded.sql_template.contains(NO_INHERITANCE_CHILDREN_SQL));
+    assert!(
+        guarded
+            .sql_template
+            .contains("pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid")
+    );
 }

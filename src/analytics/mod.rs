@@ -16,7 +16,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use crate::branding::{PRODUCT_NAME, VERSION};
-use crate::query::number_order::NumberKey;
+use crate::query::number_order::{IntervalKey, MoneyKey, NumberKey};
 use crate::query::result::{RETAINED_DATA_UNAVAILABLE, ResultSet};
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 
@@ -264,7 +264,10 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
     for (col_idx, col_name) in set.columns.iter().enumerate() {
         let described_type = set.column_type(col_idx);
         let type_name = described_type.unwrap_or("unknown").to_owned();
-        let allow_numeric_parse = described_type.is_none_or(|t| !is_non_numeric_pg_type(t));
+        let is_money = described_type.is_some_and(is_money_pg_type);
+        let is_interval = described_type.is_some_and(is_interval_pg_type);
+        let allow_numeric_parse =
+            !is_money && !is_interval && described_type.is_none_or(|t| !is_non_numeric_pg_type(t));
 
         let mut null_count = 0usize;
         let mut empty_count = 0usize;
@@ -277,6 +280,11 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
         let mut ordered_count = 0usize;
         let mut min_num: Option<(NumberKey, String)> = None;
         let mut max_num: Option<(NumberKey, String)> = None;
+        let mut min_money: Option<(MoneyKey, String)> = None;
+        let mut max_money: Option<(MoneyKey, String)> = None;
+        let mut money_mixed_currency = false;
+        let mut min_interval: Option<(IntervalKey, String)> = None;
+        let mut max_interval: Option<(IntervalKey, String)> = None;
 
         let mut numeric_values: Vec<f64> = Vec::new();
         let mut string_lengths: Vec<f64> = Vec::with_capacity(row_count);
@@ -321,7 +329,35 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
                         welford_m2 += delta * delta2;
                         numeric_values.push(val);
                     }
-                    if allow_numeric_parse && let Some(key) = NumberKey::parse(text) {
+                    if is_money {
+                        if let Some(key) = MoneyKey::parse(text) {
+                            ordered_count += 1;
+                            if let Some((least, _)) = &min_money {
+                                if least.currency() != key.currency() {
+                                    money_mixed_currency = true;
+                                } else if key < *least {
+                                    min_money = Some((key.clone(), text.clone()));
+                                }
+                            } else {
+                                min_money = Some((key.clone(), text.clone()));
+                            }
+                            if max_money.as_ref().is_none_or(|(most, _)| {
+                                most.currency() == key.currency() && key > *most
+                            }) {
+                                max_money = Some((key, text.clone()));
+                            }
+                        }
+                    } else if is_interval {
+                        if let Some(key) = IntervalKey::parse(text) {
+                            ordered_count += 1;
+                            if min_interval.as_ref().is_none_or(|(least, _)| key < *least) {
+                                min_interval = Some((key, text.clone()));
+                            }
+                            if max_interval.as_ref().is_none_or(|(most, _)| key > *most) {
+                                max_interval = Some((key, text.clone()));
+                            }
+                        }
+                    } else if allow_numeric_parse && let Some(key) = NumberKey::parse(text) {
                         ordered_count += 1;
                         if min_num.as_ref().is_none_or(|(least, _)| key < *least) {
                             min_num = Some((key.clone(), text.clone()));
@@ -359,7 +395,18 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
             (None, None, None, None)
         };
 
-        let (min_value, max_value) = if ordered_count > 0 && ordered_count == non_null_count {
+        let (min_value, max_value) = if is_money
+            && !money_mixed_currency
+            && ordered_count > 0
+            && ordered_count == non_null_count
+        {
+            (min_money.map(|(_, raw)| raw), max_money.map(|(_, raw)| raw))
+        } else if is_interval && ordered_count > 0 && ordered_count == non_null_count {
+            (
+                min_interval.map(|(_, raw)| raw),
+                max_interval.map(|(_, raw)| raw),
+            )
+        } else if allow_numeric_parse && ordered_count > 0 && ordered_count == non_null_count {
             (min_num.map(|(_, raw)| raw), max_num.map(|(_, raw)| raw))
         } else {
             (min_lex, max_lex)
@@ -816,6 +863,24 @@ fn is_non_numeric_pg_type(pg_type: &str) -> bool {
             | "bit"
             | "varbit"
     )
+}
+
+pub(crate) fn is_money_pg_type(pg_type: &str) -> bool {
+    pg_type.trim().eq_ignore_ascii_case("money")
+}
+
+pub(crate) fn is_interval_pg_type(pg_type: &str) -> bool {
+    let trimmed = pg_type.trim();
+    if trimmed.ends_with("[]") {
+        return false;
+    }
+    let base = trimmed
+        .split('(')
+        .next()
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase();
+    base == "interval" || base.starts_with("interval ")
 }
 
 pub(crate) fn is_numeric_pg_type(pg_type: &str) -> bool {
