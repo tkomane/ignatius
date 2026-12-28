@@ -8,6 +8,11 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Security: `ignatius runbook --allow-writes` ran write, DDL and destructive cells on a production-classified target without asking. It now also needs `--confirm-production`, and is refused before it connects. **A script that relies on this** gets exit `2` until it passes the flag.
+- Security: `ignatius profile-routine` needs `--confirm-production` on a production-classified target, because it calls the routine once, and rollback does not undo everything. **Scripts need the flag too.**
+- Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
+- Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
+- Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
 - Fixed: In a light terminal with 256 or more colours, three lines of the "Still running" question were black on a dark box. They now use the theme's text colour.
 - Fixed: In a small light terminal with 256 or more colours, "+2 more" beside the counts of a screen such as Server activity was black on dark too, and the terminal's own background showed left and right of the box that asks for a name.
 - Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.

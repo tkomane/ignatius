@@ -1208,7 +1208,9 @@ impl RoutineRunnerState {
                 options: crate::routine::RoutineExecutionOptions {
                     args: self.args.clone(),
                     rollback_savepoint: self.rollback_savepoint,
-                    timeout_ms: Some(30_000),
+                    timeout_ms: (self.rollback_savepoint
+                        || routine.kind != crate::routine::RoutineKind::Procedure)
+                        .then_some(30_000),
                 },
             })
     }

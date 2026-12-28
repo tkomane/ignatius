@@ -4963,6 +4963,9 @@ pub struct ProfileRoutineArgs {
     /// Overwrite existing output file.
     #[arg(long)]
     pub force: bool,
+    /// Explicit confirmation required to run the live sample call against a production target.
+    #[arg(long)]
+    pub confirm_production: bool,
     #[command(flatten)]
     pub connection: ConnectionOptions,
 }
@@ -5236,6 +5239,28 @@ fn run_routine_command(
     Ok(ExitCode::Success)
 }
 
+fn check_profile_routine_production_guard(
+    target: &crate::connection::ConnectionTarget,
+    confirm_production: bool,
+) -> Result<(), Diagnostic> {
+    if target.environment.is_production() && !confirm_production {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "refusing to profile a routine against a production target without confirmation",
+            "profiling routine with ignatius profile-routine",
+        )
+        .likely_cause(
+            "the target is classified as production, and profiling executes a live sample call \
+             that can acquire locks or advance sequences even when rolled back",
+        )
+        .next_action(
+            "pass --confirm-production if running the sample call on production is intentional",
+        )
+        .technical("Environment", target.environment.label()));
+    }
+    Ok(())
+}
+
 fn profile_routine_command(
     args: &ProfileRoutineArgs,
     paths: &Paths,
@@ -5300,6 +5325,7 @@ fn profile_routine_command(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    check_profile_routine_production_guard(&target, args.confirm_production)?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
@@ -5656,7 +5682,8 @@ fn run_listen(
         writeln!(
             err,
             "Listening on channel \"{}\" (timeout: {}s)...",
-            channel, args.timeout
+            crate::query::sanitize_for_display(channel),
+            args.timeout
         )
         .map_err(io_diagnostic)?;
 
@@ -5763,7 +5790,12 @@ fn run_notify(
     ))?;
 
     rt.block_on(session.notify_channel(channel, args.payload.as_deref()))?;
-    writeln!(out, "Dispatched notification to channel \"{}\"", channel).map_err(io_diagnostic)?;
+    writeln!(
+        out,
+        "Dispatched notification to channel \"{}\"",
+        crate::query::sanitize_for_display(channel)
+    )
+    .map_err(io_diagnostic)?;
 
     Ok(ExitCode::Success)
 }
@@ -5856,6 +5888,103 @@ fn write_maintenance_outcome(
     writeln!(out, "{}", result.message).map_err(io_diagnostic)
 }
 
+fn check_maintenance_guards(
+    target: &crate::connection::ConnectionTarget,
+    action: &MaintainAction,
+    confirm_production: bool,
+) -> Result<(), Diagnostic> {
+    let kind = match action {
+        MaintainAction::Progress => return Ok(()),
+        MaintainAction::Vacuum {
+            full,
+            freeze,
+            verbose,
+            analyze,
+            ..
+        } => crate::ops::MaintenanceKind::Vacuum {
+            full: *full,
+            freeze: *freeze,
+            verbose: *verbose,
+            analyze: *analyze,
+        },
+        MaintainAction::Analyze { verbose, .. } => {
+            crate::ops::MaintenanceKind::Analyze { verbose: *verbose }
+        }
+        MaintainAction::Reindex {
+            concurrently,
+            schema,
+            database,
+            ..
+        } => {
+            let scope = if *database {
+                crate::ops::ReindexScope::Database
+            } else if *schema {
+                crate::ops::ReindexScope::Schema
+            } else {
+                crate::ops::ReindexScope::Table
+            };
+            crate::ops::MaintenanceKind::Reindex {
+                concurrently: *concurrently,
+                scope,
+            }
+        }
+    };
+
+    if target.read_only {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing {} when read-only was asked for",
+                kind.display_name()
+            ),
+            "executing maintenance command",
+        )
+        .likely_cause(
+            "PostgreSQL executes VACUUM, ANALYZE, REINDEX, and CLUSTER even when \
+             default_transaction_read_only = on, so the server would not refuse it",
+        )
+        .next_action(
+            "leave out --read-only, or use a profile without read-only, if maintenance is intended",
+        ));
+    }
+
+    if target.environment.is_production()
+        && kind.needs_production_confirmation()
+        && !confirm_production
+    {
+        return match kind {
+            crate::ops::MaintenanceKind::Vacuum { .. } => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "refusing VACUUM FULL against production database without confirmation",
+                "executing maintenance command",
+            )
+            .likely_cause(
+                "VACUUM FULL acquires AccessExclusiveLock, blocking concurrent reads and writes",
+            )
+            .next_action("pass --confirm-production to confirm table-locking maintenance")),
+            crate::ops::MaintenanceKind::Reindex { .. } => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "refusing non-concurrent REINDEX against production database without confirmation",
+                "executing maintenance command",
+            )
+            .likely_cause("REINDEX without CONCURRENTLY locks out concurrent reads and writes")
+            .next_action("pass --concurrently or --confirm-production")),
+            _ => Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!(
+                    "refusing {} against production database without confirmation",
+                    kind.display_name()
+                ),
+                "executing maintenance command",
+            )
+            .likely_cause("it acquires AccessExclusiveLock, blocking concurrent reads and writes")
+            .next_action("pass --confirm-production to confirm table-locking maintenance")),
+        };
+    }
+
+    Ok(())
+}
+
 fn run_maintain(
     args: &MaintainArgs,
     paths: &Paths,
@@ -5919,6 +6048,7 @@ fn run_maintain(
         &EnvSnapshot::from_process(),
         &loaded.config.connection,
     )?;
+    check_maintenance_guards(&target, &args.action, args.confirm_production)?;
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
@@ -5956,19 +6086,6 @@ fn run_maintain(
                 verbose: *verbose,
                 analyze: *analyze,
             };
-            if target.environment.is_production()
-                && kind.needs_production_confirmation()
-                && !args.confirm_production
-            {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    "refusing VACUUM FULL against production database without confirmation",
-                    "executing maintenance command",
-                )
-                .likely_cause("VACUUM FULL acquires AccessExclusiveLock, blocking concurrent reads and writes")
-                .next_action("pass --confirm-production to confirm table-locking maintenance"));
-            }
-
             let opts = crate::ops::MaintenanceOptions {
                 kind,
                 target: table.clone(),
@@ -6015,20 +6132,6 @@ fn run_maintain(
                 concurrently: *concurrently,
                 scope,
             };
-
-            if target.environment.is_production()
-                && kind.needs_production_confirmation()
-                && !args.confirm_production
-            {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    "refusing non-concurrent REINDEX against production database without confirmation",
-                    "executing maintenance command",
-                )
-                .likely_cause("REINDEX without CONCURRENTLY locks out concurrent reads and writes")
-                .next_action("pass --concurrently or --confirm-production"));
-            }
-
             let opts = crate::ops::MaintenanceOptions {
                 kind,
                 target: reindex_target.clone(),
@@ -8023,6 +8126,10 @@ fn name_ignored_migrations(directory: &Path, err: &mut impl Write) -> Result<(),
 }
 
 fn migrate_ledger_mismatch(versions: &[&str]) -> Diagnostic {
+    let versions: Vec<String> = versions
+        .iter()
+        .map(|version| crate::query::sanitize_for_display(version))
+        .collect();
     Diagnostic::new(
         DiagnosticKind::Usage,
         format!(
@@ -8033,6 +8140,29 @@ fn migrate_ledger_mismatch(versions: &[&str]) -> Diagnostic {
     )
     .likely_cause("an applied migration was edited, or its file was removed")
     .next_action("restore the exact applied bytes before applying anything")
+}
+
+fn write_migrate_apply_table(
+    out: &mut impl Write,
+    applied: &[crate::migrate::AppliedMigration],
+) -> Result<(), Diagnostic> {
+    if applied.is_empty() {
+        writeln!(out, "No pending migrations were applied.").map_err(io_diagnostic)?;
+    } else {
+        writeln!(out, "APPLIED  VERSION  NAME  MS").map_err(io_diagnostic)?;
+        for entry in applied {
+            writeln!(
+                out,
+                "{:<7} {:<8} {:<20} {}",
+                "yes",
+                crate::query::sanitize_for_display(&entry.version),
+                crate::query::sanitize_for_display(&entry.name),
+                entry.execution_ms
+            )
+            .map_err(io_diagnostic)?;
+        }
+    }
+    Ok(())
 }
 
 fn run_migrate(
@@ -8148,21 +8278,7 @@ fn run_migrate(
             ))?;
             match format {
                 CliMigrateApplyFormat::Table => {
-                    if report.applied.is_empty() {
-                        writeln!(out, "No pending migrations were applied.")
-                            .map_err(io_diagnostic)?;
-                    } else {
-                        writeln!(out, "APPLIED  VERSION  NAME  MS").map_err(io_diagnostic)?;
-                        for applied in &report.applied {
-                            let name = crate::query::sanitize_for_display(&applied.name);
-                            writeln!(
-                                out,
-                                "{:<7} {:<8} {name:<20} {}",
-                                "yes", applied.version, applied.execution_ms
-                            )
-                            .map_err(io_diagnostic)?;
-                        }
-                    }
+                    write_migrate_apply_table(out, &report.applied)?;
                     if report.skipped > 0 {
                         writeln!(
                             err,
@@ -10608,6 +10724,9 @@ pub struct RunbookArgs {
     /// Authorize write, DDL, or destructive cells to run (blocked by default).
     #[arg(long)]
     pub allow_writes: bool,
+    /// Explicit confirmation required to run write, DDL, or destructive cells against a production target.
+    #[arg(long)]
+    pub confirm_production: bool,
     /// Stop executing further cells after the first cell error or expectation failure.
     #[arg(long)]
     pub stop_on_error: bool,
@@ -10901,6 +11020,52 @@ fn render_runbook_report(
     }
 }
 
+fn check_runbook_production_write_guard(
+    target: &crate::connection::ConnectionTarget,
+    runbook: &crate::runbook::SqlRunbook,
+    selected_cell: Option<&str>,
+    allow_writes: bool,
+    confirm_production: bool,
+) -> Result<(), Diagnostic> {
+    if !allow_writes || !target.environment.is_production() || confirm_production {
+        return Ok(());
+    }
+    let mut write_cells = 0usize;
+    let mut has_destructive = false;
+    for cell in &runbook.cells {
+        if let Some(selected) = selected_cell
+            && cell.name != selected
+        {
+            continue;
+        }
+        if cell.is_write {
+            write_cells += 1;
+            has_destructive |= cell.is_destructive;
+        }
+    }
+    if write_cells == 0 {
+        return Ok(());
+    }
+    let headline = if has_destructive {
+        "refusing to run destructive runbook cells against a production target without confirmation"
+    } else {
+        "refusing to run write or DDL runbook cells against a production target without confirmation"
+    };
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        headline,
+        "checking runbook cells against the target's classification",
+    )
+    .likely_cause(
+        "the target is classified as production and --allow-writes would execute write, DDL, or destructive SQL",
+    )
+    .next_action(
+        "pass --confirm-production alongside --allow-writes if this is intentional, omit --allow-writes to block write cells, or pass --dry-run to inspect the plan. SQL classification is advisory; database permissions are the security boundary.",
+    )
+    .technical("Environment", target.environment.label())
+    .technical("Write cells", write_cells.to_string()))
+}
+
 fn run_runbook(
     args: &RunbookArgs,
     paths: &Paths,
@@ -10929,13 +11094,25 @@ fn run_runbook(
     let stop_on_error = args.stop_on_error;
     let selected_cell = args.cell.clone();
 
-    let progress = &mut *err;
-    let (report, cancelled) = connect_and_run_with_config(
+    let (loaded, resolved) = resolve_target_for_run(
         args.target.as_deref(),
         &args.connection,
         args.output.as_deref(),
         args.force,
         paths,
+    )?;
+    check_runbook_production_write_guard(
+        &resolved,
+        &runbook,
+        selected_cell.as_deref(),
+        allow_writes,
+        args.confirm_production,
+    )?;
+
+    let progress = &mut *err;
+    let (report, cancelled) = connect_and_run_resolved(
+        resolved,
+        loaded.config,
         ConnectFor::OwnWork,
         |session, cfg| async move {
             let cancellation = crate::postgres::session::StatementCancellation::new();
