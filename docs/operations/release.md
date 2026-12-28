@@ -23,9 +23,9 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
 **Current distribution is C (public source), and D for test versions only,**
-the newest `0.1.0-rc.2` since 27 December 2026
-([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
-[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27)).
+the newest `0.1.0-rc.3` since 28 December 2026
+([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
+[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28)).
 [Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
@@ -36,9 +36,27 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**Prepared on 28 December 2026, not tagged and not published:** `0.1.0-rc.3`
-([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28),
-[notes](../../release-notes/0.1.0-rc.3.md)). The newest published version is the next one.
+**Published on 28 December 2026** at 21:36 SAST: the tag `v0.1.0-rc.3` on
+`cb2a5a098e6b5bc86257cd650dc14f70cf02d014` built `ci/52360323229-1`, which became the
+pre-release `0.1.0-rc.3` with 23 files. It replaces `0.1.0-rc.2`, and is the first whose
+files and tag GitHub locks. The same commit was rehearsed on `main` first, build and signing.
+[Rehearsal](https://github.com/tkomane/ignatius/actions/runs/52333027171),
+[signing rehearsal](https://github.com/tkomane/ignatius/actions/runs/52356015087),
+[macOS tests](https://github.com/tkomane/ignatius/actions/runs/52333031187),
+[build](https://github.com/tkomane/ignatius/actions/runs/52360323229),
+[signing](https://github.com/tkomane/ignatius/actions/runs/52369497777),
+[check without publishing](https://github.com/tkomane/ignatius/actions/runs/52369808909),
+[publishing](https://github.com/tkomane/ignatius/actions/runs/52369986756),
+[release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3) and
+[retained evidence](../../release-evidence/runs/0.1.0-rc.3/52360323229-1/release-record.json).
+
+| Target | Published archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `fb2c3a7e50df52fa3c617fb30261b5698f8ba68b7a256630fb44c035d4bfa5fe` |
+| `x86_64-pc-windows-msvc` | `e6522b24c5c076d99432845b03f802aa1fd61908fa1a2b92b666f3f640d246ab` |
+| `x86_64-unknown-linux-gnu` | `385688abe38030707ef8072585bc25e061c85940ffa27aeb29e3113748066028` |
+
+### Second test version - 27 December 2026
 
 **Published on 27 December 2026** at 23:57 SAST: the tag `v0.1.0-rc.2` on
 `e002ecac99e4e590500cd4e81b912f8b77e47af6` built `ci/52169787512-1`, which became the
