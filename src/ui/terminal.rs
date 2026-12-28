@@ -20,6 +20,7 @@ use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{execute, terminal};
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// Which optional terminal modes to turn on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,13 +237,43 @@ impl Drop for TerminalGuard {
     }
 }
 
+/// Where a worker panicked while the screen was up, until the event loop asks.
+static WORKER_PANIC: Mutex<Option<String>> = Mutex::new(None);
+
+/// Takes the place in the source where a worker panicked, once.
+#[must_use]
+pub fn take_worker_panic() -> Option<String> {
+    WORKER_PANIC
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
 /// Installs a panic hook that attempts restoration before the previous hook runs.
 ///
 /// Without this, a panic prints its message into the alternate screen, which then
 /// disappears, leaving the user with a broken terminal and no explanation.
+///
+/// Call it on the thread that draws. While the screen is up, a panic on another
+/// thread does not end the client, so its terminal stays as it is, and
+/// [`take_worker_panic`] hands over the place. The message itself is left out,
+/// because it can hold the user's SQL.
 pub fn install_panic_hook() {
+    let drawing = std::thread::current().id();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // The thread that draws holds standard output for as long as the client
+        // runs. A worker that restored the terminal here would wait for it forever.
+        if std::thread::current().id() != drawing && TERMINAL_STATE.load(Ordering::SeqCst) != 0 {
+            let place = info
+                .location()
+                .map_or_else(|| "unknown".to_owned(), ToString::to_string);
+            WORKER_PANIC
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert(place);
+            return;
+        }
         let restored = take_terminal_state().map(|(entered_full_screen, options)| {
             if entered_full_screen {
                 let mut stdout = io::stdout();

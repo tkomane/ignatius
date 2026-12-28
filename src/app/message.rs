@@ -1734,6 +1734,11 @@ pub enum Message {
     ConnectionFailed(Box<Diagnostic>),
     /// The connection dropped after being established.
     ConnectionLost,
+    /// A background task panicked, so the answer that it owed never comes.
+    WorkerStopped {
+        /// The place in the source, for a report.
+        place: String,
+    },
     /// An execution finished. Carries its job identity so a stale result from a
     /// superseded query can be recognised and discarded.
     ExecutionFinished(Box<Execution>),

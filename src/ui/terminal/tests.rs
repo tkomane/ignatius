@@ -504,6 +504,30 @@ fn owned_pty_guard_child() {
             Some(&"W07 synthetic panic payload"),
             "the hook must preserve the original panic payload"
         );
+    } else if path == "worker" {
+        install_panic_hook();
+        let mut guard = TerminalGuard::acquire(options).expect("acquire owned PTY");
+        // The client writes through this lock from its first line to its last.
+        let output = io::stdout().lock();
+        let worker = std::thread::spawn(|| panic!("W07 synthetic worker payload"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !worker.is_finished() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a worker that panics must end while the drawing thread holds the output"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(output);
+        assert!(worker.join().is_err());
+        assert!(
+            terminal::is_raw_mode_enabled().expect("raw state"),
+            "the client goes on, so its terminal stays as it is"
+        );
+        let place = take_worker_panic().expect("the place of the panic");
+        assert!(place.contains("tests.rs"), "{place}");
+        assert_eq!(take_worker_panic(), None, "it is told once");
+        guard.restore().expect("restore the terminal");
     } else {
         fn return_error(options: TerminalOptions) -> Result<(), &'static str> {
             let _guard = TerminalGuard::acquire(options).expect("acquire owned PTY");
@@ -645,6 +669,17 @@ fn owned_pty_error_restores_every_acquired_mode() {
 #[test]
 fn owned_pty_panic_restores_acquired_modes_before_previous_hook() {
     assert_owned_pty_restored("panic");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worker_that_panics_ends_and_leaves_the_terminal_to_the_client() {
+    let text = observe_owned_pty("worker", 7);
+    assert!(text.contains("W07_AFTER_RESTORE_MARKER"), "{text}");
+    assert!(
+        !text.contains("W07 synthetic worker payload"),
+        "the message can hold SQL and would run across the screen: {text}"
+    );
 }
 
 #[test]

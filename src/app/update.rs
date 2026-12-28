@@ -506,6 +506,20 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             connection_lost_cleanup(model);
             Vec::new()
         }
+        Message::WorkerStopped { place } => {
+            let diagnostic = worker_stopped(place);
+            if matches!(model.connection, ConnectionState::Connecting { .. }) {
+                model.connection = ConnectionState::Failed(Box::new(diagnostic.clone()));
+            } else {
+                // Nobody knows which answer is missing or what the session did
+                // last, so nothing more is sent on it.
+                connection_lost_cleanup(model);
+            }
+            model.error = Some(diagnostic);
+            model.error_expanded = false;
+            clear_error_location(model);
+            Vec::new()
+        }
         Message::ExecutionFinished(execution) => {
             // A result only counts if it belongs to the job still in flight.
             if model.phase.job() != Some(execution.job) {
@@ -21041,6 +21055,20 @@ fn finish_tx_control(
     };
     model.buffer_notice = Some(notice);
     Vec::new()
+}
+
+/// A fault in the client itself: a background task ended without its answer.
+fn worker_stopped(place: String) -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Internal,
+        "a background task of the client stopped, so the outcome of what it did is unknown",
+        "working in the background",
+    )
+    .likely_cause("a fault in the client; the text in your editor is not affected")
+    .next_action(
+        "check the data before running it again, then connect again, or save your text and restart the client",
+    )
+    .technical("Place", place)
 }
 
 fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics::Diagnostic) {

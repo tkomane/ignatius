@@ -1821,7 +1821,12 @@ pub fn extract_statement_for_copy(
     }
     let start_line = sql[..stmt.start].bytes().filter(|&b| b == b'\n').count() + 1;
     let end_probe = stmt.end.saturating_sub(1).max(stmt.start);
-    let end_line = sql[..end_probe].bytes().filter(|&b| b == b'\n').count() + 1;
+    // Counted in bytes, because the last character can be longer than one.
+    let end_line = sql.as_bytes()[..end_probe]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
+        + 1;
     let bytes = text.len();
     let characters = text.chars().count();
     Ok(StatementCopy {
