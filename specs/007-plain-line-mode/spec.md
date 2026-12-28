@@ -73,6 +73,10 @@ statement is sent. Exercise help, connection information and quit commands.
    command.
 5. **Given** an unknown session command, **When** the user enters it, **Then**
    the client explains that the command is unknown and points to help.
+6. **Given** an unfinished statement at a terminal, **When** the user presses
+   Ctrl+C, **Then** every line of it is dropped without being sent, the client
+   says so, and the next prompt starts a new statement, before and after the
+   first statement of the session alike.
 
 ### User Story 3 - Keep safety and state visible in plain text (Priority: P1)
 
@@ -117,6 +121,8 @@ that fails and confirm the transcript names the failed state and ROLLBACK.
 - A backslash in the middle of SQL is not interpreted as a session command.
 - End of input while a statement is incomplete exits without sending a partial
   statement.
+- Ctrl+C with nothing typed keeps the session and names the command that leaves.
+- Ctrl+C at a prompt leaves an open transaction open, and the prompt still says so.
 - A server notice is kept separate from result data.
 - A query returns no rows, multiple result sets, NULL, an empty string or text
   that resembles NULL; each outcome remains distinguishable in the existing

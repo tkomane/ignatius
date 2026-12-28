@@ -30,9 +30,12 @@ ASCII and textual.
 | SQL lines | Accumulate until the PostgreSQL-aware statement boundary is complete |
 | `\\?` | Print the supported command and usage help |
 | `\\c` | Print the current connection summary |
-| `\\q` | Exit successfully |
+| `\\q` at statement start | Exit successfully |
 | Ctrl+D or closed stdin | Exit successfully |
 | Ctrl+C while executing | Ask the server to cancel once and report its confirmed outcome |
+| Ctrl+C at a prompt of a terminal | Drop every line of the unfinished statement, say so, name `\\q`, and show a first prompt. Nothing is sent, an open transaction stays open, and the exit code does not change. A line that arrives together with Ctrl+C may be dropped with it |
+| Ctrl+C at the production confirmation or a hidden value | Send nothing, say that it was cancelled, and show a first prompt |
+| Ctrl+C with a pipe or file as input | Until the first statement runs, end the client by the signal. From then on, only cancel a running statement |
 | Unknown `\\` command at statement start | Explain the unknown command and point to `\\?` |
 | `\\` inside SQL | Remains SQL input |
 
