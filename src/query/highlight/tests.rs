@@ -159,6 +159,10 @@ fn the_keyword_list_is_sorted_so_the_lookup_is_a_binary_search() {
     }
     assert!(!is_keyword("this_identifier_is_longer_than_twenty_bytes"));
     assert!(!is_keyword("café"));
+    assert!(!is_keyword("sélect"));
+    assert!(!is_keyword("12345678901234567890"));
+    assert!(!is_keyword("123456789012345678901"));
+    assert!(is_keyword("CURRENT_TIMESTAMP"));
 }
 
 #[test]

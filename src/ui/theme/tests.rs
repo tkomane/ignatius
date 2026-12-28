@@ -366,6 +366,23 @@ fn quantizer_matches_brute_force_reference_bit_for_bit() {
             );
         }
     }
+
+    // 5. Compile-time const evaluation and every exact grey-ramp midpoint sum = 39+30*s / 40+30*s.
+    const COMPILED: u8 = quantize_256(Rgb(0x82, 0xaa, 0xff));
+    assert_eq!(COMPILED, brute_force_quantize_256(Rgb(0x82, 0xaa, 0xff)));
+    for step in 0..23u16 {
+        for sum in [39 + 30 * step, 40 + 30 * step] {
+            let r = (sum / 3) as u8;
+            let g = ((sum - sum / 3) / 2) as u8;
+            let b = (sum - r as u16 - g as u16) as u8;
+            let rgb = Rgb(r, g, b);
+            assert_eq!(
+                quantize_256(rgb),
+                brute_force_quantize_256(rgb),
+                "grey midpoint mismatch for sum={sum} ({rgb:?})"
+            );
+        }
+    }
 }
 
 // ---- Colour depth: the fixed 16-colour table -----------------------------

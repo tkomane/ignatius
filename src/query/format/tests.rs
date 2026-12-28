@@ -222,3 +222,68 @@ fn non_word_atoms_and_mixed_case_keywords_format_identically_without_corrupting_
     assert!(out.contains("select -1,\n"));
     assert!(out.contains("\nwhere id between 1 and 10\n  and name in (\n  select name\n  from other\n)\nreturning id;"));
 }
+
+#[test]
+fn qa_stack_keyword_folding_covers_every_keyword_and_deep_indent_never_panics() {
+    let mut buf = [0u8; MAX_KEYWORD_LEN];
+    let all_keywords = [
+        "with",
+        "select",
+        "from",
+        "where",
+        "join",
+        "left",
+        "right",
+        "full",
+        "inner",
+        "cross",
+        "on",
+        "group",
+        "having",
+        "order",
+        "values",
+        "set",
+        "returning",
+        "insert",
+        "update",
+        "delete",
+        "merge",
+        "union",
+        "except",
+        "intersect",
+        "limit",
+        "offset",
+        "fetch",
+        "for",
+        "and",
+        "or",
+        "not",
+        "in",
+        "exists",
+        "between",
+        "when",
+        "then",
+        "else",
+    ];
+    for word in all_keywords {
+        assert!(
+            word.len() <= MAX_KEYWORD_LEN,
+            "{word} exceeds MAX_KEYWORD_LEN ({MAX_KEYWORD_LEN})"
+        );
+        let upper = word.to_ascii_uppercase();
+        assert_eq!(lower_keyword(&upper, &mut buf), Some(word));
+    }
+    assert_eq!(lower_keyword("0123456789", &mut buf), None);
+    assert_eq!(lower_keyword("sélect", &mut buf), None);
+    assert_eq!(INDENT_SPACES.len(), MAX_INDENT);
+    assert!(INDENT_SPACES.bytes().all(|b| b == b' '));
+
+    // Deeply nested subqueries clamp indentation cleanly to MAX_INDENT.
+    let nested = format!("{}select 1{}", "(select ".repeat(30), ")".repeat(30));
+    let out = formatted(&nested);
+    assert!(out.contains("select 1"));
+    assert!(
+        out.lines()
+            .all(|line| line.bytes().take_while(|&b| b == b' ').count() <= MAX_INDENT)
+    );
+}
