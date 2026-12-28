@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: In plain mode with input from a pipe, `Ctrl+C` between two statements could end the client when the first statement had been answered at once. Now it only cancels a running statement there.
 - Fixed: On Windows, the `gcp` sign-in said that `gcloud` is not installed when it was, because Google's package has a `gcloud.cmd` and no `gcloud.exe`. Ignatius now finds the package on `PATH` and starts it without a shell. When the package has no Python of its own, the message says so and names `CLOUDSDK_PYTHON`. A `gcloud.cmd` that a package manager puts in another folder is not followed: put the package's own `bin` folder on `PATH`.
 - Fixed: Profiling in the routine runner (`p`) ignored the values that you set and called the routine with its defaults or `NULL`. It now uses them, shows the call it made, and clears the report when you change a value.
 - New: `ignatius profile-routine` takes argument values with `-a`, as `run-routine` does.
