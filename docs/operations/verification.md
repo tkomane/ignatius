@@ -123,10 +123,10 @@ What can still turn a check red while the code is fine:
 `macos.yml` restores the compiled dependencies that `main` saved, and only `main` saves
 them, because the caches of this repository fill its 10 GB limit.
 
-The `main` ruleset (`main protection`, ID `22835887`) requires 17 CI contexts,
-including `PostgreSQL 14`, `PostgreSQL 18`, `PostgreSQL 18 Unix socket`, `GitHub
-Actions semantics`, `Dependency advisories and licences`, and `Repository secret
-scan`. Since 2026-12-22 it also requires CodeQL, as four contexts:
+The `main` ruleset (`main protection`, ID `22835887`) requires 21 checks: every
+job that a pull request to `main` starts, and `CodeQL`. Since 28 December 2026 each counts
+only when it comes from GitHub Actions, and `CodeQL` only from GitHub Advanced Security, so
+a commit status with the same name cannot stand in for one. CodeQL is four of them:
 
 - `CodeQL` fails when a pull request adds alerts at or above the severity set
   for the repository. It turns green when the first language uploads, minutes
@@ -138,14 +138,11 @@ For pull requests, `codeql.yml` runs only when the target is `main`, so a stacke
 pull request has no CodeQL result. Changing its base to `main` does not start a
 scan; the next push does.
 
-The security audit (`GitHub Actions security audit`) and `PostgreSQL
-15`/`16`/`17` run in CI on pull requests and pushes without `continue-on-error`,
-but are not yet required. Until an owner adds them to the ruleset, failures on
-those jobs are visible on the pull request but do not block a merge at GitHub
-branch protection level. The project's own rule does not wait for that: a red
-check holds the merge, required or not, and so does a missing QA sign-off. A pull
-request that someone else or a bot opened waits for the owner, whatever QA and the
-checks say ([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
+A new job is not required by itself: the owner has to add its name to the ruleset. The
+project's own rule does not wait for that: a red check holds the merge, required or not,
+and so does a missing QA sign-off, which GitHub does not ask for. A pull request that
+someone else or a bot opened waits for the owner, whatever QA and the checks say
+([rule](agent-playbook.md#quality-assurance-on-every-pull-request)).
 
 Text contracts in `tests/workflow_contract.rs` also require, across every
 workflow and local action:
@@ -2152,7 +2149,7 @@ reported as a pass):
 | API documentation | locked workspace `cargo doc`, warnings denied | Yes |
 | Complete auto-discovered test suite | locked workspace `cargo test --all-targets --all-features` | Yes |
 | Documentation examples | locked workspace `cargo test --doc --all-features` | Yes |
-| Every database test on every PostgreSQL version | live plain and TLS services in CI, where a skip fails the job | Yes for PostgreSQL 14 and 18 in `main` ruleset (15-17 run in CI; owner ruleset addition pending) |
+| Every database test on every PostgreSQL version | live plain and TLS services in CI, where a skip fails the job | Yes |
 | Unix socket integration | live socket fixture on Linux in CI, where a skip fails the job | Yes |
 | Compilation on every primary OS | locked workspace build on Linux, macOS and Windows | Yes |
 | Minimum supported Rust | locked workspace check with Rust 1.90 | Yes |
@@ -2161,7 +2158,7 @@ reported as a pass):
 | Release evidence scope | allowlist validation and scoped gitleaks scan in CI | Yes |
 | Code scanning | CodeQL advanced setup in CI, test sources excluded | Yes, `CodeQL` and the three `Analyze (...)` checks in `main` ruleset (also runs on pushes/schedule) |
 | Workflow semantics | digest-pinned actionlint in CI, no network | Yes |
-| Workflow security audit | digest-pinned zizmor in CI, offline, reviewed exceptions only | No in `main` ruleset (runs non-advisory in CI; owner ruleset addition of `GitHub Actions security audit` pending) |
+| Workflow security audit | digest-pinned zizmor in CI, offline, reviewed exceptions only | Yes |
 | Local policy, hygiene and security gate | `cargo --locked xtask security` | Local preflight (skips remain unverified) |
 | Documentation and release notes updated | Review | Yes, when behaviour changes |
 
