@@ -4947,14 +4947,30 @@ pub(crate) async fn execute_until_interrupted(
             None => session.execute(sql, row_cap, job).await,
         }
     };
-    tokio::pin!(execution);
+    run_until_interrupted(execution, interrupted, async || {
+        let _ = cancel.cancel().await;
+    })
+    .await
+}
 
+/// Waits for `running`. Once `interrupted` is ready, it calls `cancel` and waits on.
+///
+/// `interrupted` gets the first look. That look is what starts the listening for
+/// Ctrl+C, and a statement that is done at its own first look would otherwise leave
+/// nobody listening: the next Ctrl+C would end the client.
+async fn run_until_interrupted<T>(
+    running: impl Future<Output = T>,
+    interrupted: impl Future<Output = ()>,
+    cancel: impl AsyncFnOnce(),
+) -> T {
+    tokio::pin!(running);
     tokio::select! {
-        result = &mut execution => result,
+        biased;
         () = interrupted => {
-            let _ = cancel.cancel().await;
-            execution.await
+            cancel().await;
+            running.await
         }
+        result = &mut running => result,
     }
 }
 
