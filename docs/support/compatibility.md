@@ -1888,7 +1888,8 @@ execution remains exit zero even when client retention is explicitly limited.
 `--format json` and `ndjson` refuse a result in which two columns have the same
 name, with exit `2`, because a JSON object keeps one value for each name. Give each
 column a name with `AS`. The refusal comes after the SQL was sent, as the names are
-not known before. The JSON copies and exports of the Results pane refuse it too.
+not known before. The JSON copies and exports of the Results pane refuse it too, and
+so do its YAML and TOML copies.
 `csv` and `tsv` keep every column.
 
 `ignatius analytics --format parquet` holds the result in memory, up to
@@ -2064,7 +2065,7 @@ ASCII separators when colour or Unicode styling is unavailable.
   `copy-row-json`, `copy-row-csv` (RFC 4180 two-line CSV),
   `copy-row-tsv` (sanitized two-line TSV across visible columns),
   `copy-row-markdown`, `copy-row-yaml` (YAML 1.2 key-value mapping across
-  visible columns), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
+  visible columns, with quotes around text that YAML 1.1 or 1.2 reads as a number), `copy-row-html` (vertical HTML-escaped `<table>` marking NULL
   cells as `<em>NULL</em>`), `copy-row-toml` (single-row TOML 1.0 key-value
   document commenting NULL fields as `# key = null`), `copy-row-xml` (XML
   `<row>` element with entity-escaped values and `null="true"` attributes),

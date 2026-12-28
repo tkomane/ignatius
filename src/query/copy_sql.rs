@@ -368,6 +368,17 @@ pub fn build_in_list(
 /// Why a JSON copy refuses a result with two columns of one name.
 const REPEATED_JSON_COLUMN: &str = "two columns have the same name and JSON would keep only the last one; rename one with AS in the query";
 
+/// Why a YAML or TOML copy refuses a result with two columns of one name.
+const REPEATED_KEY_COLUMN: &str = "two columns have the same name, which YAML and TOML do not allow; rename one with AS in the query";
+
+fn ensure_unique_keys(columns: &[String]) -> Result<(), &'static str> {
+    if crate::query::result::repeated_columns(columns).is_empty() {
+        Ok(())
+    } else {
+        Err(REPEATED_KEY_COLUMN)
+    }
+}
+
 fn ensure_json_columns(columns: &[String]) -> Result<(), &'static str> {
     if crate::query::result::repeated_columns(columns).is_empty() {
         Ok(())
@@ -1375,7 +1386,7 @@ pub fn build_column_not_in_list(
 fn is_yaml_keyword(raw: &str) -> bool {
     matches!(
         raw.to_ascii_lowercase().as_str(),
-        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off"
+        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off" | "y" | "n"
     )
 }
 
@@ -1395,52 +1406,55 @@ fn format_yaml_key(raw: &str) -> Result<String, &'static str> {
     if bare_identifier {
         Ok(raw.to_owned())
     } else {
-        serde_json::to_string(raw).map_err(|_| "failed to format YAML key")
+        Ok(yaml_quoted(raw))
+    }
+}
+
+/// Characters that JSON leaves alone and YAML refuses or reads as a line break.
+const fn is_yaml_unprintable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+    )
+}
+
+fn yaml_quoted(raw: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(raw.len() + 2);
+    for ch in serde_json::Value::from(raw).to_string().chars() {
+        if is_yaml_unprintable(ch) {
+            let _ = write!(out, "\\u{:04X}", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// A string as a YAML scalar, quoted wherever YAML 1.1 or 1.2 could read the
+/// bare text as a number, a word of its own or syntax. A digit, `+` or `.` in
+/// front is enough for that: `0x1F`, `1_000`, `.inf`.
+pub(crate) fn yaml_scalar(raw: &str) -> String {
+    let needs_quotes = raw.is_empty()
+        || raw.trim().len() != raw.len()
+        || is_yaml_keyword(raw)
+        || raw.starts_with(|ch: char| ch.is_ascii_digit() || "+.=<".contains(ch))
+        || raw.chars().any(|ch| {
+            ch.is_control() || is_yaml_unprintable(ch) || ":#[]{},&*!|>'\"%@`?-\\".contains(ch)
+        });
+    if needs_quotes {
+        yaml_quoted(raw)
+    } else {
+        raw.to_owned()
     }
 }
 
 fn format_yaml_value(cell: Option<&Cell>) -> Result<String, &'static str> {
-    let Some(Cell::Text(raw)) = cell else {
-        return Ok("null".to_owned());
-    };
-    if raw.contains('\0') {
-        return Err("cell value contains a NUL byte");
-    }
-    let trimmed = raw.trim();
-    let needs_quotes = raw.is_empty()
-        || trimmed.len() != raw.len()
-        || is_yaml_keyword(raw)
-        || raw.parse::<i64>().is_ok()
-        || raw.parse::<f64>().is_ok()
-        || raw.chars().any(|ch| {
-            ch.is_control()
-                || matches!(
-                    ch,
-                    ':' | '#'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | ','
-                        | '&'
-                        | '*'
-                        | '!'
-                        | '|'
-                        | '>'
-                        | '\''
-                        | '"'
-                        | '%'
-                        | '@'
-                        | '`'
-                        | '?'
-                        | '-'
-                        | '\\'
-                )
-        });
-    if needs_quotes {
-        serde_json::to_string(raw).map_err(|_| "failed to format YAML value")
-    } else {
-        Ok(raw.clone())
+    match cell {
+        Some(Cell::Text(raw)) if raw.contains('\0') => Err("cell value contains a NUL byte"),
+        Some(Cell::Text(raw)) => Ok(yaml_scalar(raw)),
+        Some(Cell::Null) | None => Ok("null".to_owned()),
     }
 }
 
@@ -1449,6 +1463,7 @@ pub fn build_row_yaml(columns: &[String], row: &[Cell]) -> Result<String, &'stat
     if columns.is_empty() {
         return Err("no columns are available for YAML export");
     }
+    ensure_unique_keys(columns)?;
     let mut lines = Vec::with_capacity(columns.len());
     for (index, column) in columns.iter().enumerate() {
         let key = format_yaml_key(column)?;
@@ -1472,6 +1487,7 @@ pub fn build_table_yaml(
     if columns.is_empty() {
         return Err("no columns are available for YAML export");
     }
+    ensure_unique_keys(columns)?;
     if rows.is_empty() {
         return Err("no visible rows are available for YAML export");
     }
@@ -2091,6 +2107,7 @@ pub fn build_row_toml(columns: &[String], row: &[Cell]) -> Result<String, &'stat
     if columns.is_empty() {
         return Err("no columns are available for TOML export");
     }
+    ensure_unique_keys(columns)?;
     let keys = columns
         .iter()
         .map(|column| format_toml_key(column))
@@ -2117,6 +2134,7 @@ pub fn build_table_toml(
         "TOML export row limit must be at least 1",
         "no retained rows are available for TOML export",
     )?;
+    ensure_unique_keys(columns)?;
     let keys = columns
         .iter()
         .map(|column| format_toml_key(column))
