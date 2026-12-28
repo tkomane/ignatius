@@ -3645,14 +3645,29 @@ fn run_backup(
         return write_tool_command(out, &command);
     }
 
-    let pending =
-        crate::transfer::backup_file::PendingBackup::create(&args.output, format, args.force)?;
-    options.output_path = pending.partial().display().to_string();
-    let command = crate::transfer::build_pg_dump_command(&options, password, false);
-    let ended = match client_tools::run_tool(&command, err, |_| {}) {
-        Ok(ended) => ended,
-        Err(diagnostic) => {
-            let _ = pending.discard();
+    let mut pending = None;
+    let ended = client_tools::run_tool(
+        || {
+            let made = pending.insert(crate::transfer::backup_file::PendingBackup::create(
+                &args.output,
+                format,
+                args.force,
+            )?);
+            options.output_path = made.partial().display().to_string();
+            Ok(crate::transfer::build_pg_dump_command(
+                &options, password, false,
+            ))
+        },
+        err,
+        |_| {},
+    );
+    let (ended, pending) = match (ended, pending) {
+        (Ok(ended), Some(pending)) => (ended, pending),
+        (Ok(_), None) => unreachable!("a tool runs only after its file was made"),
+        (Err(diagnostic), pending) => {
+            if let Some(pending) = pending {
+                let _ = pending.discard();
+            }
             return Err(diagnostic);
         }
     };
@@ -3799,7 +3814,7 @@ fn run_restore(
 
     let command = crate::transfer::build_pg_restore_command(&options, password, false);
     let mut messages = crate::transfer::client_tool::RestoreMessages::default();
-    let ended = client_tools::run_tool(&command, err, |line| messages.read(line))?;
+    let ended = client_tools::run_tool(|| Ok(command), err, |line| messages.read(line))?;
     if !ended.success {
         let partial = format!(
             "{} may now hold only a part of the archive{}",

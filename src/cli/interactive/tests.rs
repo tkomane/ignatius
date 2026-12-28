@@ -1311,6 +1311,25 @@ async fn ctrl_c_that_was_already_waiting_asks_after_the_statement_is_sent() {
     assert_eq!(events.into_inner(), ["sent", "asked"]);
 }
 
+/// The server can hear a request between two statements that are sent for one. It then
+/// stops nothing, and one press must still be enough.
+#[tokio::test]
+async fn a_request_that_stopped_nothing_is_made_again() {
+    let asked = std::cell::Cell::new(0);
+    let statement = async {
+        while asked.get() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        "cancelled by the server"
+    };
+    let result = run_until_interrupted(statement, std::future::ready(()), async || {
+        asked.set(asked.get() + 1);
+    })
+    .await;
+    assert_eq!(result, "cancelled by the server");
+    assert_eq!(asked.get(), 2);
+}
+
 #[tokio::test]
 async fn without_ctrl_c_nothing_asks_the_server_to_cancel() {
     for looks in 0..8 {
@@ -3658,4 +3677,70 @@ fn notice_that_c_cleared_is_gone_before_the_next_key_is_handled() {
         assert_eq!(notifications.received(), 1);
         assert_eq!(channels, ["events"]);
     });
+}
+
+/// A Ctrl+C between the partial file and the first row stops the statement and is
+/// reported. It used to end the client there, which left the file without a word.
+#[cfg(unix)]
+#[allow(clippy::print_stderr)]
+#[test]
+fn ctrl_c_right_after_the_partial_file_is_made_is_an_interrupted_export() {
+    use std::process::Command;
+
+    const DESTINATION: &str = "IGNATIUS_EARLY_CTRL_C_EXPORT";
+    const REPORTED: &str = "the export was interrupted";
+    let Some(target) = fixture_target() else {
+        return;
+    };
+
+    // The signal goes to a process of its own, because it ends one that is not listening.
+    if let Some(destination) = std::env::var_os(DESTINATION) {
+        let options = crate::cli::output::OutputOptions {
+            format: crate::cli::output::Format::Csv,
+            ..Default::default()
+        };
+        let ended = tokio::runtime::Runtime::new().expect("a runtime").block_on(
+            export_once_with_reservation_reported(
+                target,
+                &Config::default(),
+                "SELECT pg_sleep(60)".to_owned(),
+                None,
+                || {
+                    let export = crate::query::export::Export::create(
+                        std::path::Path::new(&destination),
+                        false,
+                    )?;
+                    let sent = Command::new("kill")
+                        .args(["-INT", &std::process::id().to_string()])
+                        .status()
+                        .expect("press Ctrl+C");
+                    assert!(sent.success());
+                    Ok(export)
+                },
+                crate::cli::output::StreamWriter::new(options).expect("CSV streams"),
+            ),
+        );
+        match ended.value {
+            Ok(ExportOutcome::Interrupted { reason, .. }) => {
+                assert_eq!(reason.kind, DiagnosticKind::Cancelled, "{reason:?}");
+                eprintln!("{REPORTED}");
+            }
+            other => panic!("not an interrupted export: {other:?}"),
+        }
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("a directory");
+    let child = Command::new(std::env::current_exe().expect("this test"))
+        .args([
+            "--exact",
+            "cli::interactive::tests::ctrl_c_right_after_the_partial_file_is_made_is_an_interrupted_export",
+            "--nocapture",
+        ])
+        .env(DESTINATION, directory.path().join("rows.csv"))
+        .output()
+        .expect("run the export");
+    let said = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success(), "{:?}: {said}", child.status);
+    assert!(said.contains(REPORTED), "{said}");
 }
