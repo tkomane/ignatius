@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 1084" width="390" height="1084" role="img" aria-labelledby="overview-narrow-dark-title overview-narrow-dark-desc">
+  <title id="overview-narrow-dark-title">From a change to a download</title>
+  <desc id="overview-narrow-dark-desc">Four stations. A pull request passes 20 checks on Linux, Windows, macOS and PostgreSQL 14 to 18. On main the same 20 checks run on the merged result. The owner's Mac tests the newest merge on Apple silicon in a new virtual machine. A release begins when the owner picks the version. Then machines test it once more, build three archives, repeat each build twice, install and run them, sign them in a separate job and check them again. It ends when the owner publishes.</desc>
+  <style>
+    .spark { opacity: 0; animation: way 5s linear 0.4s 1; }
+    @keyframes way { 0% { transform: translate(101px, 214px); opacity: 1; } 45.72% { transform: translate(101px, 648px); opacity: 1; } 47.8% { transform: translate(87px, 662px); opacity: 1; } 52.96% { transform: translate(38px, 662px); opacity: 1; } 55.05% { transform: translate(24px, 676px); opacity: 1; } 89.18% { transform: translate(24px, 1000px); opacity: 1; } 91.26% { transform: translate(38px, 1014px); opacity: 1; } 94% { transform: translate(64px, 1014px); opacity: 1; } 100% { transform: translate(64px, 1014px); opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .spark { animation: none; } }
+  </style>
+  <defs>
+    <linearGradient id="ground-overview-narrow-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#201C18" />
+      <stop offset="52%" stop-color="#151310" />
+      <stop offset="100%" stop-color="#0E0C0A" />
+    </linearGradient>
+    <radialGradient id="shadow-overview-narrow-dark">
+      <stop offset="0%" stop-color="#040303" stop-opacity="0.55" />
+      <stop offset="60%" stop-color="#040303" stop-opacity="0.25" />
+      <stop offset="100%" stop-color="#040303" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="6.5" y="6.5" width="377" height="1071" rx="19.5" fill="url(#ground-overview-narrow-dark)" stroke="#544A40" />
+  <g fill="none" stroke="#6E6357" stroke-linecap="round" stroke-opacity="0.72"><path d="M 26 26 h 12 M 26 26 v 12" /><path d="M 26 1058 h 12 M 26 1058 v -12" /><path d="M 364 26 h -12 M 364 26 v 12" /><path d="M 364 1058 h -12 M 364 1058 v -12" /></g>
+  <text x="30" y="72" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="38" font-weight="500" letter-spacing="-0.6" fill="#FAF5EC">From a change</text>
+  <text x="30" y="115" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="38" font-weight="500" letter-spacing="-0.6" fill="#FAF5EC">to a download</text>
+  <text x="31" y="150" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18" font-weight="400" font-style="italic" fill="#BDB3A6">Machines test, build and sign.</text>
+  <text x="31" y="174" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18" font-weight="400" font-style="italic" fill="#E6825C">The owner decides twice.</text>
+  <path d="M 101 214 V 648 Q 101 662 87 662 H 38 Q 24 662 24 676 V 1000 Q 24 1014 38 1014 H 60" fill="none" stroke="#8A7D6F" stroke-width="1.6" />
+  <circle cx="101" cy="214" r="3.5" fill="#8A7D6F" />
+  <g class="spark" opacity="0"><circle r="9" fill="#E6BD6A" fill-opacity="0.25" /><circle r="4" fill="#E6BD6A" /></g>
+  <path d="M -4 -5 L 2 0 L -4 5" transform="translate(101 343) rotate(90)" fill="none" stroke="#8A7D6F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M -4 -5 L 2 0 L -4 5" transform="translate(101 469) rotate(90)" fill="none" stroke="#8A7D6F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M -4 -5 L 2 0 L -4 5" transform="translate(24 860) rotate(90)" fill="none" stroke="#8A7D6F" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <ellipse cx="101" cy="268.4" rx="73.6" ry="32" fill="url(#shadow-overview-narrow-dark)" />
+  <polygon points="33.9,259.09 107.36,292.68 168.1,264.91 168.1,259.31 165.28,257.71 94.64,225.41 36.72,251.89 33.9,253.49" fill="#28231F" stroke="#6E6357" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.36,292.68 168.1,264.91 168.1,259.31 107.36,287.08" fill="#181512" />
+  <polygon points="94.64,225.41 165.28,257.71 107.36,284.19 36.72,251.89" fill="#3A342E" />
+  <polyline points="36.72,251.89 107.36,284.19 165.28,257.71" fill="none" stroke="#8C7F70" stroke-width="0.9" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="85.81,233.32 94.29,237.2 102.77,233.32 102.77,224.72 101,223.72 94.29,220.65 87.58,223.72 85.81,224.72" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="94.29,237.2 102.77,233.32 102.77,224.72 94.29,228.6" fill="#1C3835" />
+  <polygon points="94.29,220.65 101,223.72 94.29,226.79 87.58,223.72" fill="#6FA8A0" />
+  <polyline points="87.58,223.72 94.29,226.79 101,223.72" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="99.23,239.46 107.71,243.33 116.19,239.46 116.19,230.86 114.42,229.86 107.71,226.79 101,229.86 99.23,230.86" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.71,243.33 116.19,239.46 116.19,230.86 107.71,234.73" fill="#1C3835" />
+  <polygon points="107.71,226.79 114.42,229.86 107.71,232.93 101,229.86" fill="#6FA8A0" />
+  <polyline points="101,229.86 107.71,232.93 114.42,229.86" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="112.65,245.59 121.13,249.47 129.61,245.59 129.61,236.99 127.84,235.99 121.13,232.93 114.42,235.99 112.65,236.99" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="121.13,249.47 129.61,245.59 129.61,236.99 121.13,240.87" fill="#1C3835" />
+  <polygon points="121.13,232.93 127.84,235.99 121.13,239.06 114.42,235.99" fill="#6FA8A0" />
+  <polyline points="114.42,235.99 121.13,239.06 127.84,235.99" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="126.08,251.73 134.55,255.61 143.03,251.73 143.03,243.13 141.26,242.13 134.55,239.06 127.84,242.13 126.08,243.13" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="134.55,255.61 143.03,251.73 143.03,243.13 134.55,247.01" fill="#1C3835" />
+  <polygon points="134.55,239.06 141.26,242.13 134.55,245.2 127.84,242.13" fill="#6FA8A0" />
+  <polyline points="127.84,242.13 134.55,245.2 141.26,242.13" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="139.5,257.87 147.97,261.74 156.45,257.87 156.45,249.27 154.68,248.27 147.97,245.2 141.26,248.27 139.5,249.27" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="147.97,261.74 156.45,257.87 156.45,249.27 147.97,253.14" fill="#1C3835" />
+  <polygon points="147.97,245.2 154.68,248.27 147.97,251.34 141.26,248.27" fill="#6FA8A0" />
+  <polyline points="141.26,248.27 147.97,251.34 154.68,248.27" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="72.39,239.46 80.87,243.33 89.35,239.46 89.35,230.86 87.58,229.86 80.87,226.79 74.16,229.86 72.39,230.86" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="80.87,243.33 89.35,239.46 89.35,230.86 80.87,234.73" fill="#1C3835" />
+  <polygon points="80.87,226.79 87.58,229.86 80.87,232.93 74.16,229.86" fill="#6FA8A0" />
+  <polyline points="74.16,229.86 80.87,232.93 87.58,229.86" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="85.81,245.59 94.29,249.47 102.77,245.59 102.77,236.99 101,235.99 94.29,232.93 87.58,235.99 85.81,236.99" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="94.29,249.47 102.77,245.59 102.77,236.99 94.29,240.87" fill="#1C3835" />
+  <polygon points="94.29,232.93 101,235.99 94.29,239.06 87.58,235.99" fill="#6FA8A0" />
+  <polyline points="87.58,235.99 94.29,239.06 101,235.99" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="99.23,251.73 107.71,255.61 116.19,251.73 116.19,243.13 114.42,242.13 107.71,239.06 101,242.13 99.23,243.13" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.71,255.61 116.19,251.73 116.19,243.13 107.71,247.01" fill="#1C3835" />
+  <polygon points="107.71,239.06 114.42,242.13 107.71,245.2 101,242.13" fill="#6FA8A0" />
+  <polyline points="101,242.13 107.71,245.2 114.42,242.13" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="112.65,257.87 121.13,261.74 129.61,257.87 129.61,249.27 127.84,248.27 121.13,245.2 114.42,248.27 112.65,249.27" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="121.13,261.74 129.61,257.87 129.61,249.27 121.13,253.14" fill="#1C3835" />
+  <polygon points="121.13,245.2 127.84,248.27 121.13,251.34 114.42,248.27" fill="#6FA8A0" />
+  <polyline points="114.42,248.27 121.13,251.34 127.84,248.27" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="126.08,264.01 134.55,267.88 143.03,264.01 143.03,255.41 141.26,254.41 134.55,251.34 127.84,254.41 126.08,255.41" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="134.55,267.88 143.03,264.01 143.03,255.41 134.55,259.28" fill="#1C3835" />
+  <polygon points="134.55,251.34 141.26,254.41 134.55,257.47 127.84,254.41" fill="#6FA8A0" />
+  <polyline points="127.84,254.41 134.55,257.47 141.26,254.41" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="58.97,245.59 67.45,249.47 75.92,245.59 75.92,236.99 74.16,235.99 67.45,232.93 60.74,235.99 58.97,236.99" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="67.45,249.47 75.92,245.59 75.92,236.99 67.45,240.87" fill="#1C3835" />
+  <polygon points="67.45,232.93 74.16,235.99 67.45,239.06 60.74,235.99" fill="#6FA8A0" />
+  <polyline points="60.74,235.99 67.45,239.06 74.16,235.99" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="72.39,251.73 80.87,255.61 89.35,251.73 89.35,243.13 87.58,242.13 80.87,239.06 74.16,242.13 72.39,243.13" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="80.87,255.61 89.35,251.73 89.35,243.13 80.87,247.01" fill="#1C3835" />
+  <polygon points="80.87,239.06 87.58,242.13 80.87,245.2 74.16,242.13" fill="#6FA8A0" />
+  <polyline points="74.16,242.13 80.87,245.2 87.58,242.13" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="85.81,257.87 94.29,261.74 102.77,257.87 102.77,249.27 101,248.27 94.29,245.2 87.58,248.27 85.81,249.27" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="94.29,261.74 102.77,257.87 102.77,249.27 94.29,253.14" fill="#1C3835" />
+  <polygon points="94.29,245.2 101,248.27 94.29,251.34 87.58,248.27" fill="#6FA8A0" />
+  <polyline points="87.58,248.27 94.29,251.34 101,248.27" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="99.23,264.01 107.71,267.88 116.19,264.01 116.19,255.41 114.42,254.41 107.71,251.34 101,254.41 99.23,255.41" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.71,267.88 116.19,264.01 116.19,255.41 107.71,259.28" fill="#1C3835" />
+  <polygon points="107.71,251.34 114.42,254.41 107.71,257.47 101,254.41" fill="#6FA8A0" />
+  <polyline points="101,254.41 107.71,257.47 114.42,254.41" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="112.65,270.14 121.13,274.02 129.61,270.14 129.61,261.54 127.84,260.54 121.13,257.47 114.42,260.54 112.65,261.54" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="121.13,274.02 129.61,270.14 129.61,261.54 121.13,265.42" fill="#1C3835" />
+  <polygon points="121.13,257.47 127.84,260.54 121.13,263.61 114.42,260.54" fill="#6FA8A0" />
+  <polyline points="114.42,260.54 121.13,263.61 127.84,260.54" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="45.55,251.73 54.03,255.61 62.5,251.73 62.5,243.13 60.74,242.13 54.03,239.06 47.32,242.13 45.55,243.13" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="54.03,255.61 62.5,251.73 62.5,243.13 54.03,247.01" fill="#1C3835" />
+  <polygon points="54.03,239.06 60.74,242.13 54.03,245.2 47.32,242.13" fill="#6FA8A0" />
+  <polyline points="47.32,242.13 54.03,245.2 60.74,242.13" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="58.97,257.87 67.45,261.74 75.92,257.87 75.92,249.27 74.16,248.27 67.45,245.2 60.74,248.27 58.97,249.27" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="67.45,261.74 75.92,257.87 75.92,249.27 67.45,253.14" fill="#1C3835" />
+  <polygon points="67.45,245.2 74.16,248.27 67.45,251.34 60.74,248.27" fill="#6FA8A0" />
+  <polyline points="60.74,248.27 67.45,251.34 74.16,248.27" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="72.39,264.01 80.87,267.88 89.35,264.01 89.35,255.41 87.58,254.41 80.87,251.34 74.16,254.41 72.39,255.41" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="80.87,267.88 89.35,264.01 89.35,255.41 80.87,259.28" fill="#1C3835" />
+  <polygon points="80.87,251.34 87.58,254.41 80.87,257.47 74.16,254.41" fill="#6FA8A0" />
+  <polyline points="74.16,254.41 80.87,257.47 87.58,254.41" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="85.81,270.14 94.29,274.02 102.77,270.14 102.77,261.54 101,260.54 94.29,257.47 87.58,260.54 85.81,261.54" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="94.29,274.02 102.77,270.14 102.77,261.54 94.29,265.42" fill="#1C3835" />
+  <polygon points="94.29,257.47 101,260.54 94.29,263.61 87.58,260.54" fill="#6FA8A0" />
+  <polyline points="87.58,260.54 94.29,263.61 101,260.54" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="99.23,276.28 107.71,280.16 116.19,276.28 116.19,267.68 114.42,266.68 107.71,263.61 101,266.68 99.23,267.68" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.71,280.16 116.19,276.28 116.19,267.68 107.71,271.56" fill="#1C3835" />
+  <polygon points="107.71,263.61 114.42,266.68 107.71,269.75 101,266.68" fill="#6FA8A0" />
+  <polyline points="101,266.68 107.71,269.75 114.42,266.68" fill="none" stroke="#C4E6E0" stroke-width="0.8" stroke-linejoin="round" stroke-linecap="round" />
+  <ellipse cx="101" cy="418.4" rx="73.6" ry="32" fill="url(#shadow-overview-narrow-dark)" />
+  <polygon points="33.9,409.09 107.36,442.68 168.1,414.91 168.1,409.31 165.28,407.71 94.64,375.41 36.72,401.89 33.9,403.49" fill="#28231F" stroke="#6E6357" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.36,442.68 168.1,414.91 168.1,409.31 107.36,437.08" fill="#181512" />
+  <polygon points="94.64,375.41 165.28,407.71 107.36,434.19 36.72,401.89" fill="#3A342E" />
+  <polyline points="36.72,401.89 107.36,434.19 165.28,407.71" fill="none" stroke="#8C7F70" stroke-width="0.9" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="43.78,401.89 107.36,430.96 158.22,407.71 158.22,394.91 155.39,393.31 94.64,365.53 46.61,387.49 43.78,389.09" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.36,430.96 158.22,407.71 158.22,394.91 107.36,418.16" fill="#1C3835" />
+  <polygon points="94.64,365.53 155.39,393.31 107.36,415.27 46.61,387.49" fill="#6FA8A0" />
+  <polyline points="46.61,387.49 107.36,415.27 155.39,393.31" fill="none" stroke="#C4E6E0" stroke-width="0.9" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M 107.36 370.05 L 56.5 393.31" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <path d="M 120.07 375.87 L 69.21 399.12" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <path d="M 132.79 381.68 L 81.93 404.93" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <path d="M 145.5 387.49 L 94.64 410.75" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <path d="M 81.93 370.05 L 145.5 399.12" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <path d="M 69.21 375.87 L 132.79 404.93" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <path d="M 56.5 381.68 L 120.07 410.75" stroke="#C4E6E0" stroke-width="0.8" stroke-opacity="0.75" />
+  <ellipse cx="101" cy="568.4" rx="73.6" ry="32" fill="url(#shadow-overview-narrow-dark)" />
+  <polygon points="33.9,559.09 107.36,592.68 168.1,564.91 168.1,559.31 165.28,557.71 94.64,525.41 36.72,551.89 33.9,553.49" fill="#28231F" stroke="#6E6357" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="107.36,592.68 168.1,564.91 168.1,559.31 107.36,587.08" fill="#181512" />
+  <polygon points="94.64,525.41 165.28,557.71 107.36,584.19 36.72,551.89" fill="#3A342E" />
+  <polyline points="36.72,551.89 107.36,584.19 165.28,557.71" fill="none" stroke="#8C7F70" stroke-width="0.9" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M 95.35 530.9 L 95.35 477.3" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" stroke-opacity="0.45" />
+  <path d="M 95.35 530.9 L 153.27 557.38" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" stroke-opacity="0.45" />
+  <path d="M 95.35 530.9 L 48.73 552.22" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" stroke-opacity="0.45" />
+  <polygon points="69.21,553.19 104.53,569.33 132.79,556.41 132.79,542.01 129.96,540.41 97.47,525.56 72.04,537.19 69.21,538.79" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="104.53,569.33 132.79,556.41 132.79,542.01 104.53,554.93" fill="#1C3835" />
+  <polygon points="97.47,525.56 129.96,540.41 104.53,552.04 72.04,537.19" fill="#6FA8A0" />
+  <polyline points="72.04,537.19 104.53,552.04 129.96,540.41" fill="none" stroke="#C4E6E0" stroke-width="0.9" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M 48.73 552.22 L 106.65 578.7" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 48.73 498.62 L 106.65 525.1" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 106.65 578.7 L 153.27 557.38" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 106.65 525.1 L 153.27 503.78" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 95.35 477.3 L 153.27 503.78" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 95.35 477.3 L 48.73 498.62" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 48.73 552.22 L 48.73 498.62" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 106.65 578.7 L 106.65 525.1" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <path d="M 153.27 557.38 L 153.27 503.78" stroke="#8EC5BC" stroke-width="1.4" stroke-dasharray="5 4" stroke-linecap="round" />
+  <text x="192" y="236" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="25" font-weight="500" fill="#FAF5EC">Pull request</text>
+  <text x="192" y="261" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">20 checks on Linux,</text>
+  <text x="192" y="281" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">Windows, macOS and</text>
+  <text x="192" y="301" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">PostgreSQL 14 to 18</text>
+  <text x="192" y="386" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="25" font-weight="500" fill="#FAF5EC">main</text>
+  <text x="192" y="411" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">The same 20 checks,</text>
+  <text x="192" y="431" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">on the merged result</text>
+  <text x="192" y="536" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="25" font-weight="500" fill="#FAF5EC">Apple silicon</text>
+  <text x="192" y="561" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">The owner's Mac tests</text>
+  <text x="192" y="581" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">the newest merge in a</text>
+  <text x="192" y="601" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">new virtual machine</text>
+  <text x="192" y="664" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="25" font-weight="500" fill="#FAF5EC">Release</text>
+  <text x="192" y="689" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">Three signed archives,</text>
+  <text x="192" y="709" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#BDB3A6">locked once public</text>
+  <ellipse cx="101" cy="1024" rx="75.71" ry="33.8" fill="url(#shadow-overview-narrow-dark)" />
+  <polygon points="29.35,1014 101,1046.77 172.65,1014 172.65,993.28 169.83,991.68 101,960.21 32.17,991.68 29.35,993.28" fill="#CF6843" stroke="#4B1A0C" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,1046.77 172.65,1014 172.65,993.28 101,1026.05" fill="#82351D" />
+  <polygon points="101,960.21 169.83,991.68 101,1023.15 32.17,991.68" fill="#F2A67E" />
+  <polyline points="32.17,991.68 101,1023.15 169.83,991.68" fill="none" stroke="#FFF1DC" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="1002.84" x2="182" y2="1002.84" stroke="#E6825C" stroke-width="1.1" />
+  <text x="192" y="998.93" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="650" fill="#E6825C">The owner picks</text>
+  <text x="192" y="1016.91" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="650" fill="#E6825C">the version</text>
+  <polygon points="33.4,970.8 101,1001.71 168.6,970.8 168.6,950.08 165.77,948.48 101,918.86 36.23,948.48 33.4,950.08" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,1001.71 168.6,970.8 168.6,950.08 101,980.99" fill="#1C3835" />
+  <polygon points="101,918.86 165.77,948.48 101,978.1 36.23,948.48" fill="#6FA8A0" />
+  <polyline points="36.23,948.48 101,978.1 165.77,948.48" fill="none" stroke="#C4E6E0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="959.64" x2="182" y2="959.64" stroke="#6E6357" stroke-width="1.1" />
+  <text x="192" y="964.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#8EC5BC">1</text>
+  <text x="210.12" y="964.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#FAF5EC">Tested once more</text>
+  <polygon points="33.4,934.8 101,965.71 168.6,934.8 168.6,914.08 165.77,912.48 101,882.86 36.23,912.48 33.4,914.08" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,965.71 168.6,934.8 168.6,914.08 101,944.99" fill="#1C3835" />
+  <polygon points="101,882.86 165.77,912.48 101,942.1 36.23,912.48" fill="#6FA8A0" />
+  <polyline points="36.23,912.48 101,942.1 165.77,912.48" fill="none" stroke="#C4E6E0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="923.64" x2="182" y2="923.64" stroke="#6E6357" stroke-width="1.1" />
+  <text x="192" y="928.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#8EC5BC">2</text>
+  <text x="210.12" y="928.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#FAF5EC">Three archives built</text>
+  <polygon points="33.4,898.8 101,929.71 168.6,898.8 168.6,878.08 165.77,876.48 101,846.86 36.23,876.48 33.4,878.08" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,929.71 168.6,898.8 168.6,878.08 101,908.99" fill="#1C3835" />
+  <polygon points="101,846.86 165.77,876.48 101,906.1 36.23,876.48" fill="#6FA8A0" />
+  <polyline points="36.23,876.48 101,906.1 165.77,876.48" fill="none" stroke="#C4E6E0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="887.64" x2="182" y2="887.64" stroke="#6E6357" stroke-width="1.1" />
+  <text x="192" y="892.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#8EC5BC">3</text>
+  <text x="210.12" y="892.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#FAF5EC">Each repeated twice</text>
+  <polygon points="33.4,862.8 101,893.71 168.6,862.8 168.6,842.08 165.77,840.48 101,810.86 36.23,840.48 33.4,842.08" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,893.71 168.6,862.8 168.6,842.08 101,872.99" fill="#1C3835" />
+  <polygon points="101,810.86 165.77,840.48 101,870.1 36.23,840.48" fill="#6FA8A0" />
+  <polyline points="36.23,840.48 101,870.1 165.77,840.48" fill="none" stroke="#C4E6E0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="851.64" x2="182" y2="851.64" stroke="#6E6357" stroke-width="1.1" />
+  <text x="192" y="856.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#8EC5BC">4</text>
+  <text x="210.12" y="856.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#FAF5EC">Installed and run</text>
+  <polygon points="33.4,826.8 101,857.71 168.6,826.8 168.6,806.08 165.77,804.48 101,774.86 36.23,804.48 33.4,806.08" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,857.71 168.6,826.8 168.6,806.08 101,836.99" fill="#1C3835" />
+  <polygon points="101,774.86 165.77,804.48 101,834.1 36.23,804.48" fill="#6FA8A0" />
+  <polyline points="36.23,804.48 101,834.1 165.77,804.48" fill="none" stroke="#C4E6E0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="815.64" x2="182" y2="815.64" stroke="#6E6357" stroke-width="1.1" />
+  <text x="192" y="820.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#8EC5BC">5</text>
+  <text x="210.12" y="820.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#FAF5EC">Signed separately</text>
+  <polygon points="33.4,790.8 101,821.71 168.6,790.8 168.6,770.08 165.77,768.48 101,738.86 36.23,768.48 33.4,770.08" fill="#355F5A" stroke="#0A0908" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,821.71 168.6,790.8 168.6,770.08 101,800.99" fill="#1C3835" />
+  <polygon points="101,738.86 165.77,768.48 101,798.1 36.23,768.48" fill="#6FA8A0" />
+  <polyline points="36.23,768.48 101,798.1 165.77,768.48" fill="none" stroke="#C4E6E0" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="173.6" y1="779.64" x2="182" y2="779.64" stroke="#6E6357" stroke-width="1.1" />
+  <text x="192" y="784.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="600" fill="#8EC5BC">6</text>
+  <text x="210.12" y="784.72" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#FAF5EC">Checked again</text>
+  <polygon points="101,755.16 130.14,768.48 101,781.8 71.86,768.48" fill="#0A0908" stroke="none" stroke-width="0.8" />
+  <polygon points="77.69,768.48 101,779.14 124.31,768.48 124.31,741.42 120.81,739.44 101,730.38 81.19,739.44 77.69,741.42" fill="#CF6843" stroke="#4B1A0C" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="101,779.14 124.31,768.48 124.31,741.42 101,752.08" fill="#82351D" />
+  <polygon points="101,730.38 120.81,739.44 101,748.5 81.19,739.44" fill="#F2A67E" />
+  <polyline points="81.19,739.44 101,748.5 120.81,739.44" fill="none" stroke="#FFF1DC" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" />
+  <line x1="130.31" y1="750" x2="182" y2="750" stroke="#E6825C" stroke-width="1.1" />
+  <text x="192" y="755.08" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="650" fill="#E6825C">The owner publishes</text>
+</svg>

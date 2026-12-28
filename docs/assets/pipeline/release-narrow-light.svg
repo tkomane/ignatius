@@ -1,0 +1,209 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 1544" width="390" height="1544" role="img" aria-labelledby="release-narrow-light-title release-narrow-light-desc">
+  <title id="release-narrow-light-title">From a tag to a public file</title>
+  <desc id="release-narrow-light-desc">Four acts with three steps each. Begin: The owner picks. A version tag that never moves. Source check. One commit, already on main. Complete gate. Linux tests, crates, secrets. Build: Three archives. Compiled with no build cache. Two repeats of each. A pair must match to the byte. Tried on each system. Installed, run and rolled back. Sign: Check. The very files that were built. Sign, apart. It runs no code of the project. Confirm. Each signature fits its archive. Publish: Check again. Checksums, signatures, origin. The owner publishes. No other account can start this. Public, and locked. Files and tag can't change. The archives are for Linux and Windows x64, macOS arm64.</desc>
+  <defs>
+    <linearGradient id="ground-release-narrow-light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDFBF6" />
+      <stop offset="52%" stop-color="#F5EFE3" />
+      <stop offset="100%" stop-color="#EAE0CD" />
+    </linearGradient>
+    <radialGradient id="shadow-release-narrow-light">
+      <stop offset="0%" stop-color="#262018" stop-opacity="0.16" />
+      <stop offset="60%" stop-color="#262018" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#262018" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect x="6.5" y="6.5" width="377" height="1531" rx="19.5" fill="url(#ground-release-narrow-light)" stroke="#B2A795" />
+  <g fill="none" stroke="#8F8475" stroke-linecap="round" stroke-opacity="0.72"><path d="M 26 26 h 12 M 26 26 v 12" /><path d="M 26 1518 h 12 M 26 1518 v -12" /><path d="M 364 26 h -12 M 364 26 v 12" /><path d="M 364 1518 h -12 M 364 1518 v -12" /></g>
+  <text x="30" y="72" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="38" font-weight="500" letter-spacing="-0.6" fill="#161311">From a tag</text>
+  <text x="30" y="115" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="38" font-weight="500" letter-spacing="-0.6" fill="#161311">to a public file</text>
+  <text x="31" y="150" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18" font-weight="400" font-style="italic" fill="#4A423A">Machines test, build and sign.</text>
+  <text x="31" y="174" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="18" font-weight="400" font-style="italic" fill="#9A3115">The owner decides twice.</text>
+  <line x1="30" y1="204" x2="360" y2="204" stroke="#C8BEAD" stroke-width="1" />
+  <text x="30" y="241" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="26" font-weight="500" fill="#161311">Begin</text>
+  <text x="360" y="239" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" text-anchor="end" fill="#4A423A">release.yml</text>
+  <line x1="64" y1="308" x2="64" y2="478" stroke="#7A6F61" stroke-width="1.6" />
+  <ellipse cx="63.44" cy="312" rx="38.72" ry="16.72" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="33.91,308 63.44,321.5 92.97,308 92.97,278.96 88.3,276.32 63.44,264.95 38.58,276.32 33.91,278.96" fill="#B04326" stroke="#4A1407" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="63.44,321.5 92.97,308 92.97,278.96 63.44,292.46" fill="#6F200D" />
+  <polygon points="63.44,264.95 88.3,276.32 63.44,287.69 38.58,276.32" fill="#DE8258" />
+  <polyline points="38.58,276.32 63.44,287.69 88.3,276.32" fill="none" stroke="#F9CDB2" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" />
+  <text x="140" y="285" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#9A3115">The owner picks</text>
+  <text x="140" y="306" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">A version tag</text>
+  <text x="140" y="325" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">that never moves</text>
+  <ellipse cx="63.44" cy="398" rx="38.72" ry="16.72" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="33.91,392.58 66.55,407.5 92.97,395.42 92.97,386.46 90.14,384.86 60.33,371.23 36.74,382.02 33.91,383.62" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,407.5 92.97,395.42 92.97,386.46 66.55,398.54" fill="#1D3549" />
+  <polygon points="60.33,371.23 90.14,384.86 66.55,395.65 36.74,382.02" fill="#557696" />
+  <polyline points="36.74,382.02 66.55,395.65 90.14,384.86" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M 39 361.44 H 30 V 370.44" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 39 414.24 H 30 V 405.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 87.88 361.44 H 96.88 V 370.44" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 87.88 414.24 H 96.88 V 405.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="140" y="371" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Source check</text>
+  <text x="140" y="392" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">One commit,</text>
+  <text x="140" y="411" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">already on main</text>
+  <ellipse cx="63.44" cy="484" rx="44" ry="18.48" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="32.36,478.58 66.55,494.21 94.52,481.42 94.52,475.28 91.69,473.68 60.33,459.34 35.19,470.83 32.36,472.43" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,494.21 94.52,481.42 94.52,475.28 66.55,488.07" fill="#1D3549" />
+  <polygon points="60.33,459.34 91.69,473.68 66.55,485.18 35.19,470.83" fill="#557696" />
+  <polyline points="35.19,470.83 66.55,485.18 91.69,473.68" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="32.36,468.46 66.55,484.09 94.52,471.3 94.52,465.16 91.69,463.56 60.33,449.22 35.19,460.71 32.36,462.31" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,484.09 94.52,471.3 94.52,465.16 66.55,477.95" fill="#1D3549" />
+  <polygon points="60.33,449.22 91.69,463.56 66.55,475.06 35.19,460.71" fill="#557696" />
+  <polyline points="35.19,460.71 66.55,475.06 91.69,463.56" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="32.36,458.34 66.55,473.97 94.52,461.18 94.52,455.04 91.69,453.44 60.33,439.1 35.19,450.59 32.36,452.19" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,473.97 94.52,461.18 94.52,455.04 66.55,467.83" fill="#1D3549" />
+  <polygon points="60.33,439.1 91.69,453.44 66.55,464.94 35.19,450.59" fill="#557696" />
+  <polyline points="35.19,450.59 66.55,464.94 91.69,453.44" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="32.36,448.22 66.55,463.85 94.52,451.06 94.52,444.92 91.69,443.32 60.33,428.98 35.19,440.47 32.36,442.07" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,463.85 94.52,451.06 94.52,444.92 66.55,457.71" fill="#1D3549" />
+  <polygon points="60.33,428.98 91.69,443.32 66.55,454.82 35.19,440.47" fill="#557696" />
+  <polyline points="35.19,440.47 66.55,454.82 91.69,443.32" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <text x="140" y="457" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Complete gate</text>
+  <text x="140" y="478" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">Linux tests,</text>
+  <text x="140" y="497" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">crates, secrets</text>
+  <line x1="30" y1="530" x2="360" y2="530" stroke="#C8BEAD" stroke-width="1" />
+  <text x="30" y="567" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="26" font-weight="500" fill="#161311">Build</text>
+  <text x="360" y="565" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" text-anchor="end" fill="#4A423A">release.yml</text>
+  <text x="30" y="589" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="14.5" font-weight="400" fill="#4A423A">Linux and Windows x64, macOS arm64</text>
+  <line x1="64" y1="650" x2="64" y2="820" stroke="#7A6F61" stroke-width="1.6" />
+  <ellipse cx="63.44" cy="652.64" rx="36.96" ry="15.84" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="33.91,648.58 66.55,663.5 92.97,651.42 92.97,629.26 90.14,627.66 60.33,614.03 36.74,624.82 33.91,626.42" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,663.5 92.97,651.42 92.97,629.26 66.55,641.34" fill="#1D3549" />
+  <polygon points="60.33,614.03 90.14,627.66 66.55,638.45 36.74,624.82" fill="#557696" />
+  <polyline points="36.74,624.82 66.55,638.45 90.14,627.66" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="74.16,619.06 79.14,621.34 52.72,633.42 52.72,657.18 47.74,654.9 47.74,631.14" fill="#F7F0E3" fill-opacity="0.85" />
+  <ellipse cx="63.44" cy="652.64" rx="36.96" ry="15.84" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="33.91,648.58 66.55,663.5 92.97,651.42 92.97,629.26 90.14,627.66 60.33,614.03 36.74,624.82 33.91,626.42" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,663.5 92.97,651.42 92.97,629.26 66.55,641.34" fill="#1D3549" />
+  <polygon points="60.33,614.03 90.14,627.66 66.55,638.45 36.74,624.82" fill="#557696" />
+  <polyline points="36.74,624.82 66.55,638.45 90.14,627.66" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="74.16,619.06 79.14,621.34 52.72,633.42 52.72,657.18 47.74,654.9 47.74,631.14" fill="#F7F0E3" fill-opacity="0.85" />
+  <ellipse cx="63.44" cy="652.64" rx="36.96" ry="15.84" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="33.91,648.58 66.55,663.5 92.97,651.42 92.97,629.26 90.14,627.66 60.33,614.03 36.74,624.82 33.91,626.42" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.55,663.5 92.97,651.42 92.97,629.26 66.55,641.34" fill="#1D3549" />
+  <polygon points="60.33,614.03 90.14,627.66 66.55,638.45 36.74,624.82" fill="#557696" />
+  <polyline points="36.74,624.82 66.55,638.45 90.14,627.66" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="74.16,619.06 79.14,621.34 52.72,633.42 52.72,657.18 47.74,654.9 47.74,631.14" fill="#F7F0E3" fill-opacity="0.85" />
+  <text x="140" y="627" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Three archives</text>
+  <text x="140" y="648" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">Compiled with</text>
+  <text x="140" y="667" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">no build cache</text>
+  <polygon points="29.26,727.89 52.57,738.55 71.22,730.03 71.22,712.43 47.91,701.77 29.26,710.29" fill="#F5EFE3" stroke="#25486B" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M 29.26 710.29 L 52.57 720.95 L 71.22 712.43 M 52.57 720.95 L 52.57 738.55" fill="none" stroke="#25486B" stroke-width="1.2" stroke-linejoin="round" />
+  <polygon points="53.9,742.85 77.21,753.51 95.86,744.99 95.86,727.39 72.55,716.73 53.9,725.25" fill="#F5EFE3" stroke="#25486B" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M 53.9 725.25 L 77.21 735.91 L 95.86 727.39 M 77.21 735.91 L 77.21 753.51" fill="none" stroke="#25486B" stroke-width="1.2" stroke-linejoin="round" />
+  <polygon points="29.26,727.89 52.57,738.55 71.22,730.03 71.22,712.43 47.91,701.77 29.26,710.29" fill="#F5EFE3" stroke="#25486B" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M 29.26 710.29 L 52.57 720.95 L 71.22 712.43 M 52.57 720.95 L 52.57 738.55" fill="none" stroke="#25486B" stroke-width="1.2" stroke-linejoin="round" />
+  <polygon points="53.9,742.85 77.21,753.51 95.86,744.99 95.86,727.39 72.55,716.73 53.9,725.25" fill="#F5EFE3" stroke="#25486B" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M 53.9 725.25 L 77.21 735.91 L 95.86 727.39 M 77.21 735.91 L 77.21 753.51" fill="none" stroke="#25486B" stroke-width="1.2" stroke-linejoin="round" />
+  <polygon points="29.26,727.89 52.57,738.55 71.22,730.03 71.22,712.43 47.91,701.77 29.26,710.29" fill="#F5EFE3" stroke="#25486B" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M 29.26 710.29 L 52.57 720.95 L 71.22 712.43 M 52.57 720.95 L 52.57 738.55" fill="none" stroke="#25486B" stroke-width="1.2" stroke-linejoin="round" />
+  <polygon points="53.9,742.85 77.21,753.51 95.86,744.99 95.86,727.39 72.55,716.73 53.9,725.25" fill="#F5EFE3" stroke="#25486B" stroke-width="1.5" stroke-linejoin="round" />
+  <path d="M 53.9 725.25 L 77.21 735.91 L 95.86 727.39 M 77.21 735.91 L 77.21 753.51" fill="none" stroke="#25486B" stroke-width="1.2" stroke-linejoin="round" />
+  <text x="140" y="713" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Two repeats of each</text>
+  <text x="140" y="734" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">A pair must match</text>
+  <text x="140" y="753" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">to the byte</text>
+  <ellipse cx="63.44" cy="824.64" rx="35.2" ry="14.08" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="40.91,814.54 79.76,832.3 85.97,829.46 85.97,797.62 83.15,796.02 47.12,779.55 43.73,781.1 40.91,782.7" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="79.76,832.3 85.97,829.46 85.97,797.62 79.76,800.46" fill="#1D3549" />
+  <polygon points="47.12,779.55 83.15,796.02 79.76,797.57 43.73,781.1" fill="#557696" />
+  <polyline points="43.73,781.1 79.76,797.57 83.15,796.02" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="44.02,811.56 76.65,826.48 76.65,805.36 44.02,790.44" fill="#142230" />
+  <path d="M 48.68 798.73 L 54.12 805.62 L 48.68 807.53 M 58 812.24 L 66.55 816.14" fill="none" stroke="#B57828" stroke-width="1.94" stroke-linecap="round" stroke-linejoin="round" />
+  <ellipse cx="63.44" cy="824.64" rx="35.2" ry="14.08" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="40.91,814.54 79.76,832.3 85.97,829.46 85.97,797.62 83.15,796.02 47.12,779.55 43.73,781.1 40.91,782.7" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="79.76,832.3 85.97,829.46 85.97,797.62 79.76,800.46" fill="#1D3549" />
+  <polygon points="47.12,779.55 83.15,796.02 79.76,797.57 43.73,781.1" fill="#557696" />
+  <polyline points="43.73,781.1 79.76,797.57 83.15,796.02" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="44.02,811.56 76.65,826.48 76.65,805.36 44.02,790.44" fill="#142230" />
+  <path d="M 48.68 798.73 L 54.12 805.62 L 48.68 807.53 M 58 812.24 L 66.55 816.14" fill="none" stroke="#B57828" stroke-width="1.94" stroke-linecap="round" stroke-linejoin="round" />
+  <ellipse cx="63.44" cy="824.64" rx="35.2" ry="14.08" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="40.91,814.54 79.76,832.3 85.97,829.46 85.97,797.62 83.15,796.02 47.12,779.55 43.73,781.1 40.91,782.7" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="79.76,832.3 85.97,829.46 85.97,797.62 79.76,800.46" fill="#1D3549" />
+  <polygon points="47.12,779.55 83.15,796.02 79.76,797.57 43.73,781.1" fill="#557696" />
+  <polyline points="43.73,781.1 79.76,797.57 83.15,796.02" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="44.02,811.56 76.65,826.48 76.65,805.36 44.02,790.44" fill="#142230" />
+  <path d="M 48.68 798.73 L 54.12 805.62 L 48.68 807.53 M 58 812.24 L 66.55 816.14" fill="none" stroke="#B57828" stroke-width="1.94" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="140" y="799" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Tried on each system</text>
+  <text x="140" y="820" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">Installed, run</text>
+  <text x="140" y="839" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">and rolled back</text>
+  <line x1="30" y1="872" x2="360" y2="872" stroke="#C8BEAD" stroke-width="1" />
+  <text x="30" y="909" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="26" font-weight="500" fill="#161311">Sign</text>
+  <text x="360" y="907" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" text-anchor="end" fill="#4A423A">release-sign.yml</text>
+  <line x1="64" y1="976" x2="64" y2="1146" stroke="#7A6F61" stroke-width="1.6" />
+  <ellipse cx="63.44" cy="978.51" rx="35.11" ry="15.05" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="35.39,974.65 66.39,988.83 91.49,977.35 91.49,956.38 88.66,954.78 60.49,941.89 38.22,952.08 35.39,953.68" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.39,988.83 91.49,977.35 91.49,956.38 66.39,967.85" fill="#1D3549" />
+  <polygon points="60.49,941.89 88.66,954.78 66.39,964.96 38.22,952.08" fill="#557696" />
+  <polyline points="38.22,952.08 66.39,964.96 88.66,954.78" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="73.63,946.61 78.35,948.77 53.25,960.25 53.25,982.82 48.53,980.66 48.53,958.09" fill="#F7F0E3" fill-opacity="0.85" />
+  <path d="M 37.24 934.64 H 28.24 V 943.64" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 37.24 996.24 H 28.24 V 987.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 89.64 934.64 H 98.64 V 943.64" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 89.64 996.24 H 98.64 V 987.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="140" y="953" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Check</text>
+  <text x="140" y="974" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">The very files</text>
+  <text x="140" y="993" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">that were built</text>
+  <polygon points="86.41,1049.68 88.74,1053.01 85.63,1055.62 87.02,1059.45 83.33,1061.16 83.69,1065.22 79.68,1065.92 78.98,1069.93 74.92,1069.57 73.21,1073.26 69.38,1071.87 66.77,1074.98 63.44,1072.65 60.11,1074.98 57.5,1071.87 53.67,1073.26 51.96,1069.57 47.9,1069.93 47.2,1065.92 43.19,1065.22 43.55,1061.16 39.86,1059.45 41.25,1055.62 38.14,1053.01 40.47,1049.68 38.14,1046.35 41.25,1043.74 39.86,1039.91 43.55,1038.2 43.19,1034.14 47.2,1033.44 47.9,1029.43 51.96,1029.79 53.67,1026.1 57.5,1027.49 60.11,1024.38 63.44,1026.71 66.77,1024.38 69.38,1027.49 73.21,1026.1 74.92,1029.79 78.98,1029.43 79.68,1033.44 83.69,1034.14 83.33,1038.2 87.02,1039.91 85.63,1043.74 88.74,1046.35" fill="#B57828" stroke="#3A2408" stroke-width="1" stroke-linejoin="round" />
+  <circle cx="63.44" cy="1049.68" r="17.86" fill="none" stroke="#3A2408" stroke-width="1.2" />
+  <path d="M 56.62 1050.68 l 4.91 5.46 l 9 -11.46" fill="none" stroke="#3A2408" stroke-width="2.992" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="140" y="1039" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Sign, apart</text>
+  <text x="140" y="1060" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">It runs no code</text>
+  <text x="140" y="1079" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">of the project</text>
+  <ellipse cx="63.44" cy="1150.51" rx="35.11" ry="15.05" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="35.39,1146.65 66.39,1160.83 91.49,1149.35 91.49,1128.38 88.66,1126.78 60.49,1113.89 38.22,1124.08 35.39,1125.68" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.39,1160.83 91.49,1149.35 91.49,1128.38 66.39,1139.85" fill="#1D3549" />
+  <polygon points="60.49,1113.89 88.66,1126.78 66.39,1136.96 38.22,1124.08" fill="#557696" />
+  <polyline points="38.22,1124.08 66.39,1136.96 88.66,1126.78" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="73.63,1118.61 78.35,1120.77 53.25,1132.25 53.25,1154.82 48.53,1152.66 48.53,1130.09" fill="#F7F0E3" fill-opacity="0.85" />
+  <circle cx="50.89" cy="1142" r="6.27" fill="#B57828" stroke="#142230" stroke-width="1" />
+  <path d="M 48.3 1142 l 1.87 2.07 l 3.42 -4.35" fill="none" stroke="#142230" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 37.24 1106.64 H 28.24 V 1115.64" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 37.24 1168.24 H 28.24 V 1159.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 89.64 1106.64 H 98.64 V 1115.64" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 89.64 1168.24 H 98.64 V 1159.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="140" y="1125" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Confirm</text>
+  <text x="140" y="1146" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">Each signature</text>
+  <text x="140" y="1165" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">fits its archive</text>
+  <line x1="30" y1="1198" x2="360" y2="1198" stroke="#C8BEAD" stroke-width="1" />
+  <text x="30" y="1235" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="26" font-weight="500" fill="#161311">Publish</text>
+  <text x="360" y="1233" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" text-anchor="end" fill="#4A423A">release-publish.yml</text>
+  <line x1="64" y1="1302" x2="64" y2="1472" stroke="#7A6F61" stroke-width="1.6" />
+  <ellipse cx="63.44" cy="1304.51" rx="35.11" ry="15.05" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="35.39,1300.65 66.39,1314.83 91.49,1303.35 91.49,1282.38 88.66,1280.78 60.49,1267.89 38.22,1278.08 35.39,1279.68" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.39,1314.83 91.49,1303.35 91.49,1282.38 66.39,1293.85" fill="#1D3549" />
+  <polygon points="60.49,1267.89 88.66,1280.78 66.39,1290.96 38.22,1278.08" fill="#557696" />
+  <polyline points="38.22,1278.08 66.39,1290.96 88.66,1280.78" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="73.63,1272.61 78.35,1274.77 53.25,1286.25 53.25,1308.82 48.53,1306.66 48.53,1284.09" fill="#F7F0E3" fill-opacity="0.85" />
+  <circle cx="50.89" cy="1296" r="6.27" fill="#B57828" stroke="#142230" stroke-width="1" />
+  <path d="M 48.3 1296 l 1.87 2.07 l 3.42 -4.35" fill="none" stroke="#142230" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 37.24 1260.64 H 28.24 V 1269.64" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 37.24 1322.24 H 28.24 V 1313.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 89.64 1260.64 H 98.64 V 1269.64" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 89.64 1322.24 H 98.64 V 1313.24" fill="none" stroke="#25486B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="140" y="1279" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Check again</text>
+  <text x="140" y="1300" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">Checksums,</text>
+  <text x="140" y="1319" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">signatures, origin</text>
+  <ellipse cx="63.44" cy="1392" rx="38.72" ry="16.72" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="33.91,1388 63.44,1401.5 92.97,1388 92.97,1358.96 88.3,1356.32 63.44,1344.95 38.58,1356.32 33.91,1358.96" fill="#B04326" stroke="#4A1407" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="63.44,1401.5 92.97,1388 92.97,1358.96 63.44,1372.46" fill="#6F200D" />
+  <polygon points="63.44,1344.95 88.3,1356.32 63.44,1367.69 38.58,1356.32" fill="#DE8258" />
+  <polyline points="38.58,1356.32 63.44,1367.69 88.3,1356.32" fill="none" stroke="#F9CDB2" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" />
+  <text x="140" y="1365" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#9A3115">The owner publishes</text>
+  <text x="140" y="1386" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">No other account</text>
+  <text x="140" y="1405" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">can start this</text>
+  <ellipse cx="63.44" cy="1476.51" rx="35.11" ry="15.05" fill="url(#shadow-release-narrow-light)" />
+  <polygon points="35.39,1472.65 66.39,1486.83 91.49,1475.35 91.49,1454.38 88.66,1452.78 60.49,1439.89 38.22,1450.08 35.39,1451.68" fill="#33526F" stroke="#142230" stroke-width="0.8" stroke-linejoin="round" />
+  <polygon points="66.39,1486.83 91.49,1475.35 91.49,1454.38 66.39,1465.85" fill="#1D3549" />
+  <polygon points="60.49,1439.89 88.66,1452.78 66.39,1462.96 38.22,1450.08" fill="#557696" />
+  <polyline points="38.22,1450.08 66.39,1462.96 88.66,1452.78" fill="none" stroke="#9DB8D0" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+  <polygon points="73.63,1444.61 78.35,1446.77 53.25,1458.25 53.25,1480.82 48.53,1478.66 48.53,1456.09" fill="#F7F0E3" fill-opacity="0.85" />
+  <circle cx="50.89" cy="1468" r="6.27" fill="#B57828" stroke="#142230" stroke-width="1" />
+  <path d="M 48.3 1468 l 1.87 2.07 l 3.42 -4.35" fill="none" stroke="#142230" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M 88.08 1438.8 v -5.28 a 5.28 5.28 0 0 1 10.56 0 v 5.28" fill="none" stroke="#161311" stroke-width="2.4" />
+  <rect x="84.56" y="1438.8" width="17.6" height="13.2" rx="2.5" fill="#161311" />
+  <text x="140" y="1451" font-family="'New York', 'Iowan Old Style', 'Apple Garamond', Baskerville, Georgia, 'Times New Roman', serif" font-size="20" font-weight="500" fill="#161311">Public, and locked</text>
+  <text x="140" y="1472" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">Files and tag</text>
+  <text x="140" y="1491" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Helvetica Neue', system-ui, sans-serif" font-size="15" font-weight="400" fill="#4A423A">can't change</text>
+</svg>
