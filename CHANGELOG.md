@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
+- Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
+- Improved: Row numbers with several digits and error messages have space at the left.
+
 ## [0.1.0-rc.3]
 
 28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.
