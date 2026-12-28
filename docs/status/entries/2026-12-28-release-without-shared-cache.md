@@ -11,6 +11,9 @@
   [Decision](../../architecture/decisions/0008-packaging-and-release.md#signing-apart-from-the-projects-code---28-december-2026)
 - **What stays**: the signing identity, the names of the artifacts and the 23 published
   files. `release-publish.yml` is unchanged.
+- **What it costs**: the three builds on Intel Macs take about 13 to 20 minutes longer,
+  because they compile 196 crates and not 3. They run side by side. Linux and Windows
+  take as long as before.
 - **Corrected words**: the provenance names the signing workflow as the builder and says
   nothing about how the archives were compiled. The project claims no SLSA level.
 - **Still open**: the new signing jobs have not run at GitHub. The next rehearsal on `main`

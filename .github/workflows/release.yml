@@ -209,7 +209,7 @@ jobs:
     name: Archive ${{ matrix.target }}
     needs: [source, preflight]
     runs-on: ${{ matrix.runner }}
-    # An Intel Mac needs 15 to 20 minutes for the program alone.
+    # An Intel Mac needs 15 to 26 minutes for the program alone.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -915,7 +915,7 @@ jobs:
     name: Reproducibility ${{ matrix.target }} repeat ${{ matrix.target == 'x86_64-pc-windows-msvc' && 'one and two' || matrix.repeat }}
     needs: [source, preflight]
     runs-on: ${{ matrix.runner }}
-    # An Intel Mac needs 15 to 20 minutes for the program alone.
+    # An Intel Mac needs 15 to 26 minutes for the program alone.
     timeout-minutes: 60
     strategy:
       fail-fast: false
