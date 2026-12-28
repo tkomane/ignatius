@@ -4915,6 +4915,23 @@ pub async fn execute_cancellable_with_parameters(
     row_cap: usize,
     job: JobId,
 ) -> Execution {
+    let interrupted = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    execute_until_interrupted(session, sql, parameters, row_cap, job, interrupted).await
+}
+
+/// Runs SQL, and asks the server to cancel it once `interrupted` is ready.
+pub(crate) async fn execute_until_interrupted(
+    session: &Session,
+    sql: &str,
+    parameters: Option<&crate::query::ParameterBindings>,
+    row_cap: usize,
+    job: JobId,
+    interrupted: impl Future<Output = ()>,
+) -> Execution {
     let cancel = session.cancel_handle();
     let execution = async {
         match parameters {
@@ -4930,10 +4947,8 @@ pub async fn execute_cancellable_with_parameters(
 
     tokio::select! {
         result = &mut execution => result,
-        signal = tokio::signal::ctrl_c() => {
-            if signal.is_ok() {
-                let _ = cancel.cancel().await;
-            }
+        () = interrupted => {
+            let _ = cancel.cancel().await;
             execution.await
         }
     }

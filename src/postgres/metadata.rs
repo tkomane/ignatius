@@ -21,9 +21,11 @@
 //! PostgreSQL lists objects as they were when the statement began, but functions
 //! such as `pg_get_indexdef`, `pg_relation_size` and `has_schema_privilege` look
 //! at the present. They return NULL for an object that was dropped in between,
-//! and such an object is left out.
+//! and such an object is left out. Where one raises an error instead, the session
+//! reads again (`read_past_drops`).
 
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::postgres::dropped::read_past_drops;
 use crate::postgres::error::from_query_error;
 use std::collections::BTreeMap;
 use tokio_postgres::Client;
@@ -2727,16 +2729,24 @@ pub async fn analyze_indexes(
         ..AdvisorReport::default()
     };
 
-    let indexes: Vec<_> = client
-        .query(ADVISOR_INDEXES_SQL, &[])
-        .await
-        .map_err(|e| from_query_error(&e, 1))?
+    // A failed part is left out below, so each one is read past drops by itself.
+    let read = |sql: &'static str| {
+        read_past_drops(move || async move {
+            client
+                .query(sql, &[])
+                .await
+                .map_err(|error| from_query_error(&error, 1))
+        })
+    };
+
+    let indexes: Vec<_> = read(ADVISOR_INDEXES_SQL)
+        .await?
         .iter()
         .filter_map(index_facts)
         .collect();
     report.redundant_indexes = redundant_indexes(&indexes, min_size_bytes);
 
-    match client.query(ADVISOR_BLOAT_SQL, &[]).await {
+    match read(ADVISOR_BLOAT_SQL).await {
         Ok(rows) => {
             for estimate in rows
                 .iter()
@@ -2749,13 +2759,12 @@ pub async fn analyze_indexes(
                 }
             }
         }
-        Err(error) => report.not_available.push(MissingPart::new(
-            "bloated_indexes",
-            from_query_error(&error, 1).headline,
-        )),
+        Err(error) => report
+            .not_available
+            .push(MissingPart::new("bloated_indexes", error.headline)),
     }
 
-    match client.query(ADVISOR_FOREIGN_KEYS_SQL, &[]).await {
+    match read(ADVISOR_FOREIGN_KEYS_SQL).await {
         Ok(rows) => {
             report.unindexed_foreign_keys = rows
                 .iter()
@@ -2768,10 +2777,9 @@ pub async fn analyze_indexes(
                 })
                 .collect();
         }
-        Err(error) => report.not_available.push(MissingPart::new(
-            "unindexed_foreign_keys",
-            from_query_error(&error, 1).headline,
-        )),
+        Err(error) => report
+            .not_available
+            .push(MissingPart::new("unindexed_foreign_keys", error.headline)),
     }
 
     Ok(report)
