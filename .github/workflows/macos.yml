@@ -1,8 +1,7 @@
 name: macOS
 
-# The macOS half of the platform tests in ci.yml, in a workflow of its own so that
-# it can be started again while the rest of CI is still running. The result to
-# read, and the one a merge needs, is "Test on macOS" from macos-gate.yml.
+# The macOS half of the platform tests in ci.yml, in a workflow of its own so that it
+# can also be started by hand on another kind of Mac.
 #
 # Every change is tested on an Intel Mac. GitHub is short of Apple silicon: one in
 # three of those jobs got no machine within 15 minutes, and GitHub reports that as a
@@ -11,7 +10,6 @@ name: macOS
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -20,7 +18,7 @@ permissions:
 
 concurrency:
   # One group for a pull request, and one for each commit of main, so that the next
-  # merge never cancels the tests of this one. A version tag has a group of its own too.
+  # merge never cancels the tests of this one.
   group: macos-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
@@ -33,7 +31,9 @@ env:
 
 jobs:
   test:
-    name: macOS tests
+    # The main ruleset requires "Test on macOS". A run by hand uses another Mac and may
+    # start on any branch, so it has another name and never answers for that check.
+    name: ${{ github.event_name == 'workflow_dispatch' && 'macOS tests on Apple silicon' || 'Test on macOS' }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
@@ -43,12 +43,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.97.1"
-      # Never on a version tag: there it restores nothing and saves nothing. The
-      # security audit reads this form of `lookup-only`, so it needs no exception.
       # Only main saves, because the caches of this repository fill its 10 GB limit.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Compile every workspace target
         run: cargo build --locked --workspace --all-targets --all-features

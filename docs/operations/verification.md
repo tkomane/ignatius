@@ -3,7 +3,7 @@
 ## Current GitHub Actions coverage
 
 CI tests plain and verified TLS with PostgreSQL 14 through 18 on pull requests,
-pushes to `main`, version tags, manual runs and the weekly schedule. A separate
+pushes to `main`, manual runs and the weekly schedule. A separate
 Linux job executes a query over a real PostgreSQL 18 Unix socket. The
 cross-platform Linux job runs on `ubuntu-24.04` to exercise the same glibc
 baseline as the GNU release target.
@@ -51,9 +51,6 @@ every workflow, local action and the Dependabot policy. Its reviewed exceptions
 are in `.github/zizmor.yml`, and `tests/workflow_contract.rs` pins that exact
 list:
 
-- `cache-poisoning` in `ci.yml`, because tag runs there produce verification
-  evidence only and distribute nothing. The contract fails if `ci.yml` gains an
-  artifact upload, cache save or publishing permission.
 - `cache-poisoning` in `release.yml`, because candidate builds still restore
   `Swatinem/rust-cache` state. Removing those restores changes how candidate
   archives are built, so it waits for an owner decision under ADR-0008. This is
@@ -61,12 +58,22 @@ list:
 - `self-repository` in `ci.yml` and `release.yml`, because the required
   actionlint 1.7.12 gate does not yet parse GitHub's `$/` syntax.
 
-The macOS tests run in `macos.yml`, and the required `Test on macOS` check comes
-from `macos-gate.yml`. Every pull request and every commit of `main` is tested on an
-Intel Mac (`macos-26-intel`), not on Apple silicon. GitHub is short of Apple silicon.
-It cancels a job that found no machine within 15 minutes and reports a failure, which
-happened to 99 of 333 jobs from 14 to 24 December 2026. In a trial on 27 December
-2026 the Intel jobs started within seconds, while six for Apple silicon still waited.
+The same tests fail if `ci.yml` gains an artifact upload, cache save or publishing
+permission.
+
+The macOS tests run in `macos.yml`, whose job is the required check `Test on macOS`.
+Every pull request and every commit of `main` is tested on an Intel Mac
+(`macos-26-intel`), not on Apple silicon. GitHub is short of Apple silicon. It cancels a
+job that found no machine within 15 minutes and reports a failure, which happened to 99 of
+333 jobs from 14 to 24 December 2026. All 136 Intel jobs of 27 and 28 December 2026 got a
+machine, the slowest after five minutes. A run started by hand uses Apple silicon. It is
+called `macOS tests on Apple silicon`, so it never answers for the required check.
+
+If GitHub has no Intel Mac either, `Test on macOS` turns red after 15 minutes and nothing
+was tested. The job then has no steps, and its page says that no runner took it. Nothing
+asks again by itself: press **Re-run failed jobs** on that run. On a pull request from a
+fork, someone who may write to this repository has to do it. If this happens often, choose
+another runner label in `macos.yml`.
 
 What this gives up: a fault that only Apple silicon shows is not found with the
 change. The [check on the owner's Mac](mac-check.md) finds it after the merge, when that Mac
@@ -75,17 +82,6 @@ a run of `macos.yml` started by hand, which uses Apple silicon. A local `cargo x
 Apple silicon Mac runs the same tests. The release archive for Apple silicon is
 [built on an Intel Mac](release.md#where-the-apple-silicon-archive-is-built) too. Only
 the runtime check of the release starts it on Apple silicon.
-
-The gate waits on a Linux machine and asks again when GitHub had no Mac at all, so the
-check has three meanings:
-
-- **Passed**: the tests passed on a Mac.
-- **Failed**: they failed on a Mac, or a newer push replaced them.
-- **Failed, "Nothing was tested"**: GitHub provided no Mac for five and a half
-  hours, or refused to try again. Re-run the macOS workflow by hand.
-
-A pull request from a fork gets a token that cannot re-run jobs, so there the
-gate can only report. The weekly CI run no longer includes macOS.
 
 A newer push cancels the running checks of the same pull request. On `main` each
 commit keeps its own, so a merge never shows the one before it as cancelled.
@@ -97,8 +93,7 @@ anything. It does not repeat the Windows and macOS tests or the other PostgreSQL
 
 What can still turn a check red while the code is fine:
 
-- The weekly fixture check fails when Docker Hub has a newer PostgreSQL image than the
-  reviewed one. That asks for a review.
+- GitHub has no Mac for `Test on macOS`. Run the job again.
 - `Dependency advisories and licences` fails when somebody publishes an advisory for a
   crate that is in use. That asks for an update.
 - An update by Dependabot fails for the licence texts from the commit that starts a
@@ -110,9 +105,8 @@ What can still turn a check red while the code is fine:
   than its limit, or GitHub withdraws a runner label. Run the job again, or change the
   label.
 
-`macos.yml` restores the compiled dependencies that `main` saved. On a version tag
-it restores and saves none, so it needs no `cache-poisoning` exception, and
-`tests/workflow_contract.rs` pins the two inputs that say so.
+`macos.yml` restores the compiled dependencies that `main` saved, and only `main` saves
+them, because the caches of this repository fill its 10 GB limit.
 
 The `main` ruleset (`main protection`, ID `22835887`) requires 17 CI contexts,
 including `PostgreSQL 14`, `PostgreSQL 18`, `PostgreSQL 18 Unix socket`, `GitHub
