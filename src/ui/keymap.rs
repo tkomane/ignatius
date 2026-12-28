@@ -916,8 +916,17 @@ pub fn parse_key(text: &str) -> Result<(KeyCode, KeyModifiers), String> {
             }
         }
     }
-    code.map(|code| (code, modifiers))
-        .ok_or_else(|| format!("{text:?} names modifiers but no key"))
+    let code = code.ok_or_else(|| format!("{text:?} names modifiers but no key"))?;
+    if modifiers == KeyModifiers::SHIFT
+        && let KeyCode::Char(character) = code
+        && !character.is_lowercase()
+    {
+        return Err(format!(
+            "a terminal sends the character that {text:?} types, not the key: bind that \
+             character, or add ctrl+ or alt+"
+        ));
+    }
+    Ok((code, modifiers))
 }
 
 fn parse_code(text: &str) -> Result<KeyCode, String> {
@@ -951,6 +960,28 @@ fn parse_code(text: &str) -> Result<KeyCode, String> {
             }
         }
     })
+}
+
+/// Whether an event is the key of a binding.
+fn fires(binding: &Binding, event: &KeyEvent) -> bool {
+    if binding.code == event.code && binding.modifiers == event.modifiers {
+        return true;
+    }
+    let shift = event.modifiers.contains(KeyModifiers::SHIFT);
+    match (binding.code, event.code) {
+        // A terminal has a code of its own for Shift+Tab.
+        (KeyCode::Tab, KeyCode::BackTab) => shift && binding.modifiers == event.modifiers,
+        (KeyCode::Char(bound), KeyCode::Char(sent)) if shift => {
+            // With Shift it sends the capital letter. For another character some
+            // add the Shift that typed it.
+            (binding.modifiers == event.modifiers && sent.to_lowercase().eq([bound]))
+                || (event.modifiers == KeyModifiers::SHIFT
+                    && binding.modifiers.is_empty()
+                    && bound == sent
+                    && !bound.is_alphabetic())
+        }
+        _ => false,
+    }
 }
 
 /// The set of active bindings.
@@ -1569,7 +1600,7 @@ impl Keymap {
             return None;
         }
         for binding in &self.bindings {
-            if binding.code == event.code && binding.modifiers == event.modifiers {
+            if fires(binding, event) {
                 return Some(binding.action.clone());
             }
         }

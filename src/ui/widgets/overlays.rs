@@ -1702,20 +1702,57 @@ fn allocate_column_widths(needed: &[usize], avail: usize) -> Vec<usize> {
     widths
 }
 
-/// How the chord guide divides its keys over the rows that a terminal has.
+/// How a list that scrolls divides over the rows that a terminal has, such as the
+/// keys of the chord guide.
 ///
 /// Drawing and scrolling both ask here, so neither can count other rows than the
 /// other.
 pub(crate) struct ChordGuideRows {
-    columns: usize,
-    total: usize,
-    visible: usize,
+    pub(crate) columns: usize,
+    pub(crate) total: usize,
+    pub(crate) visible: usize,
 }
 
 impl ChordGuideRows {
     /// The first row to show, which never leaves a gap at the end.
-    fn offset(&self, scroll: usize) -> usize {
+    pub(crate) fn offset(&self, scroll: usize) -> usize {
         scroll.min(self.total.saturating_sub(self.visible))
+    }
+
+    /// Names the rows on screen, when there are more. `more` says what the others
+    /// are. The rows are counted at every width, and the keys named where they fit.
+    pub(crate) fn position(
+        &self,
+        scroll: usize,
+        keys: &str,
+        more: &str,
+        width: usize,
+        presentation: &Presentation,
+    ) -> Option<Line<'static>> {
+        if self.total <= self.visible {
+            return None;
+        }
+        let first = self.offset(scroll);
+        let last = first + self.visible;
+        let position = format!(" Rows {}-{last} of {}", first + 1, self.total);
+        let dash = if presentation.glyphs.is_ascii() {
+            "-"
+        } else {
+            "\u{00b7}"
+        };
+        let wordings = [
+            format!("{position} {dash} {keys} for more {more} "),
+            format!("{position} {dash} {keys} "),
+            format!("{position} "),
+        ];
+        let wording = wordings
+            .iter()
+            .find(|wording| display_width(wording) <= width)
+            .unwrap_or(&wordings[2]);
+        Some(Line::styled(
+            wording.clone(),
+            presentation.theme.style(Token::Focus),
+        ))
     }
 
     /// Where a key scrolls the guide to, or `None` when it has nothing to scroll
@@ -1897,26 +1934,9 @@ pub(crate) fn render_chords(
     }
 
     let mut block = overlay_block_line(title_line, presentation);
-    if guide.visible < guide.total {
-        let position = format!(
-            " Rows {}-{} of {}",
-            offset + 1,
-            offset + guide.visible,
-            guide.total
-        );
-        let dash = if unicode { "\u{00b7}" } else { "-" };
-        let keys = keymap.scroll_keys();
-        let wordings = [
-            format!("{position} {dash} {keys} for more keys "),
-            format!("{position} {dash} {keys} "),
-            format!("{position} "),
-        ];
-        // The rows are counted at every size. How to move is said where it fits.
-        let wording = wordings
-            .iter()
-            .find(|wording| display_width(wording) <= inner_width)
-            .unwrap_or(&wordings[2]);
-        block = block.title_bottom(Line::styled(wording.clone(), theme.style(Token::Focus)));
+    let keys = keymap.scroll_keys();
+    if let Some(rows) = guide.position(scroll, &keys, "keys", inner_width, presentation) {
+        block = block.title_bottom(rows);
     }
 
     Paragraph::new(lines).block(block).render(chord_area, buf);
@@ -3494,7 +3514,11 @@ pub(crate) fn render_import_wizard(
                     .column_mappings
                     .iter()
                     .enumerate()
-                    .skip(state.scroll_y)
+                    .skip(first_row_shown(
+                        state.selected_column_idx,
+                        prev.column_mappings.len(),
+                        visible_rows.saturating_sub(2),
+                    ))
                     .take(visible_rows.saturating_sub(2))
                 {
                     let is_selected = idx == state.selected_column_idx;
@@ -6736,7 +6760,9 @@ pub(crate) fn render_connection_pool(
                         ),
                     ]);
                     let mut lines = vec![header_line];
-                    for (idx, p) in report.pools.iter().enumerate() {
+                    let rows = usize::from(body_area.height).saturating_sub(1);
+                    let start = first_row_shown(state.selected_idx, report.pools.len(), rows);
+                    for (idx, p) in report.pools.iter().enumerate().skip(start).take(rows) {
                         let is_selected = idx == state.selected_idx;
                         let line_style = if is_selected {
                             theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -6971,7 +6997,16 @@ pub(crate) fn render_connection_pool(
                         ),
                     ]);
                     let mut lines = vec![header_line];
-                    for (idx, w) in report.waiting_clients.iter().enumerate() {
+                    let rows = usize::from(left_area.height).saturating_sub(1);
+                    let start =
+                        first_row_shown(state.selected_idx, report.waiting_clients.len(), rows);
+                    for (idx, w) in report
+                        .waiting_clients
+                        .iter()
+                        .enumerate()
+                        .skip(start)
+                        .take(rows)
+                    {
                         let is_selected = idx == state.selected_idx;
                         let line_style = if is_selected {
                             theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -7244,7 +7279,9 @@ pub(crate) fn render_data_masking(
                         ),
                     ]);
                     let mut lines = vec![header_line];
-                    for (idx, c) in report.candidates.iter().enumerate() {
+                    let rows = usize::from(body_area.height).saturating_sub(1);
+                    let start = first_row_shown(state.selected_idx, report.candidates.len(), rows);
+                    for (idx, c) in report.candidates.iter().enumerate().skip(start).take(rows) {
                         let is_selected = idx == state.selected_idx;
                         let line_style = if is_selected {
                             theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -7287,9 +7324,16 @@ pub(crate) fn render_data_masking(
             1 => {
                 // Tab 1: Generated Masked Views SQL
                 let sql = report.render_sql(&state.view_prefix);
-                let sql_lines: Vec<Line> = sql
+                let total = sql.lines().count();
+                let height = usize::from(body_area.height);
+                let shown = if total > height {
+                    height.saturating_sub(1)
+                } else {
+                    total
+                };
+                let mut sql_lines: Vec<Line> = sql
                     .lines()
-                    .take(body_area.height as usize)
+                    .take(shown)
                     .map(|l| {
                         if l.starts_with("--") {
                             Line::from(Span::styled(l, theme.style(Token::Muted)))
@@ -7306,6 +7350,15 @@ pub(crate) fn render_data_masking(
                         }
                     })
                     .collect();
+                if shown < total {
+                    sql_lines.push(Line::from(Span::styled(
+                        format!(
+                            "... and {} more lines. [c] copies all of it.",
+                            total - shown
+                        ),
+                        theme.style(Token::Muted),
+                    )));
+                }
                 Paragraph::new(sql_lines).render(body_area, buf);
             }
             _ => {}
@@ -7493,7 +7546,12 @@ pub(crate) fn render_data_sync(
                             ),
                         ]);
                         let mut lines = vec![header_line];
-                        for (idx, key) in plan.insert_order.iter().enumerate() {
+                        let rows = usize::from(body_area.height).saturating_sub(1);
+                        let start =
+                            first_row_shown(state.selected_idx, plan.insert_order.len(), rows);
+                        for (idx, key) in
+                            plan.insert_order.iter().enumerate().skip(start).take(rows)
+                        {
                             let is_selected = idx == state.selected_idx;
                             let line_style = if is_selected {
                                 theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -7573,7 +7631,16 @@ pub(crate) fn render_data_sync(
                         ),
                     ]);
                     let mut lines = vec![header_line];
-                    for (idx, p) in report.table_progress.iter().enumerate() {
+                    let rows = usize::from(body_area.height).saturating_sub(1);
+                    let start =
+                        first_row_shown(state.selected_idx, report.table_progress.len(), rows);
+                    for (idx, p) in report
+                        .table_progress
+                        .iter()
+                        .enumerate()
+                        .skip(start)
+                        .take(rows)
+                    {
                         let is_selected = idx == state.selected_idx;
                         let line_style = if is_selected {
                             theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -7804,7 +7871,9 @@ pub(crate) fn render_synthetic_seed(
                         ),
                     ]);
                     let mut table_lines = vec![table_header];
-                    for (idx, tbl) in state.tables.iter().enumerate() {
+                    let rows = usize::from(split[0].height).saturating_sub(1);
+                    let start = first_row_shown(state.selected_idx, state.tables.len(), rows);
+                    for (idx, tbl) in state.tables.iter().enumerate().skip(start).take(rows) {
                         let is_selected = idx == state.selected_idx;
                         let line_style = if is_selected {
                             theme.style(Token::Focus).add_modifier(Modifier::BOLD)
@@ -11508,6 +11577,11 @@ fn push_safety_capsule(
 /// category never reads as an alarm.
 const fn count_token(count: usize, token: Token) -> Token {
     if count == 0 { Token::Muted } else { token }
+}
+
+/// The first row to draw of a list, so that the selected one is on screen.
+fn first_row_shown(selected: usize, count: usize, visible: usize) -> usize {
+    crate::app::list_window::ListWindow::default().start(selected, count, visible)
 }
 
 fn render_capsule_bar(capsules: Vec<Span<'static>>, area: Rect, buf: &mut Buffer) {

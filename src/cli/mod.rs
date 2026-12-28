@@ -10483,7 +10483,8 @@ pub enum CliRunbookFormat {
 pub struct RunbookArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name (optional with `--dry-run`).
     pub target: Option<String>,
-    /// Markdown SQL runbook file to parse and execute. Use `-` for standard input.
+    /// Markdown SQL runbook file to parse and execute, with at most 200 SQL cells.
+    /// Use `-` for standard input.
     #[arg(short = 'f', long, value_name = "PATH")]
     pub file: PathBuf,
     /// Execute or plan only the cell matching this `--name` slug.
@@ -10531,6 +10532,16 @@ fn load_markdown_runbook(
     };
 
     let runbook = crate::runbook::parse_markdown_runbook(&markdown, &title)?;
+    // Running the first cells and ending with success would hide the others.
+    if runbook.truncated {
+        let limit = crate::runbook::MAX_RUNBOOK_CELLS;
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("the runbook has more than {limit} SQL cells, so none was run"),
+            "parsing markdown SQL runbook",
+        )
+        .next_action(format!("split it into files of at most {limit} cells")));
+    }
     if let Some(cell_name) = selected_cell
         && runbook.find_cell(cell_name).is_none()
     {

@@ -30,6 +30,18 @@ fn punctuation_after_a_colon_is_left_for_postgresql() {
 }
 
 #[test]
+fn the_colon_of_an_array_slice_starts_no_name() {
+    for slice in ["a[1:n]", "a[1 :n]", "a[f(x):n]", "a[b[2]:n]", "a[1:2][3:n]"] {
+        let template = discover(slice).expect("template");
+        assert!(template.names().is_empty(), "{slice}: {template:?}");
+    }
+    // Where a value can stand, the name is one to ask for.
+    let sql = "SELECT a[:low], ARRAY[1, :item], a[1 + :more], f(1):other";
+    let template = discover(sql).expect("template");
+    assert_eq!(template.names(), ["low", "item", "more", "other"]);
+}
+
+#[test]
 fn the_distinct_name_limit_is_enforced_without_partial_output() {
     let sql = (0..=MAX_DISTINCT_PARAMETERS)
         .map(|index| format!(":p{index}"))

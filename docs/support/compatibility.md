@@ -903,6 +903,10 @@ such as `value::text` and existing `$1` text remain unchanged. Up to 64 distinct
 names are accepted, in first-use order, and repeated occurrences share one
 answer.
 
+In an array slice a name right after a number, `)` or `]`, as in `a[1:n]`, is a
+column and not a placeholder. After a word the two look alike: write `a[low : high]`
+with a space after the colon for columns.
+
 The full-screen prompt and plain mode ask for hidden values after any required
 production confirmation. Empty text is valid, values are treated as literal
 text data, and NUL is refused before the statement is sent. Values are escaped
@@ -1044,6 +1048,8 @@ from a retained result set and diff it against a later retained result in a
 scrollable `ResultDiff` overlay. Snapshots are bounded at 10,000 rows, 512
 columns, and 64 KiB per cell, never touch disk or crash-recovery journals, and
 clear automatically on connection target switches, profile switches, or quit.
+The result compared with it gets the same bounds. A longer cell is shown by its
+start, its length and a digest of all of it, so a change further on still counts.
 
 Row matching prefers a unique non-NULL shared key column (`Keyed`) and falls
 back explicitly to `Positional { reason }` alignment when no unique non-NULL key
@@ -1187,6 +1193,10 @@ as it found it:
 - **SQL that you type or run from a file** is sent as it is. `SET`, `RESET`, `LISTEN`,
   `PREPARE`, `CREATE TEMP TABLE` and `set_config` can leave something for other
   clients there. Use `SET LOCAL` and `ON COMMIT DROP` in a transaction.
+
+Ignatius does not read the admin console of PgBouncer. `pool-stats` and the
+connection pool screen show the sessions that PostgreSQL itself lists, so connect
+them to a database, and ask the console `SHOW POOLS` with `psql`.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:
@@ -2063,7 +2073,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `VALUES (...), (...)` tuple stream), `copy-table-toml` (bounded TOML 1.0
   `[[rows]]` array of tables commenting NULL fields as `# key = null`),
   `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
-  `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
+  `null="true"`). The XML forms write a line break or tab as a character reference, and
+  the HTML forms write a line break as `<br>`. Other control characters become a
+  visible escape such as `\x1B`. Also `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
   tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
   `copy-row-psql-expanded` (single-row `psql \x` expanded record),
   `copy-row-copy-stdin` (single-row PostgreSQL `COPY ... FROM STDIN;` text block),

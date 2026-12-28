@@ -37,6 +37,19 @@ source can generate user-facing notes.
 - Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
 - Fixed: Every key after `Ctrl+K` now says why it did nothing. `Ctrl+K d` with no object selected, for example, says "Select an object in the tree first." Before, more than 40 of the 59 keys changed nothing on screen in some state, such as before connecting, with an empty editor or while a query ran. The keys that run SQL do the same.
 - Fixed: In a terminal too short for all its keys, the `Ctrl+K` guide says which rows it shows and scrolls to the rest. At 80x24 it showed 22 of 59 keys and did not say that there were more.
+- Fixed: `partition plan --expire-before` could propose to drop a partition that ends after the cutoff, or refuse a free interval as taken, when the server, database or role has a time zone other than UTC and the key is `timestamptz`. Bounds are now compared as moments.
+- Fixed: `partition plan` took the partitions of a partition for partitions of the table itself. With `--expire-before` it could write `DROP TABLE` for one of them by the date of another key. `partition status` now counts them apart, and JSON has `level`.
+- Fixed: The definition of an overloaded function shows every overload. It showed the oldest one, whichever you had chosen.
+- Fixed: Copying a row or table as HTML or XML keeps line breaks and tabs. They became the letters `\n` and `\t`.
+- Fixed: Comparing with a pinned result no longer calls an unchanged cell over 64 KiB, or columns past the 512th, a difference. A change after the first 64 KiB, which `result-diff` missed, now counts.
+- Fixed: `ignatius runbook` refuses a file with more than 200 SQL cells. It ran the first 200, left out the rest without a word and exited `0`.
+- Fixed: `ignatius seed` gives a foreign key values of the column it references. It always took them from the primary key, so a key to another unique column failed.
+- Fixed: `sync` and `seed` place a table after its parents also when a parent is part of a foreign-key cycle. It could come first, and the copy or insert then failed.
+- Fixed: A key bound with `shift+` and a letter, `shift+tab` or `alt+shift+` and a letter now works. Such a line in the configuration was accepted and did nothing. `shift+1` and the like are refused, because a terminal sends the character instead.
+- Fixed: The import wizard's column list, and the lists of the Data Masking, Data Sync, Synthetic Seed and Connection Pool screens, keep the selected row on screen. `Space` could skip a column, or change a masking rule, that was not shown. The preview of the masking SQL says when there is more of it.
+- Fixed: Connection details scroll in a terminal too short for them, and the border says which rows are shown. At 80x24 the TLS and authentication facts were cut off without a sign.
+- Fixed: `a[1:n]` is an array slice again. Ignatius asked for a parameter `:n`.
+- Fixed: `cargo xtask install` installs the binary that Cargo just built, also with another target directory. It could install an older one from `target/`.
 - Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Fixed: The status bar, the command palette and help show `Ctrl+K q` first for formatting. They led with `Ctrl+Shift+F`, which GNOME Terminal, Xfce Terminal and Konsole keep for their own search and others send as `Ctrl+F`. It still works where the terminal sends it. Help says the same of `Ctrl+Shift+D`, which duplicates a line.
 - Fixed: `Ctrl+/` toggles the line comment in terminals without the Kitty keyboard protocol too. They send it as another byte, and it did nothing.

@@ -68,6 +68,9 @@ pub struct PartitionEntry {
     pub schema: String,
     /// Child relation name.
     pub name: String,
+    /// How far below the parent it is. 1 is a partition of the parent itself, 2
+    /// a partition of one of its partitions.
+    pub level: u32,
     /// Raw bound expression from the catalog.
     pub bound: String,
     /// Total allocated bytes.
@@ -114,10 +117,16 @@ impl PartitionParent {
         format!("{}.{}", self.schema, self.table)
     }
 
-    /// Whether a default partition exists.
+    /// The partitions of this table itself. A deeper one has a bound on
+    /// another key and cannot be detached from this table.
+    pub fn direct_partitions(&self) -> impl Iterator<Item = &PartitionEntry> {
+        self.partitions.iter().filter(|entry| entry.level == 1)
+    }
+
+    /// Whether this table itself has a default partition.
     #[must_use]
     pub fn has_default(&self) -> bool {
-        self.partitions.iter().any(PartitionEntry::is_default)
+        self.direct_partitions().any(PartitionEntry::is_default)
     }
 
     /// Total bytes across retained children.
@@ -203,13 +212,19 @@ impl PartitionSnapshot {
         );
         out.push_str("\n");
         for parent in &self.parents {
+            let direct = parent.direct_partitions().count();
+            let deeper = parent.partitions.len() - direct;
             let _ = writeln!(
                 out,
-                "{}  [{}]  {}  ({} partition(s){})",
+                "{}  [{}]  {}  ({direct} partition(s){}{})",
                 parent.qualified_name(),
                 parent.strategy.label(),
                 parent.key_def,
-                parent.partitions.len(),
+                if deeper == 0 {
+                    String::new()
+                } else {
+                    format!(", {deeper} below them")
+                },
                 if parent.has_default() {
                     ", default"
                 } else {
@@ -367,7 +382,7 @@ pub enum RangeValue {
     Min,
     /// `MAXVALUE`.
     Max,
-    /// A concrete date or timestamp, normalised to a naive server-time value.
+    /// A concrete date or timestamp. One with a UTC offset is held in UTC.
     Point(NaiveDateTime),
 }
 
@@ -471,11 +486,12 @@ fn parse_literal(value: &str) -> Option<NaiveDateTime> {
         "%Y-%m-%dT%H:%M:%S%#z",
         "%Y-%m-%dT%H:%M:%S%.f%#z",
     ] {
-        if let Ok(value) = NaiveDateTime::parse_from_str(value, format) {
-            return Some(value);
-        }
+        // The offset first: `NaiveDateTime` reads one and ignores it.
         if let Ok(value) = chrono::DateTime::parse_from_str(value, format) {
             return Some(value.naive_utc());
+        }
+        if let Ok(value) = NaiveDateTime::parse_from_str(value, format) {
+            return Some(value);
         }
     }
     None
@@ -755,7 +771,7 @@ pub fn plan_partitions(
 
     let mut existing = Vec::with_capacity(parent.partitions.len());
     let mut has_default = false;
-    for partition in &parent.partitions {
+    for partition in parent.direct_partitions() {
         match parse_bound(&partition.bound) {
             PartitionBound::Range(bound) => existing.push((partition, bound)),
             PartitionBound::Default => has_default = true,

@@ -1699,3 +1699,30 @@ fn every_json_copy_refuses_two_columns_of_one_name() {
         );
     }
 }
+
+#[test]
+fn html_and_xml_copies_keep_line_breaks_and_tabs() {
+    let cols = vec!["a\tb".to_owned()];
+    let row = vec![Cell::Text("one\ntwo\r\n\tthree \\n \u{202e}".to_owned())];
+    for html in [
+        build_row_html(&cols, &row).unwrap(),
+        build_table_html(&cols, &[row.as_slice()], 5).unwrap().0,
+    ] {
+        assert!(html.contains("<th>a\tb</th>"), "{html}");
+        assert!(
+            html.contains("<td>one<br>\ntwo&#13;<br>\n\tthree \\n \\u{202E}</td>"),
+            "{html}"
+        );
+    }
+    for xml in [
+        build_row_xml(&cols, &row).unwrap(),
+        build_table_xml(&cols, &[row.as_slice()], 5).unwrap().0,
+    ] {
+        assert!(
+            xml.contains(
+                "<column name=\"a&#9;b\">one&#10;two&#13;&#10;&#9;three \\n \\u{202E}</column>"
+            ),
+            "{xml}"
+        );
+    }
+}

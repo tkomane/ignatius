@@ -509,7 +509,7 @@ fn render_overlays(
     }
     if model.connection_details {
         render_layer(true, &mut |b| {
-            render_connection_details(model, presentation, area, b);
+            render_connection_details(model, keymap, presentation, area, b);
         });
     }
     if model.prefix_pending && layout_mode(area) != LayoutMode::TooSmall {

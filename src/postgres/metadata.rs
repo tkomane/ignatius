@@ -898,18 +898,7 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
         ),
         ObjectKind::Function => (
             DefinitionSource::Server,
-            one_text(
-                client,
-                "SELECT pg_catalog.pg_get_functiondef(p.oid)::text AS definition \
-                 FROM pg_catalog.pg_proc p \
-                 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
-                 WHERE n.nspname = $1 AND p.proname = $2 \
-                 ORDER BY p.oid \
-                 LIMIT 1",
-                schema,
-                name,
-            )
-            .await?,
+            every_overload(client, schema, name).await?,
         ),
         ObjectKind::Sequence => (
             DefinitionSource::Assembled,
@@ -934,6 +923,52 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
     })
 }
 
+/// The definition of every routine with this name.
+///
+/// The object tree knows a routine by its name alone. Showing one of several
+/// overloads could show another than the one meant, so all of them are shown.
+async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<String, Diagnostic> {
+    const OVERLOADS: &str = "SELECT p.prokind::text AS kind, \
+             pg_catalog.pg_get_function_identity_arguments(p.oid)::text AS arguments, \
+             CASE WHEN p.prokind <> 'a' OR count(*) OVER () = 1 \
+                  THEN pg_catalog.pg_get_functiondef(p.oid)::text END AS definition \
+             FROM pg_catalog.pg_proc p \
+             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+             WHERE n.nspname = $1 AND p.proname = $2 \
+             ORDER BY p.pronargs, 2, p.oid";
+    let rows = client
+        .query(OVERLOADS, &[&schema, &name])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    let mut parts = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let definition: Option<String> = row.get("definition");
+        if let Some(definition) = definition {
+            // Each is a statement of its own, so all of them still run as SQL.
+            let ending = if rows.len() > 1 { ";" } else { "" };
+            parts.push(format!("{}{ending}", definition.trim_end()));
+        } else if row.get::<_, String>("kind") == "a" {
+            // NULL when the routine was dropped after the statement listed it.
+            let arguments = row.get::<_, Option<String>>("arguments");
+            parts.push(format!(
+                "-- An aggregate takes ({}). PostgreSQL renders no definition of it.",
+                crate::query::value::sanitize_for_display(&arguments.unwrap_or_default())
+            ));
+        }
+    }
+    match parts.as_slice() {
+        [] => Err(no_definition(schema, name)),
+        [only] => Ok(only.clone()),
+        several => {
+            let mut text = format!("-- {} routines have this name.\n", several.len());
+            for part in several {
+                text.push_str(&format!("\n{part}\n"));
+            }
+            Ok(text)
+        }
+    }
+}
+
 /// Runs a definition query that returns one text column.
 async fn one_text(
     client: &Client,
@@ -947,19 +982,21 @@ async fn one_text(
         .map_err(|err| from_query_error(&err, 0))?;
     rows.first()
         .and_then(|row| row.get::<_, Option<String>>("definition"))
-        .ok_or_else(|| {
-            Diagnostic::new(
-                DiagnosticKind::Query,
-                format!(
-                    "no definition for {}.{}",
-                    quote_identifier(schema),
-                    quote_identifier(name)
-                ),
-                "reading an object definition",
-            )
-            .likely_cause("the object is gone, or the role may not see it")
-            .next_action("reload the object tree")
-        })
+        .ok_or_else(|| no_definition(schema, name))
+}
+
+fn no_definition(schema: &str, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Query,
+        format!(
+            "no definition for {}.{}",
+            quote_identifier(schema),
+            quote_identifier(name)
+        ),
+        "reading an object definition",
+    )
+    .likely_cause("the object is gone, or the role may not see it")
+    .next_action("reload the object tree")
 }
 
 /// Describes a relation from its columns, constraints and indexes.
