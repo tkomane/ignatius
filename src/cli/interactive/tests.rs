@@ -3803,7 +3803,8 @@ async fn a_history_that_cannot_be_used_is_said() {
     drop(work);
     worker.await.expect("the worker goes on");
     assert!(matches!(rx.try_recv(), Ok(Message::HistoryLoaded(entries)) if entries.is_empty()));
-    assert!(error_rx.try_recv().is_ok(), "the list is not simply empty");
+    let told = error_rx.try_recv().expect("the list is not simply empty");
+    assert!(told.headline.starts_with("could not read "), "{told:?}");
     let Ok(Message::HistoryRecorded { entry, recorded }) = rx.try_recv() else {
         panic!("the record is answered");
     };

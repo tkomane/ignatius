@@ -928,7 +928,11 @@ async fn event_loop(
                 }
                 continue;
             },
-            Some(error) = file_error_rx.recv() => {
+            // Told once a connection is made or has failed, which clears what is shown.
+            Some(error) = file_error_rx.recv(), if !matches!(
+                model.connection,
+                crate::app::ConnectionState::Connecting { .. }
+            ) => {
                 if model.error.is_none() && !file_errors_told.contains(&error.headline) {
                     file_errors_told.push(error.headline.clone());
                     model.error = Some(error);
