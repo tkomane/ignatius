@@ -11,7 +11,9 @@ use ignatius::app::model::{ConnectionPoolState, WalObservabilityState};
 use ignatius::cluster::MAX_FOREIGN_SERVERS;
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, resolve};
-use ignatius::pool::{ClientWaitMetric, MAX_POOL_ROWS, PgBouncerPool, PoolReport};
+use ignatius::pool::{
+    ClientWaitMetric, MAX_POOL_ROWS, MAX_WAITING_CLIENTS, PgBouncerPool, PoolReport,
+};
 use ignatius::postgres::session::{self, Session};
 use ignatius::query::completion::MAX_CATALOG_OBJECTS;
 use ignatius::query::result::{ExecutionStatus, JobId};
@@ -160,31 +162,38 @@ fn a_schema_name_is_exact_and_another_case_of_it_is_not_a_clean_report() {
         ));
     }
 
-    let mut silent = Vec::new();
+    // The synthetic login of `docker/init`, which has no right to use these schemas.
+    let reader = uri.split_once("://").and_then(|(scheme, rest)| {
+        let (_, server) = rest.rsplit_once('@')?;
+        Some(format!(
+            "{scheme}://restricted_reader:not-a-real-password-restricted@{server}"
+        ))
+    });
     for command in BY_SCHEMA {
-        let run = |schema: &str| {
-            let arguments = [command, &[uri.as_str(), "--schema", schema][..]].concat();
+        let run = |uri: &str, schema: &str| {
+            let arguments = [command, &[uri, "--schema", schema][..]].concat();
             ignatius(&arguments, "")
         };
         for (schema, own, other) in [
             (&lower, "in_lower", "in_mixed"),
             (&mixed, "in_mixed", "in_lower"),
         ] {
-            let (code, text, stderr) = run(schema);
+            let (code, text, stderr) = run(&uri, schema);
             assert_eq!(code, Some(0), "{command:?} {schema}: {stderr}");
             assert!(text.contains(own), "{command:?} {schema}: {text}");
             assert!(!text.contains(other), "{command:?} {schema}: {text}");
         }
-        let (code, stdout, stderr) = run(&wrong);
-        assert!(!stdout.contains("in_lower") && !stdout.contains("in_mixed"));
-        if code == Some(0) && !stdout.contains(&wrong) && !stderr.contains(&wrong) {
-            silent.push(command.join(" "));
+        let (code, stdout, stderr) = run(&uri, &wrong);
+        assert_eq!(code, Some(2), "{command:?} {wrong}: {stdout}{stderr}");
+        assert_eq!(stdout, "", "{command:?} {wrong}");
+        assert!(stderr.contains(&wrong), "{command:?}: {stderr}");
+        // The catalogue names a schema to a role that may not use it. It exists.
+        if let Some(reader) = &reader {
+            let (code, text, stderr) = run(reader, &lower);
+            assert_eq!(code, Some(0), "{command:?} as a reader: {stderr}");
+            assert!(text.contains("in_lower"), "{command:?} as a reader: {text}");
         }
     }
-    assert!(
-        silent.is_empty(),
-        "nothing says that the schema {wrong} does not exist: {silent:?}"
-    );
 }
 
 /// Only a complete and valid unique index makes "at most one". Composite keys, a table
@@ -287,6 +296,15 @@ fn a_limit_is_named_from_the_first_thing_left_out() {
     let whole = catalog();
     assert_eq!(whole.objects.len(), MAX_CATALOG_OBJECTS);
     assert!(!whole.truncated);
+    const INCOMPLETE: &str = "The snapshot is incomplete";
+    let plain = || {
+        let typed = "SELECT * FROM only\n\\complete\n\\q\n";
+        let (_, stdout, stderr) = ignatius(&["--plain", "connect", &uri], typed);
+        stdout + &stderr
+    };
+    let said = plain();
+    assert!(said.contains("one local schema snapshot"), "{said}");
+    assert!(!said.contains(INCOMPLETE), "{said}");
 
     client.run("CREATE SERVER one_more FOREIGN DATA WRAPPER w");
     functions(MAX_CATALOG_OBJECTS + 1, MAX_CATALOG_OBJECTS + 1);
@@ -295,31 +313,26 @@ fn a_limit_is_named_from_the_first_thing_left_out() {
     assert_eq!(cut.objects.len(), MAX_CATALOG_OBJECTS);
     assert!(cut.truncated);
 
-    let (_, stdout, stderr) = ignatius(
-        &["--plain", "connect", &uri],
-        "SELECT * FROM only\n\\complete\n\\q\n",
-    );
-    let said = format!("{stdout}{stderr}");
+    let said = plain();
     assert!(said.contains("only_table"), "{said}");
-    assert!(
-        ["truncated", "incomplete", "limit", "first 25"]
-            .iter()
-            .any(|word| said.to_lowercase().contains(word)),
-        "plain mode does not say that the snapshot is a part: {said}"
-    );
+    assert!(said.contains(INCOMPLETE), "{said}");
 }
 
 /// The screens show the same cut lists as the commands, so they must look different
 /// from whole ones.
 #[test]
 fn the_screens_say_that_a_list_was_cut() {
-    let draw =
-        |model: &Model| render_to_string(model, &Keymap::new(), &model.presentation, 140, 40);
     let telemetry = |cut: bool| {
         let mut model = Model::default();
         model.wal_observability = Some(WalObservabilityState {
             report: Some(TelemetryReport {
-                databases: vec![DatabaseXactStats::default(); MAX_TELEMETRY_DATABASES],
+                databases: vec![
+                    DatabaseXactStats {
+                        xact_commit: 20_000_000_000,
+                        ..DatabaseXactStats::default()
+                    };
+                    MAX_TELEMETRY_DATABASES
+                ],
                 truncated_databases: cut,
                 ..TelemetryReport::default()
             }),
@@ -327,33 +340,37 @@ fn the_screens_say_that_a_list_was_cut() {
             loading: false,
             ..WalObservabilityState::default()
         });
-        draw(&model)
+        model
     };
-    let pools = |tab: usize, cut: bool| {
+    let pools = |cut: bool| {
         let mut model = Model::default();
         model.connection_pool = Some(ConnectionPoolState {
             report: Some(PoolReport {
                 pools: vec![PgBouncerPool::default(); MAX_POOL_ROWS],
-                waiting_clients: vec![ClientWaitMetric::default(); MAX_POOL_ROWS],
+                waiting_clients: vec![ClientWaitMetric::default(); MAX_WAITING_CLIENTS],
                 truncated_pools: cut,
                 truncated_waiting_clients: cut,
                 ..PoolReport::default()
             }),
-            active_tab: tab,
             loading: false,
             ..ConnectionPoolState::default()
         });
-        draw(&model)
+        model
     };
-    assert!(telemetry(false).contains("COMMITS"), "{}", telemetry(false));
-    assert!(pools(0, false).contains("CL_WAIT"), "{}", pools(0, false));
-    let silent: Vec<_> = [
-        ("databases", telemetry(true) == telemetry(false)),
-        ("pools", pools(0, true) == pools(0, false)),
-        ("waiting clients", pools(2, true) == pools(2, false)),
-    ]
-    .into_iter()
-    .filter_map(|(list, same)| same.then_some(list))
-    .collect();
-    assert!(silent.is_empty(), "cut lists that look whole: {silent:?}");
+    for (width, height) in [(80, 24), (140, 40)] {
+        let draw = |model: &Model| {
+            render_to_string(model, &Keymap::new(), &model.presentation, width, height)
+        };
+        for (whole, cut, times) in [
+            (telemetry(false), telemetry(true), 1),
+            (pools(false), pools(true), 4),
+        ] {
+            let (whole, cut) = (draw(&whole), draw(&cut));
+            assert!(!whole.contains("50+"), "{whole}");
+            // The tab, and for pools and waiting clients the number above it as well.
+            assert_eq!(cut.matches("50+").count(), times, "{cut}");
+        }
+        let telemetry = draw(&telemetry(true));
+        assert!(telemetry.contains("1000000000000+"), "{telemetry}");
+    }
 }
