@@ -223,7 +223,8 @@ remains ordinary editor input outside the chord.
 With an object selected in the sidebar, `Ctrl+K d` (`show-definition`) opens
 the Definition / DDL overlay synthesizing a deterministic PostgreSQL DDL script
 from `pg_catalog`. Inside the DDL overlay, pressing `d` triggers Toggle DROP
-(adding or removing `DROP ... IF EXISTS ... CASCADE;`), while pressing `e` or
+(adding or removing `DROP ... IF EXISTS ... CASCADE;`, for a routine one for each
+overload), while pressing `e` or
 `Enter` triggers Load in Editor (loading the generated DDL script directly into
 the SQL editor buffer as an undoable edit). Pressing `Esc` dismisses the overlay.
 The printable `d` remains ordinary editor input outside the chord and overlay.

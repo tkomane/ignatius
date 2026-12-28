@@ -818,6 +818,9 @@ pub struct Definition {
     pub source: DefinitionSource,
     /// The definition itself.
     pub text: String,
+    /// What drops the object before `text` makes it again. Empty for an
+    /// aggregate, which `text` does not make.
+    pub drop_statement: String,
 }
 
 impl Definition {
@@ -832,17 +835,11 @@ impl Definition {
         )
     }
 
-    /// Canonical `DROP ... IF EXISTS ... CASCADE;` statement for this object.
-    #[must_use]
-    pub fn drop_statement(&self) -> String {
-        crate::ddl::canonical_drop_statement(self.kind, &self.schema, &self.name, None)
-    }
-
     /// Returns the definition text optionally prefixed by its `DROP ... IF EXISTS` statement.
     #[must_use]
     pub fn full_script(&self, include_drop: bool) -> String {
-        if include_drop {
-            format!("{}\n\n{}", self.drop_statement(), self.text)
+        if include_drop && !self.drop_statement.is_empty() {
+            format!("{}\n\n{}", self.drop_statement, self.text)
         } else {
             self.text.clone()
         }
@@ -856,6 +853,7 @@ impl Definition {
 /// interpolates identifiers must be as safe to inspect as it is to list.
 pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Definition, Diagnostic> {
     let (schema, name) = (object.schema.as_str(), object.name.as_str());
+    let mut drop_statement = crate::ddl::canonical_drop_statement(object.kind, schema, name, None);
     let (source, text) = match object.kind {
         ObjectKind::View | ObjectKind::MaterializedView => {
             let rendered = one_text(
@@ -896,10 +894,11 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
             )
             .await?,
         ),
-        ObjectKind::Function => (
-            DefinitionSource::Server,
-            every_overload(client, schema, name).await?,
-        ),
+        ObjectKind::Function => {
+            let (text, drops) = every_overload(client, schema, name).await?;
+            drop_statement = drops;
+            (DefinitionSource::Server, text)
+        }
         ObjectKind::Sequence => (
             DefinitionSource::Assembled,
             assemble_sequence(client, schema, name).await?,
@@ -920,6 +919,7 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
         name: object.name.clone(),
         source,
         text,
+        drop_statement,
     })
 }
 
@@ -927,7 +927,12 @@ pub async fn definition(client: &Client, object: &ObjectSummary) -> Result<Defin
 ///
 /// The object tree knows a routine by its name alone. Showing one of several
 /// overloads could show another than the one meant, so all of them are shown.
-async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<String, Diagnostic> {
+/// The second text drops each of them, with the arguments that tell it apart.
+async fn every_overload(
+    client: &Client,
+    schema: &str,
+    name: &str,
+) -> Result<(String, String), Diagnostic> {
     const OVERLOADS: &str = "SELECT p.prokind::text AS kind, \
              pg_catalog.pg_get_function_identity_arguments(p.oid)::text AS arguments, \
              CASE WHEN p.prokind <> 'a' OR count(*) OVER () = 1 \
@@ -941,9 +946,21 @@ async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<Str
         .await
         .map_err(|err| from_query_error(&err, 0))?;
     let mut parts = Vec::with_capacity(rows.len());
+    let mut drops = Vec::new();
     for row in &rows {
         let definition: Option<String> = row.get("definition");
         if let Some(definition) = definition {
+            let drop = crate::ddl::canonical_drop_statement(
+                ObjectKind::Function,
+                schema,
+                name,
+                row.get("arguments"),
+            );
+            drops.push(if row.get::<_, String>("kind") == "p" {
+                drop.replacen("DROP FUNCTION", "DROP PROCEDURE", 1)
+            } else {
+                drop
+            });
             // Each is a statement of its own, so all of them still run as SQL.
             let ending = if rows.len() > 1 { ";" } else { "" };
             parts.push(format!("{}{ending}", definition.trim_end()));
@@ -956,17 +973,18 @@ async fn every_overload(client: &Client, schema: &str, name: &str) -> Result<Str
             ));
         }
     }
-    match parts.as_slice() {
-        [] => Err(no_definition(schema, name)),
-        [only] => Ok(only.clone()),
+    let text = match parts.as_slice() {
+        [] => return Err(no_definition(schema, name)),
+        [only] => only.clone(),
         several => {
             let mut text = format!("-- {} routines have this name.\n", several.len());
             for part in several {
                 text.push_str(&format!("\n{part}\n"));
             }
-            Ok(text)
+            text
         }
-    }
+    };
+    Ok((text, drops.join("\n")))
 }
 
 /// Runs a definition query that returns one text column.

@@ -4776,6 +4776,12 @@ fn definition_of(name: &str) -> crate::postgres::metadata::Definition {
             .map(|n| format!("    column_{n} text"))
             .collect::<Vec<_>>()
             .join("\n"),
+        drop_statement: crate::ddl::canonical_drop_statement(
+            crate::postgres::ObjectKind::Table,
+            "public",
+            name,
+            None,
+        ),
     }
 }
 

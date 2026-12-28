@@ -2654,17 +2654,22 @@ fn a_definition_shows_every_overload_of_a_function() {
             detail: None,
         }))
         .expect("definition")
-        .text
+        .full_script(true)
     };
     let (several, alone) = (definition("f"), definition("alone"));
-    // What is shown can be edited and run, so it must still be SQL.
+    // What is shown can be edited and run, so it must still be SQL. The drops in
+    // front name each routine, or PostgreSQL refuses them as ambiguous.
     run(&several);
+    run(&alone);
     run(&format!("DROP SCHEMA {schema} CASCADE"));
 
     assert!(
-        several.starts_with("-- 4 routines have this name.\n"),
+        several.contains("\n\n-- 4 routines have this name.\n"),
         "{several}"
     );
+    assert_eq!(several.matches("DROP FUNCTION IF EXISTS").count(), 2);
+    assert_eq!(several.matches("DROP PROCEDURE IF EXISTS").count(), 1);
+    assert!(!several.contains("DROP AGGREGATE"), "{several}");
     for part in [
         "SELECT 1",
         "SELECT a",
@@ -2673,7 +2678,11 @@ fn a_definition_shows_every_overload_of_a_function() {
     ] {
         assert!(several.contains(part), "{part}: {several}");
     }
-    assert!(alone.starts_with("CREATE OR REPLACE FUNCTION"), "{alone}");
+    let dropped = format!("DROP FUNCTION IF EXISTS \"{schema}\".\"alone\"() CASCADE;\n\n");
+    assert!(
+        alone.starts_with(&format!("{dropped}CREATE OR REPLACE FUNCTION")),
+        "{alone}"
+    );
 }
 
 #[test]
@@ -3671,7 +3680,7 @@ fn ddl_generator_reconstructs_enums_sequences_tables_constraints_indexes_trigger
         .expect("contains DROP TYPE");
 
     assert!(
-        drop_fn_pos < drop_view_pos || drop_view_pos < drop_table_pos,
+        drop_fn_pos < drop_table_pos && drop_view_pos < drop_table_pos,
         "views and functions must be dropped before tables"
     );
     assert!(
