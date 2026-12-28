@@ -127,6 +127,17 @@ fn ask(uri: &str, sql: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
+/// Waits until the server runs the statement that holds `tag`.
+fn wait_until_it_runs(uri: &str, tag: &str) {
+    let (start, end) = tag.split_at(4);
+    // Split, so that it does not find itself.
+    let sql = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' \
+         AND query LIKE '%' || '{start}' || '{end}' || '%'"
+    );
+    wait_for("the statement runs", || ask(uri, &sql) != "0");
+}
+
 type Hook = Box<dyn Fn() + Send + Sync>;
 
 /// A relay to the real server that can act between two messages.
@@ -137,6 +148,8 @@ struct Relay {
     /// Whether the answer to the check that comes before a statement with values is kept
     /// from the client until the server has taken a cancel request.
     holds_check: bool,
+    /// Cancel requests that still get lost on the way, as if they had stopped nothing.
+    losing: Mutex<usize>,
     /// Cancel requests that the server has taken.
     cancelled: Mutex<usize>,
     changed: Condvar,
@@ -171,9 +184,16 @@ impl Relay {
             upstream,
             before_cancel,
             holds_check,
+            losing: Mutex::new(0),
             cancelled: Mutex::new(0),
             changed: Condvar::new(),
         }
+    }
+
+    /// Loses the first cancel request.
+    fn losing_one(mut self) -> Self {
+        self.losing = Mutex::new(1);
+        self
     }
 
     /// Waits until the server took a cancel request, but not for ever: a client that
@@ -202,6 +222,15 @@ impl Relay {
         let (code, packet) = first;
         let mut server = TcpStream::connect(self.upstream).ok()?;
         if code == 80_877_102 {
+            let lost = {
+                let mut losing = self.losing.lock().expect("the count");
+                let lost = *losing > 0;
+                *losing = losing.saturating_sub(1);
+                lost
+            };
+            if lost {
+                return Some(());
+            }
             (self.before_cancel)();
             server.write_all(&packet).ok()?;
             // The server closes it when the request has been passed on.
@@ -251,15 +280,7 @@ fn ctrl_c_as_the_partial_file_appears_is_an_interrupted_export() {
     let tag = format!("qa_early_ctrl_c_{}", std::process::id());
     let running = {
         let (uri, tag) = (uri.clone(), tag.clone());
-        move || {
-            let (start, end) = tag.split_at(4);
-            // Split, so that it does not find itself.
-            let sql = format!(
-                "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' \
-                 AND query LIKE '%' || '{start}' || '{end}' || '%'"
-            );
-            wait_for("the statement runs", || ask(&uri, &sql) != "0");
-        }
+        move || wait_until_it_runs(&uri, &tag)
     };
     let (_relay, through) = Relay::start(&uri, |upstream| {
         Relay::new(upstream, Box::new(running), false)
@@ -318,26 +339,72 @@ fn ctrl_c_that_the_server_hears_before_a_statement_with_values_stops_the_export(
     assert!(!destination.exists(), "the export ran on after Ctrl+C");
 }
 
-/// A cancelled backup removes its file, leaves an earlier backup as it was, and does
-/// not stand in the way of the next one.
+/// One press is enough when the first request stopped nothing: `query` asks again.
 #[test]
-fn ctrl_c_as_the_partial_file_appears_leaves_no_file_of_the_backup() {
+fn one_ctrl_c_stops_a_query_whose_first_request_was_lost() {
     let Some(uri) = uri() else { return };
-    let root = tempfile::tempdir().expect("a directory");
-    let bin = root.path().join("bin");
+    let tag = format!("qa_lost_query_{}", std::process::id());
+    let (relay, through) = Relay::start(&uri, |upstream| {
+        Relay::new(upstream, Box::new(|| {}), false).losing_one()
+    });
+    let root = tempfile::tempdir().expect("private state");
+    let query = client(root.path())
+        .args(["query", &through, "-c"])
+        .arg(format!("SELECT pg_sleep(600) /* {tag} */"))
+        .spawn()
+        .expect("start the query");
+    wait_until_it_runs(&uri, &tag);
+    press(query.id());
+
+    let output = end_of(query, |_| {});
+    assert_code(&output, 8);
+    assert_eq!(*relay.losing.lock().expect("the count"), 0);
+}
+
+/// The same in plain mode, where the session goes on: what stops one statement must not
+/// stop the next, which runs for longer than the client waits before it asks again.
+#[test]
+fn asking_again_in_plain_mode_stops_that_statement_and_not_the_next() {
+    let Some(uri) = uri() else { return };
+    let tag = format!("qa_lost_plain_{}", std::process::id());
+    let (relay, through) = Relay::start(&uri, |upstream| {
+        Relay::new(upstream, Box::new(|| {}), false).losing_one()
+    });
+    let root = tempfile::tempdir().expect("private state");
+    let mut plain = client(root.path())
+        .args(["--plain", "connect", &through])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("start plain mode");
+    let mut typed = plain.stdin.take().expect("stdin");
+    write!(
+        typed,
+        "SELECT pg_sleep(600) /* {tag} */;\n\
+         SELECT 'went' || '_on' FROM pg_sleep(3);\n"
+    )
+    .expect("type two statements");
+    drop(typed);
+    wait_until_it_runs(&uri, &tag);
+    press(plain.id());
+
+    let output = end_of(plain, |_| {});
+    let (rows, said) = (String::from_utf8_lossy(&output.stdout), stderr(&output));
+    assert_eq!(output.status.signal(), None, "{said}");
+    assert!(rows.contains("went_on"), "{rows}{said}");
+    assert_eq!(said.matches("canceling statement").count(), 1, "{said}");
+    assert_eq!(*relay.losing.lock().expect("the count"), 0);
+}
+
+/// A folder with a `pg_dump` that knows its version and then does `body`, where `$out`
+/// is the file to write. Returns the `PATH` that finds it first.
+fn pg_dump_stub(root: &Path, body: &str) -> std::ffi::OsString {
+    let bin = root.join("bin");
     std::fs::create_dir(&bin).expect("bin");
-    let started = root.path().join("started");
-    let quick = root.path().join("quick");
     let stub = format!(
         "#!/bin/sh\n\
          if [ \"$1\" = --version ]; then echo 'pg_dump (PostgreSQL) 18.1'; exit 0; fi\n\
          while [ $# -gt 0 ]; do if [ \"$1\" = -f ]; then out=$2; fi; shift; done\n\
-         echo new > \"$out\"\n\
-         if [ -e '{quick}' ]; then exit 0; fi\n\
-         : > '{started}'\n\
-         exec sleep 600\n",
-        quick = quick.display(),
-        started = started.display(),
+         {body}"
     );
     let tool = bin.join("pg_dump");
     std::fs::write(&tool, stub).expect("write the stub");
@@ -345,6 +412,28 @@ fn ctrl_c_as_the_partial_file_appears_leaves_no_file_of_the_backup() {
     let mut path = bin.into_os_string();
     path.push(":");
     path.push(std::env::var_os("PATH").unwrap_or_default());
+    path
+}
+
+/// A cancelled backup removes its file, leaves an earlier backup as it was, and does
+/// not stand in the way of the next one.
+#[test]
+fn ctrl_c_as_the_partial_file_appears_leaves_no_file_of_the_backup() {
+    let Some(uri) = uri() else { return };
+    let root = tempfile::tempdir().expect("a directory");
+    let started = root.path().join("started");
+    let quick = root.path().join("quick");
+    let path = pg_dump_stub(
+        root.path(),
+        &format!(
+            "echo new > \"$out\"\n\
+             if [ -e '{quick}' ]; then exit 0; fi\n\
+             : > '{started}'\n\
+             exec sleep 600\n",
+            quick = quick.display(),
+            started = started.display(),
+        ),
+    );
 
     let destination = root.path().join("all.dump");
     let partial = root.path().join("all.dump.partial");
@@ -382,4 +471,86 @@ fn ctrl_c_as_the_partial_file_appears_leaves_no_file_of_the_backup() {
     assert_code(&end_of(backup(), |_| {}), 0);
     let new = std::fs::read_to_string(&destination).expect("the backup");
     assert_eq!(new, "new\n");
+}
+
+/// Presses Ctrl+C as a terminal does: for the client and for what it started.
+fn press_for_all(leader: u32) {
+    let sent = Command::new("sh")
+        .args(["-c", "kill -s INT -- \"-$1\"", "sh", &leader.to_string()])
+        .status()
+        .expect("press Ctrl+C");
+    assert!(sent.success());
+}
+
+/// How often a tool that dies of Ctrl+C at once races with the client that also heard
+/// it. The client lost about one round in seven when it did not look again.
+const GROUP_ROUNDS: usize = 60;
+
+/// The terminal tells the client and `pg_dump` together, and `pg_dump` can be gone
+/// first. That is still a cancelled backup, and not an error of `pg_dump`.
+#[test]
+fn a_ctrl_c_that_ends_pg_dump_at_once_is_a_cancelled_backup() {
+    use std::os::unix::process::CommandExt as _;
+
+    let Some(uri) = uri() else { return };
+    let root = tempfile::tempdir().expect("a directory");
+    let started = root.path().join("started");
+    let release = root.path().join("release");
+    let deaf = root.path().join("deaf");
+    let fails = root.path().join("fails");
+    let path = pg_dump_stub(
+        root.path(),
+        &format!(
+            "if [ -e '{fails}' ]; then exit 1; fi\n\
+             if [ -e '{deaf}' ]; then trap '' INT; fi\n\
+             echo new > \"$out\"\n\
+             : > '{started}'\n\
+             if ! [ -e '{deaf}' ]; then exec sleep 600; fi\n\
+             while ! [ -e '{release}' ]; do sleep 0.01; done\n",
+            fails = fails.display(),
+            deaf = deaf.display(),
+            started = started.display(),
+            release = release.display(),
+        ),
+    );
+    let destination = root.path().join("all.dump");
+    let partial = root.path().join("all.dump.partial");
+    let backup = || {
+        let _ = std::fs::remove_file(&started);
+        client(root.path())
+            .env("PATH", &path)
+            .args(["backup", &uri, "--output"])
+            .arg(&destination)
+            .process_group(0)
+            .spawn()
+            .expect("start the backup")
+    };
+
+    for round in 0..GROUP_ROUNDS {
+        let running = backup();
+        wait_for("pg_dump runs", || started.exists());
+        press_for_all(running.id());
+        let output = end_of(running, |_| {});
+        let said = stderr(&output);
+        assert_eq!(output.status.code(), Some(8), "round {round}: {said}");
+        assert!(said.contains("the backup was cancelled"), "{said}");
+        assert!(!partial.exists() && !destination.exists(), "{said}");
+    }
+
+    // Without Ctrl+C an error stays an error of the tool.
+    std::fs::write(&fails, "").expect("a tool that fails");
+    let output = end_of(backup(), |_| {});
+    assert_code(&output, 7);
+    assert!(!stderr(&output).contains("cancelled"));
+    std::fs::remove_file(&fails).expect("a tool that works again");
+
+    // A tool that finishes in spite of it has made a backup, and that is kept.
+    std::fs::write(&deaf, "").expect("a tool that ignores Ctrl+C");
+    let running = backup();
+    wait_for("pg_dump runs", || started.exists());
+    press_for_all(running.id());
+    std::fs::write(&release, "").expect("let it finish");
+    assert_code(&end_of(running, |_| {}), 0);
+    let kept = std::fs::read_to_string(&destination).expect("the backup");
+    assert_eq!(kept, "new\n");
 }
