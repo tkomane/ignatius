@@ -377,6 +377,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.mouse.last_click = None;
             let too_small = !crate::ui::layout::usable_terminal_size(columns, rows);
             if model.size != (columns, rows) {
+                if model.size.0 != columns {
+                    model.editor.held_column = None;
+                }
                 model.size = (columns, rows);
                 model.review_scroll = 0;
                 model.help_scroll = 0;
@@ -10360,8 +10363,12 @@ fn handle_mouse(
                 let delta = i32::from(column) - i32::from(start_column);
                 let desired = u16::try_from(i32::from(start_width).saturating_add(delta).max(0))
                     .unwrap_or(u16::MAX);
-                model.splits.sidebar_cells =
+                let next_cells =
                     Some(desired.clamp(20, 60.min(geometry.body.width.saturating_sub(30))));
+                if model.splits.sidebar_cells != next_cells {
+                    model.editor.held_column = None;
+                    model.splits.sidebar_cells = next_cells;
+                }
             }
             DragTarget::HorizontalSplit {
                 start_row,
@@ -10515,7 +10522,7 @@ fn handle_mouse(
             if model.focus != previous_focus && model.allows_motion() {
                 model.motion.begin_focus_pulse();
             }
-            model.editor.set_position(line, text_col);
+            list_window::select_editor_position(model, area, line, text_col);
             Vec::new()
         }
         Some(Region::ResultsCell {
