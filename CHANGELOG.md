@@ -8,6 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: On a table with inheritance children, `Ctrl+K u` in the Results pane could change a child's row together with the selected one, when both held the same key and the same old value. It is now refused before you type a value.
 - Fixed: On a table with inheritance children, `Enter` and `d` in the data browser drafted an `UPDATE` or `DELETE` by key that also reached a child's row with the same key. The data browser now refuses it and says why.
 - Fixed: Paging through a table with inheritance children, in `ignatius browse` and the data browser, could miss rows when the table and a child hold the same key. The cursor of such a table now also has `tableoid` and `ctid`. **A script that passes only the key to `browse --after`** gets exit `2` when several rows have that key: pass every value of `next_cursor`. Other tables are read as before.
 - Fixed: `ddl`, `diff`, `docs`, `snapshot`, `partition status`, `restore-drill`, `fleet` and the object views could end with "could not open relation with OID" when another session dropped an object at that moment. They now read the catalogue again and leave the object out. Real damage to the catalogue is still reported.

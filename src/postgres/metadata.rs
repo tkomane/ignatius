@@ -421,7 +421,9 @@ pub async fn update_relation(
     const RELATION: &str = "SELECT n.nspname::text AS schema, \
          c.relname::text AS relation, c.relkind::text AS relkind, \
          COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable, \
-         COALESCE(has_table_privilege(c.oid, 'UPDATE'), false) AS writable \
+         COALESCE(has_table_privilege(c.oid, 'UPDATE'), false) AS writable, \
+         c.relkind <> 'p' AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i \
+           WHERE i.inhparent = c.oid) AS shares_keys \
          FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
          WHERE c.relname = $1 \
@@ -472,6 +474,17 @@ pub async fn update_relation(
     })?;
     let resolved_schema: String = row.get("schema");
     let resolved_relation: String = row.get("relation");
+    // A primary key covers one table, and an UPDATE by key also reaches the
+    // children. The shown row can be a child's, so ONLY would not be right either.
+    if row.get("shares_keys") {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Query,
+            "child tables share keys",
+            "reading update target metadata",
+        )
+        .likely_cause("the table has inheritance children, and its primary key does not cover them")
+        .next_action("write UPDATE ONLY yourself, or query the child and edit the cell there"));
+    }
     let columns = columns(client, &resolved_schema, &resolved_relation).await?;
 
     Ok(UpdateRelation {
