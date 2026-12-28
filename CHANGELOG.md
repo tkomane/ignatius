@@ -8,7 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
+- Fixed: The maintenance runner says that the session is read-only and starts nothing there.
+- Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.
+- Improved: Saving the history, recovery copies, exports, saved queries and snippets no longer holds up typing. A quit waits until the files that you asked for are written, and up to two seconds for the history. When such a file fails after the quit, the message is on stderr.
 - Security: `ignatius runbook --allow-writes` ran write, DDL and destructive cells on a production-classified target without asking. It now also needs `--confirm-production`, and is refused before it connects. **A script that relies on this** gets exit `2` until it passes the flag.
 - Security: `ignatius profile-routine` needs `--confirm-production` on a production-classified target, because it calls the routine once, and rollback does not undo everything. **Scripts need the flag too.**
 - Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
@@ -19,6 +21,7 @@ source can generate user-facing notes.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
 - Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
+- Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 
 ## [0.1.0-rc.3]
 
