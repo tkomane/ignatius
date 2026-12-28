@@ -385,6 +385,75 @@ fn w10_local_input_palette_and_completion_p95_within_100ms_and_state_invariant()
 }
 
 #[test]
+fn w10_large_buffer_typing_with_50_undo_snapshots_p95_within_100ms() {
+    let mut model = Model::new(100);
+    model.size = (RENDER_WIDTH, RENDER_HEIGHT);
+
+    // Build a 512 KiB multi-line SQL buffer (~10,000 lines).
+    let line = "SELECT id, name, amount FROM public.orders WHERE id > 0;\n";
+    let target_bytes = 512 * 1024;
+    let repeats = target_bytes / line.len() + 1;
+    let initial_sql = line.repeat(repeats);
+    assert!(initial_sql.len() >= target_bytes);
+
+    model.editor.set_text(initial_sql);
+    model.sync_active_buffer_from_editor();
+
+    // Create 50 distinct undo snapshots (space + non-space starts a fresh undo step).
+    for step in 0..50u8 {
+        update(&mut model, Message::Action(Action::Insert(' ')));
+        update(
+            &mut model,
+            Message::Action(Action::Insert(char::from(b'a' + (step % 26)))),
+        );
+    }
+    assert!(model.editor.can_undo());
+
+    let line_count_before = model.editor.line_count();
+    let text_len_before = model.editor.text().len();
+
+    // Measure 100 typed characters (each keystroke edits the 512 KiB buffer,
+    // updates line_starts, queries position/line_count, and clones the Editor
+    // into BufferManager via sync_active_buffer_from_editor).
+    let mut durations = Vec::with_capacity(100);
+    for idx in 0..100u8 {
+        let ch = if idx % 10 == 0 {
+            ' '
+        } else {
+            char::from(b'a' + (idx % 26))
+        };
+        let start = Instant::now();
+        update(&mut model, Message::Action(Action::Insert(ch)));
+        let _ = model.editor.position();
+        let _ = model.editor.line_count();
+        durations.push(start.elapsed());
+    }
+
+    let p50 = percentile(&durations, 50.0);
+    let p95 = percentile(&durations, 95.0);
+    eprintln!(
+        "[W10 Editor 512 KiB + 50 undo snapshots] 100 typed chars: p50 = {:?}, p95 = {:?}",
+        p50, p95
+    );
+
+    assert!(
+        p95 <= LATENCY_CEILING,
+        "p95 keystroke latency on 512 KiB buffer with 50 undo snapshots was {p95:?}, exceeding {LATENCY_CEILING:?}"
+    );
+    assert_eq!(model.editor.line_count(), line_count_before);
+    assert_eq!(model.editor.text().len(), text_len_before + 100);
+    assert_eq!(
+        model.buffers.active_buffer().editor.text().len(),
+        model.editor.text().len(),
+        "active buffer snapshot stays synced with editor"
+    );
+    update(&mut model, Message::Action(Action::Undo));
+    assert!(model.editor.text().len() < text_len_before + 100);
+    update(&mut model, Message::Action(Action::Redo));
+    assert_eq!(model.editor.text().len(), text_len_before + 100);
+}
+
+#[test]
 fn w10_local_grid_interaction_at_retained_row_cap_p95_within_100ms_and_preserves_row_identity() {
     let mut model = Model::new(1000);
     model.size = (RENDER_WIDTH, RENDER_HEIGHT);

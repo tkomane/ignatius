@@ -147,11 +147,18 @@ fn the_keyword_list_is_sorted_so_the_lookup_is_a_binary_search() {
     assert_eq!(KEYWORDS, sorted.as_slice(), "keep KEYWORDS sorted");
     for keyword in KEYWORDS {
         assert!(
+            keyword.len() <= MAX_KEYWORD_LEN,
+            "{keyword} exceeds stack buffer MAX_KEYWORD_LEN ({MAX_KEYWORD_LEN})"
+        );
+        assert!(
             keyword.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
             "{keyword} must be lowercase for the case-insensitive lookup"
         );
         assert!(is_keyword(keyword));
+        assert!(is_keyword(&keyword.to_ascii_uppercase()));
     }
+    assert!(!is_keyword("this_identifier_is_longer_than_twenty_bytes"));
+    assert!(!is_keyword("café"));
 }
 
 #[test]

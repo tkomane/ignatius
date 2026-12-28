@@ -83,6 +83,15 @@ fn w10_injected_finish_flush_failure_keeps_neutral_partial_recovery_guidance() {
 }
 
 #[test]
+fn export_writer_uses_64_kib_buffer_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("buffered.csv");
+    let export = Export::create(&destination, false).unwrap();
+    assert_eq!(export.writer.capacity(), 64 * 1024);
+    export.discard_empty().unwrap();
+}
+
+#[test]
 fn a_partial_file_is_named_after_its_destination() {
     assert_eq!(
         partial_path(Path::new("/tmp/report.csv")),

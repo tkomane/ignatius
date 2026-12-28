@@ -1054,3 +1054,223 @@ fn delete_line_handles_lf_crlf_multibyte_undo_and_empty_buffer() {
     assert_eq!(sole.text(), "");
     assert_eq!(sole.cursor(), 0);
 }
+
+#[test]
+fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
+    // 1 MiB base buffer; 35 distinct undo steps would exceed the 32 MiB cap.
+    let chunk = "SELECT 1;\n".repeat(1024 * 1024 / 10);
+    let mut editor = Editor::with_text(chunk);
+    for step in 0..35u8 {
+        editor.insert(char::from(b'a' + (step % 26)));
+        editor.insert(' ');
+    }
+    let expected_bytes: usize = editor.past.iter().map(|snap| snap.text.len()).sum();
+    assert_eq!(editor.past_bytes, expected_bytes);
+    assert!(
+        editor.past_bytes <= HISTORY_MAX_BYTES,
+        "undo byte budget exceeded: {} > {HISTORY_MAX_BYTES}",
+        editor.past_bytes
+    );
+    assert!(
+        editor.past.len() < 35,
+        "oldest snapshots should have been evicted to stay within budget"
+    );
+    assert!(editor.can_undo());
+
+    // Undo and redo stay consistent and keep byte accounting exact.
+    let latest = editor.text().to_owned();
+    editor.undo();
+    assert_ne!(editor.text(), latest);
+    assert_eq!(
+        editor.past_bytes,
+        editor
+            .past
+            .iter()
+            .map(|snap| snap.text.len())
+            .sum::<usize>()
+    );
+    assert_eq!(
+        editor.future_bytes,
+        editor
+            .future
+            .iter()
+            .map(|snap| snap.text.len())
+            .sum::<usize>()
+    );
+    editor.redo();
+    assert_eq!(editor.text(), latest);
+
+    // Even when a single snapshot exceeds HISTORY_MAX_BYTES, the most recent
+    // snapshot is retained so undo still works on oversized buffers.
+    let oversized = Snapshot {
+        text: Arc::from("x".repeat(HISTORY_MAX_BYTES + 1)),
+        cursor: 0,
+        missing_recovery_tail: false,
+    };
+    let mut stack = VecDeque::new();
+    let mut bytes = 0;
+    push_history(&mut stack, &mut bytes, oversized.clone());
+    assert_eq!(stack.len(), 1);
+    assert_eq!(bytes, HISTORY_MAX_BYTES + 1);
+
+    let newer = Snapshot {
+        text: Arc::from("y".repeat(HISTORY_MAX_BYTES + 2)),
+        cursor: 1,
+        missing_recovery_tail: false,
+    };
+    push_history(&mut stack, &mut bytes, newer);
+    assert_eq!(stack.len(), 1);
+    assert_eq!(bytes, HISTORY_MAX_BYTES + 2);
+    assert_eq!(stack[0].cursor, 1);
+}
+
+#[test]
+fn arc_snapshots_share_storage_across_editor_clones_without_aliasing_edits() {
+    let mut editor = Editor::with_text("SELECT 1 FROM orders;");
+    editor.insert(' ');
+    editor.insert('a');
+    editor.insert(' ');
+    editor.insert('b');
+    assert!(editor.past.len() >= 2);
+
+    let mut cloned = editor.clone();
+    assert_eq!(editor.past.len(), cloned.past.len());
+    for (orig, copy) in editor.past.iter().zip(cloned.past.iter()) {
+        assert!(
+            Arc::ptr_eq(&orig.text, &copy.text),
+            "Editor::clone must share snapshot Arc<str> buffers instead of deep copying"
+        );
+    }
+
+    // Mutating and undoing in the clone never alters the original editor.
+    let original_text = editor.text().to_owned();
+    cloned.undo();
+    cloned.insert('Z');
+    assert_eq!(editor.text(), original_text);
+    assert_ne!(cloned.text(), original_text);
+
+    editor.undo();
+    assert_eq!(editor.text(), "SELECT 1 FROM orders; a ");
+    editor.redo();
+    assert_eq!(editor.text(), original_text);
+}
+
+#[test]
+fn line_starts_stays_exact_across_ascii_crlf_multibyte_utf8_and_all_edits() {
+    fn assert_line_index_invariants(editor: &Editor, context: &str) {
+        let text = editor.text();
+        let expected_starts = compute_line_starts(text);
+        assert_eq!(
+            editor.line_starts, expected_starts,
+            "line_starts: {context}"
+        );
+        assert_eq!(
+            editor.line_count(),
+            text.matches('\n').count() + 1,
+            "line_count: {context}"
+        );
+
+        let before = &text[..editor.cursor()];
+        let expected_line = before.matches('\n').count() + 1;
+        let expected_col = before
+            .rsplit_once('\n')
+            .map_or(before, |(_, last)| last)
+            .chars()
+            .count()
+            + 1;
+        assert_eq!(
+            editor.position(),
+            (expected_line, expected_col),
+            "position: {context}"
+        );
+
+        for one_based in 0..=(editor.line_count() + 2) {
+            let expected_start = if one_based <= 1 {
+                0
+            } else {
+                text.match_indices('\n')
+                    .nth(one_based - 2)
+                    .map_or(text.len(), |(idx, _)| idx + 1)
+            };
+            assert_eq!(
+                editor.start_of_line(one_based),
+                expected_start,
+                "start_of_line({one_based}): {context}"
+            );
+        }
+    }
+
+    let mut editor = Editor::default();
+    assert_line_index_invariants(&editor, "default");
+
+    editor = Editor::with_text("SELECT 'café'\r\nFROM 日本語\nWHERE emoji = '🚀'\r\n");
+    assert_line_index_invariants(&editor, "with_text mixed CRLF/LF/UTF-8");
+
+    editor.set_position(2, 6);
+    assert_line_index_invariants(&editor, "set_position");
+
+    editor.insert('é');
+    assert_line_index_invariants(&editor, "insert multibyte in middle");
+
+    editor.insert('\n');
+    assert_line_index_invariants(&editor, "insert raw newline in middle");
+
+    editor.insert_newline();
+    assert_line_index_invariants(&editor, "insert_newline");
+
+    editor.backspace();
+    assert_line_index_invariants(&editor, "backspace");
+
+    editor.delete_forward();
+    assert_line_index_invariants(&editor, "delete_forward");
+
+    editor.delete_word_left();
+    assert_line_index_invariants(&editor, "delete_word_left");
+
+    assert!(editor.insert_paste("line1\r\nline2\rline3"));
+    assert_line_index_invariants(&editor, "insert_paste");
+
+    assert!(editor.toggle_line_comment());
+    assert_line_index_invariants(&editor, "toggle_line_comment add");
+    assert!(editor.toggle_line_comment());
+    assert_line_index_invariants(&editor, "toggle_line_comment remove");
+
+    assert!(editor.duplicate_line());
+    assert_line_index_invariants(&editor, "duplicate_line");
+
+    assert!(editor.move_line_up());
+    assert_line_index_invariants(&editor, "move_line_up");
+
+    assert!(editor.move_line_down());
+    assert_line_index_invariants(&editor, "move_line_down");
+
+    let (matches, _) = editor.find_matches("line", true);
+    assert!(!matches.is_empty());
+    assert!(editor.replace_match(matches[0].clone(), "row\nitem"));
+    assert_line_index_invariants(&editor, "replace_match with newline");
+
+    let replaced = editor.replace_all("line", "x\ny", true);
+    assert!(replaced > 0);
+    assert_line_index_invariants(&editor, "replace_all with newlines");
+
+    assert!(editor.delete_line());
+    assert_line_index_invariants(&editor, "delete_line middle");
+
+    editor.move_buffer_end();
+    assert!(editor.delete_line());
+    assert_line_index_invariants(&editor, "delete_line last");
+
+    editor.undo();
+    assert_line_index_invariants(&editor, "undo");
+    editor.redo();
+    assert_line_index_invariants(&editor, "redo");
+
+    editor.set_text("solo\rline");
+    assert_line_index_invariants(&editor, "set_text with lone CR");
+
+    editor.replace_range(0..4, "a\nb\nc");
+    assert_line_index_invariants(&editor, "replace_range adding lines");
+
+    editor.replace_range(1..4, "");
+    assert_line_index_invariants(&editor, "replace_range removing lines");
+}

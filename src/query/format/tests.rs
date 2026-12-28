@@ -209,3 +209,16 @@ fn debug_does_not_print_formatted_sql() {
     assert!(!debug.contains("private_table"));
     assert!(debug.contains("<hidden>"));
 }
+
+#[test]
+fn non_word_atoms_and_mixed_case_keywords_format_identically_without_corrupting_bodies() {
+    let big_body = "SELECT FROM WHERE AND OR ".repeat(512);
+    let source = format!(
+        "select -1, '{big_body}', $body${big_body}$body$ from t where id between 1 and 10 and name in (select name from other) returning id;"
+    );
+    let out = formatted(&source);
+    assert!(out.contains(&format!("'{big_body}'")));
+    assert!(out.contains(&format!("$body${big_body}$body$")));
+    assert!(out.contains("select -1,\n"));
+    assert!(out.contains("\nwhere id between 1 and 10\n  and name in (\n  select name\n  from other\n)\nreturning id;"));
+}

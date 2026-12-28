@@ -12,11 +12,21 @@
 //! and correctness is worth more here than the memory a diff would save. The
 //! history is capped so a long session cannot grow without bound.
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
 /// How many undo steps are kept.
 ///
 /// Enough to cover a session's worth of mistakes, bounded so the buffer's
 /// history cannot outgrow the buffer by an unlimited factor.
 const HISTORY_LIMIT: usize = 200;
+
+/// Maximum total bytes of snapshot text kept per undo or redo stack.
+///
+/// At least the most recent snapshot is always retained so undo still works
+/// on buffers larger than this cap, while preventing unbounded RAM growth
+/// across many open tabs.
+const HISTORY_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// The largest paste the editor accepts, in bytes.
 ///
@@ -42,15 +52,17 @@ enum EditKind {
 /// A point the buffer can be returned to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Snapshot {
-    text: String,
+    text: Arc<str>,
     cursor: usize,
     missing_recovery_tail: bool,
 }
 
 /// A multi-line SQL buffer with movement, editing and undo.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Editor {
     text: String,
+    /// Byte offset of the start of every line in `text` (always begins with `0`).
+    line_starts: Vec<usize>,
     cursor: usize,
     /// Changes on edits and source replacement, so async diagnostics can tell
     /// whether their source span still belongs to the visible buffer.
@@ -63,12 +75,34 @@ pub struct Editor {
     /// Without it, moving down through a short line and back up would land in
     /// the wrong place, which is the small thing that makes an editor feel wrong.
     goal_column: Option<usize>,
-    past: Vec<Snapshot>,
-    future: Vec<Snapshot>,
+    past: VecDeque<Snapshot>,
+    past_bytes: usize,
+    future: VecDeque<Snapshot>,
+    future_bytes: usize,
     last_edit: Option<EditKind>,
     /// Whether the last character typed was whitespace, which is where one undo
     /// step ends and the next begins.
     last_insert_was_space: bool,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            line_starts: vec![0],
+            cursor: 0,
+            revision: 0,
+            modified: false,
+            missing_recovery_tail: false,
+            goal_column: None,
+            past: VecDeque::new(),
+            past_bytes: 0,
+            future: VecDeque::new(),
+            future_bytes: 0,
+            last_edit: None,
+            last_insert_was_space: false,
+        }
+    }
 }
 
 impl Editor {
@@ -76,9 +110,11 @@ impl Editor {
     #[must_use]
     pub fn with_text(text: impl Into<String>) -> Self {
         let text = text.into();
+        let line_starts = compute_line_starts(&text);
         let cursor = text.len();
         Self {
             text,
+            line_starts,
             cursor,
             ..Self::default()
         }
@@ -168,17 +204,16 @@ impl Editor {
     /// The line and column of the cursor, both one-based, for the status bar.
     #[must_use]
     pub fn position(&self) -> (usize, usize) {
-        let before = &self.text[..self.cursor];
-        let line = before.matches('\n').count() + 1;
-        let current_line = before.rsplit_once('\n').map_or(before, |(_, last)| last);
-        let column = current_line.chars().count() + 1;
-        (line, column)
+        let line_index = self.line_index_at(self.cursor);
+        let line_start = self.line_starts[line_index];
+        let column = self.text[line_start..self.cursor].chars().count() + 1;
+        (line_index + 1, column)
     }
 
     /// How many lines the buffer has. An empty buffer is one line.
     #[must_use]
     pub fn line_count(&self) -> usize {
-        self.text.matches('\n').count() + 1
+        self.line_starts.len()
     }
 
     /// Whether anything can be undone, for the interface to say so.
@@ -204,7 +239,7 @@ impl Editor {
         let coalesce = self.last_edit == Some(EditKind::Insert) && !starts_a_word;
         self.record(EditKind::Insert, coalesce);
         self.last_insert_was_space = ch.is_whitespace();
-        self.text.insert(self.cursor, ch);
+        self.insert_char_at(self.cursor, ch);
         self.cursor += ch.len_utf8();
         self.after_edit();
     }
@@ -228,7 +263,7 @@ impl Editor {
         // the middle of its text must not invent leading spaces from further on.
         let column = self.column();
         inserted.push_str(&indent[..indent.len().min(column)]);
-        self.text.insert_str(self.cursor, &inserted);
+        self.insert_str_at(self.cursor, &inserted);
         self.cursor += inserted.len();
         self.after_edit();
     }
@@ -240,7 +275,7 @@ impl Editor {
         }
         let previous = self.previous_boundary(self.cursor);
         self.record(EditKind::Delete, self.last_edit == Some(EditKind::Delete));
-        self.text.replace_range(previous..self.cursor, "");
+        self.splice_text(previous..self.cursor, "");
         self.cursor = previous;
         self.after_edit();
     }
@@ -252,7 +287,7 @@ impl Editor {
         }
         let next = self.next_boundary(self.cursor);
         self.record(EditKind::Delete, self.last_edit == Some(EditKind::Delete));
-        self.text.replace_range(self.cursor..next, "");
+        self.splice_text(self.cursor..next, "");
         self.after_edit();
     }
 
@@ -263,7 +298,7 @@ impl Editor {
             return;
         }
         self.record(EditKind::Delete, false);
-        self.text.replace_range(target..self.cursor, "");
+        self.splice_text(target..self.cursor, "");
         self.cursor = target;
         self.after_edit();
     }
@@ -278,7 +313,7 @@ impl Editor {
             return;
         }
         self.record(EditKind::Replace, false);
-        self.text = text;
+        self.replace_all_text(text);
         self.missing_recovery_tail = false;
         self.cursor = self.text.len();
         self.goal_column = None;
@@ -307,6 +342,7 @@ impl Editor {
         let replaced =
             crate::query::completion::replace_range(&mut self.text, range.clone(), replacement);
         debug_assert!(replaced);
+        self.update_line_starts_for_splice(range.clone(), replacement);
         self.cursor = range.start + replacement.len();
         self.last_insert_was_space = replacement.chars().last().is_some_and(char::is_whitespace);
         self.after_edit();
@@ -392,6 +428,7 @@ impl Editor {
         let replaced =
             crate::query::completion::replace_range(&mut self.text, range.clone(), replacement);
         debug_assert!(replaced);
+        self.update_line_starts_for_splice(range.clone(), replacement);
         self.cursor = range.start + replacement.len();
         self.last_insert_was_space = replacement.chars().last().is_some_and(char::is_whitespace);
         self.end_undo_run();
@@ -430,7 +467,7 @@ impl Editor {
             return 0;
         }
         self.record(EditKind::Replace, false);
-        self.text = out;
+        self.replace_all_text(out);
         self.cursor = mapped_cursor;
         self.last_insert_was_space = replacement.chars().last().is_some_and(char::is_whitespace);
         self.end_undo_run();
@@ -458,7 +495,7 @@ impl Editor {
         }
         self.record(EditKind::Insert, false);
         self.last_insert_was_space = normalised.chars().last().is_some_and(char::is_whitespace);
-        self.text.insert_str(self.cursor, &normalised);
+        self.insert_str_at(self.cursor, &normalised);
         self.cursor += normalised.len();
         // The paste is one step and the run it starts ends here, so typing after
         // it is a step of its own rather than being folded back into the paste.
@@ -486,21 +523,21 @@ impl Editor {
         self.end_undo_run();
         self.record(EditKind::Replace, false);
         if has_comment_space {
-            self.text.replace_range(anchor..anchor + 3, "");
+            self.splice_text(anchor..anchor + 3, "");
             if self.cursor >= anchor + 3 {
                 self.cursor -= 3;
             } else if self.cursor > anchor {
                 self.cursor = anchor;
             }
         } else if has_comment_bare {
-            self.text.replace_range(anchor..anchor + 2, "");
+            self.splice_text(anchor..anchor + 2, "");
             if self.cursor >= anchor + 2 {
                 self.cursor -= 2;
             } else if self.cursor > anchor {
                 self.cursor = anchor;
             }
         } else {
-            self.text.insert_str(anchor, "-- ");
+            self.insert_str_at(anchor, "-- ");
             if self.cursor >= anchor {
                 self.cursor += 3;
             }
@@ -525,7 +562,7 @@ impl Editor {
 
         self.end_undo_run();
         self.record(EditKind::Replace, false);
-        self.text.insert_str(end, &inserted);
+        self.insert_str_at(end, &inserted);
         self.cursor = self.offset_in_line(end + separator.len(), column);
         self.end_undo_run();
         self.after_edit();
@@ -594,8 +631,7 @@ impl Editor {
 
         self.end_undo_run();
         self.record(EditKind::Replace, false);
-        self.text
-            .replace_range(upper_start..lower_content_end, &swapped);
+        self.splice_text(upper_start..lower_content_end, &swapped);
         self.cursor = self
             .offset_in_line(moved_start, column)
             .min(moved_start + moved_len);
@@ -619,18 +655,16 @@ impl Editor {
         self.end_undo_run();
         self.record(EditKind::Replace, false);
         if lf < self.text.len() {
-            self.text.replace_range(start..=lf, "");
+            self.splice_text(start..lf + 1, "");
             self.cursor = self.offset_in_line(start, column);
         } else if start > 0 {
             let prev_break_start = line_content_end(&self.text, start - 1);
-            self.text
-                .replace_range(prev_break_start..self.text.len(), "");
-            let new_line_start = self.text[..prev_break_start]
-                .rfind('\n')
-                .map_or(0, |index| index + 1);
+            let text_len = self.text.len();
+            self.splice_text(prev_break_start..text_len, "");
+            let new_line_start = self.line_starts[self.line_index_at(prev_break_start)];
             self.cursor = self.offset_in_line(new_line_start, column);
         } else {
-            self.text.clear();
+            self.replace_all_text(String::new());
             self.cursor = 0;
         }
         self.end_undo_run();
@@ -660,32 +694,36 @@ impl Editor {
 
     /// Takes back the last change.
     pub fn undo(&mut self) {
-        let Some(previous) = self.past.pop() else {
+        let Some(previous) = self.past.pop_back() else {
             return;
         };
-        self.future.push(self.snapshot());
+        self.past_bytes -= previous.text.len();
+        let current = self.snapshot();
+        push_history(&mut self.future, &mut self.future_bytes, current);
         self.restore_snapshot(previous);
     }
 
     /// Puts back what undo took away.
     pub fn redo(&mut self) {
-        let Some(next) = self.future.pop() else {
+        let Some(next) = self.future.pop_back() else {
             return;
         };
-        self.past.push(self.snapshot());
+        self.future_bytes -= next.text.len();
+        let current = self.snapshot();
+        push_history(&mut self.past, &mut self.past_bytes, current);
         self.restore_snapshot(next);
     }
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
-            text: self.text.clone(),
+            text: Arc::from(self.text.as_str()),
             cursor: self.cursor,
             missing_recovery_tail: self.missing_recovery_tail,
         }
     }
 
     fn restore_snapshot(&mut self, snapshot: Snapshot) {
-        self.text = snapshot.text;
+        self.replace_all_text(snapshot.text.to_string());
         self.missing_recovery_tail = snapshot.missing_recovery_tail;
         self.cursor = self.clamp_to_boundary(snapshot.cursor);
         self.goal_column = None;
@@ -816,14 +854,81 @@ impl Editor {
     /// Records the state before a change, unless it folds into the last one.
     fn record(&mut self, kind: EditKind, coalesce: bool) {
         if !coalesce {
-            self.past.push(self.snapshot());
-            if self.past.len() > HISTORY_LIMIT {
-                self.past.remove(0);
-            }
+            let snapshot = self.snapshot();
+            push_history(&mut self.past, &mut self.past_bytes, snapshot);
         }
         // A new change makes the redo path unreachable, as it does everywhere.
         self.future.clear();
+        self.future_bytes = 0;
         self.last_edit = Some(kind);
+    }
+
+    fn insert_char_at(&mut self, offset: usize, ch: char) {
+        self.text.insert(offset, ch);
+        let mut buf = [0u8; 4];
+        let inserted = ch.encode_utf8(&mut buf);
+        self.update_line_starts_for_splice(offset..offset, inserted);
+    }
+
+    fn insert_str_at(&mut self, offset: usize, inserted: &str) {
+        self.text.insert_str(offset, inserted);
+        self.update_line_starts_for_splice(offset..offset, inserted);
+    }
+
+    fn splice_text(&mut self, range: std::ops::Range<usize>, replacement: &str) {
+        self.text.replace_range(range.clone(), replacement);
+        self.update_line_starts_for_splice(range, replacement);
+    }
+
+    fn replace_all_text(&mut self, text: String) {
+        self.line_starts = compute_line_starts(&text);
+        self.text = text;
+    }
+
+    fn update_line_starts_for_splice(&mut self, range: std::ops::Range<usize>, inserted: &str) {
+        let remove_start = self
+            .line_starts
+            .partition_point(|&start| start <= range.start);
+        let remove_end = self
+            .line_starts
+            .partition_point(|&start| start <= range.end);
+        let old_len = range.end - range.start;
+        let new_len = inserted.len();
+        if new_len > old_len {
+            let delta = new_len - old_len;
+            for start in &mut self.line_starts[remove_end..] {
+                *start += delta;
+            }
+        } else if old_len > new_len {
+            let delta = old_len - new_len;
+            for start in &mut self.line_starts[remove_end..] {
+                *start -= delta;
+            }
+        }
+        let has_newline = inserted.as_bytes().contains(&b'\n');
+        if remove_start == remove_end && !has_newline {
+            return;
+        }
+        if remove_start == remove_end && remove_end == self.line_starts.len() {
+            for (offset, byte) in inserted.bytes().enumerate() {
+                if byte == b'\n' {
+                    self.line_starts.push(range.start + offset + 1);
+                }
+            }
+            return;
+        }
+        let added = inserted
+            .bytes()
+            .enumerate()
+            .filter_map(|(offset, byte)| (byte == b'\n').then_some(range.start + offset + 1));
+        self.line_starts.splice(remove_start..remove_end, added);
+    }
+
+    /// Zero-based index of the line containing `byte_offset`.
+    fn line_index_at(&self, byte_offset: usize) -> usize {
+        self.line_starts
+            .partition_point(|&start| start <= byte_offset)
+            .saturating_sub(1)
     }
 
     fn after_edit(&mut self) {
@@ -836,9 +941,7 @@ impl Editor {
 
     /// The byte offset of the start of the line the cursor is on.
     fn line_start(&self) -> usize {
-        self.text[..self.cursor]
-            .rfind('\n')
-            .map_or(0, |index| index + 1)
+        self.line_starts[self.line_index_at(self.cursor)]
     }
 
     /// The first byte of a numbered line, or the buffer end.
@@ -846,10 +949,10 @@ impl Editor {
         if one_based_line <= 1 {
             return 0;
         }
-        self.text
-            .match_indices('\n')
-            .nth(one_based_line - 2)
-            .map_or(self.text.len(), |(index, _)| index + 1)
+        self.line_starts
+            .get(one_based_line - 1)
+            .copied()
+            .unwrap_or(self.text.len())
     }
 
     /// The end of the current line body.
@@ -859,9 +962,10 @@ impl Editor {
 
     /// The LF at or after a byte offset, or the buffer end.
     fn line_feed_after(&self, start: usize) -> usize {
-        self.text[start..]
-            .find('\n')
-            .map_or(self.text.len(), |index| start + index)
+        let line_index = self.line_index_at(start);
+        self.line_starts
+            .get(line_index + 1)
+            .map_or(self.text.len(), |&next_start| next_start - 1)
     }
 
     fn line_break_to_insert(&self, at: usize) -> &'static str {
@@ -984,6 +1088,26 @@ impl Editor {
 
     fn char_at(&self, index: usize) -> Option<char> {
         self.text[index..].chars().next()
+    }
+}
+
+fn compute_line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(index + 1);
+        }
+    }
+    starts
+}
+
+fn push_history(stack: &mut VecDeque<Snapshot>, bytes: &mut usize, snapshot: Snapshot) {
+    *bytes += snapshot.text.len();
+    stack.push_back(snapshot);
+    while stack.len() > HISTORY_LIMIT || (stack.len() > 1 && *bytes > HISTORY_MAX_BYTES) {
+        if let Some(dropped) = stack.pop_front() {
+            *bytes -= dropped.text.len();
+        }
     }
 }
 
