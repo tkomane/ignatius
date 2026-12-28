@@ -524,9 +524,29 @@ fn owned_pty_guard_child() {
             terminal::is_raw_mode_enabled().expect("raw state"),
             "the client goes on, so its terminal stays as it is"
         );
-        let place = take_worker_panic().expect("the place of the panic");
-        assert!(place.contains("tests.rs"), "{place}");
+        let panic = take_worker_panic().expect("the place of the panic");
+        assert!(
+            panic.place.starts_with("src/ui/terminal/tests.rs:"),
+            "{panic:?}"
+        );
+        assert!(!panic.reported, "nobody else tells the user");
         assert_eq!(take_worker_panic(), None, "it is told once");
+        // Work on files answers for itself, and never hides one that does not.
+        let file_work = || {
+            std::thread::spawn(|| reports_its_own_panic(|| panic!("W07 synthetic file payload")))
+                .join()
+                .expect_err("the work panics");
+        };
+        file_work();
+        assert!(take_worker_panic().expect("the place").reported);
+        file_work();
+        let reused = std::thread::spawn(|| {
+            let work = || reports_its_own_panic(|| panic!("W07 synthetic file payload"));
+            std::panic::catch_unwind(work).expect_err("the work panics");
+            panic!("W07 synthetic worker payload")
+        });
+        assert!(reused.join().is_err());
+        assert!(!take_worker_panic().expect("the place").reported);
         guard.restore().expect("restore the terminal");
     } else {
         fn return_error(options: TerminalOptions) -> Result<(), &'static str> {
@@ -680,6 +700,29 @@ fn a_worker_that_panics_ends_and_leaves_the_terminal_to_the_client() {
         !text.contains("W07 synthetic worker payload"),
         "the message can hold SQL and would run across the screen: {text}"
     );
+}
+
+#[test]
+fn the_place_of_a_panic_leaves_out_the_folder_of_the_build() {
+    for (file, place) in [
+        ("src/app/update.rs", "src/app/update.rs:7"),
+        (
+            "/home/a person/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.0.0/src/task/mod.rs",
+            "tokio-1.0.0/src/task/mod.rs:7",
+        ),
+        (
+            "C:\\Users\\a person\\ignatius\\src\\query\\mod.rs",
+            "ignatius/src/query/mod.rs:7",
+        ),
+        (
+            "/rustc/0a1b2c/library/core/src/option.rs",
+            "core/src/option.rs:7",
+        ),
+        ("/home/a person/build.rs", "build.rs:7"),
+        ("", ":7"),
+    ] {
+        assert_eq!(place_in_source(file, 7), place);
+    }
 }
 
 #[test]

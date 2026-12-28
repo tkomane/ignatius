@@ -7035,13 +7035,9 @@ fn run_sync(
             .next_action("pass --confirm-production to write, or --dry-run to verify"));
         }
         if !args.dry_run && tgt_target.read_only {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                "refusing to synchronize into a read-only destination",
-                "checking whether sync can write to the destination",
-            )
-            .likely_cause("the destination profile sets read-only = true")
-            .next_action("use a connection that may write, or --dry-run to verify"));
+            return Err(crate::sync::read_only_destination(
+                "its profile or its connection options open it read-only",
+            ));
         }
         Some(tgt_target)
     } else {

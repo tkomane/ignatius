@@ -507,19 +507,30 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::WorkerStopped { place } => {
-            let diagnostic = worker_stopped(place);
+            // Only without a statement under way is it known what became of a
+            // transaction: the server ends it with the connection.
+            let rolled_back = model.unfinished_work().is_none()
+                && matches!(
+                    model.transaction,
+                    crate::query::result::TransactionState::Open
+                        | crate::query::result::TransactionState::Failed
+                );
+            let diagnostic = worker_stopped(place, rolled_back);
             if matches!(model.connection, ConnectionState::Connecting { .. }) {
                 model.connection = ConnectionState::Failed(Box::new(diagnostic.clone()));
-            } else {
+            } else if model.connection.info().is_some() {
                 // Nobody knows which answer is missing or what the session did
                 // last, so nothing more is sent on it.
                 connection_lost_cleanup(model);
+                stop_waiting(model, &diagnostic.headline);
             }
             model.error = Some(diagnostic);
             model.error_expanded = false;
             clear_error_location(model);
             Vec::new()
         }
+        // The event loop ends the client before this could be reduced.
+        Message::InputStopped => Vec::new(),
         Message::ExecutionFinished(execution) => {
             // A result only counts if it belongs to the job still in flight.
             if model.phase.job() != Some(execution.job) {
@@ -21057,11 +21068,39 @@ fn finish_tx_control(
     Vec::new()
 }
 
+/// Every screen that waits for an answer says why it may never come.
+fn stop_waiting(model: &mut Model, reason: &str) {
+    macro_rules! say {
+        ($told_in:ident: $($screen:ident),+ $(,)?) => {
+            $(if let Some(screen) = model.$screen.as_mut().filter(|it| it.loading) {
+                screen.loading = false;
+                screen.$told_in = Some(reason.to_owned());
+            })+
+        };
+    }
+    if let Some(browser) = model.data_browser.as_mut().filter(|it| it.loading)
+        && let Some(loaded) = &browser.loaded_request
+    {
+        // The rows on screen are still those of the last page that loaded.
+        browser.request = loaded.clone();
+    }
+    say!(error: schema_diagram, server_activity, security_audit, schema_diff);
+    say!(
+        status_message: query_performance, index_advisor, wal_observability, connection_pool,
+        data_masking, data_sync, synthetic_seed, logical_replication, cluster_config,
+        data_browser, plan_diff, schema_snapshot,
+    );
+}
+
 /// A fault in the client itself: a background task ended without its answer.
-fn worker_stopped(place: String) -> crate::diagnostics::Diagnostic {
+fn worker_stopped(place: String, rolled_back: bool) -> crate::diagnostics::Diagnostic {
     crate::diagnostics::Diagnostic::new(
         crate::diagnostics::DiagnosticKind::Internal,
-        "a background task of the client stopped, so the outcome of what it did is unknown",
+        if rolled_back {
+            "a background task of the client stopped; the connection was closed and the open transaction rolled back"
+        } else {
+            "a background task of the client stopped, so the outcome of what it did is unknown"
+        },
         "working in the background",
     )
     .likely_cause("a fault in the client; the text in your editor is not affected")
