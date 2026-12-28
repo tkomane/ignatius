@@ -248,6 +248,22 @@ pub(super) fn private_notice(code: Option<&str>) -> Notice {
     }
 }
 
+/// Refuses a call that would leave out an argument that was given for it.
+fn refuse_unused_argument(
+    routine: &crate::routine::RoutineSignature,
+    args: &std::collections::BTreeMap<String, crate::routine::RoutineArgument>,
+) -> Result<(), Diagnostic> {
+    match crate::routine::unused_argument(routine, args) {
+        None => Ok(()),
+        Some(reason) => Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("the routine was not called: {reason}"),
+            "executing routine",
+        )
+        .next_action(crate::routine::accepted_arguments(routine))),
+    }
+}
+
 fn activate_notice_privacy(notices: &Notices, privacy: &AtomicBool) {
     notices.activate_privacy(privacy);
 }
@@ -2497,14 +2513,7 @@ impl Session {
         cancellation: &StatementCancellation,
     ) -> Result<crate::routine::RoutineExecutionResult, Diagnostic> {
         let crate::routine::RoutineCall { routine, options } = call;
-        if let Some(reason) = crate::routine::unused_argument(routine, &options.args) {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!("the routine was not called: {reason}"),
-                "executing routine",
-            )
-            .next_action(crate::routine::accepted_arguments(routine)));
-        }
+        refuse_unused_argument(routine, &options.args)?;
         if let Some(reason) = crate::routine::call_refusal(routine, &options.args) {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
@@ -2618,13 +2627,17 @@ impl Session {
     /// static inspection when the extension is absent, fails or finds nothing.
     /// The report says which one its findings came from.
     ///
-    /// It also calls the routine once, rolled back, with each default or NULL.
+    /// It also calls the routine once, rolled back, with `args`, and with the
+    /// default or NULL for each parameter that has none there. An argument that
+    /// no parameter takes is refused, and then nothing is done.
     /// The report says so when that call fails, because the rest still stands,
     /// and when it is not made, because only a trigger can run the routine.
     pub async fn profile_routine(
         &self,
         routine: &crate::routine::RoutineSignature,
+        args: &std::collections::BTreeMap<String, crate::routine::RoutineArgument>,
     ) -> Result<crate::routine::RoutineProfileReport, Diagnostic> {
+        refuse_unused_argument(routine, args)?;
         self.refuse_in_open_transaction("the routine profile")
             .await?;
         let extension_schema: Option<String> = self
@@ -2657,7 +2670,7 @@ impl Session {
         let sample = crate::routine::RoutineCall {
             routine: routine.clone(),
             options: crate::routine::RoutineExecutionOptions {
-                args: std::collections::BTreeMap::new(),
+                args: args.clone(),
                 rollback_savepoint: true,
                 timeout_ms: Some(10000),
             },

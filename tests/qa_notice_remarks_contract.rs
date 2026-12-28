@@ -505,8 +505,10 @@ impl Runner {
 
     fn profile(&mut self) {
         let result = Box::new(
-            self.runtime
-                .block_on(self.session.profile_routine(&self.routine)),
+            self.runtime.block_on(
+                self.session
+                    .profile_routine(&self.routine, &BTreeMap::new()),
+            ),
         );
         let request = self.model.routine_runner_request;
         update(
