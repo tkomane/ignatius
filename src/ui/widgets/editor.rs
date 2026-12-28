@@ -353,10 +353,14 @@ pub(crate) fn render_completion(
             menu.result.matching_count, menu.result.total_count,
         );
         if !psql && deferred.is_none() {
-            summary.push_str(summary_sep);
-            summary.push_str(&sanitize_for_display(&compact_catalog_freshness(
-                &model.completion.catalog,
-            )));
+            let freshness =
+                sanitize_for_display(&compact_catalog_freshness(&model.completion.catalog));
+            // What is missing comes first, because a narrow popup cuts the end.
+            summary = if model.completion.catalog.is_truncated() {
+                format!("{freshness}{summary_sep}{summary}")
+            } else {
+                format!("{summary}{summary_sep}{freshness}")
+            };
         }
         lines.push(Line::from(Span::styled(
             truncate_to_width(&summary, content_width, unicode),
@@ -401,12 +405,14 @@ fn compact_catalog_freshness(status: &crate::app::completion::CatalogStatus) -> 
     match status {
         CatalogStatus::NotLoaded => "snapshot not loaded".to_owned(),
         CatalogStatus::Loading { .. } => "loading snapshot".to_owned(),
-        CatalogStatus::Ready { loaded_at, .. } => {
-            if let Some(hhmm) = extract_hhmm(loaded_at) {
-                format!("snapshot {hhmm}")
+        CatalogStatus::Ready { catalog, loaded_at } => {
+            // A name can be missing from a cut snapshot, so the list says so.
+            let snapshot = if catalog.truncated {
+                "partial snapshot"
             } else {
-                "snapshot ready".to_owned()
-            }
+                "snapshot"
+            };
+            format!("{snapshot} {}", extract_hhmm(loaded_at).unwrap_or("ready"))
         }
         CatalogStatus::Deferred { .. } => "snapshot deferred".to_owned(),
         CatalogStatus::Unavailable { .. } => "snapshot unavailable".to_owned(),

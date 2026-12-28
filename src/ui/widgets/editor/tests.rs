@@ -2043,3 +2043,42 @@ fn completion_footer_uses_concise_catalog_freshness_without_truncating_year() {
         "loading snapshot"
     );
 }
+
+#[test]
+fn the_completion_list_says_that_its_snapshot_was_cut() {
+    for width in [40, 60, 80, 120] {
+        let mut model = Model::new(100);
+        model.size = (width, 24);
+        model.focus = crate::app::model::Focus::Editor;
+        model.editor.set_text("SELECT * FROM ");
+        model.editor.move_buffer_end();
+        let shown = |model: &mut Model, truncated: bool| {
+            model.completion.catalog = crate::app::completion::CatalogStatus::Ready {
+                catalog: crate::query::completion::CompletionCatalog {
+                    objects: vec![crate::query::completion::CatalogObject {
+                        kind: crate::query::completion::CatalogObjectKind::Table,
+                        schema: "public".into(),
+                        name: "orders".into(),
+                        readable: true,
+                        detail: None,
+                    }],
+                    truncated,
+                    ..Default::default()
+                },
+                loaded_at: "2026-12-28 09:45:12 +00:00".into(),
+            };
+            let result = model
+                .completion
+                .candidates_at(model.editor.text(), model.editor.cursor());
+            model.completion.menu = Some(CompletionMenu::new(result, true));
+            let area = Rect::new(0, 0, width, 24);
+            let mut buf = Buffer::empty(area);
+            render_completion(model, &presentation(ColorDepth::TrueColor), area, &mut buf);
+            buffer_to_string(&buf)
+        };
+        let whole = shown(&mut model, false);
+        assert!(!whole.contains("partial"), "{width}\n{whole}");
+        let cut = shown(&mut model, true);
+        assert!(cut.contains("partial snapshot"), "{width}\n{cut}");
+    }
+}
