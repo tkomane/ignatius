@@ -1097,7 +1097,7 @@ fn schema_snapshot_overlay_renders_drift_pills_tables_and_themes() {
         );
     }
 
-    // At 112x32 showcase width, render_capsule_bar compacts outer padding so every capsule fits cleanly.
+    // At 112x32 showcase width, the capsule bar compacts outer padding so every capsule fits cleanly.
     let showcase_area = Rect::new(0, 0, 112, 32);
     let rich = Presentation::new(
         Theme::new(ThemeChoice::FieldIndustrial, true).with_depth(ColorDepth::TrueColor),
@@ -1939,9 +1939,15 @@ fn modal_fitting_falls_back_to_the_tallest_box_when_content_depends_on_height() 
     // A body whose first row reports its own height would read differently
     // in a shorter box, so the fitted box must not be used.
     let render = |fit: &ModalFit, target: &mut Buffer| {
-        if let Some((_, _, body, _)) =
-            modal_inner_layout(" Probe ".to_owned(), &keys, &pres, area, target, fit)
-        {
+        if let Some((_, body, _)) = modal_inner_layout(
+            " Probe ".to_owned(),
+            &keys,
+            &CapsuleBar::default(),
+            &pres,
+            area,
+            target,
+            fit,
+        ) {
             Paragraph::new(format!("{} rows fit", body.height)).render(body, target);
         }
     };
@@ -1953,9 +1959,15 @@ fn modal_fitting_falls_back_to_the_tallest_box_when_content_depends_on_height() 
 
     // A body that does not depend on its height is fitted.
     let steady = |fit: &ModalFit, target: &mut Buffer| {
-        if let Some((_, _, body, _)) =
-            modal_inner_layout(" Probe ".to_owned(), &keys, &pres, area, target, fit)
-        {
+        if let Some((_, body, _)) = modal_inner_layout(
+            " Probe ".to_owned(),
+            &keys,
+            &CapsuleBar::default(),
+            &pres,
+            area,
+            target,
+            fit,
+        ) {
             Paragraph::new("one line").render(body, target);
         }
     };
@@ -3940,6 +3952,77 @@ fn hiding_unmodified_settings_shows_in_the_tab_row_of_a_narrow_screen() {
                 shown.contains("[Modified-only: ON]"),
                 modified_only,
                 "{shown}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_of_counts_wraps_and_never_loses_one_without_saying_so() {
+    let presentation = ascii_presentation();
+    let rows = |width: u16, most: u16| {
+        let mut bar = CapsuleBar::indented();
+        for (label, value) in [("TABLES: ", "12"), ("OWNER: ", "a_long_role_name")] {
+            push_kv_capsule(&mut bar, &presentation, label, value.into(), Token::Text);
+        }
+        push_safety_capsule(
+            &mut bar,
+            &presentation,
+            "[GATE: FAILED]".into(),
+            Token::Danger,
+        );
+        bar.rows(width, most, &presentation)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    let padded = "  [TABLES: 12]   [OWNER: a_long_role_name]   [GATE: FAILED]  ";
+    let tight = " [TABLES: 12] [OWNER: a_long_role_name] [GATE: FAILED]";
+    assert_eq!(rows(61, 1), [padded]);
+    assert_eq!(rows(60, 1), [tight]);
+    assert_eq!(rows(54, 1), [tight]);
+    assert_eq!(
+        rows(53, 9),
+        [" [TABLES: 12] [OWNER: a_long_role_name]", " [GATE: FAILED]"]
+    );
+    // One long value loses its end and keeps its bracket.
+    assert_eq!(
+        rows(20, 9),
+        [" [TABLES: 12]", " [OWNER: a_long_...]", " [GATE: FAILED]"]
+    );
+    // Too few rows: the safety state stays, and the others are counted.
+    assert_eq!(rows(24, 1), [" [GATE: FAILED] +2 more"]);
+
+    // A long name beside the count is shortened too, not left out.
+    let mut bar = CapsuleBar::indented();
+    for (label, value) in [("TABLE: ", "public.a_long_table_name"), ("ROWS: ", "3")] {
+        push_kv_capsule(&mut bar, &presentation, label, value.into(), Token::Text);
+    }
+    let rows = bar.rows(30, 1, &presentation);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].to_string(), " [TABLE: public.a_...] +1 more");
+}
+
+#[test]
+fn the_server_config_shows_every_count_on_a_narrow_screen() {
+    let state = crate::app::model::ClusterConfigState::default();
+    for (width, height) in [(120, 30), (80, 24), (60, 24), (40, 24)] {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        render_cluster_config(&state, &ascii_presentation(), area, &mut buf);
+        let shown = buffer_to_string(&buf);
+        for count in [
+            "[MODIFIED: 0]",
+            "[RESTART: 0]",
+            "[HBA RISKS: 0]",
+            "[EXT UPGRADES: 0]",
+            "[FOREIGN SERVERS: 0]",
+            "[5]",
+            "Close",
+        ] {
+            assert!(
+                shown.contains(count),
+                "{count} at {width}x{height}:\n{shown}"
             );
         }
     }
