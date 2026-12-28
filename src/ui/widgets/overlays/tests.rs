@@ -3671,3 +3671,30 @@ fn savepoint_prompts_and_prod_commit_review_render_at_40x8_without_color() {
     assert!(review_text.contains("[PROD]"), "{review_text}");
     assert!(review_text.contains("COMMIT"), "{review_text}");
 }
+
+#[test]
+fn a_cut_notice_ends_in_an_ellipsis_whatever_width_its_characters_have() {
+    let presentation = Presentation::default();
+    let thai = "\u{0e17}\u{0e35}\u{0e48} ".repeat(100);
+    for detail in [
+        thai,
+        format!("cafe\u{301} {}", "word ".repeat(200)),
+        "\u{301}".repeat(9_000),
+        "\u{1b}".repeat(9_000),
+    ] {
+        let notice = crate::routine::RoutineNotice {
+            severity: "NOTICE".to_owned(),
+            message: "short".to_owned(),
+            detail: Some(detail),
+            hint: Some("whole".to_owned()),
+            context: None,
+        };
+        let lines = routine_notice_lines(&notice, "[NOTICE] ".to_owned(), 60, &presentation);
+        let shown = lines[1].to_string();
+        assert!(
+            shown.ends_with('\u{2026}') && lines[1].width() <= 60,
+            "{shown:?}"
+        );
+        assert!(lines[2].to_string().ends_with("Hint: whole"));
+    }
+}

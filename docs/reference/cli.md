@@ -45,6 +45,8 @@ A signature chooses the routine, but PostgreSQL still picks what the SQL runs. I
 
 The tables of `run-routine` and `profile-routine` escape control characters in what the server sends, on the terminal and in an `--output` file alike: a line break in a value shows as `\n`. Use `--format json` for the exact values.
 
+A notice has its `Detail:` and `Hint:` on the lines under it. The JSON also has its `context`, which is where the routine raised it.
+
 `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that has to stay exact, so they cannot escape a name. When their output holds hidden control or bidirectional characters, in any format, they refuse to show it on a terminal and stop with exit code `2`. Send it to a file or a pipe to get it exactly.
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
