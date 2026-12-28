@@ -339,3 +339,32 @@ fn a_warning_never_reads_as_completed() {
         );
     }
 }
+
+#[test]
+fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
+    let event = |payload: usize| PubSubNotification {
+        timestamp: "2026-12-28 01:00:00 UTC".into(),
+        channel: "orders".into(),
+        sender_pid: 7,
+        payload: payload.to_string(),
+    };
+    let payloads = |events: &[PubSubNotification]| -> Vec<String> {
+        events.iter().map(|event| event.payload.clone()).collect()
+    };
+    let mut queue = NotificationQueue::new(3);
+    (1..=5).for_each(|n| queue.push(event(n)));
+    assert_eq!(payloads(&queue.waiting()), ["3", "4", "5"]);
+
+    let taken = queue.take();
+    assert_eq!(payloads(&taken.events), ["3", "4", "5"]);
+    assert_eq!(taken.dropped, 2);
+    assert_eq!(queue.take(), TakenNotifications::default());
+
+    (1..=3).for_each(|n| queue.push(event(n)));
+    queue.set_limit(1);
+    let taken = queue.take();
+    assert_eq!(
+        (payloads(&taken.events), taken.dropped),
+        (vec!["3".into()], 2)
+    );
+}

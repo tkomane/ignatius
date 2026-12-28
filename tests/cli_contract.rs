@@ -5818,6 +5818,45 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         }
     }
 
+    /// Nothing listens on that port, so only a check before connecting exits `2`.
+    #[test]
+    fn a_report_path_that_cannot_be_written_is_refused_before_connecting() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let missing = directory.path().join("missing/report");
+        let missing = missing.to_str().expect("UTF-8 path");
+        // These two make missing folders, so a file stands in the way.
+        std::fs::write(directory.path().join("file"), "").expect("a file");
+        let blocked = directory.path().join("file/report");
+        let blocked = blocked.to_str().expect("UTF-8 path");
+        let uri = "postgres://nobody@127.0.0.1:1/none";
+        for args in [
+            vec!["listen", uri, "channel", "--output", missing],
+            vec!["profile-routine", uri, "public.f", "--output", missing],
+            vec!["profile-queries", uri, "--output", missing],
+            vec!["index-advisor", uri, "--output", missing],
+            vec!["wal-stats", uri, "--output", missing],
+            vec!["pool-stats", uri, "--output", missing],
+            vec!["mask-rules", uri, "--output", missing],
+            vec!["docs", uri, "--schema", "public", "--output", missing],
+            vec!["bench", uri, "-c", "SELECT 1", "--output", blocked],
+            vec!["activity", uri, "--output", blocked],
+            vec!["audit", uri, "--output", blocked],
+            vec!["diagram", uri, "--output", blocked],
+            vec!["ddl", uri, "--output", blocked],
+            vec!["diff", uri, "--output", blocked],
+            vec!["export", uri, "SELECT 1", "--output", blocked],
+        ] {
+            let output = binary().args(&args).output().expect("run");
+            assert_eq!(code(&output), 2, "{args:?}: {}", stderr(&output));
+            assert!(stderr(&output).contains("report") || stderr(&output).contains("file"));
+        }
+        assert_eq!(
+            std::fs::read_dir(directory.path()).expect("list").count(),
+            1,
+            "a check left something behind"
+        );
+    }
+
     fn notify(uri: &str, channel: &str, payload: &str) {
         let sent = binary()
             .args(["notify", uri, channel, payload])
@@ -5879,6 +5918,68 @@ SELECT shared_id, right_marker FROM {schema}.using_left
                 _ => assert_eq!(captured, format!("{payload}\n")),
             }
         }
+    }
+
+    #[test]
+    fn listen_shows_each_notification_when_it_arrives() {
+        use std::io::BufRead as _;
+
+        let uri = uri_or_skip!();
+        let channel = format!("cli_listen_live_{}", std::process::id());
+        let directory = tempfile::tempdir().expect("temp dir");
+        let file = directory.path().join("live");
+        let path = file.to_str().expect("UTF-8 path");
+        let wait = ["--timeout", "600", "--format", "plain"];
+
+        let mut printing = Listener::start(&uri, &channel, &wait);
+        let mut writing =
+            Listener::start(&uri, &channel, &[&wait[..], &["--output", path]].concat());
+        printing.wait_until_subscribed();
+        writing.wait_until_subscribed();
+        let stdout = printing.child.stdout.take().expect("stdout");
+        let mut lines = std::io::BufReader::new(stdout).lines();
+        for payload in ["first", "second"] {
+            notify(&uri, &channel, payload);
+            assert_eq!(lines.next().expect("a line").expect("text"), payload);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::fs::read_to_string(&file).expect("the file") != "first\nsecond\n" {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the file stays behind"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        for mut listener in [printing, writing] {
+            assert!(listener.child.try_wait().expect("status").is_none());
+            listener.child.kill().expect("stop");
+            listener.child.wait().expect("wait");
+        }
+    }
+
+    #[test]
+    fn listen_keeps_every_notification_of_a_large_burst() {
+        let uri = uri_or_skip!();
+        let channel = format!("cli_listen_burst_{}", std::process::id());
+        let options = ["--timeout", "5", "--format", "plain"];
+        let mut listener = Listener::start(&uri, &channel, &options);
+        listener.wait_until_subscribed();
+        let sql = format!(
+            "SELECT count(pg_notify('{channel}', g::text)) FROM generate_series(1, 3000) g"
+        );
+        let sent = binary()
+            .args(["query", &uri, "-c", &sql])
+            .output()
+            .expect("run ignatius query");
+        assert_eq!(code(&sent), 0, "{}", stderr(&sent));
+        let (status, printed, said) = listener.finish();
+        assert_eq!(status, Some(0), "{said}");
+        let expected: String = (1..=3000).map(|n| format!("{n}\n")).collect();
+        assert!(
+            printed == expected,
+            "{} lines arrived",
+            printed.lines().count()
+        );
     }
 
     #[cfg(unix)]
