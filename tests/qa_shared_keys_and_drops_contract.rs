@@ -355,7 +355,7 @@ fn a_role_without_the_row_address_never_skips_a_row_that_shares_a_key() {
                 assert_eq!(ran.code, Some(0), "{}", ran.stderr);
                 assert_eq!(
                     ran.stdout
-                        .contains("next_cursor: none, because rows here share a key"),
+                        .contains("next_cursor: none, because a key here is shared or NULL"),
                     !addressed,
                     "{system}: {}",
                     ran.stdout
@@ -435,8 +435,8 @@ fn an_empty_page_does_not_blame_shared_keys_or_missing_grants() {
         let ran = ignatius(&["browse", uri, "--table", &table, "--after", "2"]);
         assert_eq!(ran.code, Some(0), "{}", ran.stderr);
         assert!(ran.stdout.contains("(0 rows)"), "{}", ran.stdout);
-        assert!(!ran.stdout.contains("share a key"), "{}", ran.stdout);
-        assert!(!ran.stdout.contains("needs SELECT"), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("shared or NULL"), "{}", ran.stdout);
+        assert!(!ran.stdout.contains("table SELECT"), "{}", ran.stdout);
     });
 }
 

@@ -112,7 +112,7 @@ then, and `null` in JSON, never zero.
   `--after '2,16400,(0,1)'`. The key alone is refused when several rows have it. Before
   PostgreSQL 18 a child row can have no key: write it as `null`. A role with `SELECT`
   on the columns but not on the table cannot read `tableoid` and `ctid`. It pages by
-  the key, and gets no cursor where several rows share it. An `UPDATE` moves a row to
+  the key, and gets no cursor where several rows share it or it is `NULL`. An `UPDATE` moves a row to
   another `ctid`. In a foreign child whose rows have no `ctid`
   of their own, rows with the same key can still be missed.
 - **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a

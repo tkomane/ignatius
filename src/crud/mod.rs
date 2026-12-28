@@ -36,7 +36,9 @@ const TABLE_COL_MAX_WIDTH: usize = 32;
 
 const NO_KEY_TO_PAGE_BY: &str = "paging needs a primary key";
 
-const KEY_WITHOUT_ADDRESS: &str = "rows here share a key, so paging needs SELECT on the table";
+const NO_ROW_TO_PAGE_FROM: &str = "this page has no rows";
+
+const KEY_WITHOUT_ADDRESS: &str = "a key here is shared or NULL; paging needs table SELECT";
 
 /// The system columns that tell two rows with the same key apart: the table that
 /// holds the row, and its place in it.
@@ -871,6 +873,8 @@ impl BrowsePage {
     pub const fn why_no_cursor(&self) -> &'static str {
         if self.pk_columns.is_empty() {
             NO_KEY_TO_PAGE_BY
+        } else if self.rows.is_empty() {
+            NO_ROW_TO_PAGE_FROM
         } else {
             KEY_WITHOUT_ADDRESS
         }

@@ -671,7 +671,7 @@ fn a_role_with_column_grants_pages_until_rows_that_it_cannot_tell_apart() {
         client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
         assert!(
             page.stdout
-                .contains("next_cursor: none, because rows here share a key"),
+                .contains("next_cursor: none, because a key here is shared or NULL"),
             "{}{}",
             page.stdout,
             page.stderr

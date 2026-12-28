@@ -20231,7 +20231,7 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
 
     // Without a key there is nothing to continue from, and the screen says so.
     // So it does where rows share a key that the role cannot tell apart, both ways.
-    for (keyed, reason) in [(false, "primary key"), (true, "share a key")] {
+    for (keyed, reason) in [(false, "primary key"), (true, "shared or NULL")] {
         for (key, side) in [('n', "No next page"), ('p', "No previous page")] {
             let request = model.data_browser_request;
             let mut result = page(None);

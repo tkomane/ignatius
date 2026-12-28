@@ -411,7 +411,8 @@ fn row_is_gone() -> Diagnostic {
     .next_action("start again from the first page, or continue from a row that exists")
 }
 
-/// Drops a cursor that names several rows, for a role that cannot tell them apart.
+/// Drops a cursor that names several rows, or a row without a key, for a role that
+/// cannot read the address of the row.
 async fn keep_if_one_row(
     client: &Client,
     req: &BrowseRequest,
@@ -423,6 +424,10 @@ async fn keep_if_one_row(
     };
     if reach == KeyReach::OneRow || reach.is_addressed() {
         return Ok(Some(cursor));
+    }
+    // Without the address, `--after` could not tell a NULL key from a text like it.
+    if cursor.pk_values.contains(&None) {
+        return Ok(None);
     }
     let rows = matching_rows(client, req, "1", &row_condition(&cursor)).await?;
     Ok((rows.len() < 2).then_some(cursor))
