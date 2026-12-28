@@ -24,6 +24,9 @@ use std::path::{Path, PathBuf};
 /// Suffix given to a file that is still being written.
 pub const PARTIAL_SUFFIX: &str = "partial";
 
+/// Buffer capacity for export file writes, aligned with 64 KiB streaming/COPY granularity.
+const EXPORT_BUFFER_BYTES: usize = 64 * 1024;
+
 const OVERWRITE_ADVICE: &str = "choose another path, or pass --force to replace it";
 
 /// An export in progress.
@@ -183,7 +186,7 @@ impl Export {
         Ok(Self {
             destination: destination.to_path_buf(),
             partial,
-            writer: BufWriter::new(file),
+            writer: BufWriter::with_capacity(EXPORT_BUFFER_BYTES, file),
             rows: 0,
             force,
         })
