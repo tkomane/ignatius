@@ -406,7 +406,16 @@ pub(crate) fn render_results(
     // the lie this pane exists not to tell.
     if !model.result_filter.trim().is_empty() {
         let unknown = model.result_filter_unknown_columns();
-        if unknown.is_empty() {
+        if model.result_filter_is_cut() {
+            title_spans.push(Span::styled(
+                format!(
+                    "  [filter too long: only {} terms, {} bytes apply]",
+                    crate::app::result_filter::MAX_FILTER_TERMS,
+                    crate::app::result_filter::MAX_FILTER_LEN
+                ),
+                theme.style(Token::Warning),
+            ));
+        } else if unknown.is_empty() {
             let filter_tag = if model.visible_result().is_some_and(|set| set.is_truncated()) {
                 "  [filtered retained rows]".to_owned()
             } else {

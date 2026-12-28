@@ -115,7 +115,9 @@ impl PiiType {
             || name.contains("token")
             || name.contains("api_key")
             || name.contains("apikey")
-            || name.contains("auth")
+            || parts
+                .iter()
+                .any(|part| part.contains("auth") && !matches!(*part, "author" | "authors"))
         {
             return Some(Self::Secret);
         }

@@ -417,11 +417,14 @@ fn poll(model: &mut Model, notifications: TakenNotifications) {
     let [Effect::PollNotifications { request }] = effects[..] else {
         panic!("expected a poll: {effects:?}");
     };
+    let ops = model.maintenance_ops.as_ref().expect("the screen");
+    let channels = ops.channels.clone();
     update(
         model,
         Message::NotificationsPolled {
             request,
             notifications,
+            channels,
         },
     );
 }

@@ -1123,3 +1123,13 @@ fn a_binding_with_shift_answers_to_what_a_terminal_sends() {
         Some(Action::Insert('R'))
     );
 }
+
+#[test]
+fn a_chord_whose_second_key_is_bound_by_itself_is_not_offered() {
+    let keys = configured(&[("run-statement", KeySpec::One("j".into()))]);
+    let keymap = Keymap::from_config(&keys).unwrap();
+    assert!(CHORDS.iter().any(|(key, _, _)| *key == 'j'));
+    assert!(keymap.chords().all(|(key, _, _)| *key != 'j'));
+    assert_eq!(keymap.chords().count(), CHORDS.len() - 1);
+    assert_eq!(Keymap::new().chords().count(), CHORDS.len());
+}

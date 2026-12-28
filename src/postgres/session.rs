@@ -1510,13 +1510,16 @@ impl Session {
         read_past_drops(|| crate::postgres::growth::growth_snapshot(&self.client, options)).await
     }
 
-    /// Reads the bounded partition tree for a schema.
+    /// Reads the bounded partition tree for a schema, or for one table in it.
     pub async fn partition_snapshot(
         &self,
         schema: Option<&str>,
+        table: Option<&str>,
     ) -> Result<crate::partition::PartitionSnapshot, Diagnostic> {
-        read_past_drops(|| crate::postgres::partition::partition_snapshot(&self.client, schema))
-            .await
+        read_past_drops(|| {
+            crate::postgres::partition::partition_snapshot(&self.client, schema, table)
+        })
+        .await
     }
 
     /// Reads the bounded logical replication and slot safety overview.
@@ -2681,20 +2684,20 @@ impl Session {
 
         for msg in query_messages {
             match msg {
+                // Arrives also when no row follows.
+                tokio_postgres::SimpleQueryMessage::RowDescription(described) => {
+                    columns = described
+                        .iter()
+                        .map(|column| column.name().to_owned())
+                        .collect();
+                }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
-                    if columns.is_empty() {
-                        let len = row.columns().len();
-                        for i in 0..len {
-                            columns.push(row.columns()[i].name().to_string());
-                        }
-                    }
                     rows.push(
                         (0..row.len())
                             .map(|i| Cell::from_option(row.get(i)))
                             .collect(),
                     );
                 }
-                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
                 _ => {}
             }
         }
@@ -3080,6 +3083,20 @@ impl Session {
             .batch_execute(&sql)
             .await
             .map_err(|e| from_query_error(&e, 1))
+    }
+
+    /// The channels this session listens on, however it came to do so. `None` when
+    /// the server does not say, for example in a failed transaction.
+    pub async fn listening_channels(&self) -> Option<Vec<String>> {
+        let rows = self
+            .client
+            .query(
+                "SELECT channel::text FROM pg_catalog.pg_listening_channels() AS channel ORDER BY 1",
+                &[],
+            )
+            .await
+            .ok()?;
+        Some(rows.iter().map(|row| row.get(0)).collect())
     }
 
     /// Unsubscribes from an asynchronous pub/sub channel using UNLISTEN (`033-listen-notify-and-maintenance-ops`).

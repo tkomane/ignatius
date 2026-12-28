@@ -446,8 +446,10 @@ impl ObjectTree {
         for root in &mut self.roots {
             collapsed += collapse_node_recursive(root);
         }
-        let rows_len = self.rows().len();
-        self.selected = selected_root.unwrap_or(0).min(rows_len.saturating_sub(1));
+        // A filter hides roots, so a root's index is not its row.
+        self.selected = selected_root
+            .and_then(|root| self.rows().iter().position(|row| row.path == [root]))
+            .unwrap_or(0);
         collapsed
     }
 

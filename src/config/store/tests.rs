@@ -717,3 +717,22 @@ fn the_template_carries_the_color_depth_key_with_its_default() {
     let parsed: Config = toml::from_str(TEMPLATE).expect("the template parses");
     assert_eq!(parsed.ui.color_depth, ColorDepthChoice::Auto);
 }
+
+#[test]
+fn a_syntax_error_names_its_own_line() {
+    for (text, line) in [
+        ("= 1\n", "1"),
+        ("[ui]\n\n= 1\n", "3"),
+        ("[ui]\na = = 1\n", "2"),
+    ] {
+        let (_dir, paths) = manual_theme_source(text);
+        let refused = load(&paths).expect_err("not TOML");
+        assert!(
+            refused
+                .technical
+                .iter()
+                .any(|field| field.label == "Line" && field.value == line),
+            "{text:?}: {refused:?}"
+        );
+    }
+}

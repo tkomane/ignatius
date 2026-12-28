@@ -245,6 +245,39 @@ fn cli_snippet_add_user_snippet_and_persist() {
 }
 
 #[test]
+fn cli_snippet_add_replaces_a_snippet_only_with_force() {
+    let temp_dir = temp_config_dir();
+    let add = |name: &str, sql: &str, extra: &[&str]| {
+        binary(temp_dir.path())
+            .args(["snippet", "add", name, "--sql", sql])
+            .args(extra)
+            .output()
+            .expect("run snippet add")
+    };
+    let file = temp_dir.path().join("snippets").join("month-end.sql");
+    assert_eq!(code(&add("month-end", "SELECT 'first'", &[])), 0);
+    let first = std::fs::read(&file).unwrap();
+
+    // The same file, also when the name is written another way.
+    for name in ["month-end", "Month End"] {
+        let refused = add(name, "SELECT 'second'", &[]);
+        assert_eq!(code(&refused), 2, "{}", stderr(&refused));
+        assert!(
+            stderr(&refused).contains("snippet 'month-end' already exists"),
+            "{}",
+            stderr(&refused)
+        );
+        assert!(stderr(&refused).contains("--force"), "{}", stderr(&refused));
+        assert_eq!(std::fs::read(&file).unwrap(), first);
+    }
+
+    let replaced = add("month-end", "SELECT 'second'", &["--force"]);
+    assert_eq!(code(&replaced), 0, "{}", stderr(&replaced));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains("SELECT 'second'") && !saved.contains("first"));
+}
+
+#[test]
 fn tui_snippet_overlay_navigation_and_insertion() {
     let mut model = connected_model();
     assert_eq!(model.editor.text(), "");
@@ -289,7 +322,10 @@ fn tui_snippet_inserts_large_crlf_body_as_one_edit_in_the_current_file_tab() {
     std::fs::write(&other_path, "SELECT 3;\r\n").unwrap();
 
     let mut model = connected_model();
-    model.buffers.load_files(&[path.clone(), other_path]);
+    model
+        .buffers
+        .load_files(&[path.clone(), other_path])
+        .expect("load");
     model.sync_editor_from_active_buffer();
     model.editor.set_cursor(PREFIX.len());
     model.sync_active_buffer_from_editor();

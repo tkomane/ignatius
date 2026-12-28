@@ -223,8 +223,7 @@ pub fn render_markdown(document: &SchemaDocument) -> String {
         markdown_cell(&document.generated_at)
     ));
     if document.truncated {
-        output
-            .push_str("> This document reached a relation or column bound and is incomplete.\n\n");
+        output.push_str("> This document reached a limit on what is read and is incomplete.\n\n");
     }
 
     output.push_str("## Contents\n\n");
@@ -368,8 +367,8 @@ pub fn render_mermaid(document: &SchemaDocument) -> String {
             let key = if column.primary_key { " PK" } else { "" };
             output.push_str(&format!(
                 "        {} {}{}\n",
-                mermaid_type(&column.data_type),
-                mermaid_label(&column.name),
+                mermaid_word(&column.data_type),
+                mermaid_word(&column.name),
                 key
             ));
         }
@@ -400,7 +399,9 @@ fn markdown_anchor(name: &str) -> String {
         .filter_map(|c| {
             if c.is_ascii_alphanumeric() {
                 Some(c.to_ascii_lowercase())
-            } else if c == ' ' || c == '-' || c == '_' {
+            } else if c == '_' {
+                Some(c)
+            } else if c == ' ' || c == '-' {
                 Some('-')
             } else {
                 None
@@ -409,13 +410,16 @@ fn markdown_anchor(name: &str) -> String {
         .collect()
 }
 
-fn mermaid_type(data_type: &str) -> String {
-    let cleaned: String = data_type
+/// A type or column name as the one word that Mermaid accepts there.
+fn mermaid_word(name: &str) -> String {
+    let cleaned: String = name
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
         .collect();
     if cleaned.is_empty() {
         "text".to_owned()
+    } else if cleaned.starts_with(|c: char| c.is_ascii_digit()) {
+        format!("_{cleaned}")
     } else {
         cleaned
     }

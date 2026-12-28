@@ -2345,3 +2345,25 @@ fn a_warning_about_a_shared_session_is_shown_whole_in_a_narrow_pane() {
         "{text}"
     );
 }
+
+#[test]
+fn a_filter_with_more_terms_than_apply_says_so() {
+    let mut model = model_with(&["note"], &[vec![Cell::Text("a".into())]]);
+    let shown = |model: &Model| {
+        buffer_to_string(&render(
+            model,
+            &presentation_at(ColorDepth::TrueColor),
+            Rect::new(0, 0, 80, 20),
+        ))
+    };
+    model.result_filter = ["a"; 16].join(" ");
+    assert!(!shown(&model).contains("too long"));
+    // The last term matches nothing, and the row is still there.
+    model.result_filter.push_str(" zebra");
+    assert_eq!(model.filtered_rows().len(), 1);
+    let text = shown(&model);
+    assert!(
+        text.contains("filter too long: only 16 terms, 1024"),
+        "{text}"
+    );
+}

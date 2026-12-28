@@ -2087,6 +2087,15 @@ pub enum Message {
         /// Result.
         result: Box<Result<(), Diagnostic>>,
     },
+    /// Answer to an UNLISTEN.
+    ChannelUnsubscribed {
+        /// Which request this answers, so a late answer is discarded.
+        request: u64,
+        /// Channel name.
+        channel: String,
+        /// Result.
+        result: Box<Result<(), Diagnostic>>,
+    },
     /// Query performance telemetry loaded from pg_stat_statements.
     QueryPerformanceLoaded {
         /// Which request this answers, so a late answer is discarded.
@@ -2197,6 +2206,8 @@ pub enum Message {
         request: u64,
         /// All that the session holds, and how many it dropped before those.
         notifications: crate::ops::TakenNotifications,
+        /// The channels it listens on, or `None` when the server did not say.
+        channels: Option<Vec<String>>,
     },
     /// Query benchmark statistics loaded for Baseline (A) or Candidate (B).
     QueryBenchLoaded {
