@@ -181,6 +181,7 @@ fn apply_is_ordered_ledgered_and_idempotent() {
         .expect("verify");
     assert_eq!(code(&verify), 0, "{}", stderr(&verify));
     assert!(stdout(&verify).contains("matches 2 file(s)"));
+    cleanup(&uri, &dir);
 }
 
 #[test]
@@ -258,6 +259,7 @@ fn an_edited_applied_migration_is_refused_before_any_write() {
         .output()
         .expect("beta probe");
     assert_eq!(stdout(&beta), "to_regclass\n\n", "no migration ran");
+    cleanup(&uri, &dir);
 }
 
 #[test]
@@ -315,6 +317,7 @@ fn a_failed_migration_rolls_back_and_leaves_no_ledger_row() {
         .output()
         .expect("ledger probe");
     assert_eq!(stdout(&ledger), "count\n0\n");
+    cleanup(&uri, &dir);
 }
 
 #[test]
@@ -380,6 +383,7 @@ fn dry_run_and_transaction_control_never_write() {
         .output()
         .expect("alpha probe");
     assert_eq!(stdout(&alpha), "to_regclass\n\n");
+    cleanup(&uri, &dir);
 }
 
 /// One value from the server, read outside the migration runner.
