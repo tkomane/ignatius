@@ -20391,6 +20391,7 @@ fn cluster_config_overlay_filters_tabs_and_inserts_reviewed_ddl() {
         truncated_extensions: false,
         truncated_tablespaces: false,
         truncated_fdws: false,
+        truncated_foreign_servers: false,
         hba_access_restricted: false,
     };
     let _ = update(

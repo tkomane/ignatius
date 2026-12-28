@@ -9064,6 +9064,7 @@ fn filter_cluster_report(
         truncated_extensions: include(ClusterSection::Extensions) && report.truncated_extensions,
         truncated_tablespaces: include(ClusterSection::Tablespaces) && report.truncated_tablespaces,
         truncated_fdws: include(ClusterSection::Fdw) && report.truncated_fdws,
+        truncated_foreign_servers: include(ClusterSection::Fdw) && report.truncated_foreign_servers,
         hba_access_restricted: include(ClusterSection::Hba) && report.hba_access_restricted,
     }
 }

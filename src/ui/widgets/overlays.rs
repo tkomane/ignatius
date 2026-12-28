@@ -10054,6 +10054,7 @@ fn render_cluster_config_frame(
             || report.truncated_extensions
             || report.truncated_tablespaces
             || report.truncated_fdws
+            || report.truncated_foreign_servers
         {
             notices.push("results truncated at catalog bound");
         }

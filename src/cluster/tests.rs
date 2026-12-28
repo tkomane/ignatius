@@ -694,3 +694,45 @@ fn a_setting_that_is_a_list_keeps_its_items_apart() {
             .ends_with("\nALTER SYSTEM RESET \"shared_preload_libraries\";")
     );
 }
+
+#[test]
+fn bounded_truncates_foreign_servers_and_discloses_in_text_and_json() {
+    let servers = (0..=MAX_FOREIGN_SERVERS)
+        .map(|i| ForeignServerEntry {
+            name: format!("srv_{i:04}"),
+            owner: "postgres".to_owned(),
+            server_type: Some("postgres".to_owned()),
+            server_version: None,
+            options: Vec::new(),
+        })
+        .collect();
+    let bounded = ClusterReport {
+        fdws: vec![FdwEntry {
+            name: "postgres_fdw".to_owned(),
+            owner: "postgres".to_owned(),
+            handler: None,
+            validator: None,
+            servers,
+        }],
+        ..ClusterReport::empty()
+    }
+    .bounded();
+
+    assert!(bounded.truncated_foreign_servers);
+    assert_eq!(bounded.fdws[0].servers.len(), MAX_FOREIGN_SERVERS);
+
+    let table = bounded.render_table(ClusterSection::All, false, None);
+    assert!(
+        table.contains(&format!("servers={MAX_FOREIGN_SERVERS}, truncated)")),
+        "{table}"
+    );
+    assert!(
+        table.contains(&format!(
+            "-- Foreign Servers ({MAX_FOREIGN_SERVERS}, truncated) --"
+        )),
+        "{table}"
+    );
+
+    let json: serde_json::Value = serde_json::from_str(&bounded.render_json()).expect("valid json");
+    assert_eq!(json["truncated_foreign_servers"], true);
+}
