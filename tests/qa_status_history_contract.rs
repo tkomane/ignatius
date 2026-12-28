@@ -495,13 +495,17 @@ fn the_page_names_the_version_and_the_open_tasks() {
 }
 
 /// Faults that the page listed and that are repaired, each as the whole sentence that
-/// stood there. The commands themselves are held by `qa_streaming_and_stops_contract.rs`.
-const REPAIRED: [&str; 4] = [
+/// stood there, or as its first part where the rest is still open. What was repaired is
+/// held by `qa_streaming_and_stops_contract.rs` and `qa_silent_keys_contract.rs`.
+const REPAIRED: [&str; 7] = [
     "`listen` shows nothing until the wait ends, and keeps only the newest 500 notifications \
      without saying that it dropped older ones.",
     "A wrong `--output` path is noticed only at the end, and what arrived is then lost.",
     "`export` to standard output holds the whole result in memory.",
     "`Ctrl+C` during `restore-drill` can leave the scratch database behind.",
+    "`Ctrl+K d` with nothing selected does nothing and does not say why.",
+    "The same was found for `y`, `n` and `:`.",
+    "At 80x24 the key guide does not say that it has more keys",
 ];
 
 /// The repaired faults that a text still states, wherever its lines break.
@@ -513,8 +517,8 @@ fn repaired_faults(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Who reads that a command loses notifications or leaves a database behind works around
-/// it, or repairs it a second time. A merge that keeps both sides brings such a line back.
+/// Who reads that a command loses notifications or that a key is silent works around it,
+/// or repairs it a second time. A merge that keeps both sides brings such a line back.
 /// Only the old sentences are refused, so a gap can go, and a new one can come.
 #[test]
 fn the_page_states_no_fault_that_is_repaired() {

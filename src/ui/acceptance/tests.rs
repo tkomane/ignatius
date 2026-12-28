@@ -773,6 +773,8 @@ fn reference_journeys_j1_through_j8_preserve_safety_recovery_and_visual_cues() {
         error: None,
         transaction: TransactionState::Autocommit,
     });
+    // A finished query takes the error of the one before off the screen.
+    model.error = None;
     model.focus = Focus::Results;
     model.result_grid.reset_view();
     assert_eq!(model.filtered_rows().len(), 3, "J3: 3 initial rows");
