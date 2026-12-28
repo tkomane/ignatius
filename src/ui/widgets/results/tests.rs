@@ -2490,3 +2490,76 @@ fn a_filter_with_more_terms_than_apply_says_so() {
         "{text}"
     );
 }
+
+#[test]
+fn qa_quick_stats_bar_and_gutter_handle_narrow_widths_and_scrollbar_edges() {
+    let mut set = ResultSet::new(vec!["id".to_owned(), "amount_cents".to_owned()], 200);
+    for i in 1..=105 {
+        assert!(set.push(vec![
+            Cell::Text(i.to_string()),
+            Cell::Text((i * 1_000).to_string()),
+        ]));
+    }
+    let mut model = Model::new(200);
+    model.sidebar_visible = false;
+    model.focus = Focus::Results;
+    model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(1),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(105),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    let pres = presentation_at(ColorDepth::TrueColor);
+
+    // 105 rows => 3 digits => gutter = 4 at wide widths, base = 3 when narrow.
+    assert_eq!(super::grid_gutter(model.visible_result().unwrap(), 80), 4);
+    assert_eq!(super::grid_gutter(model.visible_result().unwrap(), 20), 3);
+
+    // Hit testing matches column headers even when the vertical scrollbar consumes 1 column.
+    let area = Rect::new(0, 0, 48, 12);
+    let buf = render(&model, &pres, area);
+    let header_y = (1..area.height)
+        .find(|&y| {
+            let line: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            line.contains('#') && line.contains("amount_cents")
+        })
+        .expect("header row");
+    let header_line: String = (0..area.width)
+        .map(|x| buf[(x, header_y)].symbol())
+        .collect();
+    assert_eq!(buf[(1, header_y)].symbol(), " ", "{header_line:?}");
+    let amount_col = header_line[..header_line.find("amount_cents").expect("amount_cents")]
+        .chars()
+        .count() as u16;
+    assert_eq!(
+        crate::ui::widgets::results_region(&model, area, amount_col, header_y),
+        Some(crate::ui::widgets::Region::ResultsHeaderCell { column: 1 })
+    );
+
+    // Very narrow quick-stats bar drops whole segments without ellipsis or mid-number cut.
+    let narrow_rows: Vec<Vec<Cell>> = (1..=14)
+        .map(|i| vec![Cell::Text((i * 1_000).to_string())])
+        .collect();
+    let mut narrow_model = model_with(&["amount_cents"], &narrow_rows);
+    narrow_model.selected_column = 0;
+    for width in [30u16, 44, 60, 74] {
+        let rendered = buffer_to_string(&render(&narrow_model, &pres, Rect::new(0, 0, width, 14)));
+        let stats_line = rendered
+            .lines()
+            .find(|line| line.contains("amount_cents:"))
+            .expect("quick stats line");
+        assert!(!stats_line.contains("..."), "width={width}: {stats_line}");
+        assert!(
+            !stats_line.contains('\u{2026}'),
+            "width={width}: {stats_line}"
+        );
+    }
+}

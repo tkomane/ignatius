@@ -528,3 +528,46 @@ fn rows_cache_remains_send_sync_and_never_serves_stale_direct_mutations() {
     tree.expand_schema(&[0]);
     assert!(tree.rows().iter().any(|r| r.label == "tables (2)"));
 }
+
+#[test]
+fn qa_rows_cache_invalidates_on_every_direct_metadata_and_readability_mutation() {
+    let mut tree = loaded_tree();
+    tree.expand_schema(&[0]);
+    assert!(tree.rows()[0].detail.is_none());
+
+    // Flipping schema usability updates row detail immediately.
+    if let NodeKind::Schema(summary) = &mut tree.roots[0].kind {
+        summary.usable = false;
+    }
+    assert_eq!(tree.rows()[0].detail.as_deref(), Some("no permission"));
+
+    // Updating group count and filtering across the plural/count boundary invalidates cache.
+    tree.roots[0].children = vec![Node::new(NodeKind::Group {
+        schema: "public".to_owned(),
+        kind: ObjectKind::Table,
+        count: 12,
+    })];
+    tree.roots[0].children[0].children = vec![Node::new(NodeKind::Object(object(
+        "public", "orders", true,
+    )))];
+    tree.filter = "s (1".to_owned();
+    assert_eq!(tree.rows().len(), 2);
+    assert_eq!(tree.rows()[1].label, "tables (12)");
+    if let NodeKind::Group { count, .. } = &mut tree.roots[0].children[0].kind {
+        *count = 13;
+    }
+    assert_eq!(tree.rows()[1].label, "tables (13)");
+
+    // Clearing filter and flipping object readability refreshes detail immediately.
+    tree.filter.clear();
+    tree.roots[0].children[0].expanded = true;
+    assert_eq!(tree.rows()[2].detail, None);
+    if let NodeKind::Object(obj) = &mut tree.roots[0].children[0].children[0].kind {
+        obj.readable = false;
+    }
+    assert_eq!(tree.rows()[2].detail.as_deref(), Some("not readable"));
+
+    // Non-ASCII filter never panics in byte-window matching and clears cleanly.
+    tree.filter = "é".to_owned();
+    assert!(tree.rows().is_empty());
+}

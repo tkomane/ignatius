@@ -641,3 +641,27 @@ fn schwartzian_text_sort_matches_unicode_and_ascii_folding_including_kelvin_sign
     let desc = state.sort_rows(&(0..7).collect::<Vec<_>>(), &result);
     assert_eq!(desc, vec![4, 0, 2, 1, 3, 5, 6]);
 }
+
+#[test]
+fn qa_schwartzian_sort_preserves_tie_breakers_mixed_types_and_null_last_in_both_directions() {
+    let mut result = ResultSet::new(vec!["v".into()], 20);
+    result.push(vec![Cell::Text("10".into())]);
+    result.push(vec![Cell::Null]);
+    result.push(vec![Cell::Text("2".into())]);
+    result.push(vec![Cell::Text("abc".into())]);
+    result.push(vec![Cell::Text("ABC".into())]);
+    result.push(vec![Cell::Text("".into())]);
+    result.push(vec![Cell::Null]);
+    result.push(vec![Cell::Text("2.0".into())]);
+
+    let mut state = ResultGridState::new();
+    state.toggle_sort(0);
+    let asc = state.sort_rows(&(0..8).collect::<Vec<_>>(), &result);
+    // Empty first, then numbers (2/2.0 tied by source index, then 10), then text (ABC < abc), then NULLs in index order.
+    assert_eq!(asc, vec![5, 2, 7, 0, 4, 3, 1, 6]);
+
+    state.toggle_sort(0);
+    let desc = state.sort_rows(&(0..8).collect::<Vec<_>>(), &result);
+    // Reversed non-NULL values, NULLs remain last in stable source-index order.
+    assert_eq!(desc, vec![3, 4, 0, 2, 7, 5, 1, 6]);
+}
