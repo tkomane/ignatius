@@ -441,7 +441,17 @@ fn trying_a_destination_leaves_no_trace_and_never_makes_its_folders() {
     for path in ["out", "reports/out", "new/deep/out", "new/../reports/out"] {
         Export::check_writable(&root.path().join(path), false).expect(path);
     }
-    for path in ["file/out", "file/deep/out"] {
+    let long = format!("new/{}", "n".repeat(300));
+    let long_folder = format!("{}/out", "n".repeat(300));
+    for path in [
+        "file/out",
+        "file/deep/out",
+        "new/",
+        "new/.",
+        "reports/",
+        long.as_str(),
+        long_folder.as_str(),
+    ] {
         let refused = Export::check_writable(&root.path().join(path), false);
         assert_eq!(refused.expect_err(path).kind, DiagnosticKind::Usage);
     }
