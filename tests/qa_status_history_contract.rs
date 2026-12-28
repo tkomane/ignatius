@@ -494,6 +494,44 @@ fn the_page_names_the_version_and_the_open_tasks() {
     assert_eq!(listed, open, "the page and the task files disagree");
 }
 
+/// Faults that the page listed and that are repaired, each as the whole sentence that
+/// stood there. The commands themselves are held by `qa_streaming_and_stops_contract.rs`.
+const REPAIRED: [&str; 4] = [
+    "`listen` shows nothing until the wait ends, and keeps only the newest 500 notifications \
+     without saying that it dropped older ones.",
+    "A wrong `--output` path is noticed only at the end, and what arrived is then lost.",
+    "`export` to standard output holds the whole result in memory.",
+    "`Ctrl+C` during `restore-drill` can leave the scratch database behind.",
+];
+
+/// The repaired faults that a text still states, wherever its lines break.
+fn repaired_faults(text: &str) -> Vec<&'static str> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    REPAIRED
+        .into_iter()
+        .filter(|fault| text.contains(fault))
+        .collect()
+}
+
+/// Who reads that a command loses notifications or leaves a database behind works around
+/// it, or repairs it a second time. A merge that keeps both sides brings such a line back.
+/// Only the old sentences are refused, so a gap can go, and a new one can come.
+#[test]
+fn the_page_states_no_fault_that_is_repaired() {
+    assert_eq!(repaired_faults(&read(PAGE)), Vec::<&str>::new());
+
+    let wrapped = "- `export` to standard output holds the whole\n  result in memory. More.\n";
+    assert_eq!(repaired_faults(wrapped), [REPAIRED[2]]);
+    for honest in [
+        "- `Ctrl+C` during `restore-drill` can leave the scratch database behind when the\n  \
+         server is lost.\n",
+        "- The Pub/Sub screen keeps only the newest 500 notifications without saying that it\n  \
+         dropped older ones.\n",
+    ] {
+        assert_eq!(repaired_faults(honest), Vec::<&str>::new(), "{honest}");
+    }
+}
+
 /// An agent reads only one or two of these files, so each has to send an entry to the
 /// same place, and none may still send it to the page.
 #[test]
