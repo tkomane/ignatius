@@ -7945,7 +7945,10 @@ fn unavailable_palette_searches_explain_their_prerequisite() {
         palette.push(ch);
     }
     let entry = palette.selected_entry().expect("inspect explanation");
-    assert!(entry.detail.contains("retained result rows"), "{entry:?}");
+    assert!(
+        entry.detail.contains("run a query that returns rows"),
+        "{entry:?}"
+    );
 }
 
 #[test]
@@ -8296,8 +8299,7 @@ fn result_grid_controls_are_safe_without_rows_or_without_results_focus() {
     assert!(model.palette.is_none());
     assert!(
         model
-            .result_grid
-            .note
+            .buffer_notice
             .as_deref()
             .is_some_and(|note| note.contains("Run a query"))
     );
@@ -13411,7 +13413,7 @@ fn schema_diagram_requires_usable_connection_or_catalog() {
         "diagram overlay remains closed"
     );
     assert!(
-        model.schema_diagram_notice.is_some(),
+        model.buffer_notice.is_some(),
         "guidance notice informs the operator"
     );
 }

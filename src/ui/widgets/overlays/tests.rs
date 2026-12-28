@@ -2205,6 +2205,7 @@ fn unified_modal_chrome_styles_titles_tables_chords_bench_deltas_and_review_rail
     render_chords(
         &crate::ui::keymap::Keymap::new(),
         &pres,
+        0,
         chord_area,
         &mut chord_buf,
     );
