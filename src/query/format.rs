@@ -199,6 +199,12 @@ impl Token {
 /// instead of consuming a whole narrow terminal with spaces.
 const MAX_INDENT: usize = 40;
 
+/// Pre-allocated spaces matching [`MAX_INDENT`] so indentation never allocates.
+const INDENT_SPACES: &str = "                                        ";
+
+/// Longest SQL keyword recognised by the formatter (`"intersect"`, `"returning"`).
+const MAX_KEYWORD_LEN: usize = 9;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Clause {
     None,
@@ -356,31 +362,41 @@ impl<'a> Renderer<'a> {
 
     fn render_atom(&mut self, token: Token) {
         let text = token.text(self.source);
-        let lower = text.to_ascii_lowercase();
-        let is_major = major_clause(&lower).is_some();
+        let mut lower_buf = [0u8; MAX_KEYWORD_LEN];
+        let lower = if token.kind == TokenKind::Word {
+            lower_keyword(text, &mut lower_buf)
+        } else {
+            None
+        };
+        let clause = lower.and_then(major_clause);
+        let is_major = clause.is_some();
         let in_query = self.in_query_context();
 
-        if is_major && in_query && self.should_break_before_major(&lower) {
-            self.newline_to(self.query_indent());
-        } else if is_boolean_word(&lower)
-            && self.clause.boolean_predicate()
-            && !self.between_pending
-            && self.line_started
-        {
-            self.newline_to(self.continuation_indent());
+        if let Some(word) = lower {
+            if is_major && in_query && self.should_break_before_major(word) {
+                self.newline_to(self.query_indent());
+            } else if is_boolean_word(word)
+                && self.clause.boolean_predicate()
+                && !self.between_pending
+                && self.line_started
+            {
+                self.newline_to(self.continuation_indent());
+            }
         }
 
         let space_before = self.needs_space_before(token.kind, text);
         self.write_spaced(token, self.indent(), space_before);
         self.map_inside_or_after(token);
 
-        if lower == "between" {
-            self.between_pending = true;
-        } else if (lower == "and" && self.between_pending) || is_major || lower == "or" {
-            self.between_pending = false;
+        if let Some(word) = lower {
+            if word == "between" {
+                self.between_pending = true;
+            } else if (word == "and" && self.between_pending) || is_major || word == "or" {
+                self.between_pending = false;
+            }
         }
-        if let Some(clause) = major_clause(&lower)
-            && (!is_major || in_query)
+        if let Some(clause) = clause
+            && in_query
         {
             self.clause = clause;
         }
@@ -408,12 +424,15 @@ impl<'a> Renderer<'a> {
         let query = self
             .tokens
             .get(index + 1)
-            .map(|next| next.text(self.source).to_ascii_lowercase())
+            .filter(|next| next.kind == TokenKind::Word)
             .is_some_and(|next| {
-                matches!(
-                    next.as_str(),
-                    "select" | "with" | "values" | "insert" | "update" | "delete"
-                )
+                let mut buf = [0u8; MAX_KEYWORD_LEN];
+                lower_keyword(next.text(self.source), &mut buf).is_some_and(|word| {
+                    matches!(
+                        word,
+                        "select" | "with" | "values" | "insert" | "update" | "delete"
+                    )
+                })
             });
         let space_before = self.needs_space_before_paren();
         self.write_spaced(token, self.indent(), space_before);
@@ -534,9 +553,9 @@ impl<'a> Renderer<'a> {
             return false;
         }
         if word == "join"
-            && self
-                .previous
-                .is_some_and(|previous| is_join_modifier(previous.text(self.source)))
+            && self.previous.is_some_and(|previous| {
+                previous.kind == TokenKind::Word && is_join_modifier(previous.text(self.source))
+            })
         {
             return false;
         }
@@ -586,22 +605,25 @@ impl<'a> Renderer<'a> {
         if previous.kind != TokenKind::Word {
             return false;
         }
-        matches!(
-            text.to_ascii_lowercase().as_str(),
-            "in" | "exists"
-                | "from"
-                | "where"
-                | "values"
-                | "returning"
-                | "select"
-                | "not"
-                | "join"
-                | "left"
-                | "right"
-                | "full"
-                | "inner"
-                | "cross"
-        )
+        let mut buf = [0u8; MAX_KEYWORD_LEN];
+        lower_keyword(text, &mut buf).is_some_and(|word| {
+            matches!(
+                word,
+                "in" | "exists"
+                    | "from"
+                    | "where"
+                    | "values"
+                    | "returning"
+                    | "select"
+                    | "not"
+                    | "join"
+                    | "left"
+                    | "right"
+                    | "full"
+                    | "inner"
+                    | "cross"
+            )
+        })
     }
 
     fn write_raw(&mut self, token: Token, indent: usize) {
@@ -622,7 +644,7 @@ impl<'a> Renderer<'a> {
     fn ensure_line(&mut self, indent: usize) {
         if !self.line_started {
             let indent = self.pending_indent.take().unwrap_or(indent).min(MAX_INDENT);
-            self.output.push_str(&" ".repeat(indent));
+            self.output.push_str(&INDENT_SPACES[..indent]);
             self.line_started = true;
         }
     }
@@ -766,15 +788,28 @@ fn major_clause(word: &str) -> Option<Clause> {
     })
 }
 
+fn lower_keyword<'a>(word: &str, buf: &'a mut [u8; MAX_KEYWORD_LEN]) -> Option<&'a str> {
+    let bytes = word.as_bytes();
+    if bytes.len() > MAX_KEYWORD_LEN {
+        return None;
+    }
+    for (slot, &byte) in buf.iter_mut().zip(bytes) {
+        if !byte.is_ascii() {
+            return None;
+        }
+        *slot = byte.to_ascii_lowercase();
+    }
+    std::str::from_utf8(&buf[..bytes.len()]).ok()
+}
+
 fn is_boolean_word(word: &str) -> bool {
     matches!(word, "and" | "or")
 }
 
 fn is_join_modifier(word: &str) -> bool {
-    matches!(
-        word.to_ascii_lowercase().as_str(),
-        "left" | "right" | "full" | "inner" | "cross"
-    )
+    let mut buf = [0u8; MAX_KEYWORD_LEN];
+    lower_keyword(word, &mut buf)
+        .is_some_and(|lower| matches!(lower, "left" | "right" | "full" | "inner" | "cross"))
 }
 
 fn is_operator_text(text: &str) -> bool {
@@ -819,31 +854,33 @@ fn is_tight_operator(text: &str) -> bool {
 fn is_unary_operator(text: &str, previous: Option<&str>) -> bool {
     matches!(text, "+" | "-" | "~")
         && previous.is_none_or(|previous| {
-            let previous = previous.to_ascii_lowercase();
-            matches!(
-                previous.as_str(),
-                "(" | "["
-                    | ","
-                    | "="
-                    | "+"
-                    | "-"
-                    | "*"
-                    | "/"
-                    | "%"
-                    | "and"
-                    | "or"
-                    | "not"
-                    | "select"
-                    | "where"
-                    | "having"
-                    | "on"
-                    | "when"
-                    | "then"
-                    | "else"
-                    | "returning"
-                    | "values"
-                    | "set"
-            )
+            let mut buf = [0u8; MAX_KEYWORD_LEN];
+            lower_keyword(previous, &mut buf).is_some_and(|previous| {
+                matches!(
+                    previous,
+                    "(" | "["
+                        | ","
+                        | "="
+                        | "+"
+                        | "-"
+                        | "*"
+                        | "/"
+                        | "%"
+                        | "and"
+                        | "or"
+                        | "not"
+                        | "select"
+                        | "where"
+                        | "having"
+                        | "on"
+                        | "when"
+                        | "then"
+                        | "else"
+                        | "returning"
+                        | "values"
+                        | "set"
+                )
+            })
         })
 }
 
