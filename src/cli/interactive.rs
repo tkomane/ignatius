@@ -1451,17 +1451,17 @@ async fn event_loop(
                         tx.clone(),
                         reader(&session, &metadata),
                         request,
-                        0,
                         Arc::clone(&connection_generation),
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
                 }
                 Effect::ClearNotifications { request, received } => {
+                    let slot = reader(&session, &metadata);
+                    forget_notifications(&slot, received).await;
                     spawn_poll_notifications(
                         tx.clone(),
-                        reader(&session, &metadata),
+                        slot,
                         request,
-                        received,
                         Arc::clone(&connection_generation),
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
@@ -3923,13 +3923,22 @@ fn spawn_dispatch_notification(
     });
 }
 
-/// Reads the notifications that the session holds, after it forgot the first
-/// `forget` of them.
+/// Forgets the first `received` notifications that the session holds. The event
+/// loop waits for this, because a read that overtook it would show them again.
+async fn forget_notifications(
+    slot: &tokio::sync::RwLock<Option<Arc<InstalledSession>>>,
+    received: u64,
+) {
+    if let Some(session) = slot.read().await.as_ref() {
+        session.forget_notifications(received);
+    }
+}
+
+/// Reads the notifications that the session holds.
 fn spawn_poll_notifications(
     tx: mpsc::UnboundedSender<Message>,
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
-    forget: u64,
     generation: Arc<std::sync::atomic::AtomicU64>,
     request_generation: u64,
 ) {
@@ -3941,7 +3950,6 @@ fn spawn_poll_notifications(
         let Some(session) = opened else {
             return;
         };
-        session.forget_notifications(forget);
         // Asked first: the server delivers what is waiting before it answers.
         let channels = session.listening_channels().await;
         let notifications = session.notifications().await;

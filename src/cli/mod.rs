@@ -8115,10 +8115,11 @@ fn run_migrate(
                     } else {
                         writeln!(out, "APPLIED  VERSION  NAME  MS").map_err(io_diagnostic)?;
                         for applied in &report.applied {
+                            let name = crate::query::sanitize_for_display(&applied.name);
                             writeln!(
                                 out,
-                                "{:<7} {:<8} {:<20} {}",
-                                "yes", applied.version, applied.name, applied.execution_ms
+                                "{:<7} {:<8} {name:<20} {}",
+                                "yes", applied.version, applied.execution_ms
                             )
                             .map_err(io_diagnostic)?;
                         }

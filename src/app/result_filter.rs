@@ -570,16 +570,16 @@ fn ilike(column: &str, pattern: &str) -> String {
 }
 
 /// Both sides of a comparison that ignores case, as the filter on screen does. A
-/// value without letters is compared as it is, and so is `t` or `f`, which is how
-/// the grid shows a boolean: its text in SQL is `true` or `false`.
+/// value without letters is compared as it is. `concat` gives the text that the
+/// grid shows, where a cast to `text` does not: `t` for a boolean, an address
+/// without `/128`, and the spaces at the end of a `char(n)`.
 fn any_case(column: &str, value: &str) -> (String, String) {
     let literal = quote_literal(value);
-    let cased = value.chars().any(|c| c.is_lowercase() || c.is_uppercase());
-    if !cased || value.eq_ignore_ascii_case("t") || value.eq_ignore_ascii_case("f") {
+    if !value.chars().any(|c| c.is_lowercase() || c.is_uppercase()) {
         return (column.to_owned(), literal);
     }
     (
-        format!("lower({column}::text)"),
+        format!("lower(concat({column}))"),
         format!("lower({literal})"),
     )
 }

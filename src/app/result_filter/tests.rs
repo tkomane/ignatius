@@ -219,7 +219,7 @@ fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_i
     assert_eq!(
         sql,
         concat!(
-            "WHERE lower(\"status\"::text) = lower('Paid') ",
+            "WHERE lower(concat(\"status\")) = lower('Paid') ",
             "AND \"amount\" > 100 ",
             "AND \"amount\" BETWEEN 10 AND 50 ",
             "AND \"note\" IS NULL ",
@@ -245,7 +245,7 @@ fn build_filter_where_clause_compiles_structured_operators_and_refuses_invalid_i
     assert_eq!(
         distinct,
         concat!(
-            "WHERE lower(\"status\"::text) IS DISTINCT FROM lower('Failed') ",
+            "WHERE lower(concat(\"status\")) IS DISTINCT FROM lower('Failed') ",
             "AND \"note\" IS NOT NULL ",
             "AND \"user name\"::text ILIKE '%end' ESCAPE E'\\\\' ",
             "AND \"status\"::text = ''"
@@ -288,7 +288,7 @@ fn build_filter_where_clause_refuses_unknown_columns_truncation_wide_any_and_nul
     // Explicit column predicate still succeeds even when table has > 64 columns.
     assert_eq!(
         build_filter_where_clause("c0:=ok", &wide_cols).unwrap(),
-        "WHERE lower(\"c0\"::text) = lower('ok')"
+        "WHERE lower(concat(\"c0\")) = lower('ok')"
     );
 }
 
@@ -298,9 +298,8 @@ fn an_exact_term_ignores_case_in_sql_as_it_does_on_screen() {
     let sql = |filter: &str| build_filter_where_clause(filter, &cols).expect("SQL");
     assert_eq!(
         sql("state:!=Open"),
-        "WHERE lower(\"state\"::text) IS DISTINCT FROM lower('Open')"
+        "WHERE lower(concat(\"state\")) IS DISTINCT FROM lower('Open')"
     );
-    // Nothing to fold, and the text that the grid shows for a boolean.
+    // Nothing to fold.
     assert_eq!(sql("id:=7"), "WHERE \"id\" = '7'");
-    assert_eq!(sql("state:=t"), "WHERE \"state\" = 't'");
 }

@@ -1148,6 +1148,7 @@ fn a_statement_is_judged_to_its_end_and_not_by_its_first_line() {
         "WITH gone AS (\n  DELETE FROM t\n  WHERE id = 2 RETURNING id\n) SELECT 1;",
         "INSERT INTO t VALUES (1) ON CONFLICT (id) DO\nUPDATE SET a = 1;",
         "EXECUTE format('SELECT %I', c)\n  USING x;",
+        "IF a THEN b := 1; EXECUTE format('SELECT %I', c) USING x; END IF;",
     ] {
         assert_eq!(findings_of(whole, &[]), [], "{whole}");
     }

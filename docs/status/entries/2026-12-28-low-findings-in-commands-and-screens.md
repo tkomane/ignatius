@@ -14,15 +14,17 @@
   `?search_path=Sales`, `--search-path` and a profile meant `"Sales"`. All of them follow
   the server now. A profile that relied on the old reading needs quotes.
 - **`.pgpass`**: psql 18.7 signs in with a password that ends in a space. So does Ignatius.
-- **Pub/sub**: the list of channels comes from `pg_listening_channels()`.
+- **Pub/sub**: the list of channels comes from `pg_listening_channels()`. What `c` clears is
+  gone before the next key is handled, so an `r` right after it cannot show it again.
 - **This closes** two open points of the
   [entry on numbers, names and limits](2026-12-28-numbers-names-and-limits.md): the grants
   that a plain role sees, and the channels that are still listened to.
 - **Still open**, without harm to data:
   - Row jump reads `1,2,3` as 123.
   - `ignatius browse --table 'a"b"'` joins the parts instead of refusing them.
-  - Drafts from a results filter compare `t` and `f` with regard to case, because the grid
-    shows a boolean that way.
+  - A draft from a results filter compares a value without letters as its type does: `1`
+    also finds `1.0`, which the filter does not. For `json` and `point` PostgreSQL refuses
+    such a comparison.
   - The size of a log is checked only when Ignatius starts. The page on logs says so now.
   - The verdict of a plan comparison does not count a spill on an added node by itself. The
     total of temporary blocks decides.

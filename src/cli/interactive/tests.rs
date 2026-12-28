@@ -3613,3 +3613,49 @@ fn a_value_typed_in_the_routine_runner_reaches_the_routine() {
         std::panic::resume_unwind(panic);
     }
 }
+
+/// `c` and then `r` are two effects of the event loop. What `c` cleared has to be
+/// gone before the loop comes to `r`, not once some task gets its turn.
+#[test]
+fn notice_that_c_cleared_is_gone_before_the_next_key_is_handled() {
+    let Some((runtime, opened)) = runtime_fixture(false) else {
+        return;
+    };
+    let installed = notice_installed(opened);
+    let slot = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&installed))));
+    runtime.block_on(async {
+        installed.listen_channel("events").await.unwrap();
+        for payload in ["read", "arrived since"] {
+            installed
+                .notify_channel("events", Some(payload))
+                .await
+                .unwrap();
+        }
+        // The server delivers what is waiting before it answers this.
+        assert_eq!(
+            installed.listening_channels().await,
+            Some(vec!["events".to_owned()])
+        );
+        assert_eq!(installed.notifications().await.received(), 2);
+
+        forget_notifications(&slot, 1).await;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let generation = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        assert_eq!(installed.notifications().await.received(), 1);
+        spawn_poll_notifications(tx, slot, 7, generation, 1);
+        let Some(Message::ForConnection { message, .. }) = rx.recv().await else {
+            panic!("the read is answered");
+        };
+        let Message::NotificationsPolled {
+            request: 7,
+            notifications,
+            channels: Some(channels),
+        } = *message
+        else {
+            panic!("{message:?}");
+        };
+        assert_eq!(notifications.events[0].payload, "arrived since");
+        assert_eq!(notifications.received(), 1);
+        assert_eq!(channels, ["events"]);
+    });
+}

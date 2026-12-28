@@ -27263,7 +27263,7 @@ fn results_filter_sql_order_by_literal_and_stats_copy_execute_safely() {
     assert!(update(&mut model, Message::Action(Action::InsertFilterWhereClause)).is_empty());
     assert_eq!(
         model.editor.text(),
-        "SELECT * FROM orders WHERE lower(\"status\"::text) = lower('Paid') AND \"amount\" > 100"
+        "SELECT * FROM orders WHERE lower(concat(\"status\")) = lower('Paid') AND \"amount\" > 100"
     );
     assert_eq!(model.buffers.active_editor().text(), model.editor.text());
     model.focus = Focus::Editor;

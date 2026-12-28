@@ -1011,8 +1011,8 @@ pub fn static_inspect_routine_source(routine: &RoutineSignature) -> Vec<ProfileF
         line_start += line.len();
 
         // 1. Detect dynamic SQL without USING or quote_ident/quote_literal
-        if trimmed.to_uppercase().contains("EXECUTE ")
-            && !has_top_level_word(statement, "USING")
+        if let Some(execute) = trimmed.to_ascii_uppercase().find("EXECUTE ")
+            && !has_top_level_word(&statement[execute..], "USING")
             && (trimmed.contains("||") || trimmed.contains("format("))
         {
             findings.push(ProfileFinding {
