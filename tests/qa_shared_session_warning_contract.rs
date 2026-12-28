@@ -9,15 +9,26 @@
 #[path = "support/pooler.rs"]
 mod pooler;
 
+use ignatius::app::{Focus, Message, Model, update};
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, resolve};
+use ignatius::diagnostics::{Diagnostic, DiagnosticKind};
 use ignatius::postgres::{Session, session};
-use ignatius::query::result::{ExecutionStatus, JobId};
+use ignatius::query::result::{
+    Execution, ExecutionStatus, JobId, NoticeReport, ResultSet, StatementResult, TransactionState,
+};
 use ignatius::query::tx::TxOperation;
+use ignatius::query::value::Cell;
+use ignatius::ui::Keymap;
+use ignatius::ui::widgets::{Region, region_at};
 use pooler::Lends;
-use std::io::Write;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SET: &str = "SET work_mem = '7MB'";
@@ -459,6 +470,9 @@ fn what_a_transaction_removes_again_is_not_warned_about() {
         "PREPARE qa_gone AS SELECT 1; DEALLOCATE qa_gone".to_owned(),
         format!("CREATE TEMP TABLE {temporary} (a int); DROP TABLE {temporary}"),
         "DECLARE qa_gone CURSOR WITH HOLD FOR SELECT 1; CLOSE qa_gone".to_owned(),
+        // The other way to write RESET.
+        format!("{SET}; SET work_mem TO DEFAULT"),
+        "SET ROLE pg_monitor; SET ROLE NONE".to_owned(),
     ] {
         let sql = format!("BEGIN; {inside}; COMMIT");
         let said = query(&shared, &sql).1;
@@ -467,4 +481,335 @@ fn what_a_transaction_removes_again_is_not_warned_about() {
         }
     }
     assert!(wrong.is_empty(), "nothing is left:\n{}", wrong.join(""));
+}
+
+/// An export can fail after a part of its SQL is certain to stay. The next client has
+/// it, so the user has to hear of it, as without `--output`.
+#[test]
+fn an_export_that_fails_still_says_what_it_left() {
+    let Some(uri) = uri_or_skip() else { return };
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut silent = Vec::new();
+    for (number, sql) in [
+        format!("{SET}; SELECT 1 AS a; SELECT 2 AS b"),
+        format!("{SET}; COMMIT; SELECT 1 / 0 AS a"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let shared = pooled(&uri, 1, Lends::Transaction);
+        let file = directory.path().join(format!("{number}.csv"));
+        let file = file.to_str().expect("a printable path");
+        let ran = ignatius(
+            &[
+                "query", &shared, "--format", "csv", "--output", file, "-c", sql,
+            ],
+            "",
+            &[],
+        );
+        let err = text(&ran.stderr);
+        assert_ne!(ran.status.code(), Some(0), "{sql}: {err}");
+        let stays = query(&shared, "SHOW work_mem").0 == "work_mem\n7MB\n";
+        // The words can say that it is not certain.
+        if stays && !err.contains("other clients") {
+            silent.push(format!("{sql}: {err}"));
+        }
+    }
+    assert!(silent.is_empty(), "no warning:\n{}", silent.join("\n"));
+}
+
+/// Statements that run a query of their own can call what leaves something.
+#[test]
+fn a_query_inside_another_statement_is_seen() {
+    let Some(uri) = uri_or_skip() else { return };
+    let shared = pooled(&uri, 1, Lends::Transaction);
+    let table = unique("filled");
+    let calls = |local: &str| {
+        let call = format!("SELECT set_config('work_mem', '7MB', {local}) AS a");
+        [
+            format!("EXPLAIN ANALYZE {call}"),
+            format!("EXPLAIN (COSTS off, ANALYZE) {call}"),
+            format!("CREATE TABLE {table} AS {call}"),
+            format!("COPY ({call}) TO '/dev/null'"),
+        ]
+    };
+    for (local, warns) in [("false", true), ("true::boolean", false)] {
+        for sql in calls(local) {
+            query(&shared, "RESET work_mem");
+            let before = query(&shared, "SHOW work_mem").0;
+            let said = query(&shared, &sql).1;
+            assert_eq!(said.contains(SAID), warns, "{sql}: {said}");
+            // And it is true.
+            let after = query(&shared, "SHOW work_mem").0;
+            assert_eq!(after != before, warns, "{sql}: {after}");
+            query(&shared, &format!("DROP TABLE IF EXISTS {table}"));
+        }
+    }
+    // Without ANALYZE nothing runs.
+    let planned = "EXPLAIN SELECT set_config('work_mem', '7MB', false)";
+    assert_eq!(query(&shared, planned).1, "");
+}
+
+/// A rollback to a savepoint brings back what was reset after it, and only that.
+#[test]
+fn a_savepoint_decides_what_the_commit_leaves() {
+    let Some(uri) = uri_or_skip() else { return };
+    let shared = pooled(&uri, 1, Lends::Transaction);
+    for (inside, value) in [
+        (
+            format!("{SET}; SAVEPOINT a; RESET work_mem; ROLLBACK TO a"),
+            Some("7MB"),
+        ),
+        (format!("SAVEPOINT a; {SET}; ROLLBACK TO a"), None),
+        (
+            format!("SAVEPOINT a; {SET}; RELEASE a; ROLLBACK AND CHAIN; SELECT 1"),
+            None,
+        ),
+        (
+            format!("{SET}; COMMIT AND CHAIN; SET work_mem = '9MB'; ROLLBACK; BEGIN"),
+            Some("7MB"),
+        ),
+    ] {
+        query(&shared, "RESET work_mem");
+        let before = query(&shared, "SHOW work_mem").0;
+        let said = query(&shared, &format!("BEGIN; {inside}; COMMIT")).1;
+        assert_eq!(said.contains(SAID), value.is_some(), "{inside}: {said}");
+        let expected = value.map_or(before, |value| format!("work_mem\n{value}\n"));
+        assert_eq!(query(&shared, "SHOW work_mem").0, expected, "{inside}");
+    }
+}
+
+/// Passes one direction on, message by message, and tells `seen` the type of each.
+fn pass_on(mut from: TcpStream, mut to: TcpStream, seen: impl Fn(u8)) {
+    loop {
+        let mut head = [0; 5];
+        if from.read_exact(&mut head).is_err() {
+            break;
+        }
+        let length = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+        let mut body = vec![0; length - 4];
+        if from.read_exact(&mut body).is_err() {
+            break;
+        }
+        seen(head[0]);
+        if to.write_all(&[&head[..], &body].concat()).is_err() {
+            break;
+        }
+    }
+    let _ = to.shutdown(Shutdown::Both);
+}
+
+/// Stands before `address` and notes, for each client that leaves, how many of its
+/// requests were not answered. `PgBouncer` closes the server session after such a one.
+fn watch_farewells(address: &str) -> (String, Arc<Mutex<Vec<usize>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
+    let here = listener.local_addr().expect("an address").to_string();
+    let farewells = Arc::new(Mutex::new(Vec::new()));
+    let (address, noted) = (address.to_owned(), Arc::clone(&farewells));
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.expect("a client");
+            let mut server = TcpStream::connect(&address).expect("the pooler");
+            // The first message has no type.
+            let mut length = [0; 4];
+            client.read_exact(&mut length).expect("a startup message");
+            let mut startup = vec![0; u32::from_be_bytes(length) as usize - 4];
+            client.read_exact(&mut startup).expect("a startup message");
+            server
+                .write_all(&[&length[..], &startup].concat())
+                .expect("start");
+            let unanswered = Arc::new(AtomicUsize::new(0));
+            let answers = (server.try_clone(), client.try_clone());
+            let (from, to) = (answers.0.expect("clone"), answers.1.expect("clone"));
+            let counted = Arc::clone(&unanswered);
+            std::thread::spawn(move || {
+                // The first ReadyForQuery ends the login, which a proxy can also refuse.
+                let logged_in = std::cell::Cell::new(false);
+                pass_on(from, to, |kind| {
+                    if kind == b'Z' && logged_in.replace(true) {
+                        // Time for a client that does not wait to leave.
+                        std::thread::sleep(Duration::from_millis(30));
+                        counted.fetch_sub(1, Ordering::SeqCst);
+                    }
+                });
+            });
+            let noted = Arc::clone(&noted);
+            std::thread::spawn(move || {
+                pass_on(client, server, |kind| {
+                    // Query and Sync.
+                    if matches!(kind, b'Q' | b'S') {
+                        unanswered.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+                // It left, with a goodbye or without one.
+                let open = unanswered.load(Ordering::SeqCst);
+                noted.lock().expect("the notes").push(open);
+            });
+        }
+    });
+    (here, farewells)
+}
+
+/// Asking the proxy must not cost it a server session.
+#[test]
+fn nobody_leaves_the_proxy_before_it_answered() {
+    let Some(uri) = uri_or_skip() else { return };
+    let (login, address, name) = parts(&uri);
+    let proxy = pooler::start(address, 1, 1, Lends::Transaction);
+    let (address, farewells) = watch_farewells(&proxy.to_string());
+    let watched = format!("{login}@{address}/{name}?sslmode=disable");
+    for sql in [SET, "SET TimeZone = 'GMT'"] {
+        let said = query(&watched, sql).1;
+        assert!(said.contains("can reach other clients"), "{sql}: {said}");
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while farewells.lock().expect("the notes").len() < 2 {
+        assert!(Instant::now() < deadline, "no client left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let left = farewells.lock().expect("the notes").clone();
+    assert!(left.iter().all(|open| *open == 0), "unanswered: {left:?}");
+}
+
+const ROWS: usize = 40;
+
+/// The workbench after a statement that left something and returned rows.
+fn workbench(size: (u16, u16)) -> Model {
+    let mut set = ResultSet::new(vec!["name".to_owned()], ROWS);
+    for row in 0..ROWS {
+        assert!(set.push(vec![Cell::Text(format!("value{row:02}"))]));
+    }
+    let mut model = Model::new(100);
+    update(&mut model, Message::Resized(size.0, size.1));
+    model.last_execution = Some(Execution {
+        notice_report: NoticeReport {
+            left_behind: Some(SAID.to_owned()),
+            ..NoticeReport::default()
+        },
+        job: JobId(1),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(ROWS as u64),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: TransactionState::Autocommit,
+    });
+    model.focus = Focus::Results;
+    model
+}
+
+/// The lines of the screen inside the Results pane, without its frame, each with the
+/// place where it starts. The pane is found by its title, as a person finds it.
+fn results_pane(model: &Model) -> Vec<(u16, u16, String)> {
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    let mut buf = Buffer::empty(area);
+    ignatius::ui::layout::render(model, &Keymap::new(), area, &mut buf);
+    let across = |from: u16, y: u16| (from..area.width).map(move |x| (x, y));
+    let is = |place: (u16, u16), signs: &[&str]| signs.contains(&buf[place].symbol());
+    let line = |from: u16, to: u16, y: u16| -> String {
+        (from..to).map(|x| buf[(x, y)].symbol()).collect()
+    };
+    let (left, top) = (0..area.height)
+        .flat_map(|y| across(0, y))
+        .find(|(x, y)| {
+            let title = || line(*x + 1, area.width, *y);
+            is((*x, *y), &["╭", "┏"])
+                && title()
+                    .split(['╭', '┏'])
+                    .next()
+                    .is_some_and(|title| title.contains("Results") || title.contains("error"))
+        })
+        .expect("the Results pane");
+    let (right, _) = across(left, top)
+        .find(|place| is(*place, &["╮", "┓"]))
+        .expect("its right side");
+    (top + 1..area.height)
+        .take_while(|y| !is((left, *y), &["╰", "┗"]))
+        .map(|y| (left + 1, y, line(left + 1, right, y)))
+        .collect()
+}
+
+fn joined(pane: &[(u16, u16, String)]) -> String {
+    let words: Vec<_> = pane
+        .iter()
+        .flat_map(|(_, _, line)| line.split_whitespace())
+        .collect();
+    words.join(" ")
+}
+
+/// The advice at the end of the warning is what helps, so it has to be readable in the
+/// narrowest supported terminal, above rows and below an error.
+#[test]
+fn the_results_pane_shows_the_whole_warning_beside_rows_and_errors() {
+    let model = workbench((80, 24));
+    assert!(joined(&results_pane(&model)).contains(SAID));
+
+    let mut expanded = workbench((80, 24));
+    expanded.expanded_row = true;
+    let shown = joined(&results_pane(&expanded));
+    assert!(shown.contains(SAID), "{shown}");
+    assert!(shown.contains("value00"), "{shown}");
+
+    let mut failed = workbench((80, 24));
+    let error = Diagnostic::new(
+        DiagnosticKind::Query,
+        "division by zero",
+        "running statement 2",
+    );
+    let execution = failed.last_execution.as_mut().expect("an execution");
+    execution.status = ExecutionStatus::Failed;
+    execution.error = Some(error.clone());
+    failed.error = Some(error);
+    let shown = joined(&results_pane(&failed));
+    assert!(shown.contains("division by zero"), "{shown}");
+    assert!(shown.contains(SAID), "{shown}");
+}
+
+/// Whatever the size, the warning takes no row from a pane that shows none otherwise,
+/// a click takes the row that is drawn there, and every row can be reached.
+#[test]
+fn the_warning_hides_no_rows_and_moves_no_click() {
+    for width in [60, 80, 100, 140] {
+        for height in 16..=40 {
+            let size = (width, height);
+            let mut without = workbench(size);
+            without
+                .last_execution
+                .as_mut()
+                .expect("an execution")
+                .notice_report
+                .left_behind = None;
+            let had_rows = joined(&results_pane(&without)).contains("value");
+
+            let mut model = workbench(size);
+            let area = Rect::new(0, 0, width, height);
+            for selected in [0, ROWS / 2, ROWS - 1] {
+                model.selected_row = selected;
+                let pane = results_pane(&model);
+                let mut drawn = Vec::new();
+                for (left, y, line) in &pane {
+                    let Some(at) = line.find("value") else {
+                        continue;
+                    };
+                    let row: usize = line[at + 5..at + 7].parse().expect("a row number");
+                    let x = left + u16::try_from(line[..at].chars().count()).expect("a column");
+                    assert_eq!(
+                        region_at(&model, area, x, *y),
+                        Some(Region::ResultsCell { row, column: 0 }),
+                        "{size:?}: {line}"
+                    );
+                    drawn.push(row);
+                }
+                assert_eq!(!drawn.is_empty(), had_rows, "{size:?}: {pane:?}");
+                assert!(
+                    drawn.is_empty() || drawn.contains(&selected),
+                    "{size:?}: row {selected} is not among {drawn:?}"
+                );
+            }
+        }
+    }
 }
