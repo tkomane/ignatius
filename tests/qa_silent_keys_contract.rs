@@ -816,10 +816,19 @@ fn a_refused_paste_is_said_and_stays_until_there_is_a_newer_answer() {
 }
 
 /// The size keys move the border of the sidebar or of the editor, also while Results has
-/// the focus. "This pane" is the focused pane, so the words have to be true of that one.
+/// the focus. The words at the limit name a pane, and have to be true of that one.
 #[test]
-fn a_size_key_at_its_limit_tells_the_truth_about_the_focused_pane() {
-    let mut wrong = Vec::new();
+fn a_size_key_at_its_limit_tells_the_truth_about_the_pane_it_names() {
+    let extent = |shown: &str, pane: &str| {
+        let row = shown.lines().position(|line| line.contains(" Results "));
+        let column = shown.lines().find_map(|line| line.find(" Editor "));
+        match pane {
+            "sidebar" => column.expect("an editor"),
+            "editor" => row.expect("results"),
+            // Also "this pane", which was Results here and shrank as it "grew".
+            other => panic!("{other:?} is not a pane that these keys move"),
+        }
+    };
     for focus in FOCUSES {
         let at_limit = |action: Action| {
             let mut model = with_rows();
@@ -827,41 +836,86 @@ fn a_size_key_at_its_limit_tells_the_truth_about_the_focused_pane() {
             for _ in 0..40 {
                 press(&mut model, action.clone());
             }
-            assert!(
-                model.buffer_notice.is_some(),
-                "{focus:?}, {action:?}: silent"
-            );
-            screen(&model)
+            let shown = screen(&model);
+            let footer = shown.lines().last().expect("a footer").to_owned();
+            let (before, size) = footer.split_once(" is as ").expect("a limit in the footer");
+            let pane = before.split_whitespace().last().expect("a pane").to_owned();
+            let size = size.split_whitespace().next().expect("a size").to_owned();
+            (shown, pane, size)
         };
-        let extent = |shown: &str| {
-            let row = |title: &str| {
-                shown
-                    .lines()
-                    .position(|line| line.contains(title))
-                    .expect(title)
-            };
-            match focus {
-                Focus::Results => shown.lines().count() - row(" Results "),
-                Focus::Editor => row(" Results "),
-                Focus::Objects => shown
-                    .lines()
-                    .find_map(|line| line.find(" Editor "))
-                    .expect("an editor"),
-            }
-        };
-        let (grown, shrunk) = (at_limit(Action::GrowPane), at_limit(Action::ShrinkPane));
-        for (shown, other, words, larger) in [
-            (&grown, &shrunk, "This pane is as large as it gets", true),
-            (&shrunk, &grown, "This pane is as small as it gets", false),
-        ] {
-            if shown.contains(words) && (extent(shown) > extent(other)) != larger {
-                wrong.push(format!(
-                    "{focus:?} says {words:?} at {} cells, and has {} at the other limit",
-                    extent(shown),
-                    extent(other)
-                ));
+        let (grown, pane, large) = at_limit(Action::GrowPane);
+        let (shrunk, same_pane, small) = at_limit(Action::ShrinkPane);
+        assert_eq!(pane, same_pane, "{focus:?}");
+        assert_eq!((&*large, &*small), ("large", "small"), "{focus:?}");
+        assert!(
+            extent(&grown, &pane) > extent(&shrunk, &pane),
+            "{focus:?}: {pane}\n{grown}\n{shrunk}"
+        );
+    }
+}
+
+/// `Ctrl+K u` asks for one step, and that step has to be the one that is still open. It
+/// asked for the focus on Results also when Results had it and there was no row. A plan
+/// that loads is a query that runs.
+#[test]
+fn a_cell_update_asks_for_a_step_that_is_still_open() {
+    let mut wrong = Vec::new();
+    let mut asked = Vec::new();
+    for (name, state) in states() {
+        for focus in FOCUSES {
+            let mut model = state.clone();
+            model.focus = focus;
+            chord(&mut model, 'u');
+            let shown = screen(&model);
+            let rows = state.visible_result().is_some();
+            let plan = state.plan.is_visible();
+            for (words, open) in [
+                ("Focus Results on a", focus != Focus::Results && rows),
+                ("Run a query that returns rows before", !rows),
+                (
+                    "Close the query plan before",
+                    plan && !state.plan.is_loading(),
+                ),
+                ("Wait for the current query before", state.phase.is_busy()),
+            ] {
+                if shown.contains(words) {
+                    asked.push(words);
+                    if !open {
+                        wrong.push(format!("{name}, {focus:?}: {words}"));
+                    }
+                }
             }
         }
     }
-    assert!(wrong.is_empty(), "not true:\n{}", wrong.join("\n"));
+    assert!(wrong.is_empty(), "nothing to do:\n{}", wrong.join("\n"));
+    asked.sort_unstable();
+    asked.dedup();
+    assert_eq!(
+        asked.len(),
+        4,
+        "each step is asked for somewhere: {asked:?}"
+    );
+}
+
+/// The palette can give the same copy command twice. Every key takes the words out of the
+/// footer, so the second command has to say them again.
+#[test]
+fn a_repeated_copy_command_is_answered_again() {
+    for action in [
+        Action::CopyStatementSql,
+        Action::ObjectCopyQualifiedName,
+        Action::CopyPlanSummary,
+        Action::CopyPlanTree,
+        Action::CopyValue,
+        Action::CopyRowAsJson,
+    ] {
+        let mut model = with_plan();
+        model.focus = Focus::Editor;
+        let quiet = screen(&model);
+        press(&mut model, action.clone());
+        let first = screen(&model);
+        assert_ne!(first, quiet, "{action:?}");
+        press(&mut model, action.clone());
+        assert_eq!(screen(&model), first, "{action:?}");
+    }
 }
