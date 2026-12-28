@@ -37,7 +37,7 @@ account for this.
 Set the version, then download the archive with both files:
 
 ```bash
-version=0.1.0-rc.2
+version=0.1.0-rc.3
 case "$(uname -s)" in
   Darwin) file="ignatius-$version-aarch64-apple-darwin.tar.gz" ;;
   Linux) file="ignatius-$version-x86_64-unknown-linux-gnu.tar.gz" ;;
@@ -77,9 +77,9 @@ The following 1 attestation matched the policy criteria
 
 - Attestation #1
   - Build repo:..... tkomane/ignatius
-  - Build workflow:. .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.2
+  - Build workflow:. .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.3
   - Signer repo:.... tkomane/ignatius
-  - Signer workflow: .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.2
+  - Signer workflow: .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.3
 ```
 
 In a script `gh` prints nothing when all is well, and the exit code is 0.
@@ -89,7 +89,7 @@ In a script `gh` prints nothing when all is well, and the exit code is 0.
 The same in PowerShell, with the same answers:
 
 ```powershell
-$version = '0.1.0-rc.2'
+$version = '0.1.0-rc.3'
 $file = "ignatius-$version-x86_64-pc-windows-msvc.zip"
 foreach ($part in $file, "$file.sigstore.json", "$file.intoto.jsonl") {
   curl.exe -fLO "https://github.com/tkomane/ignatius/releases/download/v$version/$part"
@@ -250,8 +250,8 @@ The [release guide](release.md#steps) has the commands.
   [not finished](../status.md#not-done).
 - **`0.1.0-rc.1` and `0.1.0-rc.2` are older than parts of this pipeline.** Their builds for
   Linux and macOS used a shared cache, one job both checked and signed them, and their files
-  are not locked. The check at the top of this page works for both. No release has gone the
-  new way yet, as of 28 December 2026.
+  are not locked. The check at the top of this page works for both. `0.1.0-rc.3` of
+  28 December 2026 is the first that went the whole way shown here.
 
 ## Work on the pipeline
 
