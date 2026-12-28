@@ -399,7 +399,9 @@ fn build_test_harness_sql_with_timeout_sets_local_statement_timeout_and_clamps()
     args.insert("subtotal".to_string(), text("50.0"));
 
     let rollback_timed = build_test_harness_sql_with_timeout(&func, &args, true, Some(10_000));
-    assert!(rollback_timed.contains("BEGIN;\nSET LOCAL statement_timeout = '10000ms';\nSAVEPOINT ignatius_routine_test;"));
+    assert!(rollback_timed.contains(
+        "BEGIN;\nSET LOCAL statement_timeout = '10000ms';\nSAVEPOINT ignatius_routine_test;"
+    ));
     assert!(rollback_timed.contains("ROLLBACK TO SAVEPOINT ignatius_routine_test;\nROLLBACK;"));
 
     let commit_timed = build_test_harness_sql_with_timeout(&func, &args, false, Some(2_500));

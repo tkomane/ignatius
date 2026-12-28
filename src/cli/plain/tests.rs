@@ -478,8 +478,8 @@ fn plain_prompt_confirmation_and_summary_escape_untrusted_server_text() {
     let info = crate::postgres::SessionInfo {
         target: "postgres://user@localhost/app".into(),
         database: hostile.into(),
-        user: format!("role\x1b[32m\u{202E}"),
-        server_version: format!("18.7\x1b]52;c;ZGF0YQ==\x07\u{202E}"),
+        user: "role\x1b[32m\u{202E}".into(),
+        server_version: "18.7\x1b]52;c;ZGF0YQ==\x07\u{202E}".into(),
         backend_pid: "1".into(),
         search_path: "public".into(),
         read_only: true,
