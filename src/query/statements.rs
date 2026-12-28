@@ -22,6 +22,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::{
     is_identifier_part_without_dollar, is_identifier_start, unquoted_identifier_end,
 };
+use crate::query::lexer;
 
 /// One statement found in a buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,8 +254,11 @@ fn push_statement(
     terminated: bool,
 ) {
     let raw = &sql[start..end];
-    let leading = raw.len() - raw.trim_start().len();
-    let trimmed = raw.trim();
+    let leading = raw.len()
+        - raw
+            .trim_start_matches(|c: char| c.is_ascii() && lexer::is_space(c as u8))
+            .len();
+    let trimmed = lexer::trim(raw);
     if trimmed.is_empty() {
         return;
     }
@@ -357,7 +361,7 @@ fn single_quoted(
 
 /// The quote that continues a string closed just before `from`: PostgreSQL joins
 /// quoted segments separated by whitespace and `--` comments that cross a line.
-fn continuation_quote(sql: &str, from: usize) -> Option<usize> {
+pub(crate) fn continuation_quote(sql: &str, from: usize) -> Option<usize> {
     let bytes = sql.as_bytes();
     let mut i = from;
     let mut newline = false;
@@ -384,7 +388,7 @@ pub(crate) fn skip_double_quoted(sql: &str, start: usize) -> usize {
     closed_double_quoted(sql, start).unwrap_or(sql.len())
 }
 
-fn closed_double_quoted(sql: &str, start: usize) -> Option<usize> {
+pub(crate) fn closed_double_quoted(sql: &str, start: usize) -> Option<usize> {
     let bytes = sql.as_bytes();
     let mut i = start + 1;
     while i < bytes.len() {
@@ -492,7 +496,7 @@ pub(crate) fn skip_block_comment(sql: &str, start: usize) -> usize {
     closed_block_comment(sql, start).unwrap_or(sql.len())
 }
 
-fn closed_block_comment(sql: &str, start: usize) -> Option<usize> {
+pub(crate) fn closed_block_comment(sql: &str, start: usize) -> Option<usize> {
     let bytes = sql.as_bytes();
     let mut depth = 0usize;
     let mut i = start;
