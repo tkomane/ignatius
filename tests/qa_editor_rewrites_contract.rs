@@ -174,6 +174,10 @@ fn a_leading_wildcard_is_reported_whatever_prefix_the_string_has() {
     assert!(!format!("{plain:?}").contains("leading-wildcard-like"));
 }
 
+/// PostgreSQL 14 reads each as a number and an alias, 16 and later as one number.
+/// PostgreSQL 15 refuses both.
+const NUMBERS: &str = "SELECT 0x1F, 1_000";
+
 /// Statements where a comment, a line break or a space decides the meaning.
 const AWKWARD: &[&str] = &[
     "SELECT 'a'\r\n'b' AS x, 'c\\d'",
@@ -183,7 +187,8 @@ const AWKWARD: &[&str] = &[
     "SELECT U&'d!0061t' UESCAPE '!' AS U&\"d!0061t\" UESCAPE '!'",
     "SELECT U&\"d\\0061t\" FROM (SELECT 1 AS dat) AS U&\"t\"",
     "SELECT $é$ -- ;\r\n $é$ AS é, $q$/*$q$ AS \"--\"",
-    "SELECT 2*-3, 2 *-/* c */3, 5 != - 1, -.5e-1, 0x1F, 1_000",
+    "SELECT 2*-3, 2 *-/* c */3, 5 != - 1, -.5e-1",
+    NUMBERS,
     "SELECT - -1 AS n, - ~1 AS m, + @ -1 AS p",
     "SELECT 1--c\r\n, 2/*c*/AS\"b\"",
     "SELECT (ARRAY[1,2,3])[1:2] AS a, (ARRAY[1,2])[ 1 ] AS b",
@@ -207,6 +212,17 @@ async fn server() -> Option<Client> {
         .expect("synthetic fixture accepts a connection");
     tokio::spawn(connection);
     Some(client)
+}
+
+/// The awkward statements that the version of this server accepts.
+async fn awkward(client: &Client) -> Vec<&'static str> {
+    let version = answer(client, "SHOW server_version_num")
+        .await
+        .expect("a server names its version");
+    let refuses_numbers = version.iter().any(|text| text.starts_with("Some(\"15"));
+    let mut statements = AWKWARD.to_vec();
+    statements.retain(|&sql| !(refuses_numbers && sql == NUMBERS));
+    statements
 }
 
 async fn answer(client: &Client, sql: &str) -> Result<Vec<String>, String> {
@@ -235,7 +251,7 @@ async fn awkward_statements_answer_the_same_after_every_layout_rewrite() {
     let Some(client) = server().await else {
         return;
     };
-    for sql in AWKWARD {
+    for sql in awkward(&client).await {
         let expected = answer(&client, sql)
             .await
             .unwrap_or_else(|error| panic!("{sql:?} must be valid: {error}"));
@@ -260,7 +276,7 @@ async fn wrapped_awkward_statements_are_still_accepted_and_keep_their_rows() {
     let Some(client) = server().await else {
         return;
     };
-    for sql in AWKWARD {
+    for sql in awkward(&client).await {
         let rows = split(sql);
         assert_eq!(rows.len(), 1, "{sql:?}");
         let expected = client
