@@ -36,7 +36,7 @@ impl NumberKey {
 }
 
 /// A decimal spelling represented without floating-point conversion.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct DecimalKey {
     negative: bool,
     digits: String,
@@ -106,10 +106,19 @@ impl DecimalKey {
             digits.drain(..first_nonzero);
         }
 
+        let mut scale = fraction.checked_sub(exponent)?;
+        while digits.len() > 1 && digits.ends_with('0') {
+            let Some(next_scale) = scale.checked_sub(1) else {
+                break;
+            };
+            digits.pop();
+            scale = next_scale;
+        }
+
         Some(Self {
             negative,
             digits,
-            scale: fraction.checked_sub(exponent)?,
+            scale,
         })
     }
 
@@ -141,6 +150,14 @@ impl DecimalKey {
         })
     }
 }
+
+impl PartialEq for DecimalKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for DecimalKey {}
 
 impl Ord for DecimalKey {
     fn cmp(&self, other: &Self) -> Ordering {
