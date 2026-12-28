@@ -522,3 +522,42 @@ mod preflight {
         }
     }
 }
+
+#[test]
+fn a_table_below_a_cycle_comes_after_its_parents() {
+    // `m` and `n` reference each other, and so do `x`, `y` and `z`, which are above
+    // them. `a` is below both, `b` below `a`, and `r` is above everything.
+    let table = |name: &str| TableKey::new("public", name);
+    let names = ["a", "b", "m", "n", "r", "x", "y", "z"];
+    let tables = names.map(table);
+    let references = [
+        ("a", "n"),
+        ("b", "a"),
+        ("m", "n"),
+        ("n", "m"),
+        ("m", "z"),
+        ("x", "y"),
+        ("y", "z"),
+        ("z", "x"),
+        ("x", "r"),
+    ];
+    let edges = references.map(|(from, to)| ForeignKeyEdge {
+        from: table(from),
+        to: table(to),
+        constraint_name: format!("fk_{from}_{to}"),
+    });
+    let plan = DependencyGraph::build(&tables, &edges).compute_sync_plan();
+
+    let order: Vec<&str> = plan
+        .insert_order
+        .iter()
+        .map(|key| key.table.as_str())
+        .collect();
+    assert_eq!(order.len(), names.len(), "{order:?}");
+    let place = |name: &str| order.iter().position(|other| *other == name).unwrap();
+    for (child, parent) in [("a", "n"), ("b", "a"), ("m", "z"), ("n", "x"), ("x", "r")] {
+        assert!(place(parent) < place(child), "{child} in {order:?}");
+    }
+    assert!(plan.has_cycles);
+    assert_eq!(plan.cyclic_tables, ["m", "n", "x", "y", "z"].map(table));
+}

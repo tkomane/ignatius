@@ -294,3 +294,35 @@ fn a_file_with_two_columns_of_one_name_is_refused() {
     let refusal = parse_result_file(file.path()).expect_err("a value is missing");
     assert!(refusal.headline.contains("'id'"), "{refusal:?}");
 }
+
+/// Both sides have the bounds of the baseline, and a bound never hides a change.
+#[test]
+fn a_long_cell_or_a_wide_result_differs_only_when_it_changed() {
+    let long = "x".repeat(MAX_DIFF_CELL_BYTES + 10);
+    let result = |text: &str| {
+        make_result(
+            &["id", "body"],
+            vec![vec![Cell::Text("1".into()), Cell::Text(text.into())]],
+        )
+    };
+    let pinned = PinnedResult::capture(&result(&long), None, None, None).unwrap();
+    let same = diff_results(&pinned, &result(&long), Some("id"));
+    assert_eq!((same.changed_count, same.unchanged_count), (0, 1));
+    let changed = diff_results(&pinned, &result(&format!("{long}y")), Some("id"));
+    assert_eq!((changed.changed_count, changed.unchanged_count), (1, 0));
+
+    // A file goes through the bound when it is read and again when it is compared.
+    let json = |text: &str| format!("[{{\"id\":1,\"body\":\"{text}\"}}]");
+    let read = |text: &str| parse_result_str(&json(text), "file").unwrap();
+    let pinned = PinnedResult::capture(&read(&long), None, None, None).unwrap();
+    assert!(!diff_results(&pinned, &read(&long), None).has_differences());
+    assert!(diff_results(&pinned, &read(&format!("{long}y")), None).has_differences());
+
+    let names: Vec<String> = (0..=MAX_DIFF_COLUMNS).map(|n| format!("c{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let wide = make_result(&names, vec![vec![Cell::Text("1".into()); names.len()]]);
+    let pinned = PinnedResult::capture(&wide, None, None, None).unwrap();
+    let diff = diff_results(&pinned, &wide, None);
+    assert!(!diff.has_differences(), "{:?}", diff.schema_delta);
+    assert!(diff.baseline_truncated && diff.current_truncated);
+}

@@ -6700,21 +6700,17 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
             return vec![Effect::Quit];
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
-            if let Some(wizard) = &mut model.import_wizard {
-                if wizard.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                    wizard.move_column_selection(-1);
-                } else {
-                    wizard.scroll_y = wizard.scroll_y.saturating_sub(1);
-                }
+            if let Some(wizard) = &mut model.import_wizard
+                && wizard.step == crate::app::model::ImportWizardStep::ColumnMapping
+            {
+                wizard.move_column_selection(-1);
             }
         }
         Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
-            if let Some(wizard) = &mut model.import_wizard {
-                if wizard.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                    wizard.move_column_selection(1);
-                } else {
-                    wizard.scroll_y = wizard.scroll_y.saturating_add(1);
-                }
+            if let Some(wizard) = &mut model.import_wizard
+                && wizard.step == crate::app::model::ImportWizardStep::ColumnMapping
+            {
+                wizard.move_column_selection(1);
             }
         }
         Action::Insert(' ') => {
@@ -8332,6 +8328,22 @@ fn watch_tick(model: &mut Model) -> Vec<Effect> {
     start(model, sql, Some(SubmissionSource::WatchedQuery))
 }
 
+/// The selected relation, or that of the selected column, if it holds rows.
+pub(crate) fn browsable_relation(model: &Model) -> Option<(String, String)> {
+    use crate::postgres::ObjectKind;
+
+    let (object, _) = model.tree.selected_object_with_columns()?;
+    matches!(
+        object.kind,
+        ObjectKind::Table
+            | ObjectKind::PartitionedTable
+            | ObjectKind::View
+            | ObjectKind::MaterializedView
+            | ObjectKind::ForeignTable
+    )
+    .then(|| (object.schema.clone(), object.name.clone()))
+}
+
 /// Opens the keyset-paginated data browser and batch CRUD overlay (`053`).
 fn data_browser_open(model: &mut Model) -> Vec<Effect> {
     if model.data_browser.is_some() {
@@ -8341,21 +8353,9 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
         return refuse(model, &Action::DataBrowser);
     }
-    let (schema, table) = selected_object(model)
-        .filter(|obj| {
-            matches!(
-                obj.kind,
-                crate::postgres::metadata::ObjectKind::Table
-                    | crate::postgres::metadata::ObjectKind::PartitionedTable
-                    | crate::postgres::metadata::ObjectKind::View
-                    | crate::postgres::metadata::ObjectKind::MaterializedView
-                    | crate::postgres::metadata::ObjectKind::ForeignTable
-            )
-        })
-        .map_or_else(
-            || ("public".to_owned(), "orders".to_owned()),
-            |obj| (obj.schema, obj.name),
-        );
+    let Some((schema, table)) = browsable_relation(model) else {
+        return refuse(model, &Action::DataBrowser);
+    };
 
     let state = crate::app::model::DataBrowserState::new(schema, table);
     let browse = state.request.clone();
@@ -13221,7 +13221,9 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
             Some("No visible retained rows are available for a VALUES CTE.".to_owned());
         return Vec::new();
     };
-    let (sql, included, truncated) = match result {
+    // The projection above already stops at the limit, so the builder cannot
+    // know that rows were left out.
+    let (sql, included, _) = match result {
         Ok(res) => res,
         Err(reason) => {
             model.buffer_notice = Some(format!("Cannot draft VALUES CTE: {reason}."));
@@ -13234,7 +13236,7 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
     });
     if inserted {
         model.focus = Focus::Editor;
-        model.buffer_notice = Some(if truncated {
+        model.buffer_notice = Some(if included < total_visible {
             format!(
                 "Inserted VALUES CTE ({included} of {total_visible} rows, capped at {}; not executed).",
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS
@@ -17531,6 +17533,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 Some(crate::app::palette::PaletteCommand::ConnectionDetails) => {
                     model.connection_details = true;
+                    model.connection_details_scroll = 0;
                     Vec::new()
                 }
                 Some(crate::app::palette::PaletteCommand::ConnectProfile(profile)) => {
@@ -17806,8 +17809,8 @@ fn notice_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Handles input while the read-only connection trust surface is open.
 ///
-/// The panel is intentionally a quiet inspection state. Typing and navigation
-/// are swallowed so a key cannot mutate an editor or selection hidden beneath
+/// The panel is intentionally a quiet inspection state. Movement keys scroll it,
+/// and typing is swallowed so a key cannot mutate an editor or selection hidden beneath
 /// it; Escape closes one layer, and the existing quit/palette paths remain
 /// available without requiring a second dismissal.
 fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -17829,10 +17832,16 @@ fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.should_quit = true;
             vec![Effect::Quit]
         }
-        // A trust panel must not leak keystrokes into the hidden editor.
-        Action::Insert(_) | Action::Backspace => Vec::new(),
-        // Other actions are deliberately ignored until the panel is closed.
-        _ => Vec::new(),
+        // A trust panel must not leak keystrokes into the hidden editor, so any key
+        // that does not scroll it is ignored until the panel is closed.
+        action => {
+            if let Some(scroll) =
+                crate::ui::widgets::palette::scroll_connection_details(model, &action)
+            {
+                model.connection_details_scroll = scroll;
+            }
+            Vec::new()
+        }
     }
 }
 
@@ -17872,14 +17881,21 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
     }
 
     if let Some(prompt) = model.password_prompt.as_mut() {
-        for character in text.chars() {
+        // A password manager or a file often adds the line break after it. The
+        // field is masked, so it would be sent unseen and refused.
+        for character in text.trim_end_matches('\n').chars() {
             prompt.push(character);
         }
         model.paste_notice = None;
         return Vec::new();
     }
     if let Some(prompt) = model.parameter_prompt.as_mut() {
-        for character in text.chars() {
+        // As above for one line. In a longer text the last line break may be meant.
+        let line = text
+            .strip_suffix('\n')
+            .filter(|line| !line.contains('\n'))
+            .unwrap_or(&text);
+        for character in line.chars() {
             prompt.push(character);
         }
         model.paste_notice = None;

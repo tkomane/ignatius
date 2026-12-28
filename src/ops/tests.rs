@@ -356,6 +356,8 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
     (1..=5).for_each(|n| queue.push(event(n)));
     assert_eq!(payloads(&queue.waiting().events), ["3", "4", "5"]);
 
+    assert_eq!(queue.waiting().dropped, 2);
+
     let taken = queue.take();
     assert_eq!(payloads(&taken.events), ["3", "4", "5"]);
     assert_eq!(taken.dropped, 2);
@@ -399,4 +401,15 @@ fn forgetting_what_was_read_leaves_what_arrived_since() {
     assert_eq!(left(&queue), (vec!["8".into(), "9".into(), "10".into()], 1));
     queue.forget(u64::MAX);
     assert_eq!(left(&queue), (vec![], 0));
+
+    // Before anything was dropped, and when one that was read gave way since.
+    (1..=2).for_each(|n| queue.push(event(n)));
+    let read = queue.waiting().received();
+    queue.push(event(3));
+    queue.forget(read);
+    assert_eq!(left(&queue), (vec!["3".into()], 0));
+    let read = queue.waiting().received();
+    (4..=8).for_each(|n| queue.push(event(n)));
+    queue.forget(read);
+    assert_eq!(left(&queue), (vec!["6".into(), "7".into(), "8".into()], 2));
 }

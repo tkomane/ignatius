@@ -272,6 +272,10 @@ that ends TLS the group describes the leg to the proxy.
 `search_path`, and the part of `options` described
 [below](#server-options-and-refused-parameters).
 
+`connect_timeout` is a whole number of seconds, as in libpq. `0` or a negative number
+waits without a limit, and anything else, such as `10s`, is refused. The same goes for
+`PGCONNECT_TIMEOUT`.
+
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
 URI/keyword connection strings (`target_session_attrs`), `pg_service.conf`,
@@ -498,7 +502,8 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows.
+Windows. Where a service file has a service or a parameter twice, the first one counts,
+as in libpq.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
@@ -903,6 +908,10 @@ such as `value::text` and existing `$1` text remain unchanged. Up to 64 distinct
 names are accepted, in first-use order, and repeated occurrences share one
 answer.
 
+In an array slice a name right after a number, `)` or `]`, as in `a[1:n]`, is a
+column and not a placeholder. After a word the two look alike: write `a[low : high]`
+with a space after the colon for columns.
+
 The full-screen prompt and plain mode ask for hidden values after any required
 production confirmation. Empty text is valid, values are treated as literal
 text data, and NUL is refused before the statement is sent. Values are escaped
@@ -1044,6 +1053,8 @@ from a retained result set and diff it against a later retained result in a
 scrollable `ResultDiff` overlay. Snapshots are bounded at 10,000 rows, 512
 columns, and 64 KiB per cell, never touch disk or crash-recovery journals, and
 clear automatically on connection target switches, profile switches, or quit.
+The result compared with it gets the same bounds. A longer cell is shown by its
+start, its length and a digest of all of it, so a change further on still counts.
 
 Row matching prefers a unique non-NULL shared key column (`Keyed`) and falls
 back explicitly to `Positional { reason }` alignment when no unique non-NULL key
@@ -1197,6 +1208,10 @@ as it found it:
   after `Ctrl+C`. The warning then says "may". So it does when `query --output` gives
   up early, as at a second result set or a full disk, and the server is not done 5
   seconds later. The two waits can follow each other.
+
+Ignatius does not read the admin console of PgBouncer. `pool-stats` and the
+connection pool screen show the sessions that PostgreSQL itself lists, so connect
+them to a database, and ask the console `SHOW POOLS` with `psql`.
 
 What PgBouncer keeps for each client in transaction mode, tried with PostgreSQL
 18.7 on 22 December 2026:
@@ -2094,7 +2109,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `VALUES (...), (...)` tuple stream), `copy-table-toml` (bounded TOML 1.0
   `[[rows]]` array of tables commenting NULL fields as `# key = null`),
   `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
-  `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
+  `null="true"`). The XML forms write a line break or tab as a character reference, and
+  the HTML forms write a line break as `<br>`. Other control characters become a
+  visible escape such as `\x1B`. Also `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
   tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
   `copy-row-psql-expanded` (single-row `psql \x` expanded record),
   `copy-row-copy-stdin` (single-row PostgreSQL `COPY ... FROM STDIN;` text block),
@@ -2134,7 +2151,7 @@ ASCII separators when colour or Unicode styling is unavailable.
   `WITH vals("col") AS (SELECT * FROM unnest(ARRAY[...]))` CTE),
   `insert-column-values-cte` (deduplicated `WITH vals("col") AS (VALUES ...)`
   CTE), `insert-column-between-clause` / `insert-column-not-between-clause`
-  (numeric when finite `f64`, otherwise
+  (by value when every value is a number, `Infinity` and `NaN` included, otherwise
   lexicographical `WHERE "col" [NOT] BETWEEN '<min>' AND '<max>'`),
   `insert-column-not-in-list`,
   `insert-row-update-sql`, `insert-row-delete-sql`, and
@@ -2295,7 +2312,10 @@ ASCII separators when colour or Unicode styling is unavailable.
   query). Filtering supports substring search, `--database`, `--environment`,
   `--status`, and `--since`. Credential-mentioning statements
   (`mentions_a_credential`) are omitted and targets/SQL pass through
-  `redact_text` defense-in-depth. Writing via `--output` refuses symlinks and
+  `redact_text` defense-in-depth. The `sql` format ends each statement with its `;`,
+  and writes one that would take in the next as a comment: an open quote, comment or
+  parenthesis, a backslash command, or `COPY ... FROM STDIN`.
+  Writing via `--output` refuses symlinks and
   non-regular files, refuses overwriting existing files without `--force`, and
   publishes atomically (`jsonl`, `csv`, or `sql`).
 - **TUI History palette (`open-history`)**: `Palette::from_history_entries` adds

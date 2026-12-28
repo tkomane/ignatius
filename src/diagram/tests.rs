@@ -118,10 +118,27 @@ fn mermaid_renderer_emits_valid_er_diagram_with_pk_fk_and_cardinality() {
     let rendered = sample_graph().render(DiagramFormat::Mermaid);
     assert!(rendered.starts_with("erDiagram\n"));
     assert!(
-        rendered.contains("\"public.customers\" ||--|{ \"public.orders\" : \"fk_orders_customer\"")
+        rendered.contains("\"public.customers\" ||--o{ \"public.orders\" : \"fk_orders_customer\""),
+        "a customer without an order is allowed: {rendered}"
     );
     assert!(rendered.contains("integer customer_id PK"));
     assert!(rendered.contains("integer customer_id FK"));
+}
+
+#[test]
+fn mermaid_marks_the_referenced_side_optional_when_the_key_may_be_null() {
+    let mut graph = sample_graph();
+    graph.edges[0].nullable = true;
+    graph.edges[1].cardinality = Cardinality::OneToOne;
+    let rendered = graph.render(DiagramFormat::Mermaid);
+    assert!(
+        rendered.contains("\"public.customers\" |o--o{ \"public.orders\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("\"public.orders\" ||--o| \"public.order_items\""),
+        "{rendered}"
+    );
 }
 
 #[test]
