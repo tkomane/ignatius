@@ -211,3 +211,25 @@ fn telemetry_and_pool_queries_fetch_limit_plus_one_for_truthful_truncation() {
         );
     }
 }
+
+#[test]
+fn completion_catalog_queries_are_explicitly_bounded_and_status_reports_truncation() {
+    assert!(COMPLETION_RELATIONS_SQL.contains("LIMIT $2"));
+    assert!(COMPLETION_FUNCTIONS_SQL.contains("LIMIT $1"));
+    assert!(COMPLETION_COLUMNS_SQL.contains("LIMIT $2"));
+
+    let truncated_catalog = crate::query::completion::CompletionCatalog {
+        truncated: true,
+        ..Default::default()
+    };
+    let status = crate::app::completion::CatalogStatus::Ready {
+        catalog: truncated_catalog,
+        loaded_at: "12:00".to_owned(),
+    };
+    assert!(status.is_truncated());
+    assert!(
+        status.message().contains("truncated at catalog bound"),
+        "{}",
+        status.message()
+    );
+}

@@ -22,6 +22,7 @@ fn model_with_observed_completion(sql: &str, explicit: bool) -> Model {
         catalog: CompletionCatalog {
             objects: Vec::new(),
             relations: vec![relation.clone()],
+            ..CompletionCatalog::default()
         },
         loaded_at: "fixture".into(),
     };

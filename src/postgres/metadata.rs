@@ -497,60 +497,93 @@ pub async fn update_relation(
     })
 }
 
+pub(crate) const COMPLETION_RELATIONS_SQL: &str = "SELECT n.nspname::text AS schema, \
+     c.relname::text AS name, c.relkind::text AS relkind, \
+     COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND c.relkind::text = ANY($1) \
+     ORDER BY n.nspname, c.relname, c.relkind \
+     LIMIT $2";
+
+pub(crate) const COMPLETION_FUNCTIONS_SQL: &str = "SELECT n.nspname::text AS schema, \
+     p.proname::text AS name, pg_get_function_result(p.oid)::text AS returns, \
+     COALESCE(has_function_privilege(p.oid, 'EXECUTE'), false) AS readable \
+     FROM pg_catalog.pg_proc p \
+     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+     ORDER BY n.nspname, p.proname, p.oid \
+     LIMIT $1";
+
+pub(crate) const COMPLETION_COLUMNS_SQL: &str = "SELECT n.nspname::text AS schema, c.relname::text AS relation, \
+     a.attname::text AS name, format_type(a.atttypid, a.atttypmod)::text AS data_type, \
+     a.attnum::int4 AS position \
+     FROM pg_catalog.pg_attribute a \
+     JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND c.relkind::text = ANY($1) \
+       AND a.attnum > 0 AND NOT a.attisdropped \
+     ORDER BY n.nspname, c.relname, a.attnum \
+     LIMIT $2";
+
 /// Reads the relation and function names used by local completion in one
-/// snapshot. The query shapes are fixed and every value that comes from the
-/// server is returned as data; no identifier is interpolated into catalogue
-/// SQL. This is intentionally a separate read from the tree counts: the tree
-/// can remain useful if a server role permits one metadata query but not the
-/// other, and completion can say which snapshot it actually has.
+/// bounded, pipelined snapshot. The query shapes are fixed and every value
+/// that comes from the server is returned as data; no identifier is
+/// interpolated into catalogue SQL. This is intentionally a separate read from
+/// the tree counts: the tree can remain useful if a server role permits one
+/// metadata query but not the other, and completion can say which snapshot it
+/// actually has.
 pub async fn completion_catalog(
     client: &Client,
 ) -> Result<crate::query::completion::CompletionCatalog, Diagnostic> {
     use crate::query::completion::{
-        CatalogColumn, CatalogObject, CatalogObjectKind, CatalogRelation,
+        CatalogColumn, CatalogObject, CatalogObjectKind, CatalogRelation, MAX_CATALOG_COLUMNS,
+        MAX_CATALOG_OBJECTS,
     };
-    use futures_util::StreamExt;
     use std::collections::HashMap;
-
-    const RELATIONS: &str = "SELECT n.nspname::text AS schema, \
-         c.relname::text AS name, c.relkind::text AS relkind, \
-         COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND c.relkind::text = ANY($1) \
-         ORDER BY n.nspname, c.relname, c.relkind";
-    const FUNCTIONS: &str = "SELECT n.nspname::text AS schema, \
-         p.proname::text AS name, pg_get_function_result(p.oid)::text AS returns, \
-         COALESCE(has_function_privilege(p.oid, 'EXECUTE'), false) AS readable \
-         FROM pg_catalog.pg_proc p \
-         JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-         ORDER BY n.nspname, p.proname, p.oid";
-    const COLUMNS: &str = "SELECT n.nspname::text AS schema, c.relname::text AS relation, \
-         a.attname::text AS name, format_type(a.atttypid, a.atttypmod)::text AS data_type, \
-         a.attnum::int4 AS position \
-         FROM pg_catalog.pg_attribute a \
-         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND c.relkind::text = ANY($1) \
-           AND a.attnum > 0 AND NOT a.attisdropped \
-         ORDER BY n.nspname, c.relname, a.attnum";
 
     let relkinds = ["r", "v", "m", "S", "f", "p"]
         .into_iter()
         .map(str::to_owned)
         .collect::<Vec<_>>();
+    let object_limit = (MAX_CATALOG_OBJECTS + 1) as i64;
+    let column_limit = (MAX_CATALOG_COLUMNS + 1) as i64;
 
-    let mut objects = Vec::new();
-    let relation_rows = client
-        .query_raw(RELATIONS, [&relkinds])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    tokio::pin!(relation_rows);
-    while let Some(row) = relation_rows.next().await {
-        let row = row.map_err(|err| from_query_error(&err, 0))?;
+    let relations_fut = async {
+        client
+            .query(COMPLETION_RELATIONS_SQL, &[&relkinds, &object_limit])
+            .await
+            .map_err(|err| from_query_error(&err, 0))
+    };
+    let functions_fut = async {
+        client
+            .query(COMPLETION_FUNCTIONS_SQL, &[&object_limit])
+            .await
+            .map_err(|err| from_query_error(&err, 0))
+    };
+    let columns_fut = async {
+        client
+            .query(COMPLETION_COLUMNS_SQL, &[&relkinds, &column_limit])
+            .await
+            .map_err(|err| from_query_error(&err, 0))
+    };
+
+    let (relation_rows, function_rows, column_rows) =
+        tokio::try_join!(relations_fut, functions_fut, columns_fut)?;
+
+    let mut truncated = relation_rows.len() > MAX_CATALOG_OBJECTS
+        || function_rows.len() > MAX_CATALOG_OBJECTS
+        || column_rows.len() > MAX_CATALOG_COLUMNS;
+
+    let mut objects = Vec::with_capacity(
+        relation_rows
+            .len()
+            .saturating_add(function_rows.len())
+            .min(MAX_CATALOG_OBJECTS),
+    );
+    for row in relation_rows.into_iter().take(MAX_CATALOG_OBJECTS) {
         let Some(kind) = CatalogObjectKind::from_relkind(row.get::<_, &str>("relkind")) else {
             continue;
         };
@@ -563,16 +596,11 @@ pub async fn completion_catalog(
         });
     }
 
-    let function_rows = client
-        .query_raw(
-            FUNCTIONS,
-            std::iter::empty::<&(dyn tokio_postgres::types::ToSql + Sync)>(),
-        )
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    tokio::pin!(function_rows);
-    while let Some(row) = function_rows.next().await {
-        let row = row.map_err(|err| from_query_error(&err, 0))?;
+    for row in function_rows {
+        if objects.len() >= MAX_CATALOG_OBJECTS {
+            truncated = true;
+            break;
+        }
         objects.push(CatalogObject {
             kind: CatalogObjectKind::Function,
             schema: row.get("schema"),
@@ -584,16 +612,9 @@ pub async fn completion_catalog(
         });
     }
 
-    let column_rows = client
-        .query_raw(COLUMNS, [&relkinds])
-        .await
-        .map_err(|err| from_query_error(&err, 0))?;
-    tokio::pin!(column_rows);
-
     let mut relations = Vec::new();
     let mut relation_positions: HashMap<String, HashMap<String, usize>> = HashMap::new();
-    while let Some(row) = column_rows.next().await {
-        let row = row.map_err(|err| from_query_error(&err, 0))?;
+    for row in column_rows.into_iter().take(MAX_CATALOG_COLUMNS) {
         let schema: &str = row.get("schema");
         let name: &str = row.get("relation");
         let position = if let Some(position) = relation_positions
@@ -620,7 +641,11 @@ pub async fn completion_catalog(
         });
     }
 
-    Ok(crate::query::completion::CompletionCatalog { objects, relations })
+    Ok(crate::query::completion::CompletionCatalog {
+        objects,
+        relations,
+        truncated,
+    })
 }
 
 /// Resolves catalogue names and the query backend's temporary names in one

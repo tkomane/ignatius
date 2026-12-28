@@ -3159,6 +3159,7 @@ fn completion_catalog() -> crate::query::completion::CompletionCatalog {
                 data_type: "bigint".into(),
             }],
         }],
+        ..Default::default()
     }
 }
 

@@ -255,6 +255,7 @@ fn schema_filter_and_table_cap_enforce_200_node_ceiling() {
                 }],
             })
             .collect(),
+        ..CompletionCatalog::default()
     };
     let bounded = SchemaGraph::from_completion_catalog(&oversized);
     assert_eq!(bounded.tables.len(), MAX_DIAGRAM_TABLES);
