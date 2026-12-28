@@ -22,6 +22,9 @@
   read-only profile is refused before it connects; a role, a database or a standby that is
   read-only is refused at the start of the write transaction, before any lock. No other
   command asks for `READ WRITE` by itself.
+- **Options of a sync that looked like protection**: `--environment` and `--read-only` describe
+  the source, which a sync never writes to. Whoever meant the destination was not told. Both
+  are refused now when the sync would write and the destination stays unclear.
 - **Copy statement**: the last line was counted up to the byte before the end, which can lie
   inside a character. 67 other text actions were run over statements that begin and end in
   long characters, with both line endings and a byte order mark, at every cursor: no other
