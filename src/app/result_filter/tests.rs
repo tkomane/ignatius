@@ -303,3 +303,40 @@ fn an_exact_term_ignores_case_in_sql_as_it_does_on_screen() {
     // Nothing to fold.
     assert_eq!(sql("id:=7"), "WHERE \"id\" = '7'");
 }
+
+#[test]
+fn case_insensitive_matching_handles_ascii_fast_path_and_unicode_fallback() {
+    let mut set = ResultSet::new(vec!["name".into(), "tag".into()], 20);
+    set.push(vec![
+        Cell::Text("Alice_Smith".into()),
+        Cell::Text("Café".into()),
+    ]);
+    set.push(vec![
+        Cell::Text("Bob".into()),
+        Cell::Text("\u{212a}ilo".into()), // Kelvin sign folds to 'k'
+    ]);
+    set.push(vec![
+        Cell::Text("CHARLIE".into()),
+        Cell::Text("Straße".into()),
+    ]);
+
+    // ASCII fast-path operators
+    assert_eq!(filter_rows(&set, "ALICE"), vec![0]);
+    assert_eq!(filter_rows(&set, "!bob"), vec![0, 2]);
+    assert_eq!(filter_rows(&set, "name:=charlie"), vec![2]);
+    assert_eq!(filter_rows(&set, "name:!=CHARLIE"), vec![0, 1]);
+    assert_eq!(filter_rows(&set, "name:^ali"), vec![0]);
+    assert_eq!(filter_rows(&set, "name:$SMITH"), vec![0]);
+    assert_eq!(filter_rows(&set, "name:^char"), vec![2]);
+    assert_eq!(filter_rows(&set, "name:$lie"), vec![2]);
+    assert!(filter_rows(&set, "name:^alicesmith").is_empty());
+
+    // Unicode fallback (non-ASCII haystack and/or needle)
+    assert_eq!(filter_rows(&set, "tag:=CAFÉ"), vec![0]);
+    assert_eq!(filter_rows(&set, "tag:^caf"), vec![0]);
+    assert_eq!(filter_rows(&set, "tag:$FÉ"), vec![0]);
+    assert_eq!(filter_rows(&set, "tag:kilo"), vec![1]);
+    assert_eq!(filter_rows(&set, "tag:^k"), vec![1]);
+    assert_eq!(filter_rows(&set, "tag:STRAßE"), vec![2]);
+    assert!(filter_rows(&set, "tag:STRASSE").is_empty());
+}

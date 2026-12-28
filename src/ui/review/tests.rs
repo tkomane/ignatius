@@ -493,12 +493,7 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
         let wide = view(&model, Kind::Copy, 80, 24);
         assert!(wide.ready);
         assert_eq!(wide.title, expected_title);
-        let text: String = wide
-            .rows
-            .iter()
-            .map(|r| r.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text: String = wide.rows.iter().map(|r| r.text.as_str()).collect();
         assert!(text.contains(expected_snippet), "{text}");
         assert!(!text.contains("top_secret_val"), "{text}");
 
@@ -813,12 +808,7 @@ fn copy_csv_and_markdown_reviews_stay_value_free_and_render_at_40x8() {
         let wide = view(&model, Kind::Copy, 80, 24);
         assert!(wide.ready);
         assert_eq!(wide.title, expected_title);
-        let text: String = wide
-            .rows
-            .iter()
-            .map(|r| r.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text: String = wide.rows.iter().map(|r| r.text.as_str()).collect();
         assert!(text.contains(expected_snippet), "{text}");
         assert!(!text.contains("top_secret_val"), "{text}");
 
@@ -886,4 +876,42 @@ fn table_export_reviews_name_session_text_and_rounded_floats() {
         let text = review(&mut model, kind);
         assert!(text.contains(rounded), "{text}");
     }
+}
+
+#[test]
+fn prose_wrapping_breaks_on_words_keeps_char_fallback_and_pads_inner_margins() {
+    let wrapped = wrap_prose_to_width(
+        "Review the exact generated UPDATE statement unchanged before applying.",
+        56,
+    );
+    assert_eq!(
+        wrapped.concat(),
+        "Review the exact generated UPDATE statement unchanged before applying.",
+        "word wrapping must stay lossless"
+    );
+    assert!(
+        wrapped
+            .iter()
+            .all(|line| !line.ends_with("appl") && !line.starts_with("ying")),
+        "prose must never split mid-word: {wrapped:?}"
+    );
+    assert!(wrapped.iter().all(|line| display_width(line) <= 56));
+
+    // Unbroken token wider than the width falls back to character wrapping losslessly.
+    let token = "x".repeat(45);
+    let long = wrap_prose_to_width(&format!("SELECT {token};"), 20);
+    assert_eq!(long.concat(), format!("SELECT {token};"));
+    assert!(long.iter().all(|line| display_width(line) <= 20));
+
+    // Padding is 1 cell on left and right when inner.width >= 20, and degrades to 0 below 20.
+    let model = production("UPDATE orders SET total = 1;", None);
+    let wide = view(&model, Kind::Production, 80, 24);
+    assert_eq!(wide.body.x, wide.outer.x + 2);
+    assert_eq!(wide.body.width, wide.outer.width - 4);
+    assert_eq!(wide.rail_area.x, wide.outer.x + 2);
+    assert_eq!(wide.rail_area.width, wide.outer.width - 4);
+
+    let tiny = view(&model, Kind::Production, 18, 10);
+    assert_eq!(tiny.body.x, tiny.outer.x + 1);
+    assert_eq!(tiny.body.width, tiny.outer.width.saturating_sub(2));
 }

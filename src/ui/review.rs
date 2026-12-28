@@ -1635,7 +1635,7 @@ fn document(model: &Model, kind: Kind) -> Option<Document> {
                 } else {
                     "Confirm"
                 };
-                doc.width = 78;
+                doc.width = 80;
                 doc.former_height = 12;
                 doc.accept = "run it once";
                 push(
@@ -1786,10 +1786,114 @@ fn compact_navigation_key(label: &str) -> String {
         .join("+")
 }
 
+/// Wraps disclosure text on word boundaries while preserving every character in
+/// exact order, falling back to character wrapping only for unbroken tokens
+/// wider than `width`.
+fn wrap_prose_to_width(text: &str, width: usize) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for source in text.split('\n') {
+        if source.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let lead_end = source
+            .find(|ch: char| !ch.is_whitespace())
+            .unwrap_or(source.len());
+        if lead_end == source.len() {
+            lines.extend(wrap_to_width(source, width));
+            continue;
+        }
+
+        let mut current = String::new();
+        let mut used = 0usize;
+        if lead_end > 0 {
+            let leading = &source[..lead_end];
+            let leading_w = display_width(leading);
+            if leading_w < width {
+                current.push_str(leading);
+                used = leading_w;
+            } else {
+                let mut chunks = wrap_to_width(leading, width);
+                if let Some(last) = chunks.pop() {
+                    lines.extend(chunks);
+                    used = display_width(&last);
+                    current = last;
+                }
+            }
+        }
+
+        let mut rest = &source[lead_end..];
+        while !rest.is_empty() {
+            let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let word = &rest[..word_end];
+            let after_word = &rest[word_end..];
+            let space_end = after_word
+                .find(|ch: char| !ch.is_whitespace())
+                .unwrap_or(after_word.len());
+            let spaces = &after_word[..space_end];
+            rest = &after_word[space_end..];
+
+            let word_w = display_width(word);
+            let spaces_w = display_width(spaces);
+            let pair_w = word_w.saturating_add(spaces_w);
+
+            if used.saturating_add(pair_w) <= width {
+                current.push_str(word);
+                current.push_str(spaces);
+                used = used.saturating_add(pair_w);
+            } else if word_w <= width {
+                if !current.is_empty() {
+                    lines.push(std::mem::take(&mut current));
+                }
+                if pair_w <= width {
+                    current.push_str(word);
+                    current.push_str(spaces);
+                    used = pair_w;
+                } else {
+                    current.push_str(word);
+                    used = word_w;
+                    for ch in spaces.chars() {
+                        let ch_w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                        if used.saturating_add(ch_w) > width && !current.is_empty() {
+                            lines.push(std::mem::take(&mut current));
+                            used = 0;
+                        }
+                        current.push(ch);
+                        used = used.saturating_add(ch_w);
+                    }
+                }
+            } else {
+                if !current.is_empty() && !current.chars().all(char::is_whitespace) {
+                    lines.push(std::mem::take(&mut current));
+                    used = 0;
+                }
+                for ch in word.chars().chain(spaces.chars()) {
+                    let ch_w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                    if used.saturating_add(ch_w) > width && !current.is_empty() {
+                        lines.push(std::mem::take(&mut current));
+                        used = 0;
+                    }
+                    current.push(ch);
+                    used = used.saturating_add(ch_w);
+                }
+            }
+        }
+        lines.push(current);
+    }
+    lines
+}
+
+fn horizontal_pad(inner_width: u16) -> u16 {
+    u16::from(inner_width >= 20)
+}
+
 fn wrap_rows(rows: Vec<Row>, width: usize) -> Vec<Row> {
     rows.into_iter()
         .flat_map(|row| {
-            wrap_to_width(&row.text, width)
+            wrap_prose_to_width(&row.text, width)
                 .into_iter()
                 .map(move |text| Row {
                     text,
@@ -1802,7 +1906,7 @@ fn wrap_rows(rows: Vec<Row>, width: usize) -> Vec<Row> {
 fn wrapped_rail(navigation: &str, state: &str, width: usize) -> Vec<String> {
     [navigation, state]
         .into_iter()
-        .flat_map(|line| wrap_to_width(line, width))
+        .flat_map(|line| wrap_prose_to_width(line, width))
         .collect()
 }
 
@@ -1898,8 +2002,18 @@ pub(crate) fn build(
         0,
         OverlayAnchor::Center,
     );
-    let width = usize::from(preliminary.width.saturating_sub(2));
-    let navigation = if width < 50 {
+    let preliminary_inner_width = preliminary.width.saturating_sub(2);
+    let pad = horizontal_pad(preliminary_inner_width);
+    let width = usize::from(preliminary_inner_width.saturating_sub(pad.saturating_mul(2)));
+    let navigation = if width < 34 {
+        format!(
+            "{}/{} {}/{} scroll",
+            compact_navigation_key(&up),
+            compact_navigation_key(&down),
+            compact_navigation_key(&first),
+            compact_navigation_key(&last),
+        )
+    } else if width < 50 {
         format!(
             "{}/{} scroll {}/{} top/end",
             compact_navigation_key(&up),
@@ -1951,6 +2065,9 @@ pub(crate) fn build(
         outer.width.saturating_sub(2),
         outer.height.saturating_sub(2),
     );
+    let final_pad = horizontal_pad(inner.width);
+    let content_x = inner.x.saturating_add(final_pad);
+    let content_width = inner.width.saturating_sub(final_pad.saturating_mul(2));
     let body_height =
         usize::from(inner.height).saturating_sub(rail_rows.saturating_add(input_rows));
     let usable = area.width >= super::USABLE_COLUMNS
@@ -1958,9 +2075,9 @@ pub(crate) fn build(
         && width >= 8
         && body_height >= 2;
     let body = Rect::new(
-        inner.x,
+        content_x,
         inner.y,
-        inner.width,
+        content_width,
         u16::try_from(body_height).unwrap_or(u16::MAX),
     );
     let max_scroll = rows.len().saturating_sub(body_height);
@@ -1978,18 +2095,18 @@ pub(crate) fn build(
     let input_area = doc
         .input
         .as_ref()
-        .map(|_| Rect::new(inner.x, body.bottom(), inner.width, 1));
+        .map(|_| Rect::new(content_x, body.bottom(), content_width, 1));
     let rail_area = Rect::new(
-        inner.x,
+        content_x,
         body.bottom()
             .saturating_add(u16::try_from(input_rows).unwrap_or(u16::MAX)),
-        inner.width,
+        content_width,
         u16::try_from(rail_rows).unwrap_or(u16::MAX),
     );
     let input = doc.input.map(|value| field(value, width, presentation));
-    let refusal = wrap_to_width(
+    let refusal = wrap_prose_to_width(
         &format!("Enlarge terminal to review. {cancel} to cancel."),
-        width,
+        usize::from(inner.width),
     );
     Some(View {
         title: doc.title,

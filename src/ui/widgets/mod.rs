@@ -924,11 +924,6 @@ fn grid_result(model: &Model) -> Option<&crate::query::result::ResultSet> {
     model.visible_result().filter(|set| set.is_available())
 }
 
-/// The width of the row-number gutter.
-fn grid_gutter(set: &crate::query::result::ResultSet) -> usize {
-    set.rows.len().max(1).to_string().len().max(2)
-}
-
 /// The source columns on screen, and the width of every source column.
 fn grid_columns(
     model: &Model,
@@ -951,7 +946,7 @@ fn grid_columns(
         &visible_columns,
         selected_column.unwrap_or(0),
         &widths,
-        grid_width.saturating_sub(grid_gutter(set) + 1),
+        grid_width.saturating_sub(results::grid_gutter(set, grid_width) + 1),
     );
     (window, widths)
 }
@@ -981,7 +976,7 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
         return Some(Region::ResultsScrollbar);
     }
 
-    let gutter = grid_gutter(set);
+    let gutter = results::grid_gutter(set, grid_width);
     let (window, widths) = grid_columns(model, set, grid_width);
     let content_x = inner
         .x

@@ -280,7 +280,13 @@ fn every_pre_connection_frame_paints_the_whole_shell() {
         text.contains("Results"),
         "the results pane frame is painted: {text}"
     );
-    assert!(text.contains("Ready"), "the footer is painted: {text}");
+    let footer = text.lines().last().unwrap_or("");
+    assert!(
+        footer.contains("Connecting")
+            && !footer.contains("Ready")
+            && !footer.contains("Autocommit"),
+        "the footer truthfully shows Connecting while opening: {text}"
+    );
     assert!(
         text.contains("Quit"),
         "a visible way to quit is offered while connecting: {text}"

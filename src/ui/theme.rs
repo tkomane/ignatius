@@ -824,6 +824,13 @@ impl Theme {
         }
     }
 
+    /// Whether a stripe can be told from the pane it lies on, in the colours that
+    /// are drawn. At 256 colours two tones of a theme can become one.
+    #[must_use]
+    pub fn has_visible_stripe(&self) -> bool {
+        self.surface(Token::SurfaceAlt).bg != self.surface(Token::SurfacePane).bg
+    }
+
     /// The background of an alternating result row.
     ///
     /// Striping is a reading aid across wide rows. With colour off it is absent

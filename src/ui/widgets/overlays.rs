@@ -499,7 +499,7 @@ pub(crate) fn render_sending_review(
     };
     let rail_width = usize::from(view.rail_area.width);
     let rail_base = theme.on_stripe(rail_token);
-    let rail_key = theme.on_stripe(Token::Focus).add_modifier(Modifier::BOLD);
+    let rail_key = theme.keycap(Token::Focus);
     let rail_lines = view
         .rail
         .iter()

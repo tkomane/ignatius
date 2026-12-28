@@ -333,18 +333,21 @@ fn pane_interiors_carry_the_pane_surface_at_truecolor_and_256() {
         let pane =
             surface_background(&presentation, Token::SurfacePane).expect("a painted pane surface");
 
-        // This model keeps focus on the results, so the tree and the editor
-        // draw no selected cell and every interior cell is the pane itself.
-        assert_background(&buf, inner(tree), pane, "object tree");
-        assert_background(&buf, inner(editor), pane, "editor");
-
-        // The grid paints a selected row and alternate stripes over the pane.
-        // Every cell must still be a documented theme surface, none left to
-        // the terminal, and the pane fill must be present.
+        // The grid paints a selected row and alternate stripes over the pane,
+        // and the unfocused object tree keeps a quiet resting stripe on its
+        // selected row so the list matches the breadcrumb above it. Every cell
+        // must still be a documented theme surface, none left to the terminal,
+        // and the pane fill must be present.
         let stripe =
             surface_background(&presentation, Token::SurfaceAlt).expect("a stripe surface");
         let selection =
             surface_background(&presentation, Token::Selection).expect("a selection surface");
+        assert_theme_surfaced(&buf, inner(tree), &[pane, stripe], "object tree");
+        assert!(
+            count_background(&buf, inner(tree), pane) > 0,
+            "{depth:?}: the object tree interior carried no pane surface"
+        );
+        assert_background(&buf, inner(editor), pane, "editor");
         assert_theme_surfaced(&buf, inner(results), &[pane, stripe, selection], "results");
         assert!(
             count_background(&buf, inner(results), pane) > 0,

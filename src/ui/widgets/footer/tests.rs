@@ -109,7 +109,7 @@ fn split_feedback_keeps_its_meaning_when_transaction_facts_fill_the_footer() {
             (LayoutNotice::SinglePane, "Already single-pane."),
             (LayoutNotice::SafetyDetails, "Zoom Results for details."),
         ] {
-            let mut model = Model::new(100);
+            let mut model = connected_editor_model();
             model.size = (40, 8);
             model.transaction = TransactionState::Unknown;
             model.layout_notice = Some(notice);
@@ -159,7 +159,7 @@ fn split_footer_feedback_fits_minimum_size_and_preserves_transaction_facts() {
             TransactionState::Failed,
             TransactionState::Unknown,
         ] {
-            let mut model = Model::new(100);
+            let mut model = connected_editor_model();
             model.size = (40, 8);
             model.transaction = state;
             update(&mut model, Message::Action(Action::ZoomPane));
@@ -191,7 +191,7 @@ fn split_footer_safety_refusal_uses_the_first_wording_that_fits() {
     use crate::app::{Action, Message, update};
     use crate::diagnostics::{Diagnostic, DiagnosticKind};
     for (color, tier) in [(false, GlyphTier::Ascii), (true, GlyphTier::Nerd)] {
-        let mut model = Model::new(100);
+        let mut model = connected_editor_model();
         model.size = (120, 40);
         model.error = Some(Diagnostic::new(
             DiagnosticKind::Query,
@@ -389,7 +389,7 @@ fn us8_footer_hint_cap_and_ready_status() {
     use crate::app::model::Focus;
     use crate::config::Density;
 
-    let mut model = Model::new(100);
+    let mut model = connected_editor_model();
     model.focus = Focus::Results;
     let keymap = Keymap::new();
 
@@ -554,7 +554,7 @@ fn compact_footer_at_forty_by_eight_keeps_divider_and_non_color_parity() {
     use crate::ui::theme::ColorDepth;
     use ratatui::style::Color;
 
-    let mut model = Model::new(100);
+    let mut model = connected_editor_model();
     model.size = (40, 8);
     model.transaction = TransactionState::Open;
     let keymap = Keymap::new();
@@ -1162,4 +1162,87 @@ fn buffer_notice_shows_pinned_close_refusal_and_truncates_narrowly() {
         .map(|x| narrow_buf[(x, 0)].symbol())
         .collect();
     assert!(narrow_text.contains("Buffer pinned"), "{narrow_text}");
+}
+
+#[test]
+fn non_usable_connection_states_never_claim_ready_or_autocommit() {
+    use crate::app::model::ConnectingStep;
+    use crate::diagnostics::{Diagnostic, DiagnosticKind};
+    use crate::ui::theme::ColorDepth;
+
+    let keymap = Keymap::new();
+    for (tier, color, depth) in [
+        (GlyphTier::Unicode, true, ColorDepth::TrueColor),
+        (GlyphTier::Ascii, true, ColorDepth::Basic16),
+        (GlyphTier::Ascii, false, ColorDepth::None),
+    ] {
+        let moving = Presentation::new(
+            Theme::new(ThemeChoice::Atelier, color).with_depth(depth),
+            Glyphs::new(tier),
+            false,
+        );
+        let static_pres = Presentation::new(
+            Theme::new(ThemeChoice::Atelier, color).with_depth(depth),
+            Glyphs::new(tier),
+            true,
+        );
+
+        // 1. Connecting: truthful status, spinner when motion enabled, never Ready/Autocommit.
+        let mut connecting = Model::new(100);
+        connecting.connection = ConnectionState::Connecting {
+            step: ConnectingStep::LoadingCatalogue,
+            target: "demo@localhost:5432/orders".into(),
+        };
+        connecting.frame = 2;
+        for width in [40u16, 80, 120] {
+            let live = draw_footer(&connecting, &keymap, &moving, width);
+            assert!(live.contains("Connecting"), "{tier:?} {width}: {live}");
+            assert!(!live.contains("Ready"), "{tier:?} {width}: {live}");
+            assert!(!live.contains("Autocommit"), "{tier:?} {width}: {live}");
+            assert!(
+                live.contains(moving.glyphs.spinner(connecting.frame)),
+                "animated spinner missing at {tier:?} {width}: {live}"
+            );
+            if tier == GlyphTier::Ascii {
+                assert!(live.is_ascii(), "{live:?}");
+            }
+
+            let still = draw_footer(&connecting, &keymap, &static_pres, width);
+            assert!(still.contains("Connecting"), "{tier:?} {width}: {still}");
+            assert!(!still.contains("Ready"), "{tier:?} {width}: {still}");
+            assert!(!still.contains("Autocommit"), "{tier:?} {width}: {still}");
+            if tier == GlyphTier::Unicode {
+                assert!(
+                    !still.contains(moving.glyphs.spinner(connecting.frame)),
+                    "reduced motion must suppress spinner: {still}"
+                );
+            }
+        }
+
+        // 2. Disconnected: truthful status, never Ready/Autocommit.
+        let disconnected = Model::new(100);
+        for width in [40u16, 80, 120] {
+            let line = draw_footer(&disconnected, &keymap, &moving, width);
+            assert!(line.contains("Disconnected"), "{tier:?} {width}: {line}");
+            assert!(!line.contains("Ready"), "{tier:?} {width}: {line}");
+            assert!(!line.contains("Autocommit"), "{tier:?} {width}: {line}");
+        }
+
+        // 3. Failed: truthful status, never Ready/Autocommit.
+        let mut failed = Model::new(100);
+        failed.connection = ConnectionState::Failed(Box::new(Diagnostic::new(
+            DiagnosticKind::Connection,
+            "connection refused",
+            "connecting",
+        )));
+        for width in [40u16, 80, 120] {
+            let line = draw_footer(&failed, &keymap, &moving, width);
+            assert!(
+                line.contains("Connection failed"),
+                "{tier:?} {width}: {line}"
+            );
+            assert!(!line.contains("Ready"), "{tier:?} {width}: {line}");
+            assert!(!line.contains("Autocommit"), "{tier:?} {width}: {line}");
+        }
+    }
 }

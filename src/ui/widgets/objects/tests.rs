@@ -319,27 +319,34 @@ fn objects_tree_renders_full_row_selection_and_semantic_icon_coloring() {
         "trailing cell on unselected row must have surface pane background"
     );
 
-    // 2. When unfocused (Focus::Editor): semantic icon coloring and no selection bar
+    // 2. When unfocused (Focus::Editor): selected Row 0 gets a quiet resting
+    // stripe (`SurfaceAlt`) and Focus chevron while unselected Row 1 keeps
+    // pane surface background and semantic icon coloring.
     model.focus = Focus::Editor;
     let mut buf_unfocused = Buffer::empty(area);
     render_objects(&model, &Keymap::new(), &pres, area, &mut buf_unfocused);
 
-    // Every trailing cell must have surface pane background
+    let stripe_bg = theme.stripe().bg.unwrap();
     for x in 1..39 {
         assert_eq!(
             buf_unfocused[(x, 1)].bg,
+            stripe_bg,
+            "unfocused selected tree row must paint quiet resting stripe"
+        );
+        assert_eq!(
+            buf_unfocused[(x, 2)].bg,
             surface_pane_bg,
-            "unfocused tree row must keep pane surface background"
+            "unfocused unselected tree row must keep pane surface background"
         );
     }
 
-    // Row 0 is Schema "public": chevron in Muted, icon in Focus, name in Header
+    // Row 0 is selected Schema "public": chevron in Focus (resting marker),
+    // icon in Focus, name in Header.
     let schema_icon_fg = theme.color(crate::ui::theme::Token::Focus).unwrap();
-    let chevron_fg = theme.color(crate::ui::theme::Token::Muted).unwrap();
     let header_fg = theme.color(crate::ui::theme::Token::Header).unwrap();
 
-    // Row 0 starts at x = 1: chevron
-    assert_eq!(buf_unfocused[(1, 1)].fg, chevron_fg);
+    // Row 0 starts at x = 1: resting chevron
+    assert_eq!(buf_unfocused[(1, 1)].fg, schema_icon_fg);
     // Schema icon is at x = 3
     assert_eq!(buf_unfocused[(3, 1)].fg, schema_icon_fg);
     // Name "public" starts at x = 5
@@ -788,4 +795,96 @@ fn objects_filter_uses_surface_alt_strip_and_highlights_unselected_utf8_matches(
         .chars()
         .count() as u16;
     assert!(!buf[(c_x, cafe_y)].modifier.contains(Modifier::UNDERLINED));
+}
+
+#[test]
+fn unfocused_leaf_selection_shows_resting_stripe_and_survives_ascii_and_high_contrast() {
+    use crate::app::tree::MetadataPayload;
+    use crate::config::ThemeChoice;
+    use crate::postgres::{ObjectKind, ObjectSummary};
+    use crate::ui::theme::{ColorDepth, Theme};
+    use ratatui::style::Modifier;
+
+    let mut model = Model::new(100);
+    update(&mut model, Message::Connected(session()));
+    update(
+        &mut model,
+        Message::SchemasLoaded(Box::new(Ok(vec![schema("public", 1)]))),
+    );
+    model.tree.selected = 1;
+    let (req, path, _) = model.tree.expand_selected().expect("expand tables");
+    model.tree.apply(
+        req,
+        &path,
+        MetadataPayload::Objects(vec![ObjectSummary {
+            schema: "public".into(),
+            name: "orders_order_id_seq".into(),
+            kind: ObjectKind::Sequence,
+            readable: true,
+            detail: None,
+        }]),
+    );
+    model.tree.selected = 2;
+    model.focus = Focus::Editor;
+    assert_eq!(
+        model.tree.selected_row().unwrap().label,
+        "orders_order_id_seq"
+    );
+
+    let area = Rect::new(0, 0, 40, 8);
+    let keymap = Keymap::new();
+
+    // TrueColor dark: resting stripe (`SurfaceAlt`) + Unicode left bar `▎`.
+    let dark = presentation();
+    let mut dark_buf = Buffer::empty(area);
+    render_objects(&model, &keymap, &dark, area, &mut dark_buf);
+    let stripe_bg = dark.theme.stripe().bg.unwrap();
+    let leaf_y = 3;
+    assert_eq!(dark_buf[(1, leaf_y)].bg, stripe_bg);
+    assert_eq!(dark_buf[(38, leaf_y)].bg, stripe_bg);
+    let leaf_line: String = (0..area.width)
+        .map(|x| dark_buf[(x, leaf_y)].symbol())
+        .collect();
+    assert!(leaf_line.contains('\u{258e}'), "{leaf_line}");
+    assert!(leaf_line.contains("orders_order_id_seq"), "{leaf_line}");
+
+    // ASCII + NO_COLOR and HighContrast: explicit ASCII/Unicode marker + UNDERLINED label.
+    for (choice, color, depth, tier, expected_mark) in [
+        (
+            ThemeChoice::Dark,
+            false,
+            ColorDepth::None,
+            GlyphTier::Ascii,
+            "| ",
+        ),
+        (
+            ThemeChoice::HighContrast,
+            true,
+            ColorDepth::TrueColor,
+            GlyphTier::Unicode,
+            "\u{258e} ",
+        ),
+    ] {
+        let pres = Presentation::new(
+            Theme::new(choice, color).with_depth(depth),
+            Glyphs::new(tier),
+            false,
+        );
+        let mut buf = Buffer::empty(area);
+        render_objects(&model, &keymap, &pres, area, &mut buf);
+        let line: String = (0..area.width).map(|x| buf[(x, leaf_y)].symbol()).collect();
+        assert!(
+            line.contains(expected_mark),
+            "{choice:?}/{depth:?}: {line:?}"
+        );
+        let label_x = line[..line.find("orders_order_id_seq").unwrap()]
+            .chars()
+            .count() as u16;
+        assert!(
+            buf[(label_x, leaf_y)]
+                .modifier
+                .contains(Modifier::UNDERLINED),
+            "resting selection without distinct stripe must underline label ({choice:?}/{depth:?})"
+        );
+    }
 }

@@ -469,3 +469,105 @@ fn collapsing_a_filtered_tree_keeps_the_selected_schema() {
     tree.collapse_all();
     assert_eq!(tree.selected_row().expect("a row").label, "reporting");
 }
+
+#[test]
+fn rows_cache_remains_send_sync_and_never_serves_stale_direct_mutations() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ObjectTree>();
+
+    let mut tree = loaded_tree();
+    let first = tree.rows();
+    assert_eq!(first, tree.rows(), "repeated reads hit the cache cleanly");
+
+    // Mutate public fields directly (bypassing ObjectTree methods) to verify
+    // zero-alloc cache validation catches every shape/label/detail/filter edit.
+    tree.roots[0].expanded = true;
+    tree.roots[0].children = vec![Node::new(NodeKind::Object(object(
+        "public", "invoices", true,
+    )))];
+    assert!(tree.rows().iter().any(|r| r.label == "invoices"));
+
+    // Mutate an object label in place.
+    if let NodeKind::Object(ref mut obj) = tree.roots[0].children[0].kind {
+        obj.name = "payments".to_owned();
+        obj.detail = Some("42 rows".to_owned());
+    }
+    let renamed = tree.rows();
+    let payments = renamed
+        .iter()
+        .find(|r| r.label == "payments")
+        .expect("renamed object");
+    assert_eq!(payments.detail.as_deref(), Some("42 rows"));
+    assert!(!renamed.iter().any(|r| r.label == "invoices"));
+
+    // Filter directly and verify both hit and subsequent mutation from miss->hit.
+    tree.filter = "pay".to_owned();
+    assert_eq!(
+        tree.rows()
+            .iter()
+            .map(|r| r.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["public", "payments"]
+    );
+    tree.roots[1].expanded = true;
+    tree.roots[1].children = vec![Node::new(NodeKind::Object(object(
+        "reporting",
+        "payroll",
+        true,
+    )))];
+    assert_eq!(
+        tree.rows()
+            .iter()
+            .map(|r| r.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["public", "payments", "reporting", "payroll"]
+    );
+
+    // Filter matching across group plural/count boundary.
+    tree.filter = "tables (".to_owned();
+    tree.expand_schema(&[0]);
+    assert!(tree.rows().iter().any(|r| r.label == "tables (2)"));
+}
+
+#[test]
+fn qa_rows_cache_invalidates_on_every_direct_metadata_and_readability_mutation() {
+    let mut tree = loaded_tree();
+    tree.expand_schema(&[0]);
+    assert!(tree.rows()[0].detail.is_none());
+
+    // Flipping schema usability updates row detail immediately.
+    if let NodeKind::Schema(summary) = &mut tree.roots[0].kind {
+        summary.usable = false;
+    }
+    assert_eq!(tree.rows()[0].detail.as_deref(), Some("no permission"));
+
+    // Updating group count and filtering across the plural/count boundary invalidates cache.
+    tree.roots[0].children = vec![Node::new(NodeKind::Group {
+        schema: "public".to_owned(),
+        kind: ObjectKind::Table,
+        count: 12,
+    })];
+    tree.roots[0].children[0].children = vec![Node::new(NodeKind::Object(object(
+        "public", "orders", true,
+    )))];
+    tree.filter = "s (1".to_owned();
+    assert_eq!(tree.rows().len(), 2);
+    assert_eq!(tree.rows()[1].label, "tables (12)");
+    if let NodeKind::Group { count, .. } = &mut tree.roots[0].children[0].kind {
+        *count = 13;
+    }
+    assert_eq!(tree.rows()[1].label, "tables (13)");
+
+    // Clearing filter and flipping object readability refreshes detail immediately.
+    tree.filter.clear();
+    tree.roots[0].children[0].expanded = true;
+    assert_eq!(tree.rows()[2].detail, None);
+    if let NodeKind::Object(obj) = &mut tree.roots[0].children[0].children[0].kind {
+        obj.readable = false;
+    }
+    assert_eq!(tree.rows()[2].detail.as_deref(), Some("not readable"));
+
+    // Non-ASCII filter never panics in byte-window matching and clears cleanly.
+    tree.filter = "é".to_owned();
+    assert!(tree.rows().is_empty());
+}

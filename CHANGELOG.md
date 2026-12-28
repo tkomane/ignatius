@@ -16,6 +16,14 @@ source can generate user-facing notes.
 - Fixed: `ignatius maintain` and the maintenance runner refuse `VACUUM`, `ANALYZE`, `REINDEX` and `CLUSTER` on a read-only connection. PostgreSQL itself runs them there. `maintain progress` still works.
 - Fixed: The timeout of a routine call was shown but not used. `profile-routine` now ends its sample call after 10 seconds, or sooner when your own limit is lower. In the routine runner a call ends after 30 seconds, except a procedure with rollback off, and the message says that its changes were not kept. `run-routine` keeps the timeouts of your session.
 - Security: Control characters in a database, user, channel or migration name, and in an unknown plain-mode command, are escaped before they reach the terminal.
+- Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
+- Improved: Reviews break lines between words, and their keys look like the keys elsewhere.
+- Improved: First-run setup says everywhere that `Esc` writes the defaults, and no longer lists the keys of its last step twice.
+- Improved: The selected row of the object tree stays visible when another pane has the focus.
+- Improved: The error marker in the editor stands apart from the SQL, the buffer tabs are quieter, and the completion list says in fewer words when its names were read.
+- Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
+- Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
+- Improved: Row numbers with several digits and error messages have space at the left.
 - Fixed: `partition`, `growth`, `diagram` and `audit` match a schema name exactly. With `App` and `app` in one database they mixed the two. **A script that writes the name in another case**, such as `--schema PUBLIC`, now gets exit `2`.
 - Fixed: These four commands refuse a schema that does not exist. They gave an empty report with exit `0`, so a check in CI passed without checking anything.
 - Fixed: `diagram` no longer draws a one-to-one relation from an invalid unique index, and does not mark a column as unique for a partial one.
