@@ -2999,6 +2999,20 @@ impl Session {
             .map_err(|e| from_query_error(&e, 1))
     }
 
+    /// The channels this session listens on, however it came to do so. `None` when
+    /// the server does not say, for example in a failed transaction.
+    pub async fn listening_channels(&self) -> Option<Vec<String>> {
+        let rows = self
+            .client
+            .query(
+                "SELECT channel::text FROM pg_catalog.pg_listening_channels() AS channel ORDER BY 1",
+                &[],
+            )
+            .await
+            .ok()?;
+        Some(rows.iter().map(|row| row.get(0)).collect())
+    }
+
     /// Unsubscribes from an asynchronous pub/sub channel using UNLISTEN (`033-listen-notify-and-maintenance-ops`).
     pub async fn unlisten_channel(&self, channel: &str) -> Result<(), Diagnostic> {
         self.refuse_in_open_transaction("UNLISTEN").await?;

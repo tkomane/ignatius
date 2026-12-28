@@ -955,3 +955,21 @@ fn the_audit_shows_every_role_the_same_grants() {
     );
     assert_eq!(seen, all);
 }
+
+#[test]
+fn the_session_names_the_channels_it_listens_on() {
+    let Some(uri) = uri_or_skip() else { return };
+    let client = Client::connect(&uri);
+    let listed = || client.runtime.block_on(client.session.listening_channels());
+    assert_eq!(listed(), Some(Vec::new()));
+    let listen = client.session.listen_channel("Orders");
+    client.runtime.block_on(listen).expect("LISTEN");
+    client.run("LISTEN typed");
+    assert_eq!(
+        listed(),
+        Some(vec!["Orders".to_owned(), "typed".to_owned()])
+    );
+    let unlisten = client.session.unlisten_channel("Orders");
+    client.runtime.block_on(unlisten).expect("UNLISTEN");
+    assert_eq!(listed(), Some(vec!["typed".to_owned()]));
+}

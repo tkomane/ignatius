@@ -456,3 +456,16 @@ fn collapse_all_and_clear_filter_preserve_root_or_selected_node() {
     assert!(!tree.has_expanded_nodes());
     assert_eq!(tree.selected_row().unwrap().label, "public");
 }
+
+#[test]
+fn collapsing_a_filtered_tree_keeps_the_selected_schema() {
+    let mut tree = loaded_tree();
+    tree.expand_schema(&[1]);
+    tree.filter = "ing".into();
+    let position =
+        |tree: &ObjectTree, label: &str| tree.rows().iter().position(|row| row.label == label);
+    assert_eq!(position(&tree, "public"), None, "the filter hides it");
+    tree.selected = position(&tree, "reporting").expect("the schema");
+    tree.collapse_all();
+    assert_eq!(tree.selected_row().expect("a row").label, "reporting");
+}

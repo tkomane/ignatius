@@ -569,6 +569,21 @@ fn ilike(column: &str, pattern: &str) -> String {
     )
 }
 
+/// Both sides of a comparison that ignores case, as the filter on screen does. A
+/// value without letters is compared as it is, and so is `t` or `f`, which is how
+/// the grid shows a boolean: its text in SQL is `true` or `false`.
+fn any_case(column: &str, value: &str) -> (String, String) {
+    let literal = quote_literal(value);
+    let cased = value.chars().any(|c| c.is_lowercase() || c.is_uppercase());
+    if !cased || value.eq_ignore_ascii_case("t") || value.eq_ignore_ascii_case("f") {
+        return (column.to_owned(), literal);
+    }
+    (
+        format!("lower({column}::text)"),
+        format!("lower({literal})"),
+    )
+}
+
 fn format_sql_number(value: f64) -> String {
     let normalized = if value == 0.0 { 0.0 } else { value };
     normalized.to_string()
@@ -581,10 +596,12 @@ fn build_column_sql_predicate(quoted_col: &str, op: &ColumnFilterOp) -> String {
         ColumnFilterOp::IsEmpty => format!("{quoted_col}::text = ''"),
         ColumnFilterOp::IsNotEmpty => format!("{quoted_col}::text <> ''"),
         ColumnFilterOp::Equals(val) => {
-            format!("{quoted_col} = {}", quote_literal(val))
+            let (column, value) = any_case(quoted_col, val);
+            format!("{column} = {value}")
         }
         ColumnFilterOp::NotEquals(val) => {
-            format!("{quoted_col} IS DISTINCT FROM {}", quote_literal(val))
+            let (column, value) = any_case(quoted_col, val);
+            format!("{column} IS DISTINCT FROM {value}")
         }
         ColumnFilterOp::StartsWith(prefix) => {
             ilike(quoted_col, &format!("{}%", escape_sql_like_pattern(prefix)))

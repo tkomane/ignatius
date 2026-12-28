@@ -40,8 +40,15 @@ source can generate user-facing notes.
 - Fixed: Sorting a result in the grid puts numbers where PostgreSQL puts them. 0.5 stood before 0, and `-Infinity` after -5. A column that mixes numbers and words has one order now: numbers first, then words. Before, its order changed with the order of the rows, and with many rows the sort could end the client.
 - Fixed: The smallest and largest value in result analytics (`ignatius analytics`), and the `BETWEEN` that `Ctrl+K g` drafts from a column, are right when the column holds `NaN` or `Infinity`, or whole numbers of 16 digits and more. For 2, 10 and Infinity they gave 10 as the smallest.
 - Fixed: `ignatius audit` and the security audit (`Ctrl+K t`) show a role that is no superuser every table grant, also those to `PUBLIC` and to other roles. They showed only the grants it gave or got, and could say that there were none.
+- Fixed: The pub/sub screen (`Ctrl+K >`) lists the channels that the connection listens on, also after it was closed and opened again. A failed `UNLISTEN` is reported.
 - Fixed: A password in `.pgpass` keeps a space at its end, as in `psql`.
 - Changed: A schema in `search_path` without quotes becomes lower case, as PostgreSQL reads it, also from a URI, a service, `--search-path`, a profile and the workbench. Put a name with capitals in double quotes: `--search-path '"Sales"'`.
+- Fixed: The `WHERE` that the workbench drafts from a results filter ignores case in `col:=value` and `col:!=value`, as the filter on screen does. A filter with more than 16 terms or 1024 bytes says that the rest does not apply.
+- Fixed: Drafts of `WHERE`, `IN`, `ANY` and `BETWEEN` refuse float values that `extra_float_digits` has rounded, as drafts of `UPDATE` and `DELETE` do.
+- Fixed: In the plan comparison, a statement captured with `a` or `b` is never shown with the plan of the statement before it.
+- Fixed: Replace All says when there were more than the 10,000 matches it replaces. `toggle-statement-distinct` says rightly what it did when a comment stands first. A setting that fails after the connection was lost no longer hides that it was lost.
+- Fixed: Closing an editor tab leaves the other pane of a split on its own tab. Collapsing a filtered object tree keeps the selected schema.
+- Changed: `-f` refuses a SQL file that it cannot read, and more than 16 files. It opened an empty tab under that name, or left files out.
 - Fixed: `ignatius maintain` refuses `--output` and `--format json` for `vacuum`, `analyze` and `reindex`, which ignored them.
 - Fixed: `listen --format plain` escapes control characters on a terminal. Files and pipes get each payload as it was sent. Names of migrations are escaped wherever `migrate` prints them.
 - Fixed: `partition plan --table` refuses text around a quoted name. It joined both into another name. An export path that begins with `~name/` is no longer taken for a folder in your own home.

@@ -1428,8 +1428,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 ops.executing = false;
                 match *result {
                     Ok(()) => {
-                        if !ops.channels.contains(&channel) {
-                            ops.channels.push(channel.clone());
+                        let channels = ops.channels.get_or_insert_default();
+                        if !channels.contains(&channel) {
+                            channels.push(channel.clone());
                         }
                         ops.status_message = Some(format!("Subscribed to \"{channel}\""));
                     }
@@ -1461,13 +1462,40 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Message::NotificationsPolled { request, log } => {
+        Message::ChannelUnsubscribed {
+            request,
+            channel,
+            result,
+        } => {
+            if request != model.maintenance_ops_request {
+                return Vec::new();
+            }
+            if let Some(ops) = &mut model.maintenance_ops {
+                ops.executing = false;
+                ops.status_message = Some(match *result {
+                    Ok(()) => {
+                        if let Some(channels) = &mut ops.channels {
+                            channels.retain(|c| c != &channel);
+                        }
+                        format!("Unsubscribed from \"{channel}\"")
+                    }
+                    Err(diag) => format!("Unsubscribe failed: {}", diag.headline),
+                });
+            }
+            Vec::new()
+        }
+        Message::NotificationsPolled {
+            request,
+            log,
+            channels,
+        } => {
             if request != model.maintenance_ops_request {
                 return Vec::new();
             }
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.executing = false;
                 ops.notifications = log;
+                ops.channels = channels;
                 if ops.step == crate::app::model::MaintenanceOpsStep::PubSub {
                     ops.move_selection(0);
                 }
@@ -2974,6 +3002,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
     let added_except_all = matches!(kind, StatementTransformKind::ToggleExceptAll)
         && edit.replacement.len() > edit.range.len();
     let added_ddl_keywords = edit.replacement.len() > edit.range.len();
+    let added_distinct = edit.replacement.len() > edit.range.len();
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -3009,11 +3038,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             }
         }
         StatementTransformKind::ToggleDistinct => {
-            if replacement
-                .split_whitespace()
-                .nth(1)
-                .is_some_and(|kw| kw.eq_ignore_ascii_case("DISTINCT"))
-            {
+            if added_distinct {
                 "Added DISTINCT to active SELECT statement (not executed).".to_owned()
             } else {
                 "Removed DISTINCT from active SELECT statement (not executed).".to_owned()
@@ -5586,6 +5611,7 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if !show_replace || query.is_empty() {
                 return Vec::new();
             }
+            let (_, capped) = model.editor.find_matches(&query, case_sensitive);
             let mut count = 0usize;
             edit_editor(model, |editor| {
                 count = editor.replace_all(&query, &replacement, case_sensitive);
@@ -5593,7 +5619,11 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if let Some(fr) = model.find_replace.as_mut() {
                 fr.active_match = 0;
             }
-            model.find_notice = Some(format!("Replaced {count} occurrence(s)."));
+            model.find_notice = Some(if capped && count > 0 {
+                format!("Replaced the first {count} occurrences. There are more.")
+            } else {
+                format!("Replaced {count} occurrence(s).")
+            });
         }
         Action::FindInBuffer => {
             open_find_replace(model, false);
@@ -7630,7 +7660,6 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 let channel = ops.channel_input.trim().to_owned();
                 if !channel.is_empty() {
                     ops.executing = true;
-                    ops.channels.retain(|c| c != &channel);
                     model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
                     let request = model.maintenance_ops_request;
                     return vec![Effect::UnsubscribeChannel { request, channel }];
@@ -8574,6 +8603,9 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 && let Some(diff) = &mut model.plan_diff
             {
                 diff.baseline_sql = sql.clone();
+                // Until its answer comes, no plan belongs to this SQL.
+                diff.baseline = None;
+                diff.recompute_diff();
                 diff.loading = true;
                 let analyze = diff.analyze_mode;
                 model.plan_diff_request = model.plan_diff_request.wrapping_add(1);
@@ -8598,6 +8630,8 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 && let Some(diff) = &mut model.plan_diff
             {
                 diff.candidate_sql = sql.clone();
+                diff.candidate = None;
+                diff.recompute_diff();
                 diff.loading = true;
                 let analyze = diff.analyze_mode;
                 model.plan_diff_request = model.plan_diff_request.wrapping_add(1);
@@ -12347,6 +12381,15 @@ impl CellWherePredicate {
     }
 }
 
+/// Refuses a draft that compares these columns with rounded float text.
+fn refuse_rounded_floats(model: &mut Model, label: &str, columns: &[usize]) -> bool {
+    let rounded = model.floats_rounded(columns);
+    if rounded {
+        model.buffer_notice = Some(format!("Cannot insert {label}: {ROUNDED_FLOAT_REASON}."));
+    }
+    rounded
+}
+
 /// Inserts a query-ready `WHERE` clause for the selected retained cell into the
 /// active SQL editor as a single undoable edit without executing any SQL.
 fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate) -> Vec<Effect> {
@@ -12370,6 +12413,9 @@ fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate)
         ));
         return Vec::new();
     };
+    if refuse_rounded_floats(model, label, &[model.selected_column]) {
+        return Vec::new();
+    }
     let built = model.visible_result().and_then(|set| {
         if !set.is_available() {
             return None;
@@ -12704,6 +12750,13 @@ fn insert_visible_row_sql(
 }
 
 fn insert_row_where_clause(model: &mut Model) -> Vec<Effect> {
+    let visible = model
+        .visible_result()
+        .map(|set| model.result_grid.visible_columns(set.columns.len()))
+        .unwrap_or_default();
+    if refuse_rounded_floats(model, "row WHERE clause", &visible) {
+        return Vec::new();
+    }
     insert_visible_row_sql(
         model,
         "row WHERE clause",
@@ -12769,6 +12822,9 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
         model.buffer_notice = Some(format!(
             "No visible retained rows are available for {label}."
         ));
+        return Vec::new();
+    }
+    if refuse_rounded_floats(model, label, &[model.selected_column]) {
         return Vec::new();
     }
     let built = model.visible_result().and_then(|set| {
@@ -12989,6 +13045,9 @@ fn insert_column_in_list(model: &mut Model) -> Vec<Effect> {
     if visible_rows.is_empty() {
         model.buffer_notice =
             Some("No visible retained rows are available for an IN list.".to_owned());
+        return Vec::new();
+    }
+    if refuse_rounded_floats(model, "IN list", &[model.selected_column]) {
         return Vec::new();
     }
     let built = model.visible_result().and_then(|set| {
@@ -16180,7 +16239,7 @@ fn begin_plan(model: &mut Model, analyze: bool) -> Vec<Effect> {
     let sql = model.editor.text()[source.start..source.end]
         .trim()
         .to_owned();
-    if sql.is_empty() || is_explain_statement(&sql) {
+    if sql.is_empty() || super::discovery::is_explain_statement(&sql) {
         return refuse(model, &action);
     }
     if statements::single_statement(&sql).is_none() {
@@ -16222,7 +16281,8 @@ fn start_plan(
     {
         return Vec::new();
     }
-    if statements::single_statement(&sql).is_none() || is_explain_statement(&sql) {
+    if statements::single_statement(&sql).is_none() || super::discovery::is_explain_statement(&sql)
+    {
         return Vec::new();
     }
     let job = model.allocate_job();
@@ -16305,15 +16365,6 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
         ),
     }
     Vec::new()
-}
-
-/// Whether the statement is already a generated or user-authored EXPLAIN.
-fn is_explain_statement(sql: &str) -> bool {
-    let uncommented = statements::strip_comments(sql);
-    uncommented
-        .split_whitespace()
-        .next()
-        .is_some_and(|word| word.eq_ignore_ascii_case("explain"))
 }
 
 /// Selects one SQL statement, keeping a watch directive's editor context.
@@ -20889,10 +20940,9 @@ fn finish_tx_control(
 
 fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics::Diagnostic) {
     if diagnostic.kind == crate::diagnostics::DiagnosticKind::Connection
-        && let ConnectionState::Connected(info) =
-            std::mem::replace(&mut model.connection, ConnectionState::Disconnected)
+        && let ConnectionState::Connected(info) = &model.connection
     {
-        model.connection = ConnectionState::Lost { info };
+        model.connection = ConnectionState::Lost { info: info.clone() };
     } else if model.transaction == crate::query::result::TransactionState::Open
         && diagnostic.kind == crate::diagnostics::DiagnosticKind::Query
     {

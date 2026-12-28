@@ -1468,6 +1468,11 @@ fn a_leading_tilde_means_home_rather_than_a_directory_called_tilde() {
         expand_home("/tmp/rows.csv"),
         std::path::PathBuf::from("/tmp/rows.csv")
     );
+    // The home of another user, which psql would look up, is not in ours.
+    assert_eq!(
+        expand_home("~bob/rows.csv"),
+        std::path::PathBuf::from("~bob/rows.csv")
+    );
 }
 
 #[test]

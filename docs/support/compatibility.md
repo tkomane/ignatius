@@ -2159,7 +2159,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `col:null`, `col:!null`/`col:notnull`, `col:empty`/`col:!empty`, numeric
   `col:>N`/`>=`/`<`/`<=`/`min..max`). Unknown column names render an explicit
   warning in Results via `Theme`/`Token` and return zero rows rather than
-  falling back. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
+  falling back. A filter past a limit is applied up to it, and Results says so.
+  Text is compared without regard to case, also in the SQL that
+  `insert-filter-where-clause` drafts. `filter-by-cell`, `exclude-by-cell`, `filter-column-null`, and
   `filter-column-not-null` apply or compose structured terms within the `16`
   term / `1024` byte cap; `clear-result-filter` and `Esc` clear an active filter
   in Results without running SQL.

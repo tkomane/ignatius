@@ -133,7 +133,8 @@ fn load_files_preloads_buffers() {
     std::fs::write(&file1, "SELECT 100;").expect("write file1");
     std::fs::write(&file2, "SELECT 200;").expect("write file2");
 
-    mgr.load_files(&[file1.clone(), file2.clone()]);
+    mgr.load_files(&[file1.clone(), file2.clone()])
+        .expect("load");
 
     assert_eq!(mgr.count(), 2);
     assert_eq!(mgr.active_idx, 0);
@@ -246,4 +247,46 @@ fn switch_to_id_duplicate_active_and_close_others_keep_invariants() {
         mgr.new_buffer(None, None);
     }
     assert!(mgr.duplicate_active().is_none());
+}
+
+#[test]
+fn closing_a_tab_leaves_the_other_pane_on_its_own() {
+    let mut mgr = BufferManager::new();
+    for name in ["b.sql", "c.sql", "d.sql"] {
+        mgr.new_buffer(Some(name.to_owned()), None);
+    }
+    let shown = |mgr: &BufferManager| mgr.secondary_buffer().map(|buffer| buffer.title.clone());
+    mgr.split_mode = EditorSplitMode::Vertical;
+    mgr.secondary_idx = Some(2);
+    mgr.active_idx = 0;
+    assert_eq!(shown(&mgr).as_deref(), Some("c.sql"));
+    mgr.close_active();
+    assert_eq!(shown(&mgr).as_deref(), Some("c.sql"));
+
+    while mgr.count() > 1 {
+        mgr.close_active();
+    }
+    assert_eq!(mgr.split_mode, EditorSplitMode::None);
+    assert_eq!(shown(&mgr), None);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_not_an_empty_buffer() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("missing.sql");
+    let binary = dir.path().join("latin1.sql");
+    std::fs::write(&binary, b"SELECT 'caf\xe9'").expect("write");
+    for path in [missing, binary] {
+        let refused = BufferManager::new()
+            .load_files(std::slice::from_ref(&path))
+            .expect_err("no such text");
+        assert!(refused.headline.contains(&path.display().to_string()));
+    }
+    let file = dir.path().join("one.sql");
+    std::fs::write(&file, "SELECT 1").expect("write");
+    let mut mgr = BufferManager::new();
+    let most = vec![file; MAX_EDITOR_BUFFERS + 1];
+    assert!(mgr.load_files(&most).is_err());
+    mgr.load_files(&most[1..]).expect("as many as fit");
+    assert_eq!(mgr.count(), MAX_EDITOR_BUFFERS);
 }
