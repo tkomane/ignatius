@@ -724,6 +724,11 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
             .collect::<Vec<_>>()
     };
     assert_eq!(commands(&native), commands(&shared));
+    // Tests that start cargo side by side can find xtask missing on macOS.
+    let xtask = "IGNATIUS_XTASK_BIN: ${{ github.workspace }}/target/debug/xtask\n        run: cargo test --locked --workspace --all-targets";
+    assert!(native.contains(xtask) && shared.contains(xtask));
+    let mac = fs::read_to_string(root.join("../../scripts/mac-check/tests.sh")).expect("tests.sh");
+    assert!(mac.contains("export IGNATIUS_XTASK_BIN=\"$PWD/target/debug/xtask\"\n"));
     // Apple silicon is scarce at GitHub, so it is asked for by hand only.
     assert!(native.contains(
         "runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}"
@@ -1231,7 +1236,6 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "cargo test --locked --workspace --all-targets --all-features",
         "cargo test --locked --workspace --doc --all-features",
         "cargo +1.90.0 check --locked --workspace --all-targets --all-features",
-        "--test cloud_identity_integration",
         "cargo test --locked --test postgres_socket_integration",
         "workflow-lint:\n    name: GitHub Actions semantics",
         "Lint workflows and referenced local action metadata",
@@ -1293,21 +1297,12 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         !integration.lines().any(|line| line.starts_with("    if:")),
         "all CI triggers must run the TCP/TLS matrix"
     );
+    // No list of tests: whatever is added meets a server of every major, and a job
+    // that has the servers does not take a skip for a pass.
     for expected in [
-        "IGNATIUS_TEST_PG_URI: postgres://",
-        "IGNATIUS_TEST_PG_TLS_URI: postgres://",
-        "--test postgres_integration",
-        "--test cli_contract",
-        "--test terminal_sql_contract",
-        "--test password_prompt",
-        "--test cloud_identity_integration",
-        "--test parameter_semantics_contract",
-        "--test runtime_privacy_contract",
-        "--test notice_retention_contract",
-        "--test sql_rewrite_server_contract",
-        "--test qa_editor_rewrites_contract",
-        "--test plain_ctrl_c_contract",
-        "--test qa_plain_ctrl_c_contract",
+        "cargo test --locked --all-targets --no-fail-fast -- --show-output 2>&1 |\n            scripts/refuse-skipped-tests.sh 'IGNATIUS_TEST_PG_(SOCKET|PLPGSQL_CHECK|POSTGIS|VECTOR)_URI|PostgreSQL 18'\n",
+        "\n      IGNATIUS_TEST_PG_URI: postgres://",
+        "\n      IGNATIUS_TEST_PG_TLS_URI: postgres://",
         "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
         "cargo test --locked --lib postgres::session",
         "sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt",
@@ -1318,39 +1313,25 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         );
     }
 
-    assert_eq!(
-        integration
-            .matches("--test retained_result_contract")
-            .count(),
-        2,
-        "retained-result contracts must use real endpoints over both plain and verified TLS"
-    );
-    assert_eq!(
-        integration
-            .matches("--test notice_retention_contract")
-            .count(),
-        2,
-        "notice contracts must use real endpoints over both plain and verified TLS"
-    );
-    assert_eq!(
-        integration
-            .matches("cli::interactive::tests::notice_")
-            .count(),
-        2,
-        "runtime notice retirement must use real endpoints over both routes"
-    );
+    // The complete suite has these over plain PostgreSQL. They run once more with TLS.
+    for expected in [
+        "--test parameter_semantics_contract",
+        "--test runtime_privacy_contract",
+        "--test notice_retention_contract",
+        "--test retained_result_contract",
+        "--test plan_history_contract",
+        "cli::interactive::tests::notice_",
+    ] {
+        assert!(
+            integration.contains(expected),
+            "this contract must also run over verified TLS: {expected}"
+        );
+    }
 
     let socket = job_block(&workflow, "socket-integration");
     for expected in [
         "IGNATIUS_TEST_PG_SOCKET_URI=\"host='$IGNATIUS_SOCKET_DIR'",
-        "cargo test --locked --test postgres_socket_integration",
-        "cargo test --locked --test guided_commands_contract",
-        "compact_connection_loss::compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss -- --exact --nocapture",
-        "a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result -- --exact --nocapture",
-        "a_live_statement_watch_polls_the_sql_before_its_directive -- --exact --nocapture",
-        "a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo -- --exact --nocapture",
-        "a_live_object_insert_prompts_only_for_writable_columns -- --exact --nocapture",
-        "a_live_wide_insert_template_explains_limit_before_staging -- --exact --nocapture",
+        "cargo test --locked --test postgres_socket_integration --test guided_commands_contract -- --show-output 2>&1 |\n            scripts/refuse-skipped-tests.sh\n",
         "Start the socket fixture",
         "pg_isready -h 127.0.0.1",
     ] {
@@ -1359,6 +1340,146 @@ fn shared_ci_runs_the_complete_declared_coverage() {
             "the socket integration job is missing its live-endpoint wiring: {expected}"
         );
     }
+    // Every test that asks for the socket is in that job. No other job has one.
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for entry in fs::read_dir(tests).expect("tests") {
+        let path = entry.expect("a test").path();
+        let reads = path.extension().is_some_and(|kind| kind == "rs")
+            && fs::read_to_string(&path)
+                .expect("a test")
+                .contains("std::env::var(\"IGNATIUS_TEST_PG_SOCKET_URI\")");
+        let name = path.file_stem().expect("a name").to_string_lossy();
+        assert!(
+            !reads || name == "workflow_contract" || socket.contains(&format!("--test {name} ")),
+            "{name} never meets a Unix socket"
+        );
+    }
+}
+
+/// The real check behind the PostgreSQL jobs, given what cargo said.
+#[cfg(unix)]
+fn refuse_skipped_tests(said: &str, allowed: Option<&str>) -> (bool, String, String) {
+    use std::io::Write as _;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/refuse-skipped-tests.sh");
+    let mut child = std::process::Command::new("bash")
+        .arg(script)
+        .args(allowed)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run the check");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(said.as_bytes()).expect("the output");
+    drop(stdin);
+    let output = child.wait_with_output().expect("the check");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_that_skipped_for_want_of_a_server_fails_the_job() {
+    let ran = "test a ... ok\n\nsuccesses:\n\n---- a stderr ----\n";
+    let skipped = |why: &str| format!("{ran}skipping: {why}\n\nsuccesses:\n    a\n");
+    let allowed = Some("IGNATIUS_TEST_PG_(SOCKET|POSTGIS)_URI");
+
+    let (passed, stdout, _) = refuse_skipped_tests(ran, None);
+    assert!(passed && stdout.starts_with(ran) && stdout.contains("No test skipped."));
+
+    let missing = skipped("IGNATIUS_TEST_PG_URI is not set");
+    for allowed in [None, allowed] {
+        let (passed, stdout, stderr) = refuse_skipped_tests(&missing, allowed);
+        assert!(!passed && stdout.starts_with(&missing), "{stdout}");
+        assert!(
+            stderr.contains("1 skipping: IGNATIUS_TEST_PG_URI is not set"),
+            "{stderr}"
+        );
+    }
+
+    let socket = skipped("IGNATIUS_TEST_PG_SOCKET_URI is not set");
+    assert!(!refuse_skipped_tests(&socket, None).0);
+    let (passed, stdout, _) = refuse_skipped_tests(&socket, allowed);
+    assert!(passed && stdout.contains("1 skipping: IGNATIUS_TEST_PG_SOCKET_URI"));
+    // One that is allowed does not hide one that is not.
+    let (passed, _, stderr) = refuse_skipped_tests(&format!("{socket}{missing}"), allowed);
+    assert!(!passed && !stderr.contains("SOCKET"), "{stderr}");
+
+    // Without --show-output a skip cannot be seen.
+    let (passed, _, stderr) = refuse_skipped_tests("test a ... ok\n", None);
+    assert!(!passed && stderr.contains("--show-output"), "{stderr}");
+}
+
+/// The shell body of the shared action with a `docker` that fails `failures` times.
+#[cfg(unix)]
+fn pull_fixture(failures: usize) -> (std::process::Output, String, String) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let action =
+        fs::read_to_string(root.join(".github/actions/select-postgres-fixture/action.yml"))
+            .expect("read the action");
+    let scripts = run_scripts(&action);
+    let [(_, script)] = scripts.as_slice() else {
+        panic!("the action has one script");
+    };
+    let folder = tempfile::tempdir().expect("a folder");
+    let calls = folder.path().join("calls");
+    let tool = |name: &str, body: &str| {
+        let path = folder.path().join(name);
+        fs::write(
+            &path,
+            format!("#!/bin/bash\necho \"{name} $*\" >> \"$CALLS\"\n{body}\n"),
+        )
+        .expect("a stand-in");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+    };
+    tool(
+        "docker",
+        "[[ $(grep -c '^docker' \"$CALLS\") -gt $FAILURES ]]",
+    );
+    tool("sleep", "");
+    let path = std::env::var("PATH").expect("PATH");
+    let output = std::process::Command::new("bash")
+        .args(["-c", script.trim_start_matches('|')])
+        .env("PATH", format!("{}:{path}", folder.path().display()))
+        .env("CALLS", &calls)
+        .env("FAILURES", failures.to_string())
+        .env("INPUT_MAJOR", "18")
+        .env("GITHUB_WORKSPACE", root)
+        .env("GITHUB_OUTPUT", folder.path().join("output"))
+        .output()
+        .expect("run the action");
+    let read = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap_or_default();
+    (output, read("calls"), read("output"))
+}
+
+#[cfg(unix)]
+#[test]
+fn an_image_is_asked_for_three_times_before_a_job_gives_up() {
+    let (output, calls, answer) = pull_fixture(0);
+    assert!(output.status.success());
+    let image = answer.trim().strip_prefix("image=").expect("an image");
+    assert!(image.starts_with("docker.io/library/postgres@sha256:"));
+    assert_eq!(calls, format!("docker pull --quiet {image}\n"));
+
+    let (output, calls, answer) = pull_fixture(2);
+    assert!(output.status.success());
+    assert_eq!(answer.lines().count(), 1);
+    assert_eq!(calls.matches("docker pull").count(), 3);
+    assert_eq!(calls.matches("sleep").count(), 2);
+
+    let (output, calls, answer) = pull_fixture(9);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(calls.matches("docker pull").count(), 3);
+    assert!(answer.is_empty(), "a job must not go on without the image");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("in three attempts. Nothing was tested."),
+        "{stderr}"
+    );
 }
 
 #[test]

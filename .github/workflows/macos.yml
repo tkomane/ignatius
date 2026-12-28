@@ -55,6 +55,9 @@ jobs:
       - name: Require the Unix PTY launcher
         run: command -v script
       - name: Run every auto-discovered test target
+        env:
+          # As in ci.yml. Cargo writes the program anew each time it runs it on macOS.
+          IGNATIUS_XTASK_BIN: ${{ github.workspace }}/target/debug/xtask
         run: cargo test --locked --workspace --all-targets --all-features
       - name: Run documentation examples
         run: cargo test --locked --workspace --doc --all-features
