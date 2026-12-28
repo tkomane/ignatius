@@ -594,6 +594,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.pending_copy = None;
             model.clipboard_notice =
                 Some(crate::app::model::ClipboardNotice::Sent { bytes, characters });
+            say_unseen_copy_notice(model);
             Vec::new()
         }
         Message::RetainedDataUnavailable => {
@@ -3713,9 +3714,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         // What the command changes is out of sight, so the change could not be seen.
-        ref grid
-            if let Some(reason) = crate::app::discovery::grid_command_waits_for(model, grid) =>
-        {
+        ref grid if crate::app::discovery::grid_command_waits_for(model, grid).is_some() => {
+            let reason =
+                crate::app::discovery::grid_command_waits_for(model, grid).unwrap_or_default();
             say(model, reason)
         }
         Action::OpenResultControls => open_result_controls(model),
@@ -4037,8 +4038,16 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::DataBrowser => data_browser_open(model),
         Action::PlanDiff => plan_diff_open(model),
         Action::ResultAnalytics => result_analytics_open(model),
-        Action::PinResultSnapshot => pin_result_snapshot(model),
-        Action::CompareResultSnapshot => compare_result_snapshot(model),
+        Action::PinResultSnapshot => {
+            let effects = pin_result_snapshot(model);
+            say_unseen(model, model.result_diff_notice.clone());
+            effects
+        }
+        Action::CompareResultSnapshot => {
+            let effects = compare_result_snapshot(model);
+            say_unseen(model, model.result_diff_notice.clone());
+            effects
+        }
         Action::QueryBench => query_bench_open(model),
         Action::SchemaSnapshot => schema_snapshot_open(model),
         Action::SqlRunbook => sql_runbook_open(model),
@@ -4562,7 +4571,11 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             insert_object_quick_sql(model, ObjectQuickSqlKind::QualifiedName)
         }
         Action::ObjectCopyQualifiedName => begin_copy_object_qualified_name(model),
-        Action::GenerateCellUpdate => begin_cell_update(model),
+        Action::GenerateCellUpdate => {
+            let effects = begin_cell_update(model);
+            say_unseen(model, model.cell_update_notice.clone());
+            effects
+        }
         Action::RefreshResult => begin_refresh_result(model),
         Action::FormatBuffer => {
             format_buffer(model);
@@ -11206,6 +11219,7 @@ fn copy_confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Activate | Action::RunBuffer => {
             let Some(value) = copy_payload_for_candidate(model, candidate) else {
                 model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Stale);
+                say_unseen_copy_notice(model);
                 return Vec::new();
             };
             model.clipboard_notice = None;
@@ -11243,7 +11257,17 @@ fn refuse_unavailable_result(model: &mut Model) -> bool {
         crate::query::result::RETAINED_DATA_UNAVAILABLE,
         crate::query::result::RETAINED_DATA_GUIDANCE
     ));
+    say_unseen(model, model.result_grid.note.clone());
     true
+}
+
+/// Says a result notice in the footer when the Results pane does not draw it.
+fn say_unseen(model: &mut Model, notice: Option<String>) {
+    if let Some(notice) = notice
+        && !crate::ui::widgets::results::shows_notice(model, &notice)
+    {
+        say(model, &notice);
+    }
 }
 
 /// Says a copy notice in the footer when its own place above the grid does not show it.
@@ -11256,11 +11280,11 @@ fn say_unseen_copy_notice(model: &mut Model) {
     };
     let hidden = crate::app::discovery::hides_result_grid(model);
     let busy = model.phase.is_busy();
-    if hidden.is_none() && !busy && !model.expanded_row && model.cell_update_notice.is_none() {
+    let message = notice.message();
+    if !busy && crate::ui::widgets::results::shows_notice(model, &message) {
         return;
     }
     let unavailable = matches!(notice, crate::app::model::ClipboardNotice::Unavailable);
-    let message = notice.message();
     let reason = if !unavailable {
         None
     } else if busy {
@@ -15767,15 +15791,8 @@ fn begin_refresh_result(model: &mut Model) -> Vec<Effect> {
     let source = match crate::app::discovery::retained_result_refresh_source(model) {
         Ok(source) => source,
         Err(reason) => {
-            // The notice is drawn above the grid. Say it below when it is not seen there.
-            if model.expanded_row
-                || model.cell_update_notice.is_some()
-                || model.clipboard_notice.is_some()
-                || crate::app::discovery::hides_result_grid(model).is_some()
-            {
-                say(model, &reason);
-            }
             model.refresh_notice = Some(reason);
+            say_unseen(model, model.refresh_notice.clone());
             return Vec::new();
         }
     };
@@ -16640,6 +16657,14 @@ fn selected_grid_column(model: &Model) -> Option<usize> {
 
 /// Opens the named, contextual result-grid controls surface.
 fn open_result_controls(model: &mut Model) -> Vec<Effect> {
+    model.result_grid.note = None;
+    let effects = choose_result_control(model);
+    say_unseen(model, model.result_grid.note.clone());
+    effects
+}
+
+/// Opens the list, or leaves the note that says why not.
+fn choose_result_control(model: &mut Model) -> Vec<Effect> {
     let Some(set) = model.visible_result() else {
         model.buffer_notice = Some("Run a query with rows before opening grid controls.".into());
         return Vec::new();
@@ -16660,6 +16685,14 @@ fn open_result_controls(model: &mut Model) -> Vec<Effect> {
 
 /// Applies one view-only grid command and never returns an I/O effect.
 fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
+    model.result_grid.note = None;
+    let effects = change_result_grid(model, command);
+    say_unseen(model, model.result_grid.note.clone());
+    effects
+}
+
+/// Changes the grid, or leaves the note that says why not.
+fn change_result_grid(model: &mut Model, command: GridCommand) -> Vec<Effect> {
     let Some(column_count) = model.visible_result().map(|set| set.columns.len()) else {
         model.buffer_notice = Some("There is no retained result to change.".into());
         return Vec::new();

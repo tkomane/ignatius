@@ -6097,7 +6097,6 @@ fn a_key_that_does_not_run_sql_says_why() {
     }
 }
 
-/// An open screen keeps the keys that are not its own, and has to say so.
 #[test]
 fn a_width_key_that_cannot_change_the_column_says_why() {
     use crate::app::update::update;
@@ -6128,6 +6127,7 @@ fn a_width_key_that_cannot_change_the_column_says_why() {
     }
 }
 
+/// An open screen keeps the keys that are not its own, and has to say so.
 #[test]
 fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     use crate::app::update::update;
