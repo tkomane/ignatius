@@ -588,3 +588,93 @@ fn statements_about_connections_without_a_password_are_kept() {
         );
     }
 }
+
+#[test]
+fn pruning_slices_raw_jsonl_lines_with_escapes_and_skips_damaged_lines() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let history = history(&dir, 3);
+
+    // Seed 2 valid entries + 2 damaged lines (total 4 raw lines > max_entries = 3,
+    // but only 2 valid entries so pruning must not drop valid entries).
+    history.record(&entry("SELECT 'one\nline';")).expect("r1");
+    {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(history.path())
+            .expect("open");
+        writeln!(file, "{{damaged json").expect("w");
+        writeln!(file, "{{\"at\":123,\"sql\":\"wrong type\"}}").expect("w");
+    }
+    history
+        .record(&entry("SELECT \"quoted\" || 'é';"))
+        .expect("r2");
+
+    let entries = history.entries().expect("read");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].sql, "SELECT 'one\nline';");
+    assert_eq!(entries[1].sql, "SELECT \"quoted\" || 'é';");
+
+    // Two more valid entries push valid count to 4 > 3; oldest valid entry is
+    // pruned while preserving escaped/unicode JSONL lines and dropping damaged lines.
+    history.record(&entry("SELECT 3;")).expect("r3");
+    history.record(&entry("SELECT 4;")).expect("r4");
+
+    let after = history.entries().expect("read after prune");
+    assert_eq!(after.len(), 3);
+    assert_eq!(after[0].sql, "SELECT \"quoted\" || 'é';");
+    assert_eq!(after[1].sql, "SELECT 3;");
+    assert_eq!(after[2].sql, "SELECT 4;");
+
+    let recent = history.recent(2).expect("recent");
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0].sql, "SELECT 4;");
+    assert_eq!(recent[1].sql, "SELECT 3;");
+}
+
+#[test]
+fn qa_pruning_handles_crlf_blank_lines_unknown_fields_and_invalid_utf8() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let history = history(&dir, 2);
+
+    let make_line = |sql: &str, extra: &str| {
+        let e = entry(sql);
+        let mut val = serde_json::to_value(&e).expect("to_value");
+        if !extra.is_empty() {
+            val.as_object_mut()
+                .unwrap()
+                .insert("extra_meta".to_owned(), serde_json::json!(extra));
+        }
+        serde_json::to_string(&val).expect("to_string")
+    };
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(make_line("SELECT 1;", "").as_bytes());
+    raw.extend_from_slice(b"\r\n\r\n");
+    raw.extend_from_slice(b"   \r\n");
+    raw.extend_from_slice(b"{\"at\":\"x\",\"sql\":\"\xffbad\"}\n");
+    raw.extend_from_slice(make_line("SELECT 'two';", "kept").as_bytes());
+    raw.extend_from_slice(b"\r\n");
+    std::fs::write(history.path(), &raw).expect("seed");
+
+    // Recording a third valid entry triggers pruning; keeps exact newest 2 valid
+    // entries (including one with an unknown field), strips CRLF/blank/invalid UTF-8.
+    assert_eq!(
+        history.record(&entry("SELECT 3;")).expect("r3"),
+        Recorded::Written
+    );
+    let kept_bytes = std::fs::read_to_string(history.path()).expect("read utf8 after prune");
+    let lines: Vec<&str> = kept_bytes.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("\"extra_meta\":\"kept\""));
+    assert!(lines[1].contains("SELECT 3;"));
+    assert!(!kept_bytes.contains('\r'));
+
+    // recent(0) returns empty cleanly.
+    assert!(history.recent(0).expect("recent(0)").is_empty());
+
+    // max_entries == 0 disables pruning completely.
+    let unlimited = super::History::at(history.path(), 0);
+    unlimited.record(&entry("SELECT 4;")).expect("r4");
+    assert_eq!(unlimited.entries().expect("entries").len(), 3);
+}
