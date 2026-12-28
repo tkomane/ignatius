@@ -1023,8 +1023,6 @@ pub struct ImportWizardState {
     pub result: Option<crate::transfer::ImportResult>,
     /// Generated COPY SQL statement for review.
     pub copy_sql: String,
-    /// Scroll offset Y.
-    pub scroll_y: usize,
 }
 
 impl ImportWizardState {
@@ -1054,7 +1052,6 @@ impl ImportWizardState {
             error: None,
             result: None,
             copy_sql: String::new(),
-            scroll_y: 0,
         };
         state.rebuild_sql();
         state
@@ -1074,7 +1071,6 @@ impl ImportWizardState {
     pub(crate) fn invalidate_preview(&mut self) {
         self.preview = None;
         self.selected_column_idx = 0;
-        self.scroll_y = 0;
         self.result = None;
         self.rebuild_sql();
     }
@@ -5482,6 +5478,8 @@ pub struct Model {
     pub credential_presentation: Option<crate::connection::cloud::ProviderPresentation>,
     /// Whether the read-only connection trust surface is open.
     pub connection_details: bool,
+    /// The first row of it on screen, in a terminal too short for all of it.
+    pub connection_details_scroll: usize,
     /// Interactive schema entity-relationship (ER) diagram overlay state.
     pub schema_diagram: Option<SchemaDiagramState>,
     /// Request counter for in-flight schema diagram queries.

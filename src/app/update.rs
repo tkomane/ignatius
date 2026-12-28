@@ -6690,21 +6690,17 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
             return vec![Effect::Quit];
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
-            if let Some(wizard) = &mut model.import_wizard {
-                if wizard.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                    wizard.move_column_selection(-1);
-                } else {
-                    wizard.scroll_y = wizard.scroll_y.saturating_sub(1);
-                }
+            if let Some(wizard) = &mut model.import_wizard
+                && wizard.step == crate::app::model::ImportWizardStep::ColumnMapping
+            {
+                wizard.move_column_selection(-1);
             }
         }
         Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
-            if let Some(wizard) = &mut model.import_wizard {
-                if wizard.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                    wizard.move_column_selection(1);
-                } else {
-                    wizard.scroll_y = wizard.scroll_y.saturating_add(1);
-                }
+            if let Some(wizard) = &mut model.import_wizard
+                && wizard.step == crate::app::model::ImportWizardStep::ColumnMapping
+            {
+                wizard.move_column_selection(1);
             }
         }
         Action::Insert(' ') => {
@@ -17465,6 +17461,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 Some(crate::app::palette::PaletteCommand::ConnectionDetails) => {
                     model.connection_details = true;
+                    model.connection_details_scroll = 0;
                     Vec::new()
                 }
                 Some(crate::app::palette::PaletteCommand::ConnectProfile(profile)) => {
@@ -17740,8 +17737,8 @@ fn notice_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Handles input while the read-only connection trust surface is open.
 ///
-/// The panel is intentionally a quiet inspection state. Typing and navigation
-/// are swallowed so a key cannot mutate an editor or selection hidden beneath
+/// The panel is intentionally a quiet inspection state. Movement keys scroll it,
+/// and typing is swallowed so a key cannot mutate an editor or selection hidden beneath
 /// it; Escape closes one layer, and the existing quit/palette paths remain
 /// available without requiring a second dismissal.
 fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -17763,10 +17760,16 @@ fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.should_quit = true;
             vec![Effect::Quit]
         }
-        // A trust panel must not leak keystrokes into the hidden editor.
-        Action::Insert(_) | Action::Backspace => Vec::new(),
-        // Other actions are deliberately ignored until the panel is closed.
-        _ => Vec::new(),
+        // A trust panel must not leak keystrokes into the hidden editor, so any key
+        // that does not scroll it is ignored until the panel is closed.
+        action => {
+            if let Some(scroll) =
+                crate::ui::widgets::palette::scroll_connection_details(model, &action)
+            {
+                model.connection_details_scroll = scroll;
+            }
+            Vec::new()
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 use super::{
     Region, hairline_rule, highlighted_sql_spans, input_cursor, overlay_block, overlay_block_line,
-    painted_width, wrap_review_text,
+    overlays::ChordGuideRows, painted_width, wrap_review_text,
 };
 use crate::app::message::{Action, Direction};
 use crate::app::model::Model;
@@ -1953,6 +1953,7 @@ fn render_theme_preview(
 /// opening it.
 pub(crate) fn render_connection_details(
     model: &Model,
+    keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
@@ -1964,7 +1965,7 @@ pub(crate) fn render_connection_details(
     ratatui::widgets::Clear.render(area, buf);
     Block::new().style(theme.stripe()).render(area, buf);
 
-    let box_area = overlay_box(area, presentation, (96, 96), 8, OverlayAnchor::Center);
+    let box_area = connection_details_area(presentation, area);
     let width = box_area.width;
     let height = box_area.height;
     if width < 28 || height < 8 {
@@ -1986,6 +1987,68 @@ pub(crate) fn render_connection_details(
     // paint nothing rather than a raw `Color::Rgb`.
     let panel_style = theme.surface(Token::SurfaceOverlay);
 
+    let lines = connection_details_lines(model, theme);
+    let rows = connection_details_rows(&lines, box_area);
+    let scroll = model.connection_details_scroll;
+    let offset = u16::try_from(rows.offset(scroll)).unwrap_or(u16::MAX);
+    let mut block = overlay_block(
+        format!(
+            " {}Connection details  Esc to close ",
+            presentation.icon(Icon::Info)
+        ),
+        presentation,
+    );
+    let (keys, room) = (keymap.scroll_keys(), usize::from(width - 2));
+    if let Some(position) = rows.position(scroll, &keys, "details", room, presentation) {
+        block = block.title_bottom(position);
+    }
+    Paragraph::new(lines)
+        .block(block)
+        .style(panel_style)
+        .wrap(Wrap { trim: true })
+        .scroll((offset, 0))
+        .render(box_area, buf);
+}
+
+fn connection_details_area(presentation: &Presentation, area: Rect) -> Rect {
+    overlay_box(area, presentation, (96, 96), 8, OverlayAnchor::Center)
+}
+
+/// Where a key scrolls the connection details to, or `None` when it does not.
+pub(crate) fn scroll_connection_details(model: &Model, action: &Action) -> Option<usize> {
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    let lines = connection_details_lines(model, &model.presentation.theme);
+    connection_details_rows(&lines, connection_details_area(&model.presentation, area))
+        .navigate(model.connection_details_scroll, action)
+}
+
+/// Counts the rows after wrapping, by drawing them where nobody looks. The last
+/// line always has text.
+fn connection_details_rows(lines: &[Line<'static>], outer: Rect) -> ChordGuideRows {
+    let width = outer.width.saturating_sub(2).max(1);
+    let room: usize = lines
+        .iter()
+        .map(|line| 2 * line.width() / usize::from(width) + 1)
+        .sum();
+    let scratch = Rect::new(0, 0, width, u16::try_from(room).unwrap_or(u16::MAX));
+    let mut drawn = Buffer::empty(scratch);
+    Paragraph::new(lines.to_vec())
+        .wrap(Wrap { trim: true })
+        .render(scratch, &mut drawn);
+    let total = drawn
+        .content
+        .iter()
+        .rposition(|cell| cell.symbol() != " ")
+        .map_or(0, |last| last / usize::from(width) + 1);
+    ChordGuideRows {
+        columns: 1,
+        total,
+        visible: total.min(usize::from(outer.height.saturating_sub(2))),
+    }
+}
+
+/// Every fact of the connection details, before wrapping.
+fn connection_details_lines(model: &Model, theme: &Theme) -> Vec<Line<'static>> {
     let connection_state = match &model.connection {
         crate::app::model::ConnectionState::Disconnected => "Not connected".to_owned(),
         crate::app::model::ConnectionState::Connecting { .. } => "Connecting".to_owned(),
@@ -2811,18 +2874,7 @@ pub(crate) fn render_connection_details(
         "Opening this view performs no refresh, network request, or mutation.  Esc closes.",
         theme.style(Token::Muted),
     )));
-
-    Paragraph::new(lines)
-        .block(overlay_block(
-            format!(
-                " {}Connection details  Esc to close ",
-                presentation.icon(Icon::Info)
-            ),
-            presentation,
-        ))
-        .style(panel_style)
-        .wrap(Wrap { trim: true })
-        .render(box_area, buf);
+    lines
 }
 
 fn push_details_section(lines: &mut Vec<Line<'static>>, title: &str, theme: &Theme) {

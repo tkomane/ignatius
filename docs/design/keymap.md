@@ -1046,6 +1046,8 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `Date style`, `Par maint workers`, `IO concurrency`, `Vacuum delay`,
 `Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
 `Seq page cost`, and `Random page cost` rows in **Connection details**.
+In a terminal too short for all rows, the border of **Connection details** says
+which rows are shown, and the movement keys scroll to the others.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a

@@ -3671,3 +3671,179 @@ fn savepoint_prompts_and_prod_commit_review_render_at_40x8_without_color() {
     assert!(review_text.contains("[PROD]"), "{review_text}");
     assert!(review_text.contains("COMMIT"), "{review_text}");
 }
+
+/// A key acts on the selected row, so each list keeps it on screen.
+#[test]
+fn a_long_list_shows_its_selected_row_at_80x24() {
+    use crate::app::model::{
+        ConnectionPoolState, DataMaskingState, DataSyncState, ImportWizardState, ImportWizardStep,
+        SyntheticSeedState,
+    };
+    use crate::{mask, pool, seed, sync, transfer};
+
+    const COUNT: usize = 40;
+    let presentation = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 24);
+    let name = |index: usize| format!("row_{index:03}");
+    let names = || (0..COUNT).map(name);
+    let keys: Vec<_> = names().map(|n| sync::TableKey::new("public", n)).collect();
+    let graph = sync::DependencyGraph::build(&keys, &[]);
+
+    let wizard = ImportWizardState {
+        step: ImportWizardStep::ColumnMapping,
+        preview: Some(transfer::ImportPreview {
+            headers: names().collect(),
+            sample_rows: Vec::new(),
+            column_mappings: names()
+                .map(|name| transfer::ImportColumnMapping {
+                    source_column: name,
+                    target_column: "target".into(),
+                    target_type: "text".into(),
+                    is_nullable: true,
+                    skip: false,
+                })
+                .collect(),
+            estimated_rows: 1,
+            delimiter: b',',
+        }),
+        ..ImportWizardState::new("public".into(), "orders".into())
+    };
+    let pools = ConnectionPoolState {
+        report: Some(pool::PoolReport {
+            pools: names()
+                .map(|database| pool::PgBouncerPool {
+                    database,
+                    ..Default::default()
+                })
+                .collect(),
+            waiting_clients: names()
+                .map(|database| pool::ClientWaitMetric {
+                    database,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let masking = DataMaskingState {
+        report: Some(mask::MaskReport {
+            candidates: names()
+                .map(|column| mask::PiiCandidate {
+                    schema: "public".into(),
+                    table: "customers".into(),
+                    column,
+                    data_type: "text".into(),
+                    pii_type: mask::PiiType::Email,
+                    rule: mask::MaskRule::Email,
+                    confidence: 90,
+                })
+                .collect(),
+            policies: vec![mask::TableMaskPolicy {
+                schema: "public".into(),
+                table: "customers".into(),
+                all_columns: names().collect(),
+                column_rules: Vec::new(),
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let progress = keys.iter().map(|key| sync::SyncTableProgress {
+        key: key.clone(),
+        status: sync::SyncTableStatus::Completed,
+        rows_copied: 1,
+        bytes_transferred: 1,
+        duration_ms: 1,
+        message: None,
+    });
+    let syncing = DataSyncState {
+        plan: Some(graph.compute_sync_plan()),
+        graph: Some(graph),
+        sync_report: Some(sync::SyncReport {
+            table_progress: progress.collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let seeding = SyntheticSeedState {
+        tables: keys
+            .iter()
+            .map(|key| seed::TableGenerator {
+                key: key.clone(),
+                columns: Vec::new(),
+                has_identity: false,
+            })
+            .collect(),
+        ..Default::default()
+    };
+
+    type Draw<'a> = Box<dyn Fn(usize, &mut Buffer) + 'a>;
+    let pool_tab = |tab: usize| -> Draw<'_> {
+        let (state, presentation) = (&pools, &presentation);
+        Box::new(move |selected, buf| {
+            let mut state = state.clone();
+            (state.loading, state.active_tab, state.selected_idx) = (false, tab, selected);
+            render_connection_pool(&state, presentation, area, buf);
+        })
+    };
+    let sync_tab = |tab: usize| -> Draw<'_> {
+        let (state, presentation) = (&syncing, &presentation);
+        Box::new(move |selected, buf| {
+            let mut state = state.clone();
+            (state.loading, state.active_tab, state.selected_idx) = (false, tab, selected);
+            render_data_sync(&state, presentation, area, buf);
+        })
+    };
+    let screens: [(&str, Draw<'_>); 7] = [
+        (
+            "import mapping",
+            Box::new(|selected, buf| {
+                let mut state = wizard.clone();
+                state.selected_column_idx = selected;
+                render_import_wizard(&state, false, &presentation, area, buf);
+            }),
+        ),
+        ("pools", pool_tab(0)),
+        ("waiting clients", pool_tab(2)),
+        (
+            "masking",
+            Box::new(|selected, buf| {
+                let mut state = masking.clone();
+                (state.loading, state.selected_idx) = (false, selected);
+                render_data_masking(&state, &presentation, area, buf);
+            }),
+        ),
+        ("sync plan", sync_tab(0)),
+        ("sync progress", sync_tab(1)),
+        (
+            "seed",
+            Box::new(|selected, buf| {
+                let mut state = seeding.clone();
+                (state.loading, state.selected_idx) = (false, selected);
+                render_synthetic_seed(&state, &presentation, area, buf);
+            }),
+        ),
+    ];
+    for (screen, draw) in &screens {
+        for selected in 0..COUNT {
+            let mut buf = Buffer::empty(area);
+            draw(selected, &mut buf);
+            let text = buffer_to_string(&buf);
+            // The detail beside the waiting clients repeats the name.
+            let listed = text
+                .lines()
+                .filter(|line| !line.contains("Database: "))
+                .any(|line| line.contains(&name(selected)));
+            assert!(listed, "{screen}, row {selected}:\n{text}");
+        }
+    }
+
+    // The SQL is a preview, and says so when there is more of it.
+    let mut state = masking.clone();
+    (state.loading, state.active_tab) = (false, 1);
+    let mut buf = Buffer::empty(area);
+    render_data_masking(&state, &presentation, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("more lines. [c] copies all of it."), "{text}");
+}
