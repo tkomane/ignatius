@@ -1015,7 +1015,7 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
     assert!(!passed && text.contains("exactly one"), "{text}");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -1145,7 +1145,8 @@ fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
 
 /// What the first job hands on is all that the signing job goes by. It must reach
 /// every file that is signed or kept with a signature, and refuse any other byte.
-#[cfg(unix)]
+/// Both steps run on Linux and use its `sha256sum`, so this does too.
+#[cfg(target_os = "linux")]
 #[test]
 fn signing_refuses_every_file_that_the_first_job_did_not_check() {
     let workflow = include_str!("../.github/workflows/release-sign.yml");

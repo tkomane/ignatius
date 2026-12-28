@@ -18,4 +18,7 @@
   nothing about how the archives were compiled. The project claims no SLSA level.
 - **Still open**: the new signing jobs have not run at GitHub. The next rehearsal on `main`
   is the first proof. It writes to a public log and needs the owner's yes.
+- **Corrected the same day**: the tests that run the scripts of the signing jobs failed on
+  the owner's Apple silicon Mac ([#506](https://github.com/tkomane/ignatius/issues/506)).
+  They now run on Linux only, where those jobs run.
 - **Verification**: recorded in the pull request.

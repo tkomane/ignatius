@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[path = "support/own_repository.rs"]
 mod own_repository;
 
@@ -295,7 +295,8 @@ fn the_windows_commands_replace_an_older_version() {
     }
 }
 
-#[cfg(unix)]
+// Linux only, like the jobs. A Mac has another Bash and other tools.
+#[cfg(target_os = "linux")]
 mod steps {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
@@ -653,9 +654,6 @@ mod steps {
         refuse(&mut source, "does not name the Cargo.toml version 0.1.0");
     }
 
-    /// The steps below use `mapfile`, an empty array under `set -u` and `sha256sum`,
-    /// which the bash 3.2 of macOS does not have. The workflow runs on Ubuntu alone.
-    #[cfg(target_os = "linux")]
     mod on_the_runner {
         use super::super::{TARGETS, VERSION, archive, read};
         use super::*;
