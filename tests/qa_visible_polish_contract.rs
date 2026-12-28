@@ -27,6 +27,23 @@ use ratatui::style::Modifier;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+const THEMES: [ThemeChoice; 7] = [
+    ThemeChoice::Dark,
+    ThemeChoice::Light,
+    ThemeChoice::HighContrast,
+    ThemeChoice::FieldIndustrial,
+    ThemeChoice::Material,
+    ThemeChoice::Atelier,
+    ThemeChoice::Paper,
+];
+
+const DEPTHS: [ColorDepth; 4] = [
+    ColorDepth::TrueColor,
+    ColorDepth::Indexed256,
+    ColorDepth::Basic16,
+    ColorDepth::None,
+];
+
 struct Dice(u64);
 
 impl Dice {
@@ -614,24 +631,9 @@ fn the_tree_never_draws_old_rows_whatever_changes_it() {
 
 #[test]
 fn the_resting_row_of_the_tree_differs_from_its_neighbours_in_every_theme_and_depth() {
-    let themes = [
-        ThemeChoice::Dark,
-        ThemeChoice::Light,
-        ThemeChoice::HighContrast,
-        ThemeChoice::FieldIndustrial,
-        ThemeChoice::Material,
-        ThemeChoice::Atelier,
-        ThemeChoice::Paper,
-    ];
-    let depths = [
-        ColorDepth::TrueColor,
-        ColorDepth::Indexed256,
-        ColorDepth::Basic16,
-        ColorDepth::None,
-    ];
     let mut same = Vec::new();
-    for theme in themes {
-        for depth in depths {
+    for theme in THEMES {
+        for depth in DEPTHS {
             let mut model = Model::new(100);
             model.presentation = look(theme, depth, GlyphTier::Ascii);
             model.size = (120, 36);
@@ -670,4 +672,55 @@ fn the_resting_row_of_the_tree_differs_from_its_neighbours_in_every_theme_and_de
         }
     }
     assert!(same.is_empty(), "the chosen row does not show: {same:?}");
+}
+
+/// Ink alone does not mark the open buffer: it needs brackets or a surface of its own.
+#[test]
+fn the_open_buffer_tab_is_marked_and_clickable_in_every_theme_and_depth() {
+    let mut unmarked = Vec::new();
+    for theme in THEMES {
+        for depth in DEPTHS {
+            for tier in [GlyphTier::Unicode, GlyphTier::Ascii] {
+                let mut model = Model::new(100);
+                model.presentation = look(theme, depth, tier);
+                model.size = (120, 36);
+                model.sidebar_visible = false;
+                model.focus = Focus::Editor;
+                model.buffers.new_buffer(Some("bravo".into()), None);
+                model.buffers.new_buffer(Some("charlie".into()), None);
+                model.buffers.switch_to(1);
+                let buffer = paint(&model);
+                let place = |index: usize, name: &str| {
+                    area(&model)
+                        .positions()
+                        .find(|at| {
+                            let text: String = (at.x..model.size.0)
+                                .take(name.len())
+                                .map(|x| buffer[(x, at.y)].symbol())
+                                .collect();
+                            text == name
+                                && region_at(&model, area(&model), at.x, at.y)
+                                    == Some(Region::EditorTab { index })
+                        })
+                        .unwrap_or_else(|| panic!("no tab {name}: {theme:?} {depth:?} {tier:?}"))
+                };
+                let open = place(1, "2: bravo");
+                let other = place(2, "3: charlie");
+                let mark = |at: ratatui::layout::Position| {
+                    (
+                        buffer[(at.x - 1, at.y)].symbol() == "[",
+                        buffer[(at.x, at.y)].bg,
+                        buffer[(at.x, at.y)].modifier.contains(Modifier::REVERSED),
+                    )
+                };
+                if mark(open) == mark(other) {
+                    unmarked.push(format!("{theme:?} {depth:?} {tier:?}"));
+                }
+            }
+        }
+    }
+    assert!(
+        unmarked.is_empty(),
+        "the open tab has no mark: {unmarked:?}"
+    );
 }
