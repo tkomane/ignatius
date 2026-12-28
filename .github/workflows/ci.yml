@@ -22,7 +22,7 @@ on:
         type: boolean
         default: false
       check_windows_gcloud_archive:
-        description: Check account-free Google Cloud CLI archive launch routes on Windows x64
+        description: Check the account-free gcp sign-in with the Google Cloud CLI archive on Windows x64
         type: boolean
         default: false
   schedule:

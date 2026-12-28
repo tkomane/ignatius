@@ -88,3 +88,18 @@ in-memory streams. Re-run the provider unit tests and the disposable TLS
 integration. Check the existing account-free Windows x64 Azure MSI launch
 probe and standard PR and main CI and CodeQL. The limits cover retained
 stream bytes.
+
+## Windows Google Cloud CLI package launcher
+
+Google's package has no fixed place: the installer offers a user and a machine
+folder, and the archive can be unpacked anywhere. PATH is therefore the only
+evidence of where it is, and the native launch already trusts PATH. The startup
+contract is Google's own launcher preamble, which its `install.bat` also carries:
+`CLOUDSDK_PYTHON` or the bundled interpreter, `-S` unless site packages are wanted,
+`CLOUDSDK_ROOT_DIR`, `bin/sdk` on PATH, and no `PYTHONHOME`.
+
+Starting `gcloud.cmd` itself was considered. It would put a shell between the
+client and the tool, and the timeout would end the shell and leave the tool running.
+
+Keep the discovery free of Windows calls, so that its tests run on every platform.
+Keep the Entra route as it is.

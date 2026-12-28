@@ -8,7 +8,8 @@
 The Windows x64 automatic Azure CLI MSI launch is verified with a hosted
 version-only probe and recorded in
 [compatibility](../../docs/support/compatibility.md#cloud-identity-providers).
-Other native Windows launcher rows and live Entra/AWS/GCP acceptance remain open.
+The Google Cloud CLI package launch on Windows is verified with the whole built-in
+command and a synthetic token. Other Windows package layouts and live Entra/AWS/GCP acceptance remain open.
 
 **Input**: The owner's requirement of 2026-08-16 - connect to a production
 application's Azure Database for PostgreSQL, which authenticates with Microsoft
@@ -193,6 +194,15 @@ sentences, each naming what to do.
   complete stderr or give a fixed explanation when stderr was discarded.
   Keep the existing launch, I/O and timeout failure classifications.
 
+- **FR-1111**: On Windows, the built-in `gcp` provider tries its native
+  `gcloud` command first. Only a missing program at process start may select
+  Google's package: the first absolute PATH entry that holds `gcloud.cmd`, with
+  `lib/gcloud.py` under the same root. Start that script directly with
+  `CLOUDSDK_PYTHON` or the bundled interpreter, the environment that
+  `gcloud.cmd` sets and the original argument elements. No shell and no batch
+  file takes part. A package without an interpreter gets its own message. A
+  configured provider always uses its configured program.
+
 ### Security
 
 - **SEC-1101**: The credential is a bearer token. It lives in `SecretString`,
@@ -280,8 +290,11 @@ covered by the separate live provider scenario.
 A shell-free version control may launch the verified archive's interpreter
 and Python entrypoint with fixed arguments in a fresh account-free profile.
 Verify the exact pinned version. This evidence applies to the tested archive.
-An automatic provider route requires trusted package discovery and a
-supportable launch contract.
+
+The automatic route (FR-1111) runs the whole built-in command on that archive.
+Google's CLI prints a synthetic token that the probe gives it, so no account
+takes part. The built client must also pass on the refusal of a CLI that
+nobody is signed in to.
 
 ## Assumptions
 

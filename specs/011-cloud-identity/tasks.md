@@ -69,3 +69,16 @@ startup contract remain prerequisites for an automatic provider route.
   and the Windows x64 MSI launch with the existing version-only probe.
 
 [Focused, TLS and Windows evidence](../../docs/status/archive/2026-11.md#wave-88---bound-cloud-provider-output-capture---26-november-2026)
+
+- [x] T007 Give the built-in `gcp` provider the package launch route on Windows
+  (FR-1111). Prove native precedence, pre-start-only fallback, intact configured
+  overrides and the messages for a missing package and a missing interpreter.
+  Run the whole built-in command on the pinned archive without an account.
+
+On 28 December 2026, the opt-in dispatch at `b3dd630` passed on Windows Server
+2025 x64 (image `20261213.340.1`, OS build `10.0.26100.0`) with archive `594.0.1`,
+matched to the SHA-256 above. It recorded `bare-gcp=missing-program`,
+`resolved-gcp=token-read` for the unchanged built-in command with a synthetic
+token, and `client=refused-by-gcloud` for `ignatius.exe` with nobody signed in.
+Live Cloud SQL IAM remains open.
+[Windows job and receipt](https://github.com/tkomane/ignatius/actions/runs/52235549425/job/161532925229)
