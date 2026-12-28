@@ -665,3 +665,133 @@ fn qa_schwartzian_sort_preserves_tie_breakers_mixed_types_and_null_last_in_both_
     // Reversed non-NULL values, NULLs remain last in stable source-index order.
     assert_eq!(desc, vec![3, 4, 0, 2, 7, 5, 1, 6]);
 }
+
+/// The comparison that the prepared sort keys replaced, kept as the definition of the order.
+fn order_by_definition(
+    left: usize,
+    right: usize,
+    set: &ResultSet,
+    direction: SortDirection,
+) -> Ordering {
+    let cell = |row: usize| set.rows.get(row).and_then(|row| row.first());
+    let raw = |row| cell(row).and_then(Cell::raw).unwrap_or_default();
+    let display = |row| cell(row).map(Cell::display).unwrap_or_default();
+    let null = |row| cell(row).is_none_or(Cell::is_null);
+    let numeric = set
+        .column_type(0)
+        .is_none_or(crate::analytics::is_numeric_pg_type);
+    let number = |text| {
+        if numeric {
+            NumberKey::parse(text)
+        } else {
+            NumberKey::parse_finite(text)
+        }
+    };
+    if null(left) || null(right) {
+        return null(left).cmp(&null(right)).then(left.cmp(&right));
+    }
+    let values = match (number(raw(left)), number(raw(right))) {
+        _ if raw(left).is_empty() || raw(right).is_empty() => {
+            raw(right).is_empty().cmp(&raw(left).is_empty())
+        }
+        (Some(left), Some(right)) => left.cmp(&right),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => display(left)
+            .to_lowercase()
+            .cmp(&display(right).to_lowercase())
+            .then_with(|| display(left).cmp(&display(right))),
+    };
+    match direction {
+        SortDirection::Ascending => values,
+        SortDirection::Descending => values.reverse(),
+    }
+    .then(left.cmp(&right))
+}
+
+#[test]
+fn prepared_sort_keys_give_the_order_of_the_plain_comparison() {
+    const VALUES: [&str; 40] = [
+        "",
+        " ",
+        "NaN",
+        "nan",
+        "Infinity",
+        "-Infinity",
+        "inf",
+        "0",
+        "-0",
+        "0.0",
+        "2",
+        "2.00",
+        "10",
+        "1e3",
+        "1000",
+        "-5",
+        "+5",
+        " 7",
+        "7 ",
+        "9007199254740993",
+        "9007199254740992",
+        "abc",
+        "ABC",
+        "aBc",
+        "ab",
+        "Zeta",
+        "zeta",
+        "\u{212a}ilo",
+        "kilo",
+        "KILO",
+        "\u{c9}t\u{e9}",
+        "\u{e9}t\u{e9}",
+        "\u{130}",
+        "i\u{307}",
+        "\u{3a3}\u{391}\u{3a3}",
+        "\u{3c3}\u{3b1}\u{3c2}",
+        "10 apples",
+        "a\nb",
+        "a\u{1b}[31mb",
+        "\u{1f600}",
+    ];
+    let mut seed = 7u64;
+    let mut below = |limit: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % limit
+    };
+    for round in 0..300 {
+        let mut result = ResultSet::new(vec!["v".into()], 100);
+        if round % 3 > 0 {
+            let label = ["text", "numeric"][round % 3 - 1];
+            assert!(result.set_column_types(vec![Some(label.into())]));
+        }
+        for _ in 0..below(60) {
+            let value = below(VALUES.len() + 4);
+            let cell = VALUES
+                .get(value)
+                .map_or(Cell::Null, |text| Cell::Text((*text).into()));
+            assert!(result.push(vec![cell]));
+        }
+        // A filter hands over some of the rows, in any order.
+        let mut rows: Vec<usize> = (0..result.rows.len()).filter(|_| below(5) > 0).collect();
+        if below(2) == 0 {
+            rows.reverse();
+        }
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            let mut state = ResultGridState::new();
+            state.sort = Some(SortSpec {
+                column: 0,
+                direction,
+            });
+            let mut expected = rows.clone();
+            expected.sort_by(|left, right| order_by_definition(*left, *right, &result, direction));
+            assert_eq!(
+                state.sort_rows(&rows, &result),
+                expected,
+                "round {round}, {direction:?}: {:?}",
+                result.rows
+            );
+        }
+    }
+}
