@@ -539,6 +539,17 @@ fn relined(text: &str, eol: &str, indent: &str, at: usize) -> (String, usize) {
     (out, mapped)
 }
 
+/// The offset `at` in the text a rewrite left, moved back where it would split
+/// a character or a Windows line break.
+fn kept_caret(at: usize, text: &str) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) || (text[..at].ends_with('\r') && text[at..].starts_with('\n'))
+    {
+        at -= 1;
+    }
+    at
+}
+
 /// Formats only the statement under `cursor`, leaving neighbors untouched.
 pub fn format_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, StatementOpError> {
     if sql.len() > MAX_STATEMENT_OP_BYTES.min(MAX_FORMAT_BYTES) {
@@ -1962,7 +1973,7 @@ pub fn toggle_statement_limit_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -2126,10 +2137,7 @@ pub fn strip_statement_comments_at(
         return Err(StatementOpError::NoStatement);
     }
     let changed = replacement != slice;
-    let mut rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
-    while !replacement.is_char_boundary(rel_cursor) {
-        rel_cursor -= 1;
-    }
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(StatementEdit {
         range: stmt.start..stmt.end,
         replacement,
@@ -2173,10 +2181,7 @@ pub fn minify_statement_at(sql: &str, cursor: usize) -> Result<StatementEdit, St
     }
 
     let changed = out != slice;
-    let mut rel_cursor = cursor.saturating_sub(stmt.start).min(out.len());
-    while !out.is_char_boundary(rel_cursor) {
-        rel_cursor -= 1;
-    }
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &out);
     Ok(StatementEdit {
         range: stmt.start..stmt.end,
         replacement: out,
@@ -2208,17 +2213,15 @@ fn skip_balanced_parens(text: &str, start: usize) -> Option<usize> {
     if text.as_bytes().get(start) != Some(&b'(') {
         return None;
     }
+    let rest = &text[start..];
     let mut depth = 0usize;
-    let mut i = start;
-    while i < text.len() {
-        let piece = lexer::lexeme(text, i);
-        i = piece.end;
-        match &text[piece.start..piece.end] {
+    for piece in lexer::lexemes(rest) {
+        match &rest[piece.start..piece.end] {
             "(" => depth += 1,
             ")" => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(i);
+                    return Some(start + piece.end);
                 }
             }
             _ => {}
@@ -2435,7 +2438,7 @@ pub fn toggle_statement_distinct_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -2511,7 +2514,7 @@ pub fn toggle_statement_returning_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -3158,7 +3161,7 @@ pub fn toggle_statement_fetch_first_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {
@@ -3277,7 +3280,7 @@ pub fn toggle_statement_offset_at(
 
     ensure_post_edit_within_limit(sql.len(), stmt.end - stmt.start, replacement.len())?;
     let changed = replacement != slice;
-    let rel_cursor = cursor.saturating_sub(stmt.start).min(replacement.len());
+    let rel_cursor = kept_caret(cursor.saturating_sub(stmt.start), &replacement);
     Ok(close_comment(
         sql,
         StatementEdit {

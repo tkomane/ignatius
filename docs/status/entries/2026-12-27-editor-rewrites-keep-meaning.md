@@ -15,6 +15,10 @@
 - **Tests**: `tests/sql_rewrite_fuzz_contract.rs` checks every rewrite that keeps the
   values of a statement, without a server. `tests/sql_rewrite_server_contract.rs` compares
   the server's answers. Both use a fixed seed; set `IGNATIUS_FUZZ_SEED` for other cases.
+  `tests/qa_editor_rewrites_contract.rs` holds the cases of a separate QA pass, the caret
+  and the time a long run of one character takes among them.
+- **Kept on purpose**: a comment between two lines of one continued string is part of that
+  string, so removing comments leaves it.
 - **Still open**: `src/query/update.rs`, `src/query/completion.rs` and
   `src/metacommand/mod.rs` still scan for themselves. They were not fuzzed against the
   server.
