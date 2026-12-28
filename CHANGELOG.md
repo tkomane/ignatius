@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved: The program contains 12 fewer third-party packages, because unused parts of two libraries are left out.
+
 ## [0.1.0-rc.3]
 
 28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.
