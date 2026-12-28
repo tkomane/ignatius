@@ -2264,7 +2264,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   query). Filtering supports substring search, `--database`, `--environment`,
   `--status`, and `--since`. Credential-mentioning statements
   (`mentions_a_credential`) are omitted and targets/SQL pass through
-  `redact_text` defense-in-depth. Writing via `--output` refuses symlinks and
+  `redact_text` defense-in-depth. The `sql` format ends each statement with its `;`,
+  and writes one that never closes a quote or a comment as a comment.
+  Writing via `--output` refuses symlinks and
   non-regular files, refuses overwriting existing files without `--force`, and
   publishes atomically (`jsonl`, `csv`, or `sql`).
 - **TUI History palette (`open-history`)**: `Palette::from_history_entries` adds

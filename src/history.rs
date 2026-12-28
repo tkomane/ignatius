@@ -665,6 +665,30 @@ fn csv_escape(field: &str) -> String {
     }
 }
 
+/// `sql` as a script needs it: ended by its `;`, so that the next entry does not
+/// become part of it. An entry that never closes a quote or a comment would take
+/// in the rest of the file, so it is written as a comment.
+fn closed_sql(sql: &str) -> String {
+    use crate::query::statements;
+    const NEXT: &str = "SELECT 1";
+    let closed = match statements::split(sql).last() {
+        Some(last) if !last.terminated => statements::terminated(sql, "\n"),
+        _ => sql.to_owned(),
+    };
+    let next_stands_alone = statements::split(&format!("{closed}\n;{NEXT}"))
+        .last()
+        .is_some_and(|last| last.text == NEXT);
+    if next_stands_alone {
+        return closed;
+    }
+    let mut out = String::from("-- Incomplete, as it was sent:");
+    for line in statements::lines(sql) {
+        out.push_str("\n-- ");
+        out.push_str(line);
+    }
+    out
+}
+
 /// Formats sanitized history entries for offline export.
 ///
 /// Re-applies [`mentions_a_credential`] filtering and [`redact_text`] defense-in-depth.
@@ -720,7 +744,7 @@ pub fn format_history_export(
                     entry.outcome.label(),
                     entry.elapsed_ms
                 ));
-                out.push_str(entry.sql.trim_end());
+                out.push_str(&closed_sql(entry.sql.trim_end()));
                 out.push_str("\n\n");
             }
         }
