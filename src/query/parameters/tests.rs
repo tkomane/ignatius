@@ -172,3 +172,22 @@ fn array_slices_with_typed_literals_unicode_and_non_ascii_identifiers_are_not_pa
         "SELECT a[:E':hidden'::int], a[1:E':hidden'::int], a[:U&\":hidden\"], a[1:U&\":hidden\"], a[:né], a[1:né], :::ignored, E'one', E'two'"
     );
 }
+
+#[test]
+fn qa_parameters_handles_nested_brackets_casts_comments_and_unicode_literals() {
+    let sql = "SELECT a[x[1]:n], a[1 + 2:m], a[1 :k], :x::int, :::z, ::::w, E'\\' :nope', U&':nope', U&\":nope\", $é$:nope$é$, /* /* :nope */ :still_nope */ :real";
+    let template = discover(sql).expect("template");
+    assert_eq!(template.names(), ["x", "real"]);
+    assert_eq!(template.occurrences().len(), 2);
+    let bound = template
+        .bind(sql, &bindings(&["x", "real"], &["10", "20"]))
+        .expect("binds cleanly");
+    assert_eq!(
+        bound,
+        "SELECT a[x[1]:n], a[1 + 2:m], a[1 :k], E'10'::int, :::z, ::::w, E'\\' :nope', U&':nope', U&\":nope\", $é$:nope$é$, /* /* :nope */ :still_nope */ E'20'"
+    );
+
+    let cr_comment = "SELECT 1 -- :nope\r, :yes";
+    let template = discover(cr_comment).expect("cr comment");
+    assert_eq!(template.names(), ["yes"]);
+}

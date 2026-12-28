@@ -28,3 +28,32 @@ fn validate_sql_enforces_single_statement_under_legacy_string_reading() {
         assert_eq!(refused.kind, DiagnosticKind::Usage);
     }
 }
+
+#[test]
+fn qa_validate_sql_edge_cases() {
+    for allowed in [
+        "SELECT 'a;b'",
+        "SELECT E'a\\'b'",
+        "/* note */ SELECT 1; -- trailing",
+        "SELECT 'x'\n-- trailing comment",
+    ] {
+        assert!(validate_sql(allowed).is_ok(), "{allowed}");
+    }
+
+    let oversized = format!("SELECT '{}'", "a".repeat(MAX_SQL_BYTES));
+    for refused in [
+        "/* note */ DELETE FROM t",
+        "SELECT 1 INTO new_table",
+        "WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
+        "SELECT pg_terminate_backend(1)",
+        "SELECT 'a\0b'",
+        oversized.as_str(),
+    ] {
+        assert_eq!(
+            validate_sql(refused)
+                .expect_err(&format!("must refuse {refused:?}"))
+                .kind,
+            DiagnosticKind::Usage
+        );
+    }
+}

@@ -738,3 +738,32 @@ fn filter_predicate_rejects_dollar_quote_bypass_and_unterminated_tokens() {
         assert_eq!(err.kind, DiagnosticKind::Usage, "{payload}: {err:?}");
     }
 }
+
+#[test]
+fn qa_filter_predicate_edge_cases_with_unicode_escapes_comments_and_legacy_strings() {
+    let mut req = sample_request();
+    for valid in [
+        "note = 'a*/b'",
+        "note = E'a\\''",
+        "U&\"col;name\" = U&'a;b'",
+        "note = $a$); DROP TABLE x; --$a$",
+        "note = $$a\\'; DROP TABLE x; --$$",
+    ] {
+        req.filter_predicate = Some(valid.to_owned());
+        assert!(build_keyset_browse_sql(&req).is_ok(), "{valid}");
+    }
+
+    for rejected in [
+        "note = E'a\\\\'; DROP TABLE orders; --'",
+        "1 = 1 /* outer /* inner */",
+        "1 = 1 /* outer /* inner */ */",
+        "1 = 1 \r-- comment",
+        "U&\"unclosed = 'x'",
+        "U&'unclosed",
+        "note = 'a\\'; SELECT 1; --'",
+        "a ~*/ b",
+    ] {
+        req.filter_predicate = Some(rejected.to_owned());
+        assert!(build_keyset_browse_sql(&req).is_err(), "{rejected}");
+    }
+}

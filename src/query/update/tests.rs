@@ -658,3 +658,34 @@ fn unterminated_quotes_and_comments_are_refused_without_panicking() {
     assert_eq!(unicode_ident.relation.relation, "orders");
     assert_eq!(unicode_ident.target_column, "é");
 }
+
+#[test]
+fn qa_update_lexer_handles_escaped_quotes_unicode_idents_and_multibyte_dollar_tags() {
+    let labels = ["id".to_owned()];
+    for unclosed in [
+        "SELECT \"\"\"",
+        "SELECT U&\"é",
+        "SELECT id FROM orders WHERE note = $café$open",
+        "SELECT id FROM orders WHERE note = 'a' || 'b",
+        "SELECT id FROM orders WHERE note = U&'é",
+    ] {
+        assert!(!may_update_source(unclosed), "{unclosed}");
+        assert!(
+            matches!(
+                parse_source(unclosed, &labels, 0),
+                Err(UpdateRefusal::UnsupportedSource(_))
+            ),
+            "{unclosed}"
+        );
+    }
+
+    for valid in [
+        "SELECT id FROM orders WHERE note = E'a\\\\'",
+        "SELECT id FROM orders WHERE note = '\\'",
+        "SELECT id FROM orders WHERE note = '*/' -- /* unclosed in line comment",
+        "SELECT id FROM orders WHERE note = $café$closed$café$",
+    ] {
+        assert!(may_update_source(valid), "{valid}");
+        assert!(parse_source(valid, &labels, 0).is_ok(), "{valid}");
+    }
+}

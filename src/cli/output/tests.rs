@@ -903,3 +903,44 @@ fn insert_refuses_malformed_table_names() {
         assert!(out.is_empty(), "refusal must not write partial SQL");
     }
 }
+
+#[test]
+fn qa_insert_table_handles_whitespace_embedded_quotes_and_hostile_names() {
+    let mut set = ResultSet::new(vec!["id".into()], 10);
+    set.push(vec![Cell::Text("1".into())]);
+    let exec = execution(vec![set]);
+
+    for (raw_table, expected_target) in [
+        ("  public . orders  ", "\"public\".\"orders\""),
+        ("\"\"\"a\".\"b\"\"\"", "\"\"\"a\".\"b\"\"\""),
+        (
+            "\"a; DROP TABLE x; --\".\"b\"",
+            "\"a; DROP TABLE x; --\".\"b\"",
+        ),
+        ("a.b.c", "\"a\".\"b.c\""),
+    ] {
+        let options = OutputOptions {
+            format: Format::Insert,
+            insert_table: Some(raw_table.into()),
+            ..OutputOptions::default()
+        };
+        validate_options(&options).unwrap_or_else(|e| panic!("{raw_table}: {e:?}"));
+        let mut out = Vec::new();
+        write_execution(&mut out, &exec, &options).expect("buffered insert");
+        assert_eq!(
+            String::from_utf8(out).expect("utf8"),
+            format!("INSERT INTO {expected_target} (\"id\") VALUES (E'1');\n"),
+            "{raw_table}"
+        );
+    }
+
+    for bad in ["", "   ", "\"\"", "\"\".t", "s.\"\""] {
+        let options = OutputOptions {
+            format: Format::Insert,
+            insert_table: Some(bad.into()),
+            ..OutputOptions::default()
+        };
+        assert!(validate_options(&options).is_err(), "{bad:?}");
+        assert!(StreamWriter::new(options).is_err(), "{bad:?}");
+    }
+}
