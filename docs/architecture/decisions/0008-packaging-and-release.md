@@ -222,6 +222,15 @@ yes of the owner, for one exact commit on `main`. `0.1.0` still needs its own ap
 It is the first version with GitHub's immutable releases switched on: its files and its
 tag are locked from the moment it is published, and a fault in it needs a new version.
 
+## Owner approval of 0.1.0-rc.4 - 2026-12-28
+
+On 28 December 2026 at 23:09 SAST the owner approved publishing `0.1.0-rc.4` as a public
+test version that replaces `0.1.0-rc.3`, which can hang on an unclosed double quote. The
+recorded reference is `approval:owner-2026-12-28-v0.1.0-rc.4`. It covers the same files,
+destination and conditions as the approval of `0.1.0-rc.1`, and no other version. Making
+the tag `v0.1.0-rc.4` is a separate yes of the owner, for one exact commit on `main`.
+`0.1.0` still needs its own approval.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,
