@@ -7,7 +7,7 @@
 use crate::query::identifiers::quote_identifier;
 use crate::query::identifiers::quote_literal;
 use crate::query::number_order::NumberKey;
-use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
+use crate::query::value::{Cell, NULL_MARKER, display_width, sanitize_for_display};
 use std::collections::HashSet;
 
 /// Maximum UTF-8 byte length permitted for generated SQL or JSON copy payloads.
@@ -2283,7 +2283,7 @@ pub fn build_table_ascii(
     }
     let mut widths: Vec<usize> = clean_cols
         .iter()
-        .map(|col| col.chars().count().max(1))
+        .map(|col| display_width(col).max(1))
         .collect();
 
     let mut clean_rows = Vec::with_capacity(included);
@@ -2296,7 +2296,7 @@ pub fn build_table_ascii(
                 }
                 Some(Cell::Null) | None => "NULL".to_owned(),
             };
-            let w = text.chars().count();
+            let w = display_width(&text);
             if w > *width {
                 *width = w;
             }
@@ -2318,7 +2318,7 @@ pub fn build_table_ascii(
         for (idx, cell) in cells.iter().enumerate() {
             out.push(' ');
             out.push_str(cell);
-            let pad = widths[idx].saturating_sub(cell.chars().count());
+            let pad = widths[idx].saturating_sub(display_width(cell));
             for _ in 0..pad {
                 out.push(' ');
             }
@@ -2364,8 +2364,8 @@ pub fn build_row_ascii(columns: &[String], row: &[Cell]) -> Result<String, &'sta
             }
             Some(Cell::Null) | None => "NULL".to_owned(),
         };
-        col_w = col_w.max(clean_col.chars().count());
-        val_w = val_w.max(clean_val.chars().count());
+        col_w = col_w.max(display_width(&clean_col));
+        val_w = val_w.max(display_width(&clean_val));
         pairs.push((clean_col, clean_val));
     }
 
@@ -2373,12 +2373,12 @@ pub fn build_row_ascii(columns: &[String], row: &[Cell]) -> Result<String, &'sta
     let append_pair = |out: &mut String, left: &str, right: &str| {
         out.push_str("| ");
         out.push_str(left);
-        for _ in 0..col_w.saturating_sub(left.chars().count()) {
+        for _ in 0..col_w.saturating_sub(display_width(left)) {
             out.push(' ');
         }
         out.push_str(" | ");
         out.push_str(right);
-        for _ in 0..val_w.saturating_sub(right.chars().count()) {
+        for _ in 0..val_w.saturating_sub(display_width(right)) {
             out.push(' ');
         }
         out.push_str(" |");
@@ -2430,7 +2430,7 @@ pub fn build_table_psql(
     }
     let mut widths: Vec<usize> = clean_cols
         .iter()
-        .map(|col| col.chars().count().max(1))
+        .map(|col| display_width(col).max(1))
         .collect();
 
     let mut clean_rows = Vec::with_capacity(included);
@@ -2443,7 +2443,7 @@ pub fn build_table_psql(
                 }
                 Some(Cell::Null) | None => "NULL".to_owned(),
             };
-            let w = text.chars().count();
+            let w = display_width(&text);
             if w > *width {
                 *width = w;
             }
@@ -2467,7 +2467,7 @@ pub fn build_table_psql(
             out.push(' ');
             out.push_str(cell);
             if idx + 1 < cells.len() {
-                let pad = widths[idx].saturating_sub(cell.chars().count());
+                let pad = widths[idx].saturating_sub(display_width(cell));
                 for _ in 0..pad {
                     out.push(' ');
                 }
@@ -2509,10 +2509,10 @@ fn render_psql_expanded_rows(
         clean_cols.push(sanitize_ascii_cell(col, "column name contains a NUL byte")?);
     }
 
-    let tag_max_len = format!("-[ RECORD {} ]", rows.len()).chars().count();
+    let tag_max_len = display_width(&format!("-[ RECORD {} ]", rows.len()));
     let mut key_w = clean_cols
         .iter()
-        .map(|c| c.chars().count())
+        .map(|c| display_width(c))
         .max()
         .unwrap_or(1)
         .max(tag_max_len);
@@ -2528,7 +2528,7 @@ fn render_psql_expanded_rows(
                 }
                 Some(Cell::Null) | None => "NULL".to_owned(),
             };
-            val_w = val_w.max(text.chars().count());
+            val_w = val_w.max(display_width(&text));
             cells.push(text);
         }
         clean_rows.push(cells);
@@ -2542,7 +2542,7 @@ fn render_psql_expanded_rows(
             out.push('\n');
         }
         let label = format!("-[ RECORD {} ]", rec_idx + 1);
-        let label_dashes = "-".repeat((key_w + 1).saturating_sub(label.chars().count()));
+        let label_dashes = "-".repeat((key_w + 1).saturating_sub(display_width(&label)));
         out.push_str(&label);
         out.push_str(&label_dashes);
         out.push('+');
@@ -2552,7 +2552,7 @@ fn render_psql_expanded_rows(
             let col_name = &clean_cols[col_idx];
             out.push('\n');
             out.push_str(col_name);
-            for _ in 0..key_w.saturating_sub(col_name.chars().count()) {
+            for _ in 0..key_w.saturating_sub(display_width(col_name)) {
                 out.push(' ');
             }
             out.push_str(" | ");
