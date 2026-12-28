@@ -429,3 +429,22 @@ fn an_unwritable_destination_fails_with_an_action() {
     assert!(error.next_action.is_some(), "a failure must say what to do");
     assert_eq!(error.exit_code(), crate::ExitCode::Usage);
 }
+
+/// Another run may be about to use a folder that this check would have to make.
+#[test]
+fn trying_a_destination_leaves_no_trace_and_never_makes_its_folders() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let there = root.path().join("reports");
+    fs::create_dir(&there).expect("a folder");
+    fs::write(root.path().join("file"), "").expect("a file");
+
+    for path in ["out", "reports/out", "new/deep/out", "new/../reports/out"] {
+        Export::check_writable(&root.path().join(path), false).expect(path);
+    }
+    for path in ["file/out", "file/deep/out"] {
+        let refused = Export::check_writable(&root.path().join(path), false);
+        assert_eq!(refused.expect_err(path).kind, DiagnosticKind::Usage);
+    }
+    assert_eq!(fs::read_dir(root.path()).expect("list").count(), 2);
+    assert_eq!(fs::read_dir(&there).expect("list").count(), 0);
+}

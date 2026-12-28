@@ -107,23 +107,33 @@ impl Export {
         )
     }
 
-    /// Proves that the export can be written, before CLI work whose result a bad
-    /// path would lose. It makes the partial file, and folders that are missing,
-    /// and removes them again.
+    /// Tries whether the export could be written, before CLI work whose result a
+    /// bad path would lose.
+    ///
+    /// Folders that are missing stay missing, because another run may be about to
+    /// use them. The nearest one that exists is tried with a file of its own name.
     pub(crate) fn check_writable(destination: &Path, force: bool) -> Result<(), Diagnostic> {
-        let mut folders: Vec<&Path> = destination.ancestors().skip(1).collect();
-        folders.reverse();
-        // Only a folder that this made goes again, and only while it is empty. A
-        // path such as `new/../reports` can name one that was there before.
-        let made: Vec<&Path> = folders
-            .into_iter()
-            .filter(|folder| fs::create_dir(folder).is_ok())
-            .collect();
-        let checked = Self::create(destination, force).and_then(Self::discard_empty);
-        for folder in made.into_iter().rev() {
-            let _ = fs::remove_dir(folder);
+        Self::check_destination(destination, force)?;
+        let mut folder = destination.parent().unwrap_or(Path::new(""));
+        while !folder.as_os_str().is_empty() && !folder.exists() {
+            folder = folder.parent().unwrap_or(Path::new(""));
         }
-        checked
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let probe = folder.join(format!(".export-check-{}-{nonce}", std::process::id()));
+        crate::platform::create_private_file(&probe)
+            .map(drop)
+            .and_then(|()| fs::remove_file(&probe))
+            .map_err(|err| {
+                Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    format!("could not create {}", destination.display()),
+                    "opening the export destination",
+                )
+                .likely_cause(err.to_string())
+                .next_action("check the path, its permissions and the free space")
+            })
     }
 
     /// Opens an export, saying what the reader can actually do about a refusal.
