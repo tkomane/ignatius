@@ -1917,6 +1917,46 @@ fn the_password_prompt_shows_a_count_and_never_a_character() {
 }
 
 #[test]
+fn the_password_promise_is_whole_beside_a_long_reason() {
+    let mut model = connected_model(Environment::Local);
+    for reason in [
+        "the server asked",
+        "the server requires a password and none was given for role \"reporting_reader\"",
+        "password authentication failed for user \"a_role_with_a_rather_long_name_for_reports\" \
+         on a server that says a little more about it than most do",
+    ] {
+        let target = "reporting_reader@database-primary.internal.example.net:5432/orders_archive";
+        let mut prompt = crate::app::model::PasswordPrompt::new(target, reason);
+        for ch in "hunter2".chars() {
+            prompt.push(ch);
+        }
+        model.password_prompt = Some(prompt);
+        for presentation in [
+            rich(),
+            presentation(ThemeChoice::Dark, false, GlyphTier::Ascii),
+        ] {
+            for (width, height) in [(80, 24), (120, 36)] {
+                let frame = render_to_string(&model, &Keymap::new(), &presentation, width, height);
+                let words = boxed_words(&frame, "Password");
+                for whole in [
+                    reason,
+                    target,
+                    "It is used for this connection and kept nowhere: not in the \
+                     configuration file, not in the history, not on disk.",
+                ] {
+                    // A name wider than the box breaks inside, so spaces do not count.
+                    let squeeze = |text: &str| text.replace(' ', "");
+                    assert!(
+                        squeeze(&words).contains(&squeeze(whole)),
+                        "{width}x{height} cuts {whole:?}:\n{frame}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_parameter_prompt_shows_progress_literal_semantics_and_only_a_mask() {
     let mut model = connected_model(Environment::Local);
     let mut prompt = crate::app::model::ParameterPrompt::new(

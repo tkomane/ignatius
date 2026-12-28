@@ -590,14 +590,19 @@ pub(crate) fn render_password_prompt(
     buf: &mut Buffer,
 ) {
     let theme = &presentation.theme;
-    let box_area = prompt_box(area, presentation, (72, 9));
-    ratatui::widgets::Clear.render(box_area, buf);
+    let usual = prompt_box(area, presentation, (72, 9));
     let full_title = format!(
         " {}Password  Enter to try again, Esc to cancel ",
         presentation.icon(Icon::Role)
     );
     let title_width = display_width(&full_title).saturating_sub(2)
         + usize::from(presentation.spacing().title_padding) * 2;
+    let title = if title_width > usize::from(usual.width.saturating_sub(2)) {
+        " Password Enter try, Esc cancel ".to_owned()
+    } else {
+        full_title
+    };
+    let block = overlay_block(title, presentation);
 
     let dot = if presentation.glyphs.is_ascii() {
         "*"
@@ -627,16 +632,14 @@ pub(crate) fn render_password_prompt(
         )),
     ];
 
+    // A long reason from the server makes the box taller, so that it never
+    // pushes the end of the promise out of sight.
+    let rows = wrapped_line_count(&lines, block.inner(usual).width).saturating_add(2);
+    let box_area = prompt_box(area, presentation, (72, rows.max(9)));
+    ratatui::widgets::Clear.render(box_area, buf);
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
-        .block(overlay_block(
-            if title_width > usize::from(box_area.width.saturating_sub(2)) {
-                " Password Enter try, Esc cancel ".to_owned()
-            } else {
-                full_title
-            },
-            presentation,
-        ))
+        .block(block)
         .render(box_area, buf);
 }
 
