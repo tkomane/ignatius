@@ -68,10 +68,12 @@ marketing:
   transaction controls and server-side read-only settings are authoritative.
 - **On Windows, owner-only file permissions are not enforced by this program.**
   Files inherit the profile's ACL, which is weaker than the Unix guarantee.
-- **A download may be blocked, although it is signed.** Every published archive has a
-  keyless Sigstore signature and GitHub SLSA v1 build provenance from
-  `.github/workflows/release-sign.yml`. The release notes give the command that
-  checks them. Apple has not notarised the macOS binary, and the Windows one has
+- **A download may be blocked, although it is signed.** Every published archive is
+  signed and attested by `.github/workflows/release-sign.yml`: it has a keyless Sigstore
+  signature and a provenance statement in the SLSA v1 format. That statement names the
+  signing workflow as the builder, not the earlier run that compiled the archive, and the
+  project claims no SLSA level. The release notes give the command that checks
+  it. Apple has not notarised the macOS binary, and the Windows one has
   no Authenticode signature, so either system may warn about it or block it.
 - **A file of `0.1.0-rc.1` or `0.1.0-rc.2` could still be replaced**, and `SHA256SUMS`
   with it. GitHub's immutable releases are on since 28 December 2026 and lock the files

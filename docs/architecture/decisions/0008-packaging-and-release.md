@@ -184,6 +184,33 @@ on `main`. The recorded reference is `approval:owner-2026-12-27-v0.1.0-rc.2`. It
 the commit on `main` that the tag `v0.1.0-rc.2` names, and the same files, destination
 and conditions as the approval of `0.1.0-rc.1`. `0.1.0` still needs its own approval.
 
+## Signing apart from the project's code - 28 December 2026
+
+On 28 December 2026 the owner asked for the gaps in the pipeline to be closed. Two
+things changed. The identities, the approvals, the retention and the published files
+stay as they are above.
+
+- **No build cache.** `release.yml` and `release-sign.yml` compile from the locked
+  source in every run, as `release-publish.yml` already did. The caches are shared with
+  workflows that release nothing. `release.yml` also builds only the branch or tag that
+  it is started on. Its input for another ref is gone.
+- **The signing job runs no code of the project.** `release-sign.yml` has three jobs. The
+  first can only read. It checks the candidate and hands on the names and SHA-256 digests
+  of the files. The second alone can sign and attest. It has no checkout, no Cargo and no
+  cache, downloads the same files and refuses any that differ from those digests. The
+  third can only read, and runs `xtask release trust verify` on the trust bundle. When it
+  fails, the signing run has failed, and `release-publish.yml` refuses that run.
+
+**What the provenance says.** It is made by `release-sign.yml` and names that workflow
+and its run as the builder. The archives were compiled before, by the run of
+`release.yml` that `trust-verification-summary.json` names as `candidate_run`. The
+provenance shows that this repository's signing workflow vouched for exactly these bytes.
+It is no record of the compilation, and the project claims no SLSA level.
+
+**Alternative:** attesting in `release.yml`, where the archives are compiled, would name
+that run as the builder. It was not chosen, because the job that compiles every
+dependency would then hold the signing identity.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,

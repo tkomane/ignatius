@@ -2577,12 +2577,13 @@ fn release_workflow_freezes_and_rechecks_one_source_identity() {
 
     let source = workflow_job_block(workflow, "source");
     assert!(
-        source.contains("ref: ${{ inputs.ref || github.sha }}"),
-        "event-triggered releases must check out the immutable event SHA"
+        source.contains("          ref: ${{ github.sha }}\n")
+            && !workflow.contains("\n    inputs:"),
+        "a run must build the commit it was started for and take no other source"
     );
     assert!(
         !source.contains("github.ref"),
-        "event-triggered releases must not resolve a mutable branch or tag ref"
+        "a run must not resolve a mutable branch or tag ref"
     );
 }
 
@@ -2851,7 +2852,6 @@ fn release_workflow_uses_the_required_actions_and_pinned_build_inputs() {
     for expected in [
         "actions/checkout@",
         "dtolnay/rust-toolchain@",
-        "Swatinem/rust-cache@",
         "actions/upload-artifact@",
         "actions/download-artifact@",
         "toolchain: \"1.97.1\"",
@@ -2879,7 +2879,7 @@ fn release_workflow_uses_the_required_actions_and_pinned_build_inputs() {
     }
     assert_eq!(
         workflow.matches("        uses: ").count(),
-        27,
+        23,
         "each external workflow action must remain explicit and pinned"
     );
     assert!(
@@ -2897,9 +2897,9 @@ fn windows_archive_and_repeats_use_the_same_pinned_native_inputs() {
         .split_once("      - &windows-release-toolchain\n")
         .expect("archive defines the shared Windows setup")
         .1;
-    let (setup, other_steps) = archive_setup
-        .split_once("      - name: Cache Rust build inputs")
-        .expect("native setup runs before using build inputs");
+    let (setup, _) = archive_setup
+        .split_once("      - name: Build the target binary")
+        .expect("native setup runs before the build");
     for expected in [
         "if: runner.os == 'Windows'",
         "$msvc = '14.44.35207'",
@@ -2915,7 +2915,6 @@ fn windows_archive_and_repeats_use_the_same_pinned_native_inputs() {
             "Windows native setup missing {expected}"
         );
     }
-    assert!(other_steps.contains("      - name: Build the target binary"));
     assert_eq!(
         repeats
             .matches("      - *windows-release-toolchain")
@@ -2927,12 +2926,6 @@ fn windows_archive_and_repeats_use_the_same_pinned_native_inputs() {
         repeats.find("      - *windows-release-toolchain")
             < repeats.find("      - name: Build a fixed-identity reproducibility candidate"),
     );
-    for job in [archive, repeats] {
-        assert!(
-            job.contains("        if: runner.os != 'Windows'\n        uses: Swatinem/rust-cache@"),
-            "Windows native objects must be rebuilt after selecting the native toolchain",
-        );
-    }
 }
 
 #[test]

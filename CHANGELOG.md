@@ -104,6 +104,7 @@ source can generate user-facing notes.
 - Fixed: For contributors, two tests of the build identity failed when `CARGO_BUILD_BUILD_DIR` was set. With a shared build folder in the Cargo configuration, each run left three folders behind there.
 - New: For contributors, [the constitution](.specify/memory/constitution.md#the-fire) opens with what the project is for: eight lines on beauty and building, for every agent that works here.
 - Changed: For contributors, one macOS check, `Test on macOS`, runs the tests itself. If GitHub has no Mac, it fails and has to be started again by hand, instead of asking again on its own. A version tag starts only the release, and the weekly run is no longer red because a newer PostgreSQL image exists ([verification](docs/operations/verification.md)).
+- Improved: The archives of a release are compiled without a build cache that other workflows share, and the job that signs them runs no code of the project. The security policy says what the provenance shows: which workflow signed a file, not how it was compiled ([decision](docs/architecture/decisions/0008-packaging-and-release.md#signing-apart-from-the-projects-code---28-december-2026)).
 
 ## [0.1.0-rc.2]
 

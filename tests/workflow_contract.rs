@@ -511,7 +511,6 @@ fn workflow_security_exceptions_are_the_reviewed_set() {
     assert_eq!(
         exceptions,
         BTreeSet::from([
-            "cache-poisoning release.yml".to_owned(),
             "self-repository ci.yml".to_owned(),
             "self-repository release.yml".to_owned(),
         ]),
@@ -531,6 +530,32 @@ fn workflow_security_exceptions_are_the_reviewed_set() {
             !ci.contains(forbidden),
             "ci.yml must stay non-distributing: {forbidden}"
         );
+    }
+}
+
+/// What is published, and what vouches for it, is compiled in its own run from the
+/// locked source. A build cache is shared with workflows that release nothing.
+#[test]
+fn no_release_workflow_uses_a_build_cache() {
+    let mut paths = workflow_paths();
+    paths.retain(|path| {
+        let name = path.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| name.starts_with("release"))
+    });
+    assert_eq!(paths.len(), 3, "{paths:?}");
+    paths.extend(local_action_paths());
+    for path in paths {
+        for line in workflow_text(&path)
+            .lines()
+            .filter(|line| is_yaml_content(line))
+        {
+            assert!(
+                !line.to_ascii_lowercase().contains("cache"),
+                "{}: {}",
+                path.display(),
+                line.trim()
+            );
+        }
     }
 }
 
@@ -585,6 +610,37 @@ fn dependabot_delays_version_updates_for_every_ecosystem() {
     }
 }
 
+/// Every scope that a workflow grants, under "workflow" or the name of the job.
+fn permissions(workflow: &str) -> BTreeMap<&str, Vec<&str>> {
+    let lines: Vec<&str> = workflow
+        .lines()
+        .filter(|line| is_yaml_content(line))
+        .collect();
+    let mut found = BTreeMap::new();
+    let mut job = "";
+    for (index, line) in lines.iter().enumerate() {
+        let own = indentation(line);
+        if own == 2 {
+            job = line.trim().trim_end_matches(':');
+        }
+        let Some(inline) = line.trim().strip_prefix("permissions:") else {
+            continue;
+        };
+        let scopes = lines[index + 1..]
+            .iter()
+            .take_while(|line| indentation(line) > own)
+            .map(|line| line.trim());
+        let scopes = Some(inline.trim())
+            .filter(|inline| !inline.is_empty())
+            .into_iter()
+            .chain(scopes)
+            .collect();
+        let owner = if own == 0 { "workflow" } else { job };
+        assert!(found.insert(owner, scopes).is_none(), "{owner} twice");
+    }
+    found
+}
+
 #[test]
 fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
     for path in workflow_paths() {
@@ -594,62 +650,40 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             .iter()
             .position(|line| *line == "jobs:")
             .unwrap_or_else(|| panic!("{} has no jobs", path.display()));
-        let permission_starts: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, line)| (line.trim() == "permissions:").then_some(index))
-            .collect();
-        // The owner allowed one workflow to write releases (ADR-0008). Only its
-        // last job may, so it alone overrides the workflow's read-only scopes.
-        let publishes = path.ends_with(".github/workflows/release-publish.yml");
-        assert_eq!(
-            permission_starts.len(),
-            if publishes { 2 } else { 1 },
-            "{} must have exactly one workflow-level permissions block and no unreviewed job override",
-            path.display()
-        );
-        if publishes {
-            let publish = job_block(&workflow, "publish");
-            assert!(publish.contains("    permissions:\n      contents: write\n    env:\n"));
-            assert_eq!(workflow.matches(": write").count(), 1);
-        }
-        let permission_start = permission_starts[0];
-        assert!(
-            permission_start < jobs,
-            "{} permissions must be workflow-level rather than a job override",
-            path.display()
-        );
-        let permission_end = lines[permission_start + 1..]
-            .iter()
-            .position(|line| !line.is_empty() && !line.starts_with(' ') && !line.starts_with('#'))
-            .map_or(lines.len(), |offset| permission_start + 1 + offset);
-        let permission_entries: Vec<&str> = lines[permission_start + 1..permission_end]
-            .iter()
-            .map(|line| line.trim())
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .collect();
-        // CodeQL uploads SARIF. The archive diagnostic reads artifacts from an
-        // earlier run in this repository. The non-publishing signing workflow
-        // reads artifacts and requests OIDC/attestation tokens without contents: write.
-        // All other workflows read source only.
-        let expected_permissions: &[&str] = match path.file_name().and_then(|name| name.to_str()) {
-            Some("codeql.yml") => &["contents: read", "security-events: write"],
+        // Every scope is granted to the whole workflow, except in two files. There
+        // the one job that may write a release or sign runs no code of the project
+        // (ADR-0008), and the jobs that run it can only read.
+        let read: &[&str] = &["contents: read"];
+        let read_runs: &[&str] = &["actions: read", "contents: read"];
+        let name = path.file_name().and_then(|name| name.to_str());
+        let publishes = name == Some("release-publish.yml");
+        let expected: &[(&str, &[&str])] = match name {
+            // Uploads SARIF.
+            Some("codeql.yml") => &[("workflow", &["contents: read", "security-events: write"])],
             Some("release-sign.yml") => &[
-                "actions: read",
-                "attestations: write",
-                "contents: read",
-                "id-token: write",
+                ("workflow", &["{}"]),
+                ("check", read_runs),
+                (
+                    "sign",
+                    &["actions: read", "attestations: write", "id-token: write"],
+                ),
+                ("confirm", read),
             ],
-            // Opens an issue when the owner's Mac reports a failure after a merge.
-            Some("apple-silicon.yml") => &["contents: read", "issues: write"],
-            Some("release-publish.yml" | "windows-archive-runtime-diagnostic.yml") => {
-                &["actions: read", "contents: read"]
+            Some("release-publish.yml") => {
+                &[("workflow", read_runs), ("publish", &["contents: write"])]
             }
-            _ => &["contents: read"],
+            // Reads the artifacts of an earlier run in this repository.
+            Some("windows-archive-runtime-diagnostic.yml") => &[("workflow", read_runs)],
+            // Opens an issue when the owner's Mac reports a failure after a merge.
+            Some("apple-silicon.yml") => &[("workflow", &["contents: read", "issues: write"])],
+            _ => &[("workflow", read)],
         };
         assert_eq!(
-            permission_entries.as_slice(),
-            expected_permissions,
+            permissions(&workflow),
+            expected
+                .iter()
+                .map(|(owner, scopes)| (*owner, scopes.to_vec()))
+                .collect(),
             "{} must grant only its reviewed scopes",
             path.display()
         );
@@ -810,10 +844,6 @@ fn release_sign_workflow_is_non_publishing_and_pinned() {
 
     for expected in [
         "on:\n  workflow_dispatch:",
-        "actions: read",
-        "attestations: write",
-        "contents: read",
-        "id-token: write",
         "persist-credentials: false",
         "digest-mismatch: error",
         // Dependabot moves these pins, and another test requires a full commit.
@@ -848,6 +878,51 @@ fn release_sign_workflow_is_non_publishing_and_pinned() {
             "release-sign.yml must remain workflow_dispatch-only and non-publishing: {forbidden}"
         );
     }
+}
+
+/// Whatever runs in the signing job could sign any file as the identity that users
+/// trust. So it gets the reviewed steps of this file and pinned actions, and it signs
+/// only what the read-only job before it checked.
+#[test]
+fn the_job_that_can_sign_runs_nothing_of_the_project() {
+    let workflow = include_str!("../.github/workflows/release-sign.yml");
+    let sign = job_block(workflow, "sign");
+    let uses: Vec<&str> = sign
+        .lines()
+        .filter_map(|line| line.trim_start_matches([' ', '-']).strip_prefix("uses: "))
+        .map(|action| action.split('@').next().unwrap_or_default())
+        .collect();
+    let attest = "actions/attest-build-provenance";
+    assert_eq!(
+        uses,
+        [
+            "actions/download-artifact",
+            "sigstore/cosign-installer",
+            attest,
+            attest,
+            attest,
+            "actions/upload-artifact",
+        ]
+    );
+    for forbidden in ["cargo", "xtask", "scripts/", "GITHUB_WORKSPACE", "eval"] {
+        assert!(!sign.contains(forbidden), "{forbidden}");
+    }
+    let refusal = sign.find("- name: Refuse any file that is not the checked one");
+    for signature in ["cosign sign-blob", attest] {
+        assert!(refusal.is_some_and(|at| at < sign.find(signature).expect(signature)));
+    }
+
+    // A job that failed stops the next one, and the run with it. Publishing accepts
+    // only a run that succeeded, so the last check holds back a release as well.
+    let confirm = job_block(workflow, "confirm");
+    assert!(sign.contains("\n    needs: check\n"));
+    assert!(confirm.contains("\n    needs: sign\n"));
+    assert!(confirm.contains("cargo --locked xtask release trust verify"));
+    for escape in ["\n    if:", "\n        if:", "always()"] {
+        assert!(!workflow.contains(escape), "{escape:?}");
+    }
+    let publish = include_str!("../.github/workflows/release-publish.yml");
+    assert!(publish.contains("\"conclusion\": (run.get(\"conclusion\"), \"success\")"));
 }
 
 /// The body of one named step's `run:` block, as the runner would execute it.
@@ -897,19 +972,18 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
         git(&["add", "."]);
         git(&["commit", "--quiet", "--message=fixture"]);
     };
-    let check_as = |kind: &str, requested: &str, tag: &str| {
+    let check_as = |kind: &str, tag: &str| {
         let output = own_repository::command("bash")
             .args(["-c", &script])
             .current_dir(dir.path())
             .env("GITHUB_REF_TYPE", kind)
-            .env("REQUESTED_REF", requested)
             .env("GITHUB_REF_NAME", tag)
             .output()
             .expect("run the tag check");
         let text = String::from_utf8_lossy(&output.stderr).into_owned();
         (output.status.success(), text)
     };
-    let check = |tag: &str| check_as("tag", "", tag);
+    let check = |tag: &str| check_as("tag", tag);
 
     fs::write(
         dir.path().join("Cargo.toml"),
@@ -921,9 +995,12 @@ fn a_version_tag_must_name_the_version_and_a_commit_on_main() {
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     assert_eq!(check("v0.1.0"), (true, String::new()));
 
-    // A rehearsal of a branch, or of another ref, has no tag to hold to.
-    assert_eq!(check_as("branch", "", "main"), (true, String::new()));
-    assert_eq!(check_as("tag", "topic", "v0.1.1"), (true, String::new()));
+    // A rehearsal of a branch has no tag to hold to. A run started on a tag always has:
+    // nothing that a person types can name other source for it.
+    assert_eq!(check_as("branch", "main"), (true, String::new()));
+    let (_, triggers) = workflow.split_once("\non:\n").expect("triggers");
+    let (triggers, _) = triggers.split_once("\npermissions:").expect("triggers");
+    assert!(triggers.trim_end().ends_with("\n  workflow_dispatch:"));
 
     for tag in ["v0.1.1", "v0.1.0-rc.1", "0.1.0"] {
         let (passed, text) = check(tag);
@@ -955,7 +1032,6 @@ fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
     // (dispatched ref, its commit, run event, run branch, conclusion, latest attempt)
     let check = |git_ref: &str, sha: &str, event: &str, branch: &str, end: &str, latest: u32| {
         let run = dir.path().join("run.json");
-        let output = dir.path().join("output");
         fs::write(
             &run,
             format!(
@@ -966,12 +1042,10 @@ fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
             ),
         )
         .expect("run fixture");
-        fs::write(&output, "").expect("step output");
         let result = std::process::Command::new("bash")
             .args(["-c", &script])
             .env("PATH", format!("{}:{path}", dir.path().display()))
             .env("FIXTURE_RUN", &run)
-            .env("GITHUB_OUTPUT", &output)
             .env("GITHUB_REPOSITORY", "synthetic/repository")
             .env("GITHUB_REF", git_ref)
             .env("GITHUB_REF_NAME", git_ref.rsplit('/').next().expect("ref"))
@@ -982,13 +1056,6 @@ fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
             .output()
             .expect("run the signing check");
         let text = String::from_utf8_lossy(&result.stderr).into_owned();
-        let named = fs::read_to_string(&output).expect("step output");
-        assert_eq!(
-            result.status.success(),
-            named
-                == "aggregate=release-candidate-aggregate-7-2\nreproducibility=release-reproducibility-7-2\n",
-            "{named}{text}"
-        );
         (result.status.success(), text)
     };
     let (main, tag) = ("refs/heads/main", "refs/tags/v0.1.0");
@@ -1076,6 +1143,94 @@ fn signing_accepts_only_a_finished_candidate_from_the_ref_it_signs_as() {
     }
 }
 
+/// What the first job hands on is all that the signing job goes by. It must reach
+/// every file that is signed or kept with a signature, and refuse any other byte.
+#[cfg(unix)]
+#[test]
+fn signing_refuses_every_file_that_the_first_job_did_not_check() {
+    let workflow = include_str!("../.github/workflows/release-sign.yml");
+    let record = step_script(
+        workflow,
+        "Record the SHA-256 of every file the signing job uses",
+    );
+    let refuse = step_script(workflow, "Refuse any file that is not the checked one");
+    let dir = tempfile::tempdir().expect("isolated runner");
+    let candidate = dir.path().join("ignatius-candidate");
+    let output = dir.path().join("output");
+    let files = [
+        "artefacts/ignatius-1.2.3-rc.1+b.5-aarch64-apple-darwin.tar.gz",
+        "artefacts/ignatius-1.2.3-rc.1+b.5-x86_64-unknown-linux-gnu.tar.gz",
+        "artefacts/ignatius-1.2.3-rc.1+b.5-x86_64-pc-windows-msvc.zip",
+        "evidence/release-manifest.json",
+        "evidence/SHA256SUMS",
+        "record/release-record.json",
+    ];
+    for file in files {
+        let path = candidate.join(file);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        fs::write(path, file).expect("candidate file");
+    }
+    let run = |script: &str, darwin: &str, checked: &str| {
+        let result = std::process::Command::new("bash")
+            .args(["-c", script])
+            .env("RUNNER_TEMP", dir.path())
+            .env("GITHUB_OUTPUT", &output)
+            .env("ARCHIVE_DARWIN", darwin)
+            .env("ARCHIVE_LINUX", &files[1]["artefacts/".len()..])
+            .env("ARCHIVE_WINDOWS", &files[2]["artefacts/".len()..])
+            .env("CHECKED_FILES", checked)
+            .output()
+            .expect("run the step");
+        let text = [result.stdout, result.stderr].concat();
+        (
+            result.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    };
+    let darwin = &files[0]["artefacts/".len()..];
+    let (passed, text) = run(&record, darwin, "");
+    assert!(passed, "{text}");
+    let handed_on = fs::read_to_string(&output).expect("step output");
+    let checked = handed_on
+        .strip_prefix("files<<END_OF_FILES\n")
+        .and_then(|rest| rest.strip_suffix("\nEND_OF_FILES\n"))
+        .expect("one output of several lines");
+    let (passed, text) = run(&refuse, darwin, checked);
+    assert!(passed, "{text}");
+
+    for file in files {
+        let path = candidate.join(file);
+        fs::write(&path, "changed").expect("change");
+        assert!(!run(&refuse, darwin, checked).0, "changed: {file}");
+        fs::remove_file(&path).expect("remove");
+        assert!(!run(&refuse, darwin, checked).0, "missing: {file}");
+        fs::write(&path, file).expect("restore");
+
+        // The first job has to have named each of them.
+        let shorter: Vec<&str> = checked
+            .lines()
+            .filter(|line| !line.ends_with(file))
+            .collect();
+        let (passed, text) = run(&refuse, darwin, &shorter.join("\n"));
+        assert!(!passed && text.contains("did not check"), "{file}: {text}");
+    }
+    let wrong = checked.replacen(&checked[..64], &"0".repeat(64), 1);
+    assert!(!run(&refuse, darwin, &wrong).0, "a wrong digest");
+    // What a first job leaves that failed or was skipped.
+    assert!(!run(&refuse, "", "").0, "nothing handed on");
+    for name in [
+        "",
+        "../evidence/SHA256SUMS",
+        "*",
+        "other.tar.gz",
+        &darwin.replace('.', "x"),
+    ] {
+        let (passed, text) = run(&refuse, name, checked);
+        assert!(!passed && text.contains("did not check"), "{name}: {text}");
+    }
+    assert!(run(&refuse, darwin, checked).0, "every change was put back");
+}
+
 /// The two workflows meet only through the retained artifact, so a path that one
 /// writes and the other does not read is a failure nobody sees before release day.
 #[test]
@@ -1108,7 +1263,7 @@ fn signing_reads_only_what_the_candidate_workflow_retains() {
             "name: {name}-${{{{ needs.source.outputs.candidate }}}}"
         )));
         assert!(sign.contains(&format!(
-            "={name}-${{CANDIDATE_RUN}}-${{CANDIDATE_ATTEMPT}}"
+            "name: {name}-${{{{ env.CANDIDATE_RUN }}}}-${{{{ env.CANDIDATE_ATTEMPT }}}}"
         )));
     }
     assert!(sign.contains("expected_build=\"ci/${CANDIDATE_RUN}-${CANDIDATE_ATTEMPT}\""));

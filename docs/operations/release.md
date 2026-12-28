@@ -142,19 +142,10 @@ checks need the approved signer and builder identities and trust sidecars.
 [configuration preservation and rollback](#configuration-data-preservation-and-rollback),
 [independent verification commands](#independent-cryptographic-verification).
 
-**Decision pending.** The proposed destination is GitHub Releases for the three
-archives, their checksums, trust sidecars and reviewed notes.
-Readiness failed with exit 1 and eight issues covering the untagged detached
-record, incomplete canonical evidence, non-publishable state and absent
-verified signature and provenance. Note that Dependabot PR #121 merged into
-`main` at `9cc6d7e0d6e7f2cc4d04daa17421d9a5c882a35f`, updating `Cargo.lock`
-after `5e5712a`; any release candidate selected from current `main` must
-rebuild and re-verify fresh archives rather than reusing `ci/44721590021-1`.
-Human terminal and screen-reader hand use, the approved release identities and
-retention, and exact publication authorization remain open.
-[Proposed destination](https://github.com/tkomane/ignatius/releases),
-[release gates](../architecture/decisions/0008-packaging-and-release.md#live-release-gates),
-[pre-publication checks](#before-any-public-release).
+**Never published.** Readiness failed with exit 1 and eight issues: an untagged
+detached record, incomplete canonical evidence, a state that cannot be published, and no
+verified signature and provenance. The published test versions were built from newer
+source.
 
 ### Owner release decision checklist (ADR-0008)
 
@@ -210,12 +201,18 @@ retention, and exact publication authorization remain open.
 
    `ATTEMPT` is the last number in the name of the retained aggregate
    artifact. For a rehearsal use `--ref main` and a run dispatched on `main`;
-   its signature names `main` and is never promoted. The workflow re-verifies
-   `manifest verify`, `sbom candidate bind` and the reproducibility receipt,
-   signs with `cosign sign-blob`, attests with
-   `actions/attest-build-provenance`, runs `xtask release trust verify`, and
-   independently verifies with `cosign verify-blob` and
-   `gh attestation verify` before uploading the trust bundle artifact.
+   its signature names `main` and is never promoted. Signing writes to a public
+   transparency log, so a rehearsal needs the owner's yes as well. The workflow
+   has three jobs:
+   - The first can only read. It runs `manifest verify` and `sbom candidate bind`,
+     checks the reproducibility receipt, and hands on the SHA-256 of each file.
+   - The second can sign and runs no code of the project. It refuses a file with
+     another SHA-256, signs with `cosign sign-blob`, attests with
+     `actions/attest-build-provenance`, verifies with `cosign verify-blob` and
+     `gh attestation verify`, and keeps the trust bundle artifact.
+   - The third can only read. It runs `xtask release trust verify` on the trust
+     bundle. If it fails, the bundle is there but cannot be published.
+
    [Verifier commands](#independent-cryptographic-verification)
 5. **Remaining platform and governance closures.** Complete human hand use in
    installed Warp (`macOS`), Windows 11 Terminal (`001 T051`), Linux desktop
@@ -368,9 +365,9 @@ match the exact archive bytes and basename.
 The digest and byte count prove properties of the exact bytes and basename
 only. A separate metadata comparison must bind product version, target, source
 revision and build identity across the manifest, release record and evidence
-bundle. The platform commands below are hash and size primitives; the future
-verifier must compare their values, reject missing or extra entries, and exit
-non-zero before extraction when any comparison fails.
+bundle. The platform commands below are hash and size primitives. `manifest verify`,
+further below, compares their values, rejects missing or extra entries, and exits
+non-zero when any comparison fails.
 
 The platform-native commands are:
 
@@ -598,12 +595,11 @@ TLS failure rules unchanged.
 
 ## Platform installation and first start
 
-This is the operator contract for an authorized archive once a real release has
-passed the readiness gate. The repository currently contains only a
-non-publishing packaging workflow, so the target rows below are defined
-selection rules, not proof that a hosted archive can be installed. There is no
-installer, package-manager manifest, automatic update check or published
-download URL.
+This is how to check, install and start an archive from the
+[releases page](https://github.com/tkomane/ignatius/releases). The notes of each
+version give the short form. There is no installer, package-manager manifest or
+automatic update check. What was tested on each target is in the
+[compatibility matrix](../support/compatibility.md#release-target-matrix).
 
 Select an archive by exact target triple and format. Do not choose by a broad
 platform label or extract an archive for another architecture.
@@ -1199,6 +1195,11 @@ cosign verify-blob "$ARCHIVE" \
 
 #### SLSA provenance verification
 
+The provenance is made by `release-sign.yml` and names that workflow as the builder. It
+shows that this repository's signing workflow vouched for exactly these bytes. It does not
+record how `release.yml` compiled them, and the project claims no SLSA level.
+[What the provenance says](../architecture/decisions/0008-packaging-and-release.md#signing-apart-from-the-projects-code---28-december-2026)
+
 For provenance produced by GitHub Artifact Attestations, pass the retained
 Sigstore bundle, the approved signer workflow and source ref, and the source
 revision from the release record. [GitHub Actions attestation output](https://github.com/actions/attest#outputs), [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify).
@@ -1309,19 +1310,15 @@ Copy the digests that GitHub shows for these files into `PUBLISHED` in
 
 ### Dependency vulnerability triage and emergency patch releases
 
-All dependencies are continuously checked against RustSec and supply-chain
-policies.
+CI checks the dependencies against RustSec advisories and the policy in `deny.toml` on
+every pull request, on `main` and once a week.
 
 #### Vulnerability scanning
 
-Run advisory and policy checks locally or in CI:
+Run the same check locally with `cargo-deny`:
 
 ```bash
-# Advisory database audit
-cargo audit
-
-# Comprehensive advisory, license, ban, and source policy validation
-cargo deny check advisories bans licenses sources
+cargo deny --locked --workspace --all-features check advisories licenses bans sources
 ```
 
 #### Triage protocol
@@ -1382,8 +1379,9 @@ ensure compromised identities cannot publish or validate releases:
      and citing `signatures_and_provenance_verified` or missing verified signature/provenance
      evidence as blockers.
 2. **Rotating GitHub Actions OIDC workflow references**:
-   - When a workflow or signing identity is rotated, update the expected OIDC
-     issuer and SAN URI in the release verification workflow and repository secrets.
+   - When a workflow or signing identity is rotated, amend ADR-0008 first. Then update the
+     expected OIDC issuer and certificate identity in `release-sign.yml`,
+     `release-publish.yml` and the commands of the release notes. No secret holds them.
    - Use the approved independent verifier to check that signatures produced
      under older or revoked workflow identities are rejected.
 3. **Operator rollback guidance**:
