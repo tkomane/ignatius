@@ -286,8 +286,10 @@ pub fn lint_source(label: Option<&str>, sql: &str) -> LintReport {
         if has_word(&upper, "DROP") {
             push(LintCode::DropObject, first_word(&upper, "DROP"));
         }
-        if has_word(&upper, "GRANT") && has_word(&upper, "ALL") {
-            push(LintCode::GrantAll, first_word(&upper, "GRANT"));
+        // Not `GRANT SELECT ON ALL TABLES`, which grants one privilege.
+        let grant = first_word(&upper, "GRANT");
+        if grant != usize::MAX && starts_with_word(&upper[grant + "GRANT".len()..], "ALL") {
+            push(LintCode::GrantAll, grant);
         }
         if is_create_index(&upper) && !has_word(&upper, "CONCURRENTLY") {
             push(
@@ -317,16 +319,14 @@ pub fn lint_source(label: Option<&str>, sql: &str) -> LintReport {
 
     if let Some(first_ddl) = first_ddl_without_transaction(&masked, &statements) {
         let statement = &statements[first_ddl];
+        let local = &masked[statement.start..statement.end];
         findings.push(finding_for(
             label,
             sql,
             statement,
             first_ddl,
             LintCode::MissingTransaction,
-            first_word(
-                &masked[statement.start..statement.end].to_ascii_uppercase(),
-                "CREATE",
-            ),
+            local.len() - local.trim_start().len(),
         ));
     }
 
@@ -665,6 +665,10 @@ fn select_star(haystack: &str) -> Option<usize> {
 }
 
 fn implicit_cross_join(haystack: &str) -> Option<usize> {
+    // `REVOKE .. FROM a, b` names roles.
+    if starts_with_word(haystack, "REVOKE") {
+        return None;
+    }
     let bytes = haystack.as_bytes();
     let mut depth = 0i32;
     let mut index = 0usize;
@@ -675,7 +679,9 @@ fn implicit_cross_join(haystack: &str) -> Option<usize> {
             _ if depth == 0
                 && haystack[index..].starts_with("FROM")
                 && (index == 0 || !word_byte(bytes[index - 1]))
-                && bytes.get(index + 4).is_none_or(|byte| !word_byte(*byte)) =>
+                && bytes.get(index + 4).is_none_or(|byte| !word_byte(*byte))
+                // `a IS DISTINCT FROM b` compares.
+                && !haystack[..index].trim_end().ends_with("DISTINCT") =>
             {
                 let mut cursor = index + 4;
                 let mut inner_depth = 0i32;
@@ -706,6 +712,10 @@ fn is_clause_at(haystack: &str, index: usize) -> bool {
         "LIMIT",
         "UNION",
         "EXCEPT",
+        "INTERSECT",
+        "WINDOW",
+        "FOR",
+        "CONFLICT",
         "RETURNING",
     ]
     .iter()

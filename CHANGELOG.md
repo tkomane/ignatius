@@ -42,6 +42,9 @@ source can generate user-facing notes.
 - Fixed: `ignatius audit` and the security audit (`Ctrl+K t`) show a role that is no superuser every table grant, also those to `PUBLIC` and to other roles. They showed only the grants it gave or got, and could say that there were none.
 - Fixed: A password in `.pgpass` keeps a space at its end, as in `psql`.
 - Changed: A schema in `search_path` without quotes becomes lower case, as PostgreSQL reads it, also from a URI, a service, `--search-path`, a profile and the workbench. Put a name with capitals in double quotes: `--search-path '"Sales"'`.
+- Fixed: `ignatius lint` no longer takes `GRANT SELECT ON ALL TABLES` for `GRANT ALL`, or `REVOKE .. FROM a, b` for a cross join, and gives the right line for `missing-transaction`. An error in `config.toml` names its own line too.
+- Fixed: A filter in `browse` and the data browser takes column names in double quotes that hold an apostrophe or a parenthesis.
+- Fixed: `index-advisor` suggests different names for indexes whose long names PostgreSQL would cut to the same 63 bytes. `docs` writes links and Mermaid diagrams that work for names with `_`, spaces or parentheses. `mask-rules` no longer takes an `author` column for a secret.
 - Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
 - Fixed: Every key after `Ctrl+K` now says why it did nothing. `Ctrl+K d` with no object selected, for example, says "Select an object in the tree first." Before, more than 40 of the 59 keys changed nothing on screen in some state, such as before connecting, with an empty editor or while a query ran. The keys that run SQL do the same.
 - Fixed: In a terminal too short for all its keys, the `Ctrl+K` guide says which rows it shows and scrolls to the rest. At 80x24 it showed 22 of 59 keys and did not say that there were more.
