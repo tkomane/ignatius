@@ -8,7 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: The tab names of a report screen are no longer cut. In a narrow terminal they get shorter, so that every tab and the badge after them can be read. At 80x24 the third tab of the index advisor, WAL stats and connection pool was cut, and so was the `ANALYZE` or `ESTIMATE` mode of the plan diff.
+- Fixed: The tabs of the workbench screens are no longer cut in a narrow terminal. Their names get shorter, and where that is not enough only the open tab keeps its name. At 80x24 the last tabs of the index advisor, WAL stats, connection pool and server config were cut, and so was the `ANALYZE` or `ESTIMATE` mode of the plan diff. Server config shows its `Modified-only` badge only while that filter is on.
 - Fixed: The maintenance runner scrolls to all notices of a run, with the arrow and page keys, `Home` and `End`, and says which rows it shows. At 80x24 it showed the first two notices of `VACUUM VERBOSE` and no way to the others.
 - Fixed: On the Pub/Sub screen, `r` added every notification again that was already shown. Each is now shown once. When more than 500 arrived, the screen says how many older ones were dropped. `c` clears for good: the next `r` no longer brings them back.
 - Fixed: A long list on the live progress screen follows the selected row, and a long payload on the Pub/Sub screen ends in an ellipsis where it is cut.

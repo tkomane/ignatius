@@ -17423,6 +17423,19 @@ fn the_pubsub_screen_says_how_many_notifications_were_dropped() {
 }
 
 #[test]
+fn the_selected_notification_stays_on_a_narrow_screen() {
+    for width in (40..=120).step_by(4) {
+        for height in [16, 24] {
+            let mut model = pubsub_model((width, height));
+            model.maintenance_ops.as_mut().unwrap().channels = vec!["events".into()];
+            answer_poll(&mut model, held_notifications(120, 121..=620));
+            press_quietly(&mut model, [const { Action::Insert('j') }; 25]);
+            assert_hints(&model, &["> 2026-12-28"]);
+        }
+    }
+}
+
+#[test]
 fn clearing_notifications_forgets_only_the_ones_that_were_read() {
     let mut model = pubsub_model((80, 24));
     answer_poll(&mut model, held_notifications(120, 121..=620));

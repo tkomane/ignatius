@@ -3714,16 +3714,13 @@ fn every_tab_and_badge_of_a_report_screen_is_whole_or_shortened() {
         true,
     );
     let row = |width: u16, open: usize, badge: Option<&str>| {
+        let badges: Vec<_> = badge
+            .map(|badge| (badge.to_owned(), Token::Info))
+            .into_iter()
+            .collect();
         let area = Rect::new(0, 0, width, 1);
         let mut buf = Buffer::empty(area);
-        render_overlay_tabs(
-            &tabs(),
-            open,
-            badge.map(|badge| (badge.to_owned(), Token::Info)),
-            &presentation,
-            area,
-            &mut buf,
-        );
+        render_overlay_tabs(&tabs(), open, &badges, &presentation, area, &mut buf);
         (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>()
     };
     let whole = " [1] Pool Allocations & Queues (12)  |  [2] Server Connections & Saturation  |  [3] Client Wait Forensics (unknown) ";
@@ -3743,4 +3740,31 @@ fn every_tab_and_badge_of_a_report_screen_is_whole_or_shortened() {
     );
     // Too narrow for three names, the open one keeps its own.
     assert_eq!(row(36, 2, None).trim_end(), "[1]|[2]|[3] Waiting (unknown)");
+}
+
+#[test]
+fn hiding_unmodified_settings_shows_in_the_tab_row_of_a_narrow_screen() {
+    for (width, height) in [(120, 30), (80, 24), (60, 24)] {
+        for modified_only in [false, true] {
+            let state = crate::app::model::ClusterConfigState {
+                modified_only,
+                ..Default::default()
+            };
+            let area = Rect::new(0, 0, width, height);
+            let mut buf = Buffer::empty(area);
+            let presentation = Presentation::new(
+                Theme::new(ThemeChoice::Dark, false),
+                Glyphs::new(GlyphTier::Ascii),
+                true,
+            );
+            render_cluster_config(&state, &presentation, area, &mut buf);
+            let shown = buffer_to_string(&buf);
+            assert!(shown.contains("[5]"), "{shown}");
+            assert_eq!(
+                shown.contains("[Modified-only: ON]"),
+                modified_only,
+                "{shown}"
+            );
+        }
+    }
 }
