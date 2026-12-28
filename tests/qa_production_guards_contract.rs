@@ -544,3 +544,62 @@ async fn a_call_cancelled_while_its_limit_is_set_is_not_made() {
     assert!(result.is_err());
     value(&session, &format!("VACUUM {name}.t")).await;
 }
+
+/// Who stopped a call decides what is said: the limit names itself, with the
+/// value that applied, and `Ctrl+C` is not reported as a limit. A cancel that
+/// arrives during the commit undoes the call as well.
+#[tokio::test]
+async fn a_call_that_was_stopped_says_what_stopped_it() {
+    let Some(uri) = server() else { return };
+    let schema = Schema::new(&uri, "stopped");
+    let name = &schema.name;
+    for sql in [
+        format!("CREATE TABLE {name}.t (id integer)"),
+        format!(
+            "CREATE FUNCTION {name}.nap() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN PERFORM pg_sleep(25); RETURN NULL; END $$"
+        ),
+        format!(
+            "CREATE CONSTRAINT TRIGGER nap AFTER INSERT ON {name}.t \
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {name}.nap()"
+        ),
+        format!(
+            "CREATE FUNCTION {name}.add() RETURNS void LANGUAGE sql AS \
+             $$ INSERT INTO {name}.t VALUES (1) $$"
+        ),
+    ] {
+        rows(&uri, &sql);
+    }
+    slow_function(&uri, name);
+    let session = open(&uri).await;
+    let slow = kept(signature(&session, name, "slow").await);
+    let add = kept(signature(&session, name, "add").await);
+
+    let cancellation = StatementCancellation::new();
+    let (stopped, ()) = tokio::join!(session.call_routine(&slow, &cancellation), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancellation.request_cancel().await.expect("delivered");
+    });
+    let said = stopped.expect_err("it was cancelled").headline;
+    assert!(said.contains("user request"), "{said}");
+    assert!(!said.contains("The call had"), "{said}");
+
+    value(&session, "SET statement_timeout = '400ms'").await;
+    let said = call(&session, &slow).await.expect_err("the limit").headline;
+    assert!(said.contains("statement timeout"), "{said}");
+    assert!(
+        said.ends_with(". The call had 0.4 s, and its changes were not kept"),
+        "{said}"
+    );
+
+    // PostgreSQL has no statement limit for a commit, so Ctrl+C must reach it.
+    let cancellation = StatementCancellation::new();
+    let (stopped, ()) = tokio::join!(session.call_routine(&add, &cancellation), async {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        cancellation.request_cancel().await.expect("delivered");
+    });
+    let error = stopped.expect_err("the commit was cancelled");
+    assert_eq!(error.kind, DiagnosticKind::Cancelled, "{error:?}");
+    value(&session, &format!("VACUUM {name}.t")).await;
+    assert_eq!(rows(&uri, &format!("SELECT count(*) FROM {name}.t")), "0");
+}
