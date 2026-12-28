@@ -63,6 +63,45 @@ fn logging_excludes_dependencies_and_redacts_internal_events() {
 }
 
 #[test]
+fn internal_filter_respects_level_cutoffs_including_off() {
+    let capture = |level: LevelFilter| {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("ignatius.log");
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .expect("open log");
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .event_format(RedactingFormatter)
+                .with_writer(file)
+                .with_ansi(false)
+                .with_filter(filter_fn(internal_filter(level))),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!(target: "ignatius::test", "evt-error");
+            tracing::warn!(target: "ignatius::test", "evt-warn");
+            tracing::info!(target: "ignatius::test", "evt-info");
+            tracing::debug!(target: "ignatius::test", "evt-debug");
+            tracing::trace!(target: "ignatius::test", "evt-trace");
+        });
+        fs::read_to_string(path).expect("read log")
+    };
+
+    let off = capture(LevelFilter::OFF);
+    assert!(off.is_empty(), "OFF must emit nothing: {off}");
+
+    let info = capture(LevelFilter::INFO);
+    for expected in ["evt-error", "evt-warn", "evt-info"] {
+        assert!(info.contains(expected), "missing {expected} in {info}");
+    }
+    for excluded in ["evt-debug", "evt-trace"] {
+        assert!(!info.contains(excluded), "unexpected {excluded} in {info}");
+    }
+}
+
+#[test]
 fn logging_rejects_non_level_filters_before_writing() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("ignatius.log");
