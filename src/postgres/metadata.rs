@@ -551,27 +551,21 @@ pub async fn completion_catalog(
     let object_limit = (MAX_CATALOG_OBJECTS + 1) as i64;
     let column_limit = (MAX_CATALOG_COLUMNS + 1) as i64;
 
-    let relations_fut = async {
-        client
-            .query(COMPLETION_RELATIONS_SQL, &[&relkinds, &object_limit])
-            .await
-            .map_err(|err| from_query_error(&err, 0))
-    };
-    let functions_fut = async {
-        client
-            .query(COMPLETION_FUNCTIONS_SQL, &[&object_limit])
-            .await
-            .map_err(|err| from_query_error(&err, 0))
-    };
-    let columns_fut = async {
-        client
-            .query(COMPLETION_COLUMNS_SQL, &[&relkinds, &column_limit])
-            .await
-            .map_err(|err| from_query_error(&err, 0))
-    };
-
-    let (relation_rows, function_rows, column_rows) =
-        tokio::try_join!(relations_fut, functions_fut, columns_fut)?;
+    // Run the three catalog queries sequentially on the single connection so a
+    // cancel request (`Ctrl+C`) stops the snapshot at the waiting query instead
+    // of leaving pipelined sibling queries queued to block behind the same lock.
+    let relation_rows = client
+        .query(COMPLETION_RELATIONS_SQL, &[&relkinds, &object_limit])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    let function_rows = client
+        .query(COMPLETION_FUNCTIONS_SQL, &[&object_limit])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
+    let column_rows = client
+        .query(COMPLETION_COLUMNS_SQL, &[&relkinds, &column_limit])
+        .await
+        .map_err(|err| from_query_error(&err, 0))?;
 
     let mut truncated = relation_rows.len() > MAX_CATALOG_OBJECTS
         || function_rows.len() > MAX_CATALOG_OBJECTS
