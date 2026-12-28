@@ -59,7 +59,7 @@ jobs:
         run: cargo test --no-run --locked --workspace --lib --bins --examples --benches --all-features
       - name: Run unit
         if: matrix.half == 'unit'
-        run: cargo test --locked --workspace --lib --bins --examples --benches --all-features
+        run: cargo test --no-fail-fast --locked --workspace --lib --bins --examples --benches --all-features
       - name: Run documentation examples
         if: matrix.half == 'unit'
         run: cargo test --locked --workspace --doc --all-features
@@ -68,9 +68,9 @@ jobs:
         run: cargo test --no-run --locked --workspace --test '*' --all-features
       - name: Run integration
         if: matrix.half == 'integration'
-        run: cargo test --locked --workspace --test '*' --all-features
+        run: cargo test --no-fail-fast --locked --workspace --test '*' --all-features
       - name: Terminal refusal and startup smoke test
-        if: matrix.half == 'integration'
+        if: always() && matrix.half == 'integration'
         shell: bash
         run: |
           set -euo pipefail
@@ -105,36 +105,3 @@ jobs:
         env:
           RESULT: ${{ needs.test.result }}
         run: test "$RESULT" = success
-  union:
-    name: Union proof
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: "1.97.1"
-      # Never on a version tag: there it restores nothing and saves nothing. The
-      # security audit reads this form of `lookup-only`, so it needs no exception.
-      # Only main saves, because the caches of this repository fill its 10 GB limit.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Compare
-        shell: bash
-        run: |
-          set -euo pipefail
-          list() {
-            cargo test --no-run --locked --workspace --all-features --message-format=json "$@" |
-              jq -r 'select(.reason == "compiler-artifact" and .profile.test) | "\(.package_id) \(.target.kind | join(",")) \(.target.name)"' | sort -u
-          }
-          list --all-targets > /tmp/all
-          list --lib --bins --examples --benches > /tmp/unit
-          list --test '*' > /tmp/integration
-          wc -l /tmp/all /tmp/unit /tmp/integration
-          cat /tmp/unit
-          echo "in both:"; comm -12 /tmp/unit /tmp/integration
-          sort -u /tmp/unit /tmp/integration | diff - /tmp/all && echo "union equals all-targets"
