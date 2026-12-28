@@ -267,6 +267,10 @@ that ends TLS the group describes the leg to the proxy.
 `search_path`, and the part of `options` described
 [below](#server-options-and-refused-parameters).
 
+`connect_timeout` is a whole number of seconds, as in libpq. `0` or a negative number
+waits without a limit, and anything else, such as `10s`, is refused. The same goes for
+`PGCONNECT_TIMEOUT`.
+
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
 URI/keyword connection strings (`target_session_attrs`), `pg_service.conf`,
@@ -493,7 +497,8 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows.
+Windows. Where a service file has a service or a parameter twice, the first one counts,
+as in libpq.
 
 **Applied for TLS**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`, and their
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` equivalents.
