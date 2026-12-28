@@ -514,7 +514,7 @@ fn render_overlays(
     }
     if model.prefix_pending && layout_mode(area) != LayoutMode::TooSmall {
         render_layer(false, &mut |b| {
-            render_chords(keymap, presentation, area, b);
+            render_chords(keymap, presentation, model.prefix_scroll, area, b);
         });
     }
     if model.pending_import.is_some() {

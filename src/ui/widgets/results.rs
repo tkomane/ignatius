@@ -120,6 +120,43 @@ fn retention_warning_lines(model: &Model, area: Rect) -> Vec<String> {
     rows
 }
 
+/// The one notice that has a row above the result grid.
+fn grid_notice(model: &Model) -> Option<String> {
+    let clipboard = model.clipboard_notice.as_ref();
+    model
+        .cell_update_notice
+        .clone()
+        .or_else(|| clipboard.map(|notice| notice.message()))
+        .or_else(|| model.refresh_notice.clone())
+        .or_else(|| model.result_diff_notice.clone())
+        .or_else(|| model.result_grid.note.clone())
+}
+
+/// Whether the Results pane draws this notice as the screen stands.
+pub(crate) fn shows_notice(model: &Model, notice: &str) -> bool {
+    if crate::app::discovery::hides_result_grid(model).is_some() {
+        return false;
+    }
+    // Two borders and two lines hold the rows' own words, and no notice.
+    let screen = Rect::new(0, 0, model.size.0, model.size.1);
+    if crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+        && crate::ui::layout::pane_geometry(model, screen)
+            .results
+            .is_some_and(|pane| pane.height <= 4)
+    {
+        return false;
+    }
+    match model.visible_result() {
+        Some(set) => {
+            set.is_available()
+                && !model.expanded_row
+                && grid_notice(model).as_deref() == Some(notice)
+        }
+        // Without rows the pane lists every notice but the note about the grid.
+        None => model.result_grid.note.as_deref() != Some(notice),
+    }
+}
+
 /// Allocate a row for a retained value when the full prelude would hide it.
 pub(super) fn grid_rows(
     model: &Model,
@@ -128,18 +165,7 @@ pub(super) fn grid_rows(
     area: Rect,
     row_count: usize,
 ) -> GridRows {
-    let clipboard = model
-        .clipboard_notice
-        .as_ref()
-        .map(|notice| notice.message());
-    let notice = model
-        .cell_update_notice
-        .as_deref()
-        .or(clipboard.as_deref())
-        .or(model.refresh_notice.as_deref())
-        .or(model.result_diff_notice.as_deref())
-        .or(model.result_grid.note.as_deref())
-        .map(sanitize_for_display);
+    let notice = grid_notice(model).as_deref().map(sanitize_for_display);
     let height = usize::from(area.height);
     let mut layout = GridRows {
         warning: retention_warning_lines(model, area),
@@ -423,6 +449,12 @@ pub(crate) fn render_results(
             Span::styled(presentation.icon(Icon::Info), theme.style(Token::Info)),
             Span::styled(text, theme.style(Token::Text)),
         ])];
+        if let Some(notice) = &model.clipboard_notice {
+            lines.push(Line::from(Span::styled(
+                notice.message(),
+                theme.style(Token::Warning),
+            )));
+        }
         if let Some(notice) = &model.cell_update_notice {
             lines.push(Line::from(Span::styled(
                 sanitize_for_display(notice),

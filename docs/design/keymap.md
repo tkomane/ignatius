@@ -123,6 +123,14 @@ or choosing no match returns to the same help/notice position.
 timer: a popup that disappears while being read is worse than one that waits.
 `Esc` closes the guide. The configured quit key, `Ctrl+Q` by default, exits
 while the guide is open.
+
+In a terminal that is too short for every key, the lower border says which rows are
+shown, such as `Rows 1-22 of 59`. `Up`, `Down`, `PageUp`, `PageDown`, `Home` and `End`
+scroll the guide, and every second key still works at once, shown or not.
+
+A key whose prerequisite is missing says in the footer what it needs, such as
+`Select an object in the tree first.` These are the words that the command palette
+shows beside the same command.
 Shrinking below 40 columns or 8 rows clears the chord and shows the minimum
 size. The quit key works on that warning. Resize to open another chord.
 

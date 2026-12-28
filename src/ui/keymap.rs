@@ -1420,6 +1420,20 @@ impl Keymap {
         })
     }
 
+    /// The keys that scroll one row up and down, such as `Up/Down`.
+    pub(crate) fn scroll_keys(&self) -> String {
+        [Direction::Up, Direction::Down]
+            .into_iter()
+            .filter_map(|direction| {
+                self.bindings
+                    .iter()
+                    .find(|binding| binding.action == Action::Move(direction))
+                    .map(Binding::key_label)
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     /// Copies the active human-readable keys across the application boundary.
     ///
     /// The reducer and palette do not need crossterm event values. They do need
