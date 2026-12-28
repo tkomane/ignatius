@@ -154,10 +154,11 @@ fn publishing_reads_only_what_the_tagged_runs_retain() {
     let candidate = "${{ needs.source.outputs.candidate }}";
     assert!(aggregate.contains(&format!("{aggregate_name}{candidate}\n")));
     assert!(publish.contains(&format!("{aggregate_name}{run}\n")));
+    // Stored by the job that signs, and read again by the one after it.
     assert_eq!(
         sign.matches(&format!("name: release-trust-bundle-{run}\n"))
             .count(),
-        1
+        2
     );
     assert!(publish.contains(&format!("name: release-trust-bundle-{run}\n")));
     // Each from its own run, and never a damaged download.

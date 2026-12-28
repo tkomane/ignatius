@@ -62,7 +62,7 @@ or automatic update service is introduced.
 | A saved-query name resolves through a link outside its library | Load/save refuse linked or non-regular leaf entries and listing skips them; atomic replacement also avoids writing through hard-link aliases | The configured library root is trusted; another process with the owner's privileges can race path entries, including the final read/list leaf |
 | A saved-query write replaces a concurrent edit | An occupied or changed destination requires review. Replacement verifies the held bytes and publishes and restores only into a vacant filename | A failed restore or interruption can retain a `.previous` sibling. Processes with an existing handle can still write to the held file |
 | A support bundle carries data the user did not intend to share | Logs exclude SQL text, row values and dependency traces; logging is off by default and target directives fail closed | Terminal scrollback is outside the program's control |
-| A compromised dependency or release artefact | Committed lockfile, pinned toolchain, advisory and licence checks in CI. Published archives have a Sigstore signature and build provenance | **Real.** A signature shows who built a file, not that its dependencies are sound. Nothing is notarised by Apple or has an Authenticode signature, and the published files could be replaced |
+| A compromised dependency or release artefact | Committed lockfile, pinned toolchain, advisory and licence checks in CI. Published archives have a Sigstore signature and build provenance | **Real.** A signature shows which workflow signed a file, not that its dependencies are sound. Nothing is notarised by Apple or has an Authenticode signature, and the published files could be replaced |
 | A hostile server sends a huge result to exhaust memory | Rows past each retained-row cap avoid retained cell copies while still being counted; retained cells have a 1 MiB text bound | The driver first allocates complete frames; no aggregate retained-byte or whole-process ceiling exists. Streaming keeps complete values |
 | A hostile server sends an enormous error or notice | Notice admission after driver connection is an ordered prefix of at most 256 entries/1 MiB retained UTF-8 fields per operation or idle window, with the existing 64 KiB message shortening and explicit client loss accounting; controls are escaped at display | Driver frame/field and startup-backlog allocations precede this boundary. Ordinary error fields, aggregate result data and process RSS remain outside this bound; overflow never sends SQL or changes transaction semantics |
 | A cloud identity token is sent on a connection that turns out not to be encrypted | The token is never requested for a target whose `sslmode` would permit plain text; the check runs before the program does, and the transport rules are otherwise unchanged | None for the fetch. A user may still choose `require`, which encrypts without checking identity |
@@ -137,11 +137,14 @@ may contribute to `ready`, and `published` additionally requires explicit owner
 authorization and live publication evidence.
 
 Three workflows share the work. `release.yml` builds the archives and signs
-nothing. `release-sign.yml` signs them and attests their provenance.
+nothing. `release-sign.yml` signs them and attests their provenance. None of them uses a
+build cache, and the one job that can sign runs no code of the project, only on files
+whose digests a read-only job checked.
 `release-publish.yml` checks both again and is the only one that can publish. The
 test versions `0.1.0-rc.1` and `0.1.0-rc.2` went through all three, on 25 and
 27 December 2026. What remains: whoever can merge a change to these workflows can
-publish, and the release files are not immutable on GitHub.
+publish, and the files of those two versions can still be replaced on GitHub. Later ones
+are locked.
 [Publishing workflow](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)
 
 ## The owner's Mac as a test machine

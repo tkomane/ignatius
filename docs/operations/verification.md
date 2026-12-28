@@ -51,10 +51,6 @@ list:
 - `cache-poisoning` in `ci.yml`, because tag runs there produce verification
   evidence only and distribute nothing. The contract fails if `ci.yml` gains an
   artifact upload, cache save or publishing permission.
-- `cache-poisoning` in `release.yml`, because candidate builds still restore
-  `Swatinem/rust-cache` state. Removing those restores changes how candidate
-  archives are built, so it waits for an owner decision under ADR-0008. This is
-  an accepted risk, not a fix.
 - `self-repository` in `ci.yml` and `release.yml`, because the required
   actionlint 1.7.12 gate does not yet parse GitHub's `$/` syntax.
 
@@ -137,9 +133,12 @@ workflow and local action:
 - a full commit SHA and release label on every external action;
 - `persist-credentials: false` on every checkout, including checkouts written
   after `- name:`;
-- a `timeout-minutes` bound on every job and one read-only workflow-level
-  permissions block. Only the last job of `release-publish.yml` may write to the
-  repository (ADR-0008);
+- a `timeout-minutes` bound on every job, and exactly the scopes that the test lists for
+  each file. Most workflows can only read the source. `codeql.yml` may also upload its
+  findings, `macos-gate.yml` re-run a job, and `apple-silicon.yml` open an issue. One job
+  of `release-sign.yml` may sign, and one of `release-publish.yml` may write a release.
+  These two run no code of the project (ADR-0008);
+- no build cache in any release workflow;
 - no `pull_request_target` or `workflow_run` trigger;
 - no `${{ }}` expression expanded inside a `run:` script, so expression values
   reach the shell through `env:` as data;
