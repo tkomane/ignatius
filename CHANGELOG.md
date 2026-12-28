@@ -8,12 +8,12 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: `pool-stats` showed 0 for the counts of a PgBouncer version that sends them as `int4` or text.
-- Fixed: `partition`, `growth`, `diagram` and `audit` match a schema name exactly. With `App` and `app` in one database they mixed the two.
-- Fixed: `diagram` no longer draws a one-to-one relation from a partial or invalid unique index.
-- Fixed: `docs` keeps every foreign key of a column that has several, reads quoted names with a dot, and removes characters that reverse the reading direction.
-- Fixed: The telemetry, `pool-stats` and `cluster` reports say when they show only the first databases, pools, waiting clients or foreign servers.
-- Improved: Completion reads at most 25,000 relations and functions each and 100,000 columns, and says so when the database has more.
+- Fixed: `partition`, `growth`, `diagram` and `audit` match a schema name exactly. With `App` and `app` in one database they mixed the two. **A script that writes the name in another case**, such as `--schema PUBLIC`, now gets exit `2`.
+- Fixed: These four commands refuse a schema that does not exist. They gave an empty report with exit `0`, so a check in CI passed without checking anything.
+- Fixed: `diagram` no longer draws a one-to-one relation from an invalid unique index, and does not mark a column as unique for a partial one.
+- Fixed: `docs` keeps every foreign key of a column that has several, reads quoted names with a dot, and removes characters that reverse the reading direction from Markdown and Mermaid. `references` in its JSON then lists the targets with a comma between them, and quotes a name that needs it.
+- Fixed: `wal-stats`, `pool-stats` and `cluster` say when they show only the first databases, pools, waiting clients or foreign servers. Their JSON has `truncated_databases`, `truncated_pools`, `truncated_waiting_clients` and `truncated_foreign_servers`, and the screens show `50+`.
+- Improved: Completion reads at most 25,000 relations and functions together, relations first, and 100,000 columns. The workbench and plain mode say so when the database has more.
 
 ## [0.1.0-rc.3]
 

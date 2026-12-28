@@ -529,7 +529,7 @@ pub(crate) const COMPLETION_COLUMNS_SQL: &str = "SELECT n.nspname::text AS schem
      LIMIT $2";
 
 /// Reads the relation and function names used by local completion in one
-/// bounded, pipelined snapshot. The query shapes are fixed and every value
+/// bounded snapshot. The query shapes are fixed and every value
 /// that comes from the server is returned as data; no identifier is
 /// interpolated into catalogue SQL. This is intentionally a separate read from
 /// the tree counts: the tree can remain useful if a server role permits one
@@ -1299,6 +1299,9 @@ pub async fn schema_graph(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
+    if let Some(name) = schema {
+        require_schema(client, name, "reading a schema for its diagram").await?;
+    }
     use crate::diagram::{Cardinality, DiagramColumn, DiagramTable, ForeignKeyEdge, SchemaGraph};
 
     const COLUMNS_QUERY: &str = DIAGRAM_COLUMNS_QUERY;
@@ -1558,6 +1561,9 @@ pub async fn security_audit(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<crate::audit::SecurityAuditSnapshot, Diagnostic> {
+    if let Some(name) = schema {
+        require_schema(client, name, "auditing a schema").await?;
+    }
     use crate::audit::{
         RlsPolicyEntry, RoleAuditEntry, SecurityAuditSnapshot, TableGrantEntry, TableRlsAudit,
     };
@@ -1675,9 +1681,13 @@ pub async fn security_audit(
     .bounded())
 }
 
-/// Refuses a schema that does not exist: read as empty, it would make every
-/// object of the other side a difference.
-async fn require_schema(client: &Client, schema: &str, attempted: &str) -> Result<(), Diagnostic> {
+/// Refuses a schema that does not exist. Read as empty, it would make every object
+/// of the other side a difference, and a report on it would look like a clean one.
+pub(super) async fn require_schema(
+    client: &Client,
+    schema: &str,
+    attempted: &str,
+) -> Result<(), Diagnostic> {
     let row = client
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1), \
