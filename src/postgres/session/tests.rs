@@ -246,6 +246,7 @@ async fn live_session(startup_setting: Option<&str>) -> Option<Session> {
         connection_lost,
         held_back: SessionSettings::default(),
         lent_by: None,
+        trace: std::sync::Mutex::default(),
     })
 }
 

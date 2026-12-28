@@ -5,10 +5,12 @@
 //! it with the client: the next client gets the same server session, setting
 //! included, and a read-only one refuses its writes. So there the settings go into
 //! the transaction of the statement they are meant for, or nowhere. What the client
-//! changes later on is refused there ([`Leaves`]).
+//! changes later on is refused there ([`Leaves`]). What typed SQL leaves behind is
+//! sent as it is, and said afterwards ([`left_behind_note`]).
 
 use crate::connection::{ConnectionTarget, SessionTimeoutKind};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::query::session_state::Left;
 use std::time::Duration;
 
 /// What a session is asked to hold for every statement on it.
@@ -180,6 +182,86 @@ impl SessionSettings {
     }
 }
 
+/// How to find out whether the proxy keeps the setting `name` for each client.
+fn probe_for(name: &str) -> Option<Probe> {
+    [
+        ("TimeZone", ["UTC", "GMT"]),
+        ("DateStyle", ["ISO, MDY", "ISO, DMY"]),
+        ("IntervalStyle", ["postgres", "iso_8601"]),
+        ("application_name", ["ignatius", "ignatius-check"]),
+        ("standard_conforming_strings", ["on", "off"]),
+        // From PostgreSQL 18.
+        ("search_path", ["public", "pg_catalog"]),
+        READ_ONLY_PROBE,
+    ]
+    .into_iter()
+    .find(|(kept, _)| kept.eq_ignore_ascii_case(name))
+}
+
+/// As [`Leaves::probe`], for what typed SQL left.
+pub(super) fn probe_for_left(left: &Left) -> Option<Probe> {
+    match left {
+        Left::Setting(Some(name)) => probe_for(name),
+        _ => None,
+    }
+}
+
+/// How many things a note names. A script can leave any number.
+const NAMED_IN_NOTE: usize = 3;
+
+/// Why it is not known whether other clients get it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Doubt {
+    /// The proxy could not be asked.
+    Unasked,
+    /// The server may still take it back.
+    Unfinished,
+}
+
+/// Says what typed SQL left on a server session that other clients get too.
+///
+/// `private` leaves out the names, for SQL that holds values of parameters.
+pub(super) fn left_behind_note(left: &[Left], doubt: Option<Doubt>, private: bool) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for one in left {
+        let name = match one {
+            Left::Setting(Some(_)) if private => Left::Setting(None).words(),
+            named => crate::query::sanitize_for_display(&named.words()),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let more = names.len().saturating_sub(NAMED_IN_NOTE);
+    names.truncate(NAMED_IN_NOTE);
+    let mut subject = names.join(", ");
+    if more > 0 {
+        subject.push_str(&format!(" and {more} more"));
+    }
+    let all = |one: fn(&Left) -> bool| left.iter().all(one);
+    let advice = if all(|left| matches!(left, Left::Setting(_) | Left::Role)) {
+        "Use SET LOCAL in a transaction."
+    } else if all(|left| matches!(left, Left::TemporaryObject(_))) {
+        "Use ON COMMIT DROP in a transaction."
+    } else if all(|left| matches!(left, Left::AdvisoryLock(_))) {
+        "Use pg_advisory_xact_lock in a transaction."
+    } else {
+        "Connect directly or through a pool in session mode."
+    };
+    let Some(doubt) = doubt else {
+        return format!(
+            "{subject} can reach other clients of the proxy or be missing here. {advice}"
+        );
+    };
+    let why = match doubt {
+        Doubt::Unasked => {
+            "a proxy answers, and a second connection to check it got no answer in time"
+        }
+        Doubt::Unfinished => "the server had not finished the rest of the SQL in time",
+    };
+    format!("{subject} may reach other clients or be missing here: {why}. {advice}")
+}
+
 /// Something that stays on the server session after the request that made it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leaves {
@@ -206,16 +288,7 @@ impl Leaves {
     pub(super) fn probe(self) -> Option<Probe> {
         match self {
             Self::ReadOnly => Some(READ_ONLY_PROBE),
-            Self::Setting(name) => [
-                ("TimeZone", ["UTC", "GMT"]),
-                ("DateStyle", ["ISO, MDY", "ISO, DMY"]),
-                ("IntervalStyle", ["postgres", "iso_8601"]),
-                ("application_name", ["ignatius", "ignatius-check"]),
-                // From PostgreSQL 18.
-                ("search_path", ["public", "pg_catalog"]),
-            ]
-            .into_iter()
-            .find(|(kept, _)| kept.eq_ignore_ascii_case(name)),
+            Self::Setting(name) => probe_for(name),
             _ => None,
         }
     }

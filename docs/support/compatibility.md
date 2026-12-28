@@ -1199,9 +1199,19 @@ as it found it:
   session itself: for the subscription, for the lock that keeps two runs of
   `migrate apply` apart, and for the index. They are refused, the two commands with
   exit `4`. So is a subscription in the client.
-- **SQL that you type or run from a file** is sent as it is. `SET`, `RESET`, `LISTEN`,
-  `PREPARE`, `CREATE TEMP TABLE` and `set_config` can leave something for other
-  clients there. Use `SET LOCAL` and `ON COMMIT DROP` in a transaction.
+- **SQL that you type or run from a file** is sent as it is. When it leaves something
+  that other clients can get, the client, plain mode, `query`, `analytics` and
+  `runbook` say so once it stays: at once, or when the transaction
+  commits. The warning covers `SET`, `RESET`, `set_config`, `SET ROLE`,
+  `DISCARD ALL`, `LISTEN`, `PREPARE`, temporary objects, session advisory locks and
+  cursors `WITH HOLD`. There is none for `SET LOCAL`, `ON COMMIT DROP`, a transaction
+  that was rolled back, or a setting that the proxy shows it keeps for each client.
+  The warning reads the SQL, so it does not see what `EXECUTE`, a function, a procedure
+  or a `DO` block does inside. To find out about the proxy it needs a second connection
+  for a moment, and a full pool can hold back the result for up to 5 seconds, also
+  after `Ctrl+C`. The warning then says "may". So it does when `query --output` gives
+  up early, as at a second result set or a full disk, and the server is not done 5
+  seconds later. The two waits can follow each other.
 
 Ignatius does not read the admin console of PgBouncer. `pool-stats` and the
 connection pool screen show the sessions that PostgreSQL itself lists, so connect
@@ -1231,7 +1241,20 @@ pool has no session free for it, Ignatius cannot tell after 5 seconds and treats
 session as shared. A pooler that runs as several processes, or behind a load
 balancer, can be taken for one in session mode if it does not rename prepared
 statements. PgBouncer does so by default in both versions above, and not with
-`max_prepared_statements = 0`. No proxy other than PgBouncer was tried.
+`max_prepared_statements = 0`.
+
+Three other poolers were tried by hand on 28 December 2026, with PostgreSQL 18.7 and
+without TLS. Ignatius told a shared session from one of its own on each of them:
+
+| Pooler | Mode | What typed SQL leaves | `--read-only` or a time limit for a script |
+| --- | --- | --- | --- |
+| Supavisor 2.10.6 | transaction | everything reaches other clients, `TimeZone` too | refused, exit `4` |
+| Supavisor 2.10.6 | session | nothing | works |
+| PgCat 1.1 | transaction | it resets a `SET` after the transaction, so your own next statement does not have it either. `set_config`, `LISTEN`, temporary tables and advisory locks reach other clients | refused, exit `4` |
+| Pgpool-II 4.3.7 | its own, one session for each client | nothing | works |
+
+On all four, one data statement in `query` was held to `--read-only` and to its time
+limit. Not tried: Odyssey, PgDog, Amazon RDS Proxy, and any of these with TLS.
 
 ## Production safety
 
