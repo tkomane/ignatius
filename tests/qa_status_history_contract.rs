@@ -496,8 +496,9 @@ fn the_page_names_the_version_and_the_open_tasks() {
 
 /// Faults that the page listed and that are repaired, each as the whole sentence that
 /// stood there, or as its first part where the rest is still open. What was repaired is
-/// held by `qa_streaming_and_stops_contract.rs` and `qa_silent_keys_contract.rs`.
-const REPAIRED: [&str; 7] = [
+/// held by `qa_streaming_and_stops_contract.rs`, `qa_silent_keys_contract.rs` and
+/// `qa_shared_keys_and_drops_contract.rs`.
+const REPAIRED: [&str; 9] = [
     "`listen` shows nothing until the wait ends, and keeps only the newest 500 notifications \
      without saying that it dropped older ones.",
     "A wrong `--output` path is noticed only at the end, and what arrived is then lost.",
@@ -506,6 +507,8 @@ const REPAIRED: [&str; 7] = [
     "`Ctrl+K d` with nothing selected does nothing and does not say why.",
     "The same was found for `y`, `n` and `:`.",
     "At 80x24 the key guide does not say that it has more keys",
+    "Paging through an inheritance parent can miss a row that shares its key with another.",
+    "An object dropped while a report runs can end the report with an error.",
 ];
 
 /// The repaired faults that a text still states, wherever its lines break.
@@ -531,6 +534,8 @@ fn the_page_states_no_fault_that_is_repaired() {
          server is lost.\n",
         "- The Pub/Sub screen keeps only the newest 500 notifications without saying that it\n  \
          dropped older ones.\n",
+        "- Paging through an inheritance parent can miss a row that shares its key with\n  \
+         another in one foreign child that gives no `ctid`.\n",
     ] {
         assert_eq!(repaired_faults(honest), Vec::<&str>::new(), "{honest}");
     }
