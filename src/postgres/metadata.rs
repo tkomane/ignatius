@@ -3047,20 +3047,17 @@ pub async fn wal_and_transaction_telemetry(
 
     // 3. Database Transaction Telemetry
     let db_rows = client
-        .query(
-            "SELECT datname::text, xact_commit::bigint, xact_rollback::bigint, \
-             deadlocks::bigint, conflicts::bigint, temp_files::bigint, \
-             temp_bytes::bigint \
-             FROM pg_catalog.pg_stat_database \
-             WHERE datname IS NOT NULL \
-             ORDER BY (xact_commit + xact_rollback) DESC LIMIT 50;",
-            &[],
-        )
+        .query(TELEMETRY_DATABASES_SQL, &[])
         .await
         .map_err(|e| from_query_error(&e, 1))?;
 
-    let mut databases = Vec::with_capacity(db_rows.len());
-    for r in db_rows {
+    let truncated_databases = db_rows.len() > crate::telemetry::MAX_TELEMETRY_DATABASES;
+    let mut databases =
+        Vec::with_capacity(db_rows.len().min(crate::telemetry::MAX_TELEMETRY_DATABASES));
+    for r in db_rows
+        .into_iter()
+        .take(crate::telemetry::MAX_TELEMETRY_DATABASES)
+    {
         databases.push(DatabaseXactStats {
             database_name: r.get::<_, String>(0),
             xact_commit: r.get::<_, i64>(1).max(0) as u64,
@@ -3168,6 +3165,7 @@ pub async fn wal_and_transaction_telemetry(
         databases,
         xid_freeze,
         standbys,
+        truncated_databases,
         not_available,
     })
 }
@@ -3186,10 +3184,11 @@ pub async fn connection_pool_telemetry(
     // PgBouncer console responds to SHOW POOLS and SHOW STATS.
     let pgbouncer_pools_res = client.query("SHOW POOLS;", &[]).await;
 
-    let (is_pgbouncer, pools) = match pgbouncer_pools_res {
+    let (is_pgbouncer, pools, truncated_pools) = match pgbouncer_pools_res {
         Ok(rows) => {
-            let mut pools = Vec::with_capacity(rows.len());
-            for r in rows {
+            let truncated = rows.len() > crate::pool::MAX_POOL_ROWS;
+            let mut pools = Vec::with_capacity(rows.len().min(crate::pool::MAX_POOL_ROWS));
+            for r in rows.into_iter().take(crate::pool::MAX_POOL_ROWS) {
                 let db_name: String = r.try_get("database").unwrap_or_else(|_| "-".to_string());
                 let user_name: String = r.try_get("user").unwrap_or_else(|_| "-".to_string());
                 let cl_active = decode_pgbouncer_i64(&r, "cl_active");
@@ -3219,35 +3218,18 @@ pub async fn connection_pool_telemetry(
                     pool_mode,
                 });
             }
-            (true, pools)
+            (true, pools, truncated)
         }
         Err(_) => {
             // Native PostgreSQL fallback: group pg_stat_activity by datname, usename
-            let group_query = "SELECT \
-                COALESCE(datname::text, '[global]') AS database, \
-                COALESCE(usename::text, '[unknown]') AS username, \
-                COUNT(*) FILTER (WHERE state = 'active')::bigint AS cl_active, \
-                COUNT(*) FILTER (WHERE wait_event_type IS NOT NULL AND state = 'active')::bigint AS cl_waiting, \
-                COUNT(*) FILTER (WHERE state = 'active')::bigint AS sv_active, \
-                COUNT(*) FILTER (WHERE state = 'idle')::bigint AS sv_idle, \
-                COUNT(*) FILTER (WHERE state = 'idle in transaction')::bigint AS sv_used, \
-                0::bigint AS sv_tested, \
-                0::bigint AS sv_login, \
-                COALESCE(MAX(EXTRACT(EPOCH FROM (clock_timestamp() - state_change))) FILTER (WHERE state = 'active' AND wait_event_type IS NOT NULL), 0.0)::float8 AS maxwait, \
-                0.0::float8 AS avg_query, \
-                'direct'::text AS pool_mode \
-                FROM pg_catalog.pg_stat_activity \
-                WHERE backend_type = 'client backend' \
-                GROUP BY datname, usename \
-                ORDER BY cl_active DESC, sv_idle DESC LIMIT 50;";
-
             let rows = client
-                .query(group_query, &[])
+                .query(POOL_GROUPS_SQL, &[])
                 .await
                 .map_err(|e| from_query_error(&e, 1))?;
 
-            let mut pools = Vec::with_capacity(rows.len());
-            for r in rows {
+            let truncated = rows.len() > crate::pool::MAX_POOL_ROWS;
+            let mut pools = Vec::with_capacity(rows.len().min(crate::pool::MAX_POOL_ROWS));
+            for r in rows.into_iter().take(crate::pool::MAX_POOL_ROWS) {
                 pools.push(PgBouncerPool {
                     database: r.get::<_, String>(0),
                     user: r.get::<_, String>(1),
@@ -3263,7 +3245,7 @@ pub async fn connection_pool_telemetry(
                     pool_mode: r.get::<_, String>(11),
                 });
             }
-            (false, pools)
+            (false, pools, truncated)
         }
     };
 
@@ -3310,36 +3292,21 @@ pub async fn connection_pool_telemetry(
     };
 
     // 3. Waiting or lock-blocked client forensics
-    let waiting_clients = {
-        let wait_query = "SELECT \
-            pid::int4, \
-            COALESCE(datname::text, '-') AS database, \
-            COALESCE(usename::text, 'unknown') AS username, \
-            COALESCE(application_name::text, '') AS application_name, \
-            COALESCE(host(client_addr)::text, 'local') AS client_addr, \
-            wait_event_type::text AS wait_event_type, \
-            wait_event::text AS wait_event, \
-            COALESCE(query::text, '') AS query, \
-            COALESCE(state::text, 'unknown') AS state, \
-            GREATEST(0.0, EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(query_start, state_change)))::float8) AS duration_seconds \
-            FROM pg_catalog.pg_stat_activity \
-            WHERE backend_type = 'client backend' \
-              AND wait_event_type IS NOT NULL \
-              AND wait_event_type != 'Activity' \
-              AND wait_event_type != 'Client' \
-            ORDER BY duration_seconds DESC \
-            LIMIT 50;";
+    let (waiting_clients, truncated_waiting_clients) = {
+        let rows = client
+            .query(POOL_WAITING_CLIENTS_SQL, &[])
+            .await
+            .unwrap_or_else(|error| {
+                not_available.push(MissingPart::new(
+                    "waiting_clients",
+                    from_query_error(&error, 1).headline,
+                ));
+                Vec::new()
+            });
 
-        let rows = client.query(wait_query, &[]).await.unwrap_or_else(|error| {
-            not_available.push(MissingPart::new(
-                "waiting_clients",
-                from_query_error(&error, 1).headline,
-            ));
-            Vec::new()
-        });
-
-        let mut metrics = Vec::with_capacity(rows.len());
-        for r in rows {
+        let truncated = rows.len() > crate::pool::MAX_WAITING_CLIENTS;
+        let mut metrics = Vec::with_capacity(rows.len().min(crate::pool::MAX_WAITING_CLIENTS));
+        for r in rows.into_iter().take(crate::pool::MAX_WAITING_CLIENTS) {
             metrics.push(ClientWaitMetric {
                 pid: r.get::<_, i32>(0).max(0) as u32,
                 database: r.get::<_, String>(1),
@@ -3353,7 +3320,7 @@ pub async fn connection_pool_telemetry(
                 duration_seconds: r.get::<_, f64>(9).max(0.0),
             });
         }
-        metrics
+        (metrics, truncated)
     };
 
     Ok(PoolReport {
@@ -3361,6 +3328,8 @@ pub async fn connection_pool_telemetry(
         server_stats,
         pools,
         waiting_clients,
+        truncated_pools,
+        truncated_waiting_clients,
         not_available,
     })
 }
@@ -3911,6 +3880,50 @@ pub(crate) const AUDIT_GRANTS_QUERY: &str = "SELECT \
        AND ($1::text IS NULL OR n.nspname = $1) \
      GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
      ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
+
+pub(crate) const TELEMETRY_DATABASES_SQL: &str = "SELECT datname::text, xact_commit::bigint, xact_rollback::bigint, \
+     deadlocks::bigint, conflicts::bigint, temp_files::bigint, \
+     temp_bytes::bigint \
+     FROM pg_catalog.pg_stat_database \
+     WHERE datname IS NOT NULL \
+     ORDER BY (xact_commit + xact_rollback) DESC LIMIT 51;";
+
+pub(crate) const POOL_GROUPS_SQL: &str = "SELECT \
+    COALESCE(datname::text, '[global]') AS database, \
+    COALESCE(usename::text, '[unknown]') AS username, \
+    COUNT(*) FILTER (WHERE state = 'active')::bigint AS cl_active, \
+    COUNT(*) FILTER (WHERE wait_event_type IS NOT NULL AND state = 'active')::bigint AS cl_waiting, \
+    COUNT(*) FILTER (WHERE state = 'active')::bigint AS sv_active, \
+    COUNT(*) FILTER (WHERE state = 'idle')::bigint AS sv_idle, \
+    COUNT(*) FILTER (WHERE state = 'idle in transaction')::bigint AS sv_used, \
+    0::bigint AS sv_tested, \
+    0::bigint AS sv_login, \
+    COALESCE(MAX(EXTRACT(EPOCH FROM (clock_timestamp() - state_change))) FILTER (WHERE state = 'active' AND wait_event_type IS NOT NULL), 0.0)::float8 AS maxwait, \
+    0.0::float8 AS avg_query, \
+    'direct'::text AS pool_mode \
+    FROM pg_catalog.pg_stat_activity \
+    WHERE backend_type = 'client backend' \
+    GROUP BY datname, usename \
+    ORDER BY cl_active DESC, sv_idle DESC LIMIT 51;";
+
+pub(crate) const POOL_WAITING_CLIENTS_SQL: &str = "SELECT \
+    pid::int4, \
+    COALESCE(datname::text, '-') AS database, \
+    COALESCE(usename::text, 'unknown') AS username, \
+    COALESCE(application_name::text, '') AS application_name, \
+    COALESCE(host(client_addr)::text, 'local') AS client_addr, \
+    wait_event_type::text AS wait_event_type, \
+    wait_event::text AS wait_event, \
+    COALESCE(query::text, '') AS query, \
+    COALESCE(state::text, 'unknown') AS state, \
+    GREATEST(0.0, EXTRACT(EPOCH FROM (clock_timestamp() - COALESCE(query_start, state_change)))::float8) AS duration_seconds \
+    FROM pg_catalog.pg_stat_activity \
+    WHERE backend_type = 'client backend' \
+      AND wait_event_type IS NOT NULL \
+      AND wait_event_type != 'Activity' \
+      AND wait_event_type != 'Client' \
+    ORDER BY duration_seconds DESC \
+    LIMIT 51;";
 
 /// Row accessor for integer metrics emitted by PgBouncer's `SHOW POOLS` console,
 /// which may type counters as `INT8`, `INT4`, `INT2`, or `TEXT` across versions.

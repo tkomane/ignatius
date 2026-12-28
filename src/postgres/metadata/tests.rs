@@ -197,3 +197,17 @@ fn diagram_unique_index_checks_exclude_partial_and_invalid_indexes() {
         "column is_unique must ignore partial and invalid unique indexes: {DIAGRAM_COLUMNS_QUERY}"
     );
 }
+
+#[test]
+fn telemetry_and_pool_queries_fetch_limit_plus_one_for_truthful_truncation() {
+    for (name, sql) in [
+        ("TELEMETRY_DATABASES_SQL", TELEMETRY_DATABASES_SQL),
+        ("POOL_GROUPS_SQL", POOL_GROUPS_SQL),
+        ("POOL_WAITING_CLIENTS_SQL", POOL_WAITING_CLIENTS_SQL),
+    ] {
+        assert!(
+            sql.contains("LIMIT 51"),
+            "{name} must fetch 51 rows to detect truncation: {sql}"
+        );
+    }
+}

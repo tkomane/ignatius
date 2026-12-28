@@ -15,6 +15,9 @@ pub mod missing;
 #[cfg(test)]
 mod tests;
 
+/// Maximum number of databases retained in per-database transaction telemetry.
+pub const MAX_TELEMETRY_DATABASES: usize = 50;
+
 /// Checkpointer and background writer operational metrics.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CheckpointerStats {
@@ -215,6 +218,9 @@ pub struct TelemetryReport {
     pub xid_freeze: Vec<XidFreezeMetric>,
     /// Connected streaming replication standbys.
     pub standbys: Vec<ReplicationStandby>,
+    /// True when more than [`MAX_TELEMETRY_DATABASES`] databases existed in `pg_stat_database`.
+    #[serde(default)]
+    pub truncated_databases: bool,
     /// Parts that could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_available: Vec<MissingPart>,
@@ -295,6 +301,13 @@ impl TelemetryReport {
             known(self.wal.failed_count),
             known(self.standby_count())
         );
+        if self.truncated_databases {
+            let _ = writeln!(
+                out,
+                "Note: Database transaction metrics truncated at {} databases; commit/rollback totals reflect shown databases only.",
+                self.databases.len()
+            );
+        }
         let _ = writeln!(out);
 
         if matches!(
@@ -382,6 +395,13 @@ impl TelemetryReport {
                     db.rollback_ratio(),
                     db.deadlocks,
                     format_bytes(db.temp_bytes)
+                );
+            }
+            if self.truncated_databases {
+                let _ = writeln!(
+                    out,
+                    "Note: Showing top {} databases (truncated at catalog bound).",
+                    self.databases.len()
                 );
             }
             let _ = writeln!(out);

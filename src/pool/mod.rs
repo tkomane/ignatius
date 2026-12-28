@@ -14,6 +14,12 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
 
+/// Maximum number of pools retained in [`PoolReport::pools`].
+pub const MAX_POOL_ROWS: usize = 50;
+
+/// Maximum number of waiting clients retained in [`PoolReport::waiting_clients`].
+pub const MAX_WAITING_CLIENTS: usize = 50;
+
 /// Per-pool connection metrics (from PgBouncer `SHOW POOLS` or database grouping).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PgBouncerPool {
@@ -140,6 +146,12 @@ pub struct PoolReport {
     pub pools: Vec<PgBouncerPool>,
     /// Waiting or lock-blocked client connections.
     pub waiting_clients: Vec<ClientWaitMetric>,
+    /// True when more than [`MAX_POOL_ROWS`] pool rows existed.
+    #[serde(default)]
+    pub truncated_pools: bool,
+    /// True when more than [`MAX_WAITING_CLIENTS`] waiting clients existed.
+    #[serde(default)]
+    pub truncated_waiting_clients: bool,
     /// Parts that could not be read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_available: Vec<MissingPart>,
@@ -209,6 +221,13 @@ impl PoolReport {
                 "Hidden: {hidden} of these connections belong to other roles, so their state is unknown and no state below counts them. Membership in pg_read_all_stats shows them."
             );
         }
+        if self.truncated_pools {
+            let _ = writeln!(
+                out,
+                "Note: Pool list truncated at {} entries; waiting client count above reflects shown pools only.",
+                self.pools.len()
+            );
+        }
         let _ = writeln!(out);
 
         if matches!(section, PoolSection::All | PoolSection::Server) {
@@ -258,6 +277,13 @@ impl PoolReport {
                     p.pool_mode
                 );
             }
+            if self.truncated_pools {
+                let _ = writeln!(
+                    out,
+                    "Note: Showing top {} pools (truncated at catalog bound).",
+                    self.pools.len()
+                );
+            }
             let _ = writeln!(out);
         }
 
@@ -288,6 +314,13 @@ impl PoolReport {
                     w.wait_event_type.as_deref().unwrap_or("-"),
                     w.wait_event.as_deref().unwrap_or("-"),
                     w.duration_seconds
+                );
+            }
+            if self.truncated_waiting_clients {
+                let _ = writeln!(
+                    out,
+                    "Note: Showing top {} waiting clients (truncated at catalog bound).",
+                    self.waiting_clients.len()
                 );
             }
             let _ = writeln!(out);
