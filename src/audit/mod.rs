@@ -3,8 +3,7 @@
 //! This module implements the domain logic for Feature
 //! `031-roles-privileges-and-rls-auditor` (`M6: Full pgAdmin Replacement Parity`).
 //! It depends on no terminal, filesystem, or network types: [`SecurityAuditSnapshot`]
-//! is populated from live `pg_roles`, `pg_auth_members`, `pg_class`, `pg_policy`, and
-//! `information_schema.role_table_grants` queries
+//! is populated from live `pg_roles`, `pg_auth_members`, `pg_class` and `pg_policy`
 //! ([`crate::postgres::metadata::security_audit`]), bounded at [`MAX_AUDIT_ITEMS`],
 //! and rendered deterministically into Role Hierarchy, Table RLS Posture & Policies,
 //! ACL Privilege Grants, or JSON reports.

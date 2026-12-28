@@ -879,3 +879,79 @@ fn damage_to_the_catalogue_is_reported_and_not_read_past() {
         );
     });
 }
+
+/// A role that owns nothing sees the grants of other roles, `PUBLIC` included.
+#[test]
+fn the_audit_shows_every_role_the_same_grants() {
+    let Some(uri) = uri_or_skip() else { return };
+    let admin = Client::connect(&uri);
+    let outsider = Outsider::create(&admin, &uri);
+    let (schema, owner, member, odd) = (
+        unique("grants"),
+        unique("owner"),
+        unique("member"),
+        format!("{} Odd", unique("other")),
+    );
+    admin.run(&format!(
+        "CREATE ROLE {owner}; CREATE ROLE {member} NOINHERIT; CREATE ROLE \"{odd}\";
+         GRANT {owner} TO {member};
+         CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.untouched (a int);
+         CREATE TABLE {schema}.revoked (a int);
+         REVOKE ALL ON {schema}.revoked FROM CURRENT_USER;
+         CREATE TABLE {schema}.t (a int, b int);
+         ALTER TABLE {schema}.t OWNER TO {owner};
+         GRANT SELECT ON {schema}.t TO PUBLIC;
+         GRANT INSERT ON {schema}.t TO {member};
+         GRANT DELETE, INSERT ON {schema}.t TO \"{odd}\" WITH GRANT OPTION;
+         GRANT UPDATE (b) ON {schema}.t TO {owner};
+         CREATE VIEW {schema}.v AS SELECT 1 AS a;
+         GRANT SELECT ON {schema}.v TO \"{odd}\";
+         CREATE TABLE {schema}.p (a int) PARTITION BY RANGE (a);
+         GRANT TRUNCATE ON {schema}.p TO PUBLIC;
+         CREATE FOREIGN DATA WRAPPER {schema}_w;
+         CREATE SERVER {schema}_s FOREIGN DATA WRAPPER {schema}_w;
+         CREATE FOREIGN TABLE {schema}.f (a int) SERVER {schema}_s;
+         GRANT REFERENCES ON {schema}.f TO {member}"
+    ));
+    let audit = |uri: &str| {
+        let client = Client::connect(uri);
+        let read = client.session.security_audit(Some(&schema));
+        client.runtime.block_on(read).expect("an audit").grants
+    };
+    let (all, seen) = (audit(&uri), audit(&outsider.uri));
+    // The standard view answers a superuser in full.
+    let standard = admin.text(&format!(
+        "SELECT string_agg(line, E'\\n' ORDER BY line COLLATE \"C\") FROM (
+             SELECT concat_ws('|', table_name, grantee, privilege_type, is_grantable) AS line
+             FROM information_schema.role_table_grants WHERE table_schema = '{schema}'
+             GROUP BY table_name, grantee, privilege_type, is_grantable) g"
+    ));
+    admin.run(&format!(
+        "DROP SCHEMA {schema} CASCADE; DROP FOREIGN DATA WRAPPER {schema}_w CASCADE;
+         DROP ROLE {owner}, {member}, \"{odd}\""
+    ));
+    outsider.drop(&admin);
+
+    let mut lines: Vec<String> = all
+        .iter()
+        .flat_map(|grant| {
+            grant.privileges.iter().map(move |privilege| {
+                let grantable = grant.grantable.contains(privilege);
+                format!(
+                    "{}|{}|{privilege}|{}",
+                    grant.table,
+                    grant.grantee,
+                    if grantable { "YES" } else { "NO" }
+                )
+            })
+        })
+        .collect();
+    lines.sort();
+    assert_eq!(lines.join("\n"), standard);
+    assert!(
+        lines.contains(&"t|PUBLIC|SELECT|NO".to_owned()),
+        "{lines:?}"
+    );
+    assert_eq!(seen, all);
+}
