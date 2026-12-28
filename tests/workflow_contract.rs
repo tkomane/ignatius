@@ -1264,9 +1264,9 @@ fn signing_refuses_every_file_that_the_first_job_did_not_check() {
     let candidate = dir.path().join("ignatius-candidate");
     let output = dir.path().join("output");
     let files = [
-        "artefacts/ignatius-1.2.3-rc.1+b.5-darwin.tar.gz",
-        "artefacts/ignatius-1.2.3-rc.1+b.5-linux.tar.gz",
-        "artefacts/ignatius-1.2.3-rc.1+b.5-windows.zip",
+        "artefacts/ignatius-1.2.3-rc.1+b.5-aarch64-apple-darwin.tar.gz",
+        "artefacts/ignatius-1.2.3-rc.1+b.5-x86_64-unknown-linux-gnu.tar.gz",
+        "artefacts/ignatius-1.2.3-rc.1+b.5-x86_64-pc-windows-msvc.zip",
         "evidence/release-manifest.json",
         "evidence/SHA256SUMS",
         "record/release-record.json",

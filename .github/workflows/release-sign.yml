@@ -265,7 +265,7 @@ jobs:
           for path in "artefacts/$ARCHIVE_DARWIN" "artefacts/$ARCHIVE_LINUX" \
             "artefacts/$ARCHIVE_WINDOWS" evidence/release-manifest.json \
             evidence/SHA256SUMS record/release-record.json; do
-            if [[ ! "$path" =~ ^[a-z]+/[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] \
+            if [[ ! "$path" =~ ^[a-z]+/[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] \
               || ! grep -Fx -- "$path" <<< "$paths" > /dev/null; then
               echo "the first job did not check $path" >&2
               exit 1
