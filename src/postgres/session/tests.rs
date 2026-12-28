@@ -1443,86 +1443,6 @@ fn maintenance_session_guards_refuse_read_only_and_unconfirmed_production() {
 }
 
 #[test]
-fn resolve_local_named_oids_skips_prepare_for_builtins_and_falls_back_on_mismatch_or_custom() {
-    let builtin_wire = [
-        ("id", Type::INT4.oid()),
-        ("label", Type::TEXT.oid()),
-        ("payload", Type::JSONB.oid()),
-        ("uid", Type::UUID.oid()),
-        ("amount", Type::NUMERIC.oid()),
-        ("created_at", Type::TIMESTAMPTZ.oid()),
-        ("tags", Type::INT4_ARRAY.oid()),
-    ];
-    let expected_names: Vec<String> = builtin_wire
-        .iter()
-        .map(|(name, _)| (*name).to_owned())
-        .collect();
-    let resolved = resolve_local_named_oids(builtin_wire.into_iter(), &expected_names)
-        .expect("all built-in OIDs with matching names resolve locally without PREPARE");
-    let names: Vec<Option<&str>> = resolved
-        .iter()
-        .map(|ty| ty.as_ref().map(Type::name))
-        .collect();
-    assert_eq!(
-        names,
-        vec![
-            Some("int4"),
-            Some("text"),
-            Some("jsonb"),
-            Some("uuid"),
-            Some("numeric"),
-            Some("timestamptz"),
-            Some("_int4"),
-        ]
-    );
-
-    // Duplicate column names resolve positionally when names and OIDs match.
-    let dup_wire = [("val", Type::INT4.oid()), ("val", Type::TEXT.oid())];
-    let dup_expected = vec!["val".to_owned(), "val".to_owned()];
-    let dup_resolved = resolve_local_named_oids(dup_wire.into_iter(), &dup_expected)
-        .expect("duplicate column names should resolve positionally");
-    assert_eq!(
-        dup_resolved
-            .iter()
-            .map(|ty| ty.as_ref().map(Type::name))
-            .collect::<Vec<_>>(),
-        vec![Some("int4"), Some("text")]
-    );
-
-    // Empty columns resolve cleanly to empty vec.
-    assert_eq!(
-        resolve_local_named_oids(std::iter::empty(), &[]),
-        Some(Vec::new())
-    );
-
-    // Column-name mismatch forces fallback to PREPARE.
-    let wrong_names = vec!["val".to_owned(), "other".to_owned()];
-    assert!(
-        resolve_local_named_oids(dup_wire.into_iter(), &wrong_names).is_none(),
-        "column name mismatch must fall back to prepare(sql)"
-    );
-
-    // Any unknown OID (custom enum, domain, extension type) forces fallback to PREPARE.
-    let with_custom = [
-        ("id", Type::INT4.oid()),
-        ("mood", 999_999),
-        ("payload", Type::JSONB.oid()),
-    ];
-    let custom_names = vec!["id".to_owned(), "mood".to_owned(), "payload".to_owned()];
-    assert!(
-        resolve_local_named_oids(with_custom.into_iter(), &custom_names).is_none(),
-        "unknown OID must fall back to prepare(sql)"
-    );
-
-    // Column count mismatch forces fallback to PREPARE.
-    let extra_names = vec!["val".to_owned(), "val".to_owned(), "extra".to_owned()];
-    assert!(
-        resolve_local_named_oids(dup_wire.into_iter(), &extra_names).is_none(),
-        "column count mismatch must fall back to prepare(sql)"
-    );
-}
-
-#[test]
 fn call_routine_timeout_semantics_refuses_non_rollback_timed_procedures() {
     use crate::routine::{RoutineExecutionOptions, RoutineKind, RoutineSignature};
     use std::collections::BTreeMap;
@@ -1558,22 +1478,4 @@ fn call_routine_timeout_semantics_refuses_non_rollback_timed_procedures() {
     assert!(check_routine_timeout_semantics(&proc, &opts(true, Some(5_000))).is_ok());
     assert!(check_routine_timeout_semantics(&proc, &opts(false, None)).is_ok());
     assert!(check_routine_timeout_semantics(&func, &opts(false, Some(5_000))).is_ok());
-}
-
-#[test]
-fn qa_resolve_local_named_oids_handles_short_wire_and_first_custom_oid() {
-    let single = [("a", Type::INT4.oid())];
-    let two = vec!["a".to_owned(), "b".to_owned()];
-    assert!(resolve_local_named_oids(single.into_iter(), &two).is_none());
-
-    let first_user_oid = [("col", 16_384)];
-    assert!(resolve_local_named_oids(first_user_oid.into_iter(), &["col".to_owned()]).is_none());
-
-    let unknown_builtin = [("u", Type::UNKNOWN.oid()), ("r", Type::RECORD.oid())];
-    let resolved = resolve_local_named_oids(
-        unknown_builtin.into_iter(),
-        &["u".to_owned(), "r".to_owned()],
-    )
-    .expect("built-in pseudo-types resolve locally");
-    assert_eq!(resolved.len(), 2);
 }

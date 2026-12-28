@@ -320,8 +320,8 @@ Other commands set a limit when the flag, connection string, profile and
   `migrate apply --dry-run`, `profile-queries`, `index-advisor`, `wal-stats`,
   `pool-stats` and `mask-rules`.
 - **30 seconds, for short statements**: `listen`, `notify` and `seed`.
-  `profile-routine` also calls the routine once, and its report says when that
-  call was cut off.
+  `profile-routine` also calls the routine once, for 10 seconds at most, and its
+  report says when that call was cut off.
 
 `--statement-timeout` replaces the 30 seconds, and `0` means no limit.
 `plan-history capture` always holds each of its statements to 10 seconds.
@@ -1309,12 +1309,16 @@ connection these open a review that needs the exact database name typed:
 Each approval covers one run on one connection, and nothing carries over to the
 next. Other maintenance, and a routine call with rollback on, runs at once. The
 CLI applies the same rule through `--confirm-production` on `maintain` and
-`run-routine`; it has no `CLUSTER` command. Rollback undoes only what
+`run-routine`; it has no `CLUSTER` command. `profile-routine` always needs the flag
+there, and so does `runbook --allow-writes` when a cell that would run writes. No
+maintenance runs on a read-only connection, although PostgreSQL would allow it. Rollback undoes only what
 PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
 
 Where a routine call runs depends on rollback:
 
-- **Off**: on your own session, under its timeouts. It is refused while a
+- **Off**: on your own session. A function call ends after 30 seconds and changes
+  nothing. A procedure follows the timeouts of the session, because it may commit by
+  itself. The call is refused while a
   statement is running there, while a transaction is open or has failed, and
   when the session is read-only. The screen stays open until the call ends, and
   `Ctrl+C` asks PostgreSQL to cancel it. If the connection is lost, the screen

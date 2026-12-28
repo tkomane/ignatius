@@ -4256,16 +4256,12 @@ impl Session {
 
     /// Describes one already-received result without replaying its SQL.
     ///
-    /// When the simple-query `RowDescription` already matches the retained
-    /// columns and every column's OID is a built-in PostgreSQL type, those
-    /// types are resolved locally without sending a `PREPARE` round-trip.
-    /// Otherwise, if `sql` is available (idle outside a transaction), a
-    /// separate `prepare` looks up custom, domain, or extension types; a failed
-    /// prepare or mismatch leaves the result available as server text.
-    ///
-    /// Without `sql` no lookup is sent. The types then come from the
-    /// descriptor that arrived with the rows, which numbers them: the built-in
-    /// ones have a name here and the others stay unnamed.
+    /// When `sql` is available (idle outside a transaction), a separate
+    /// `prepare` looks up the column types — including custom, domain, and
+    /// extension types — and stays strictly outside the query's notice
+    /// attribution phase (parse/describe notices belong to the unattributed
+    /// bucket). When `sql` is unavailable (inside a transaction), types are
+    /// resolved locally from the wire `RowDescription` OIDs.
     async fn describe_columns(
         &self,
         sql: Option<&str>,
@@ -4274,41 +4270,36 @@ impl Session {
         original: &[SimpleColumn],
         structure: Option<super::structured::EditSettings>,
     ) {
-        let types: Vec<Option<Type>> =
-            if let Some(local) = resolve_local_wire_types(original, &set.columns) {
-                local
-            } else {
-                match sql {
-                    Some(sql) => {
-                        let Ok(statement) = self.client.prepare(sql).await else {
-                            return;
-                        };
-                        let columns = statement.columns();
-                        if columns.len() != set.columns.len()
-                            || columns
-                                .iter()
-                                .zip(&set.columns)
-                                .any(|(column, name)| column.name() != name)
-                            || structure.is_some()
-                                && (original.len() != columns.len()
-                                    || original.iter().zip(columns).any(|(wire, prepared)| {
-                                        wire.type_oid() != prepared.type_().oid()
-                                            || wire.type_modifier() != prepared.type_modifier()
-                                    }))
-                        {
-                            return;
-                        }
-                        columns
-                            .iter()
-                            .map(|column| Some(column.type_().clone()))
-                            .collect()
-                    }
-                    None => original
+        let types: Vec<Option<Type>> = match sql {
+            Some(sql) => {
+                let Ok(statement) = self.client.prepare(sql).await else {
+                    return;
+                };
+                let columns = statement.columns();
+                if columns.len() != set.columns.len()
+                    || columns
                         .iter()
-                        .map(|column| Type::from_oid(column.type_oid()))
-                        .collect(),
+                        .zip(&set.columns)
+                        .any(|(column, name)| column.name() != name)
+                    || structure.is_some()
+                        && (original.len() != columns.len()
+                            || original.iter().zip(columns).any(|(wire, prepared)| {
+                                wire.type_oid() != prepared.type_().oid()
+                                    || wire.type_modifier() != prepared.type_modifier()
+                            }))
+                {
+                    return;
                 }
-            };
+                columns
+                    .iter()
+                    .map(|column| Some(column.type_().clone()))
+                    .collect()
+            }
+            None => original
+                .iter()
+                .map(|column| Type::from_oid(column.type_oid()))
+                .collect(),
+        };
         if types.len() != set.columns.len()
             || !matches!(
                 budget.admit_type_names(
@@ -4833,39 +4824,6 @@ fn check_routine_timeout_semantics(
         ));
     }
     Ok(())
-}
-
-/// Resolves built-in column types directly from wire column `(name, type_oid)`
-/// pairs without a `PREPARE` round-trip. Returns `None` when the count or any
-/// column name differs, or when any OID is not built-in (custom enum, domain,
-/// composite, or extension type).
-fn resolve_local_named_oids<'a>(
-    wire: impl ExactSizeIterator<Item = (&'a str, u32)>,
-    expected_columns: &[String],
-) -> Option<Vec<Option<Type>>> {
-    if wire.len() != expected_columns.len() {
-        return None;
-    }
-    let mut resolved = Vec::with_capacity(expected_columns.len());
-    for ((wire_name, oid), expected_name) in wire.zip(expected_columns) {
-        if wire_name != expected_name {
-            return None;
-        }
-        resolved.push(Some(Type::from_oid(oid)?));
-    }
-    Some(resolved)
-}
-
-fn resolve_local_wire_types(
-    original: &[SimpleColumn],
-    expected_columns: &[String],
-) -> Option<Vec<Option<Type>>> {
-    resolve_local_named_oids(
-        original
-            .iter()
-            .map(|column| (column.name(), column.type_oid())),
-        expected_columns,
-    )
 }
 
 /// Refuses maintenance when the session is read-only or when a locking

@@ -5589,7 +5589,7 @@ SELECT shared_id, right_marker FROM {schema}.using_left
         assert!(!profile.contains('\u{1b}'), "{profile:?}");
         for shown in [
             "\n[NOTICE] \\x1B[31mred\\n[ERROR] forged\n",
-            "\n  BEGIN;\n  SAVEPOINT ignatius_routine_test;\n",
+            "\n  BEGIN;\n  SET LOCAL statement_timeout = '10000ms';\n  SAVEPOINT ignatius_routine_test;\n",
             "-- \\x1B[2Jwipe\n",
             "col\\x1B[7m",
         ] {
