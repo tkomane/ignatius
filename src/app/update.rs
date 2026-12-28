@@ -3683,29 +3683,35 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 refuse(model, &Action::OpenConnectionPicker)
             }
         }
-        Action::OpenResultControls if model.plan.is_visible() => Vec::new(),
+        // The result grid is out of sight, so a change to it could not be seen.
+        Action::OpenResultControls
+        | Action::JumpToResultColumn
+        | Action::JumpToResultRow
+        | Action::SortResultColumn
+        | Action::ToggleFreezeFirstColumn
+        | Action::ResetResultView
+        | Action::HideResultColumn
+        | Action::ShowAllResultColumns
+        | Action::ToggleColumnStats
+        | Action::NarrowColumn
+        | Action::WidenColumn
+        | Action::ToggleExpandedRow
+            if let Some(reason) = crate::app::discovery::hides_result_grid(model) =>
+        {
+            say(model, reason)
+        }
         Action::OpenResultControls => open_result_controls(model),
-        Action::JumpToResultColumn if model.plan.is_visible() => Vec::new(),
         Action::JumpToResultColumn => apply_grid_command(model, GridCommand::JumpToColumn),
-        Action::JumpToResultRow if model.plan.is_visible() => Vec::new(),
         Action::JumpToResultRow => apply_grid_command(model, GridCommand::JumpToRow),
-        Action::SortResultColumn if model.plan.is_visible() => Vec::new(),
         Action::SortResultColumn => apply_grid_command(model, GridCommand::SortSelected),
-        Action::ToggleFreezeFirstColumn if model.plan.is_visible() => Vec::new(),
         Action::ToggleFreezeFirstColumn => {
             apply_grid_command(model, GridCommand::ToggleFreezeFirst)
         }
-        Action::ResetResultView if model.plan.is_visible() => Vec::new(),
         Action::ResetResultView => apply_grid_command(model, GridCommand::Reset),
-        Action::HideResultColumn if model.plan.is_visible() => Vec::new(),
         Action::HideResultColumn => apply_grid_command(model, GridCommand::HideSelected),
-        Action::ShowAllResultColumns if model.plan.is_visible() => Vec::new(),
         Action::ShowAllResultColumns => apply_grid_command(model, GridCommand::ShowAllColumns),
-        Action::ToggleColumnStats if model.plan.is_visible() => Vec::new(),
         Action::ToggleColumnStats => apply_grid_command(model, GridCommand::ToggleColumnStats),
-        Action::NarrowColumn if model.plan.is_visible() => Vec::new(),
         Action::NarrowColumn => apply_grid_command(model, GridCommand::NarrowSelected),
-        Action::WidenColumn if model.plan.is_visible() => Vec::new(),
         Action::WidenColumn => apply_grid_command(model, GridCommand::WidenSelected),
         Action::BeginPrefix => {
             begin_prefix(model);
@@ -3713,7 +3719,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         // The filter key belongs to whatever is being looked at. In the results
         // that means the rows; anywhere else it means the object tree.
-        Action::StartFilter if model.plan.is_visible() => Vec::new(),
+        Action::StartFilter if model.plan.is_visible() => {
+            let reason = crate::app::discovery::hides_result_grid(model).unwrap_or_default();
+            say(model, reason)
+        }
         Action::StartFilter if model.focus == Focus::Results => {
             if model.phase.is_busy() {
                 model.buffer_notice =
@@ -4042,21 +4051,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::ToggleExpandedRow => {
-            if model.plan.is_visible() {
-                return refuse(model, &Action::ToggleExpandedRow);
-            }
             model.expanded_row = !model.expanded_row;
-            // Without rows the choice is kept for the next result.
-            if model.visible_result().is_none() {
-                model.buffer_notice = Some(
-                    if model.expanded_row {
-                        "The next rows open expanded."
-                    } else {
-                        "The next rows open as a table."
-                    }
-                    .to_owned(),
-                );
-            }
+            next_rows_notice(model);
             Vec::new()
         }
         Action::ToggleInspector => {
@@ -4130,7 +4126,19 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanHtml => begin_copy_plan_html(model),
         Action::CopyPlanAscii => begin_copy_plan_ascii(model),
         Action::CopyPlanTree => begin_copy_plan_tree(model),
-        Action::CopyValue => begin_copy(model),
+        Action::CopyValue => {
+            let effects = begin_copy(model);
+            // The notice is drawn above the grid. Say it below when that is hidden.
+            if let Some(notice) = &model.clipboard_notice {
+                let message = notice.message().to_string();
+                if let Some(reason) = crate::app::discovery::hides_result_grid(model) {
+                    say(model, reason);
+                } else if model.expanded_row {
+                    say(model, &message);
+                }
+            }
+            effects
+        }
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
         Action::InsertRowSql => insert_row_sql(model),
         Action::CopyRowAsCsv => begin_copy_retained(model, crate::app::model::CopyKind::RowCsv),
@@ -5733,12 +5741,33 @@ fn only_buffer_notice(model: &mut Model) {
 /// like a broken key.
 fn refuse(model: &mut Model, action: &Action) -> Vec<Effect> {
     if let Some(reason) = crate::app::discovery::action_prerequisite(model, action) {
-        let mut letters = reason.chars();
-        model.buffer_notice = letters
-            .next()
-            .map(|first| format!("{}{}.", first.to_uppercase(), letters.as_str()));
+        say(model, &reason);
     }
     Vec::new()
+}
+
+/// Puts a reason in the footer as a sentence.
+fn say(model: &mut Model, reason: &str) -> Vec<Effect> {
+    let mut letters = reason.trim_end_matches('.').chars();
+    model.buffer_notice = letters
+        .next()
+        .map(|first| format!("{}{}.", first.to_uppercase(), letters.as_str()));
+    Vec::new()
+}
+
+/// Says how the next rows open, when there are none on screen to show it.
+fn next_rows_notice(model: &mut Model) {
+    if model.visible_result().is_none() || crate::app::discovery::hides_result_grid(model).is_some()
+    {
+        model.buffer_notice = Some(
+            if model.expanded_row {
+                "The next rows open expanded."
+            } else {
+                "The next rows open as a table."
+            }
+            .to_owned(),
+        );
+    }
 }
 
 /// Says why SQL was not sent. A refresh says it in words of its own.
@@ -11147,10 +11176,6 @@ fn begin_copy(model: &mut Model) -> Vec<Effect> {
         || model.visible_result().is_none()
     {
         model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Unavailable);
-        // While a query runs, its progress takes the place of that notice.
-        if model.phase.is_busy() {
-            return refuse(model, &Action::CopyValue);
-        }
         return Vec::new();
     }
 
@@ -15627,9 +15652,9 @@ fn begin_refresh_result(model: &mut Model) -> Vec<Effect> {
     let source = match crate::app::discovery::retained_result_refresh_source(model) {
         Ok(source) => source,
         Err(reason) => {
-            // While a query runs, its progress takes the place of that notice.
-            if model.phase.is_busy() {
-                refuse(model, &Action::RefreshResult);
+            // The notice is drawn above the grid. Say it below when that is hidden.
+            if model.expanded_row || crate::app::discovery::hides_result_grid(model).is_some() {
+                say(model, &reason);
             }
             model.refresh_notice = Some(reason);
             return Vec::new();
@@ -16146,6 +16171,7 @@ fn run_metacommand(
     match command {
         crate::metacommand::MetaCommand::ToggleExpanded(explicit) => {
             model.expanded_row = explicit.unwrap_or(!model.expanded_row);
+            next_rows_notice(model);
             Vec::new()
         }
         crate::metacommand::MetaCommand::ToggleTiming(explicit) => {
@@ -16162,12 +16188,17 @@ fn run_metacommand(
                     }
                 },
             };
+            model.buffer_notice = Some(
+                if model.timing_display == crate::app::model::TimingDisplay::Off {
+                    "Timing is off."
+                } else {
+                    "Timing is on."
+                }
+                .to_owned(),
+            );
             Vec::new()
         }
-        crate::metacommand::MetaCommand::StopWatch => {
-            model.watch = None;
-            Vec::new()
-        }
+        crate::metacommand::MetaCommand::StopWatch => apply_action(model, Action::StopWatch),
         crate::metacommand::MetaCommand::Help => {
             let set = crate::metacommand::help_result();
             let columns = set.columns.clone();
@@ -16955,7 +16986,24 @@ fn resolve_prefix(model: &mut Model, action: Action) -> Vec<Effect> {
                 .flatten()
                 .or_else(|| crate::ui::keymap::chord_action(ch));
             match chord {
-                Some(chord) => apply_action(model, chord),
+                Some(chord) => {
+                    let covered = model.help_open || pane_input_owned(model);
+                    let effects = apply_action(model, chord);
+                    // An open screen takes only its own keys.
+                    if covered
+                        && effects.is_empty()
+                        && (model.help_open || pane_input_owned(model))
+                        && model.palette.is_none()
+                        && model.buffer_notice.is_none()
+                    {
+                        if model.overlay_holds_session() {
+                            say(model, "wait for this screen to finish its work");
+                        } else {
+                            say(model, "close the open screen first");
+                        }
+                    }
+                    effects
+                }
                 None => Vec::new(),
             }
         }

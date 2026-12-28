@@ -6084,3 +6084,40 @@ fn a_key_that_does_not_run_sql_says_why() {
         }
     }
 }
+
+/// An open screen keeps the keys that are not its own, and has to say so.
+#[test]
+fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, 80, 24);
+    let press = |model: &mut Model, key: char| {
+        update(model, Message::Action(Action::BeginPrefix));
+        update(model, Message::Action(Action::Insert(key)))
+    };
+    let mut silent = Vec::new();
+    for owner in "mjtk(>%^&*)|+;!#@_/'\"?h".chars() {
+        let mut open = connected_model(Environment::Local);
+        open.size = (80, 24);
+        press(&mut open, owner);
+        let before = screen(&open);
+        for (key, _, _) in crate::ui::keymap::CHORDS {
+            let mut model = open.clone();
+            if press(&mut model, *key).is_empty() && screen(&model) == before {
+                silent.push(format!("Ctrl+K {owner}, then Ctrl+K {key}"));
+            }
+        }
+    }
+    assert!(silent.is_empty(), "say nothing:\n{}", silent.join("\n"));
+
+    let mut activity = connected_model(Environment::Local);
+    activity.size = (80, 24);
+    press(&mut activity, 'j');
+    press(&mut activity, 'd');
+    assert!(screen(&activity).contains("Close the open screen first."));
+    press(&mut activity, 'j');
+    assert!(activity.server_activity.is_none());
+    assert_eq!(activity.buffer_notice, None, "its own key still closes it");
+}

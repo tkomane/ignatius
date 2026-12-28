@@ -954,7 +954,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
     let ctx = context(model);
     match action {
         Action::RunBuffer => {
-            !model.phase.is_busy()
+            !model.is_tx_or_query_busy()
                 && ctx.editor_has_text
                 && (ctx.connection == ConnectionPosture::Connected
                     || crate::metacommand::can_run_offline(
@@ -964,7 +964,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         }
         Action::RunStatement => {
             ctx.connection == ConnectionPosture::Connected
-                && !model.phase.is_busy()
+                && !model.is_tx_or_query_busy()
                 && crate::query::statements::statement_at(
                     model.editor.text(),
                     model.editor.cursor(),
@@ -2000,7 +2000,16 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
                     .is_busy()
                     .then(|| "wait for the current query".to_owned())
             })
-            .unwrap_or_else(|| "place the cursor in a SQL statement".to_owned()),
+            .unwrap_or_else(|| {
+                if model.is_tx_or_query_busy() {
+                    "wait for the current operation to finish"
+                } else if crate::query::statements::split(model.editor.text()).is_empty() {
+                    "write a SQL statement in the editor first"
+                } else {
+                    "place the cursor in a SQL statement"
+                }
+                .to_owned()
+            }),
         Action::ExplainPlan | Action::AnalyzePlan => {
             plan_action_prerequisite(model, matches!(action, Action::AnalyzePlan), connection)
         }
@@ -3754,7 +3763,7 @@ pub fn palette_note(model: &Model) -> String {
 
 fn plan_action_is_available(model: &Model, _analyze: bool) -> bool {
     model.connection.is_usable()
-        && !model.phase.is_busy()
+        && !model.is_tx_or_query_busy()
         && model.transaction != TransactionState::Failed
         && current_statement(model).is_some_and(|sql| !is_explain_statement(&sql))
 }
@@ -3813,6 +3822,22 @@ fn cell_update_action_is_available(model: &Model) -> bool {
         })
 }
 
+/// What has to go before the result grid is on screen again.
+pub(crate) fn hides_result_grid(model: &Model) -> Option<&'static str> {
+    // Rows of the query before stay on screen while the next one runs.
+    if model.phase.is_busy() && model.visible_result().is_none() {
+        Some("wait for the current query")
+    } else if model.plan.is_visible() {
+        Some("close the query plan first")
+    } else if model.transaction == TransactionState::Failed {
+        Some("run ROLLBACK first")
+    } else if model.error.is_some() {
+        Some("close the error first")
+    } else {
+        None
+    }
+}
+
 /// What a command on the rows of the Results pane still needs.
 fn rows_prerequisite(model: &Model) -> String {
     if model.plan.is_visible() {
@@ -3837,6 +3862,9 @@ fn plan_action_prerequisite(
     }
     if model.phase.is_busy() {
         return "wait for the current query or plan".to_owned();
+    }
+    if model.is_tx_or_query_busy() {
+        return "wait for the current operation to finish".to_owned();
     }
     if model.transaction == TransactionState::Failed {
         return "run ROLLBACK before asking for a plan".to_owned();

@@ -2,11 +2,14 @@
 
 - **What was wrong**: `Ctrl+K d`, `y`, `n` and `:` did nothing and said nothing when their prerequisite was missing. At 80x24 the `Ctrl+K` guide drew 22 of its 59 keys and did not say that there were more.
 - **Reproduced** on `466f7b7` in tmux at 80x24 with PostgreSQL 18: the screen after each of the four keys was the screen before it.
-- **How far it went**: pressing every key after `Ctrl+K` in each state that can refuse one (not connected, empty editor, query running, failed transaction, an `EXPLAIN` in the editor, history off, focus elsewhere) found more than 40 silent keys, not four. The keys that run SQL were silent too. The notice of `Ctrl+K m` was stored and never drawn.
+- **How far it went**: pressing every key after `Ctrl+K` in each state that can refuse one (not connected, empty editor, query or `COMMIT` running, query plan or error in the Results pane, failed transaction, an `EXPLAIN` in the editor, history off, focus elsewhere, another screen open) found more than 40 silent keys, not four. The keys that run SQL were silent too. The notice of `Ctrl+K m` was stored and never drawn.
 - **What changed**:
   - `refuse` in `src/app/update.rs` puts the prerequisite in the footer. It takes the words from `action_prerequisite` in `src/app/discovery.rs`, which the command palette already showed. A few of those words are now an instruction instead of a noun.
   - `chord_guide_rows` in `src/ui/widgets/overlays.rs` says how the guide divides its keys over the terminal. Drawing and scrolling both use it. The guide names its rows on the lower border and scrolls with the keys that scroll help.
   - `Ctrl+K v` says that recording paused or resumed, because the header has no room for its mark at 80 columns.
+  - Commands on the result grid are refused while a plan, an error or a failed transaction hides it. Before, some changed the grid unseen.
+  - A screen that keeps a key for itself says to close it first. `\x`, `\timing` and `\watch stop` say what they did.
+- **Found by QA**: the first version missed the states with a plan, an error, a running `COMMIT` or an open screen, and gave a wrong reason during a `COMMIT`.
 - **Kept as it was**: a second key that is not in the guide still only closes it. A key that edits or moves, pressed where there is nothing to edit, still does nothing.
 - **Known limits**: in a terminal of about 42 columns the footer cuts the words at their end.
-- **Verification**: `no_chord_leaves_the_screen_as_it_was` in `src/ui/layout/tests.rs` presses every key in every state above and compares the screens, so a key that is added later is covered. Full suite, screens and QA: recorded in the pull request.
+- **Verification**: `no_chord_leaves_the_screen_as_it_was` in `src/ui/layout/tests.rs` and `tests/qa_silent_keys_contract.rs` press every key in the states above and compare the screens, so a key that is added later is covered. Full suite, screens and QA: recorded in the pull request.
