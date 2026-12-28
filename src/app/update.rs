@@ -1326,6 +1326,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         });
                         runner.finish(status);
                         runner.last_result = Some(res);
+                        runner.outcome_scroll = 0;
                         runner.step = crate::app::model::RoutineRunnerStep::Arguments;
                     }
                     Err(diagnostic) => {
@@ -7142,6 +7143,7 @@ fn start_screen_operation(model: &mut Model, operation: ScreenOperation) -> Vec<
             runner.status_message = None;
             // A new call never shows the last one's result beside it.
             runner.last_result = None;
+            runner.outcome_scroll = 0;
             model.routine_runner_request = model.routine_runner_request.wrapping_add(1);
             vec![Effect::ExecuteRoutine {
                 request: model.routine_runner_request,
@@ -7298,9 +7300,30 @@ fn routine_profile_last_page(model: &Model) -> u16 {
             area,
             &mut ratatui::buffer::Buffer::empty(area),
             &mut last_page,
+            &mut crate::ui::widgets::overlays::RowWindow::default(),
         );
     }
     last_page
+}
+
+/// The rows of the routine runner's Arguments outcome that this screen has room for.
+fn routine_outcome_rows(model: &Model) -> crate::ui::widgets::overlays::RowWindow {
+    let mut window = crate::ui::widgets::overlays::RowWindow::default();
+    if let Some(runner) = &model.routine_runner
+        && runner.step == crate::app::model::RoutineRunnerStep::Arguments
+    {
+        let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+        crate::ui::widgets::overlays::render_routine_runner(
+            runner,
+            model.environment().is_production(),
+            &model.presentation,
+            area,
+            &mut ratatui::buffer::Buffer::empty(area),
+            &mut 0,
+            &mut window,
+        );
+    }
+    window
 }
 
 /// Handles input while the PL/pgSQL routine runner and profiler overlay is on screen.
@@ -7352,6 +7375,16 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
             let last_page = routine_profile_last_page(model);
+            let has_args = model
+                .routine_runner
+                .as_ref()
+                .and_then(|runner| runner.selected_routine())
+                .is_some_and(|routine| !routine.input_params().is_empty());
+            let outcome_window = if has_args {
+                crate::ui::widgets::overlays::RowWindow::default()
+            } else {
+                routine_outcome_rows(model)
+            };
             if let Some(runner) = &mut model.routine_runner {
                 match runner.step {
                     crate::app::model::RoutineRunnerStep::Routines => {
@@ -7360,7 +7393,13 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }
                     }
                     crate::app::model::RoutineRunnerStep::Arguments => {
-                        runner.move_arg_selection(-1);
+                        if has_args {
+                            runner.move_arg_selection(-1);
+                        } else if let Some(row) = outcome_window
+                            .navigate(runner.outcome_scroll, &Action::Move(Direction::Up))
+                        {
+                            runner.outcome_scroll = row;
+                        }
                     }
                     crate::app::model::RoutineRunnerStep::Profile => {
                         runner.scroll_profile(false, last_page);
@@ -7370,6 +7409,16 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
             let last_page = routine_profile_last_page(model);
+            let has_args = model
+                .routine_runner
+                .as_ref()
+                .and_then(|runner| runner.selected_routine())
+                .is_some_and(|routine| !routine.input_params().is_empty());
+            let outcome_window = if has_args {
+                crate::ui::widgets::overlays::RowWindow::default()
+            } else {
+                routine_outcome_rows(model)
+            };
             if let Some(runner) = &mut model.routine_runner {
                 match runner.step {
                     crate::app::model::RoutineRunnerStep::Routines => {
@@ -7378,12 +7427,31 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                         }
                     }
                     crate::app::model::RoutineRunnerStep::Arguments => {
-                        runner.move_arg_selection(1);
+                        if has_args {
+                            runner.move_arg_selection(1);
+                        } else if let Some(row) = outcome_window
+                            .navigate(runner.outcome_scroll, &Action::Move(Direction::Down))
+                        {
+                            runner.outcome_scroll = row;
+                        }
                     }
                     crate::app::model::RoutineRunnerStep::Profile => {
                         runner.scroll_profile(true, last_page);
                     }
                 }
+            }
+        }
+        Action::MovePage(Direction::Up | Direction::Down)
+        | Action::MoveLineStart
+        | Action::MoveLineEnd
+        | Action::MoveBufferStart
+        | Action::MoveBufferEnd => {
+            let outcome_window = routine_outcome_rows(model);
+            if let Some(runner) = &mut model.routine_runner
+                && runner.step == crate::app::model::RoutineRunnerStep::Arguments
+                && let Some(row) = outcome_window.navigate(runner.outcome_scroll, &action)
+            {
+                runner.outcome_scroll = row;
             }
         }
         Action::Insert('s' | 'S') => {

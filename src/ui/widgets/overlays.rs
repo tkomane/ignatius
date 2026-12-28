@@ -3739,8 +3739,9 @@ fn routine_argument_value(
 /// `production` is the connection's classification, which decides whether a
 /// call with rollback off asks first.
 ///
-/// `profile_last_page` is set to the first row of the profile's last page. The
-/// reducer reads it to stop scrolling there, so both agree on wrapped rows.
+/// `profile_last_page` is set to the first row of the profile's last page, and
+/// `outcome_window` is set to the Arguments tab's scrollable outcome rows. The
+/// reducer reads them so drawing and scrolling agree on wrapped rows.
 pub(crate) fn render_routine_runner(
     state: &crate::app::model::RoutineRunnerState,
     production: bool,
@@ -3748,6 +3749,7 @@ pub(crate) fn render_routine_runner(
     area: Rect,
     buf: &mut Buffer,
     profile_last_page: &mut u16,
+    outcome_window: &mut RowWindow,
 ) {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(88) / 100)
@@ -4173,32 +4175,46 @@ pub(crate) fn render_routine_runner(
                     },
                     theme.style(Token::Focus),
                 )));
+                Paragraph::new(lines).render(body_area, buf);
             } else if let Some(res) = &state.last_result {
-                lines.push(Line::from(Span::styled(
-                    rule_line(usize::from(body_area.width).min(65)),
-                    theme.style(Token::Border),
-                )));
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("Execution Succeeded ({:.2} ms)", res.elapsed_ms),
-                        theme.style(Token::Success).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        if res.rolled_back {
-                            " [Rolled Back Cleanly]"
-                        } else {
-                            " [Committed]"
-                        },
-                        theme.style(Token::Muted),
-                    ),
-                ]));
-                let outcome_ends = lines.len();
+                let pinned_height = u16::try_from(lines.len())
+                    .unwrap_or(body_area.height)
+                    .min(body_area.height);
+                let top_area = Rect::new(body_area.x, body_area.y, body_area.width, pinned_height);
+                let outcome_area = Rect::new(
+                    body_area.x,
+                    body_area.y.saturating_add(pinned_height),
+                    body_area.width,
+                    body_area.height.saturating_sub(pinned_height),
+                );
+                Paragraph::new(lines).render(top_area, buf);
+
+                let mut outcome_lines = vec![
+                    Line::from(Span::styled(
+                        rule_line(usize::from(outcome_area.width).min(65)),
+                        theme.style(Token::Border),
+                    )),
+                    Line::from(vec![
+                        Span::styled(
+                            format!("Execution Succeeded ({:.2} ms)", res.elapsed_ms),
+                            theme.style(Token::Success).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::styled(
+                            if res.rolled_back {
+                                " [Rolled Back Cleanly]"
+                            } else {
+                                " [Committed]"
+                            },
+                            theme.style(Token::Muted),
+                        ),
+                    ]),
+                ];
                 let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
-                    lines.push(routine_result_row(row, &joiner, presentation));
+                    outcome_lines.push(routine_result_row(row, &joiner, presentation));
                 }
                 if res.rows.len() > 5 {
-                    lines.push(Line::from(Span::styled(
+                    outcome_lines.push(Line::from(Span::styled(
                         format!("  ... and {} more rows", res.rows.len() - 5),
                         theme.style(Token::Muted),
                     )));
@@ -4210,23 +4226,40 @@ pub(crate) fn render_routine_runner(
                     } else {
                         format!(" {number} of {total}")
                     };
-                    let width = usize::from(body_area.width);
+                    let width = usize::from(outcome_area.width);
                     let label = format!("  [{}{place}] ", sanitize_for_display(&notice.severity));
-                    lines.extend(routine_notice_lines(notice, label, width, presentation));
+                    outcome_lines.extend(routine_notice_lines(notice, label, width, presentation));
                 }
-                // What does not fit is counted, where the screen has a row for it.
-                if let Some(cut @ 1..) = lines.len().checked_sub(visible_rows) {
-                    lines.truncate(outcome_ends.max(visible_rows.saturating_sub(1)));
-                    lines.push(Line::from(Span::styled(
-                        format!(
-                            "  ... {} more lines. See them with ignatius run-routine.",
-                            cut + 1
-                        ),
-                        theme.style(Token::Muted),
-                    )));
+                *outcome_window = RowWindow {
+                    total: super::untrimmed_row_count(&outcome_lines, outcome_area.width).into(),
+                    visible: usize::from(outcome_area.height),
+                };
+                if outcome_area.height > 0 {
+                    let first = u16::try_from(outcome_window.offset(state.outcome_scroll))
+                        .unwrap_or(u16::MAX);
+                    Paragraph::new(outcome_lines)
+                        .wrap(Wrap { trim: false })
+                        .scroll((first, 0))
+                        .render(outcome_area, buf);
+                    let scroll_keys = if input_params.is_empty() {
+                        format!("{} PgUp/PgDn", arrow_keys(presentation))
+                    } else {
+                        "PgUp/PgDn Home/End".to_owned()
+                    };
+                    if let Some(position) = outcome_window.position(
+                        state.outcome_scroll,
+                        &scroll_keys,
+                        "for more",
+                        usize::from(inner.width),
+                        presentation,
+                    ) {
+                        let border = Rect::new(inner.x, inner.bottom(), inner.width, 1);
+                        Paragraph::new(position).render(border, buf);
+                    }
                 }
+            } else {
+                Paragraph::new(lines).render(body_area, buf);
             }
-            Paragraph::new(lines).render(body_area, buf);
         }
         crate::app::model::RoutineRunnerStep::Profile => {
             let Some(r) = state.selected_routine() else {

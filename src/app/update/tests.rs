@@ -16505,6 +16505,156 @@ fn the_routine_runner_shows_every_key_and_step_at_each_size() {
     }
 }
 
+fn routine_with_notices(arguments: &str, count: usize) -> Model {
+    let mut model = routine_arguments_model(Environment::Local, true, arguments);
+    let mut result = routine_result(true);
+    result.notices = (1..=count)
+        .map(|n| crate::routine::RoutineNotice {
+            severity: "NOTICE".to_owned(),
+            message: format!("notice line {n}"),
+            detail: (n == count).then(|| format!("detail {n}")),
+            hint: None,
+            context: None,
+        })
+        .collect();
+    model.routine_runner.as_mut().unwrap().last_result = Some(result);
+    model
+}
+
+#[test]
+fn routine_runner_scrolls_to_the_last_of_256_notices_and_counts_rows() {
+    for tier in GLYPH_TIERS {
+        for size in [(120, 40), (80, 24), (40, 24)] {
+            let mut model = routine_with_notices("note text, n int DEFAULT 1", 256);
+            show_without_colour(&mut model, tier, size);
+            let top = split_frame(&model);
+            assert!(top.contains(" Rows 1-"), "{size:?} {tier:?}\n{top}");
+            assert!(top.contains("notice line 1"), "{size:?} {tier:?}\n{top}");
+            assert!(
+                !top.contains("ignatius run-routine"),
+                "truncated notice hint must be gone:\n{top}"
+            );
+            assert!(!top.contains("256 of 256"), "{size:?} {tier:?}\n{top}");
+            assert_ascii_frame(&model);
+
+            press_quietly(&mut model, [Action::MoveLineEnd]);
+            let end = split_frame(&model);
+            assert!(end.contains("256 of 256"), "{size:?} {tier:?}\n{end}");
+            assert!(end.contains("detail 256"), "{size:?} {tier:?}\n{end}");
+            assert_ascii_frame(&model);
+
+            press_quietly(
+                &mut model,
+                [Action::MovePage(Direction::Down), Action::MoveBufferEnd],
+            );
+            assert_eq!(split_frame(&model), end, "the end leaves no gap");
+
+            press_quietly(&mut model, [Action::MoveLineStart]);
+            assert_eq!(split_frame(&model), top);
+        }
+    }
+}
+
+#[test]
+fn paging_through_routine_notices_shows_every_one_and_hides_count_when_they_fit() {
+    let mut model = routine_with_notices("note text", 40);
+    show_ascii_without_colour(&mut model, (80, 24));
+    let mut shown = String::new();
+    for _ in 0..40 {
+        shown.push_str(&split_frame(&model));
+        press_quietly(&mut model, [Action::MovePage(Direction::Down)]);
+    }
+    for n in 1..=40 {
+        assert!(
+            shown.contains(&format!("notice line {n}")),
+            "notice {n} never showed"
+        );
+    }
+
+    let mut single = routine_with_notices("note text", 1);
+    show_ascii_without_colour(&mut single, (120, 40));
+    let frame = split_frame(&single);
+    assert!(!frame.contains(" Rows 1-"), "{frame}");
+    assert!(frame.contains("notice line 1"), "{frame}");
+}
+
+#[test]
+fn routine_notice_scroll_resets_and_keeps_argument_selection_unaffected() {
+    // With arguments: Up/Down/j/k move argument selection while PgUp/PgDn/End scroll notices.
+    let mut with_args = routine_with_notices("note text, n int DEFAULT 1", 80);
+    show_ascii_without_colour(&mut with_args, (80, 24));
+    assert!(split_frame(&with_args).contains("PgUp/PgDn Home/End"));
+    press_quietly(&mut with_args, [Action::Move(Direction::Down)]);
+    assert_eq!(
+        with_args.routine_runner.as_ref().unwrap().selected_arg_idx,
+        1
+    );
+    assert_eq!(with_args.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+    press_quietly(&mut with_args, [Action::MoveLineEnd]);
+    assert_eq!(
+        with_args.routine_runner.as_ref().unwrap().selected_arg_idx,
+        1
+    );
+    let scrolled = with_args.routine_runner.as_ref().unwrap().outcome_scroll;
+    assert!(scrolled > 0);
+    press_quietly(&mut with_args, [Action::Insert('k')]);
+    assert_eq!(
+        with_args.routine_runner.as_ref().unwrap().selected_arg_idx,
+        0
+    );
+    assert_eq!(
+        with_args.routine_runner.as_ref().unwrap().outcome_scroll,
+        scrolled,
+        "argument selection must not alter notice scroll"
+    );
+
+    // Changing an argument resets outcome_scroll.
+    press_quietly(&mut with_args, [Action::Insert('n')]);
+    assert_eq!(with_args.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+
+    // Starting a new run resets outcome_scroll.
+    let mut rerun = routine_with_notices("note text", 80);
+    show_ascii_without_colour(&mut rerun, (80, 24));
+    press_quietly(&mut rerun, [Action::MoveLineEnd]);
+    assert!(rerun.routine_runner.as_ref().unwrap().outcome_scroll > 0);
+    update(&mut rerun, Message::Action(Action::Insert('r')));
+    assert_eq!(rerun.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+
+    // Finishing a run resets outcome_scroll even if scrolled while stale.
+    let request = rerun.routine_runner_request;
+    rerun.routine_runner.as_mut().unwrap().outcome_scroll = 17;
+    update(
+        &mut rerun,
+        Message::RoutineExecuted {
+            request,
+            result: Box::new(Ok(routine_result(true))),
+        },
+    );
+    assert_eq!(rerun.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+
+    // Switching routines resets outcome_scroll.
+    let mut switch = routine_with_notices("note text", 80);
+    show_ascii_without_colour(&mut switch, (80, 24));
+    press_quietly(&mut switch, [Action::MoveLineEnd]);
+    assert!(switch.routine_runner.as_ref().unwrap().outcome_scroll > 0);
+    press_quietly(
+        &mut switch,
+        [Action::Insert('1'), Action::Move(Direction::Down)],
+    );
+    assert_eq!(switch.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+
+    // Without input arguments: Up/Down/j/k scroll notices directly.
+    let mut no_args = routine_with_notices("", 80);
+    show_ascii_without_colour(&mut no_args, (80, 24));
+    assert!(split_frame(&no_args).contains("Up/Down PgUp/PgDn"));
+    press_quietly(&mut no_args, [Action::Move(Direction::Down)]);
+    assert_eq!(no_args.routine_runner.as_ref().unwrap().outcome_scroll, 1);
+    press_quietly(&mut no_args, [Action::Insert('j')]);
+    assert_eq!(no_args.routine_runner.as_ref().unwrap().outcome_scroll, 2);
+    press_quietly(&mut no_args, [Action::Insert('k')]);
+    assert_eq!(no_args.routine_runner.as_ref().unwrap().outcome_scroll, 1);
+}
+
 #[test]
 fn the_routine_runner_shows_its_keys_when_no_routine_is_selected() {
     let mut model = routine_list_model(0);
@@ -35982,6 +36132,7 @@ fn switching_profile_clears_connection_overlays_and_rejects_stale_responses() {
         cancelling: false,
         status_message: None,
         profile_scroll: 0,
+        outcome_scroll: 0,
         filter: String::new(),
     });
     model.maintenance_ops = Some(MaintenanceOpsState::default());
