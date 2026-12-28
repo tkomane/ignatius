@@ -117,7 +117,7 @@ meet in use. None is known to change data in your database by itself.
 
 **Looks**
 
-- Tables of `browse`, `analytics`, some copies and some lists do not line up with wide
+- Tables of `browse`, `analytics` and some reports and lists do not line up with wide
   characters, such as Japanese.
 - A tab in pasted SQL is shown as `\t`, and a tab as delimiter as nothing in the import screen.
 - In a window of about 42 columns, the keys at the bottom are cut off.

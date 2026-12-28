@@ -220,6 +220,15 @@ fn the_tagged_source_can_be_released_under_its_version() {
             assert!(leads, "no heading for {word}");
         }
     }
+    // A merge can put the same lines in twice.
+    let mut told = std::collections::HashSet::new();
+    let entries = changelog
+        .split("\n## ")
+        .find(|section| section.starts_with(&format!("[{VERSION}]")))
+        .expect("the section of this version");
+    for entry in entries.lines().filter(|line| line.starts_with("- ")) {
+        assert!(told.insert(entry), "told twice: {entry}");
+    }
     assert!(notes.contains(&format!("--source-ref refs/tags/v{VERSION}\n")));
     assert!(notes.contains(".github/workflows/release-sign.yml"));
     // zsh, the shell of macOS, takes a pasted `#` for a command, not for a comment.

@@ -21,8 +21,8 @@
   a common task. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc4). Each was looked for in
   this version first, except these, which come from the documents or the code: the Azure and
-  Google Cloud command-line tools on Windows, the console of PgBouncer, wide characters in
-  copies, a killed export, a table dropped while a report runs, a comment inside a continued
-  text, dim text, and a fault in the part of plain mode that reads its input.
+  Google Cloud command-line tools on Windows, the console of PgBouncer, a killed export,
+  a table dropped while a report runs, a comment inside a continued text, dim text, and a fault
+  in the part of plain mode that reads its input.
 - **Next**: tests on Apple silicon and a rehearsal of both release workflows on this commit. The
   signing rehearsal and the tag each need the owner's yes.

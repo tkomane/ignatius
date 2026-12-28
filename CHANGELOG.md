@@ -50,14 +50,8 @@ source can generate user-facing notes.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
 - Fixed: `ignatius browse --filter` accepts a semicolon, `--` or `/*` inside a text or a quoted name, such as `note = 'a;b'`, and a parenthesis inside a `$$` text. Such a parenthesis no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
-- Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
-- Improved: Reviews break lines between words, and their keys look like the keys elsewhere.
-- Improved: First-run setup says everywhere that `Esc` writes the defaults, and no longer lists the keys of its last step twice.
-- Improved: The selected row of the object tree stays visible when another pane has the focus.
-- Improved: The error marker in the editor stands apart from the SQL, the buffer tabs are quieter, and the completion list says in fewer words when its names were read.
-- Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
-- Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
-- Improved: Row numbers with several digits and error messages have space at the left.
+- Fixed: The table copies of the results line up when a column holds wide characters, such as Japanese.
+- Improved: Completion in a large SQL buffer takes less work.
 - Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 
 ## [0.1.0-rc.3]
