@@ -248,7 +248,7 @@ Inside the overlay:
 - `Up` / `Down` navigates and selects active roles, tables, or privilege grants.
 - `s` or `1` / `2` / `3` switches between `Roles & Memberships` (`1`), `Row-Level Security (RLS)` (`2`), and `Table Privilege Grants` (`3`).
 - `r` explicitly refreshes the live security audit snapshot without closing the overlay.
-- `e` or `Enter` loads reviewed remediation / role / grant SQL (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `CREATE POLICY`, `ALTER ROLE`, `GRANT` / `REVOKE`) into the SQL editor buffer as an undoable edit (`Ctrl+Z`), with zero hidden writes.
+- `e` or `Enter` loads reviewed remediation / role / grant SQL (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `CREATE POLICY` for a table without a policy, `ALTER POLICY` for each one that exists, `ALTER ROLE`, `GRANT` / `REVOKE`) into the SQL editor buffer as an undoable edit (`Ctrl+Z`), with zero hidden writes. The `CREATE POLICY` is a starting point: it restricts nothing until you replace its two `true`.
 - `Esc` closes the overlay without side effects.
 The printable `t` remains ordinary editor input outside the chord and overlay.
 The `ignatius audit` CLI command provides non-interactive parity.
@@ -313,8 +313,8 @@ Inside the overlay:
 - `t` opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
 - `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
-- `l` issues `LISTEN` on the target channel.
-- `n` dispatches `NOTIFY` with the specified payload. On a production connection it sends nothing and says so: run `NOTIFY` in the editor, which asks first.
+- `l` issues `LISTEN` on the channel `events`, the only one that this screen uses. For another channel, use `ignatius listen` and `ignatius notify`.
+- `n` dispatches `NOTIFY` on that channel, with an empty payload. On a production connection it sends nothing and says so: run `NOTIFY` in the editor, which asks first.
 - `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.
 - `Ctrl+C` asks PostgreSQL to cancel the running maintenance command. Maintenance runs on the query connection, so the overlay stays open until the server answers. Live Progress Telemetry still refreshes meanwhile.
 - The `Time Limits` line shows the `statement_timeout` and `lock_timeout` that PostgreSQL reports for the query connection, and `transaction_timeout` when it is set. They are read each time the tab is opened.
@@ -368,7 +368,7 @@ queues, server connection saturation, and blocked client forensics. Inside the o
 - `1`, `2`, `3` switch between tabs (`Pool Allocations & Queues`, `Server Connections & Saturation`, `Client Wait Forensics`).
 - `Up` / `Down` or `k` / `j` navigates items in the active view.
 - `c` copies the SQL query of the selected waiting client via OSC 52.
-- `r` refreshes the live telemetry snapshot from the catalog or pooler.
+- `r` refreshes the live telemetry snapshot from the catalog. The admin console of PgBouncer is not read.
 - `Esc` closes the overlay without side effects.
 The scriptable `ignatius pool-stats` CLI subcommand provides non-interactive parity.
 
@@ -378,7 +378,8 @@ and columns, configuring deterministic masking transformations, and previewing
 safe anonymized view DDL. Inside the overlay:
 - `1`, `2` switch between tabs (`Sensitive Columns & Rules`, `Generated Masked Views SQL`).
 - `Up` / `Down` or `k` / `j` navigates discovered PII columns.
-- `Space` or `Enter` cycles the masking rule for the selected column.
+- `Space` or `Enter` cycles the masking rule for the selected column, on the tab that
+  lists the columns.
 - `c` copies the generated masked views SQL script via OSC 52.
 - `r` refreshes PII heuristics and table column candidates from the catalog.
 - `Esc` closes the overlay without side effects.
@@ -565,7 +566,7 @@ With the workbench active, `Ctrl+K @` (`cluster-config`) opens the Server Config
 - `r` refreshes catalog state; `Esc` closes the overlay.
 The scriptable `ignatius cluster` CLI subcommand provides non-interactive parity.
 
-With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginated Data Browser & Batch CRUD cockpit:
+With the workbench active, `Ctrl+K _` (`data-browser`) opens the Keyset-Paginated Data Browser & Batch CRUD cockpit on the table or view that is selected in the Object Tree. Without one it opens nothing and says so:
 - `j`, `k`, `Up`, `Down`, `h`, `l`, `Left`, `Right` navigate rows and columns on the current page.
 - `n` / `]` advances forward and `p` / `[` steps backward. Each row is on exactly one page, under every sort, while the table does not change. A view or a table without a primary key has no next page, and the screen says so.
 - `s` sorts by the selected column the first time and then toggles the direction; `r` reloads the current page.
@@ -1047,6 +1048,8 @@ and `set-random-page-cost` update or reset live PostgreSQL session `jit`
 `Date style`, `Par maint workers`, `IO concurrency`, `Vacuum delay`,
 `Parallel workers`, `Join collapse`, `From collapse`, `GEQO threshold`,
 `Seq page cost`, and `Random page cost` rows in **Connection details**.
+In a terminal too short for all rows, the border of **Connection details** says
+which rows are shown, and the movement keys scroll to the others.
 
 From the Command Palette (or configurable `[keys]` bindings) while Objects is
 focused, operators can also generate quoted SQL into the active editor as a
@@ -1435,6 +1438,11 @@ Keys are written case-insensitively as optional `ctrl+`, `alt+` and `shift+`
 modifiers followed by one key: a single character, `f1` to `f24`, or one of
 `esc`, `tab`, `enter`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`,
 `pagedown`, `up`, `down`, `left`, `right`, `space`.
+
+`shift+` alone works with a letter and with the named keys. A terminal sends
+`Shift+1` as the character it types, which depends on the keyboard, so `shift+1` is
+refused: bind that character instead. A letter without a capital of its own, such as
+`ß`, is refused too. A bound capital letter no longer types itself.
 
 The bindable action names are the authority in `src/ui/keymap.rs`:
 `run-buffer`, `run-statement`, `refresh-result`, `cancel`, `quit`, `toggle-help`,

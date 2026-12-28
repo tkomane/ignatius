@@ -95,7 +95,7 @@ pub enum SeedStrategy {
     TimestampRange { start_year: i32, end_year: i32 },
     /// Choice from an enumerated list of valid strings.
     EnumChoice { choices: Vec<String> },
-    /// Sampled reference from an existing parent table primary key pool.
+    /// One of the values generated for the parent column.
     ForeignKeySample {
         parent_table: TableKey,
         parent_column: String,
@@ -132,6 +132,9 @@ impl SeedStrategy {
         }
     }
 }
+
+/// The values generated so far for each column that a foreign key points at.
+pub type ReferencePools = HashMap<(TableKey, String), Vec<String>>;
 
 /// Column metadata and assigned synthetic generation strategy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,9 +267,9 @@ impl ColumnGenerator {
         &self,
         prng: &mut DeterministicPrng,
         row_idx: usize,
-        pk_pools: &HashMap<TableKey, Vec<String>>,
+        references: &ReferencePools,
     ) -> String {
-        let literal = self.generate_unlimited(prng, row_idx, pk_pools);
+        let literal = self.generate_unlimited(prng, row_idx, references);
         match text_limit(&self.data_type) {
             // The quotes make this count generous, and then nothing is cut.
             Some(limit) if literal.chars().count() > limit => {
@@ -281,7 +284,7 @@ impl ColumnGenerator {
         &self,
         prng: &mut DeterministicPrng,
         row_idx: usize,
-        pk_pools: &HashMap<TableKey, Vec<String>>,
+        references: &ReferencePools,
     ) -> String {
         match &self.strategy {
             SeedStrategy::IntegerSequence { start, step } => {
@@ -453,8 +456,12 @@ impl ColumnGenerator {
                     .unwrap_or("DEFAULT");
                 quote_literal(choice)
             }
-            SeedStrategy::ForeignKeySample { parent_table, .. } => {
-                if let Some(pool) = pk_pools.get(parent_table)
+            SeedStrategy::ForeignKeySample {
+                parent_table,
+                parent_column,
+            } => {
+                let parent = (parent_table.clone(), parent_column.clone());
+                if let Some(pool) = references.get(&parent)
                     && !pool.is_empty()
                 {
                     let sampled = prng.choose(pool).unwrap();
@@ -805,7 +812,18 @@ pub fn generate_fixtures(
     let start = std::time::Instant::now();
     let mut prng = DeterministicPrng::new(seed);
     let mut generated_tables = Vec::with_capacity(tables.len());
-    let mut pk_pools: HashMap<TableKey, Vec<String>> = HashMap::new();
+    // Each column that a foreign key points at, which need not be the primary key.
+    let mut references: ReferencePools = tables
+        .iter()
+        .flat_map(|table| &table.columns)
+        .filter_map(|column| match &column.strategy {
+            SeedStrategy::ForeignKeySample {
+                parent_table,
+                parent_column,
+            } => Some(((parent_table.clone(), parent_column.clone()), Vec::new())),
+            _ => None,
+        })
+        .collect();
     let mut total_rows = 0;
 
     for table in tables {
@@ -815,13 +833,10 @@ pub fn generate_fixtures(
         for row_idx in 0..rows_per_table {
             let mut row_vals = Vec::with_capacity(table.columns.len());
             for col in &table.columns {
-                let val = col.generate_sql_literal(&mut prng, row_idx, &pk_pools);
-                if col.is_primary_key {
+                let val = col.generate_sql_literal(&mut prng, row_idx, &references);
+                if let Some(pool) = references.get_mut(&(table.key.clone(), col.name.clone())) {
                     // At once, so that a table can refer to its own rows.
-                    pk_pools
-                        .entry(table.key.clone())
-                        .or_default()
-                        .push(val.clone());
+                    pool.push(val.clone());
                 }
                 row_vals.push(val);
             }

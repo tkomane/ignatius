@@ -833,6 +833,11 @@ fn cell_is_not_distinct_column_between_row_html_and_table_sql_values_work_and_bo
     assert!(num_trunc);
     assert_eq!(between_num, "WHERE \"qty\" BETWEEN '2' AND '10'");
 
+    let infinite = Cell::Text("Infinity".to_owned());
+    let (with_infinity, _, _) =
+        build_column_between_clause("qty", &[&n10, &infinite, &n2], 5).unwrap();
+    assert_eq!(with_infinity, "WHERE \"qty\" BETWEEN '2' AND 'Infinity'");
+
     let a = Cell::Text("beta".to_owned());
     let b = Cell::Text("alpha'1".to_owned());
     let str_cells = [&a, &b];
@@ -1691,6 +1696,33 @@ fn every_json_copy_refuses_two_columns_of_one_name() {
         assert!(
             refusal.contains("same name") && refusal.contains(" AS "),
             "{refusal}"
+        );
+    }
+}
+
+#[test]
+fn html_and_xml_copies_keep_line_breaks_and_tabs() {
+    let cols = vec!["a\tb".to_owned()];
+    let row = vec![Cell::Text("one\ntwo\r\n\tthree \\n \u{202e}".to_owned())];
+    for html in [
+        build_row_html(&cols, &row).unwrap(),
+        build_table_html(&cols, &[row.as_slice()], 5).unwrap().0,
+    ] {
+        assert!(html.contains("<th>a\tb</th>"), "{html}");
+        assert!(
+            html.contains("<td>one<br>\ntwo&#13;<br>\n\tthree \\n \\u{202E}</td>"),
+            "{html}"
+        );
+    }
+    for xml in [
+        build_row_xml(&cols, &row).unwrap(),
+        build_table_xml(&cols, &[row.as_slice()], 5).unwrap().0,
+    ] {
+        assert!(
+            xml.contains(
+                "<column name=\"a&#9;b\">one&#10;two&#13;&#10;&#9;three \\n \\u{202E}</column>"
+            ),
+            "{xml}"
         );
     }
 }

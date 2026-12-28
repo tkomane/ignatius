@@ -13902,7 +13902,7 @@ fn sample_audit_snapshot() -> crate::audit::SecurityAuditSnapshot {
             table: "orders".to_owned(),
             grantee: "analyst".to_owned(),
             privileges: vec!["SELECT".to_owned(), "INSERT".to_owned()],
-            is_grantable: false,
+            grantable: Vec::new(),
         }],
         truncated: false,
     }
@@ -17447,6 +17447,17 @@ fn clearing_notifications_forgets_only_the_ones_that_were_read() {
         ),
         "{effects:?}"
     );
+    let ops = model.maintenance_ops.as_ref().unwrap();
+    assert_eq!(ops.notifications, crate::ops::TakenNotifications::default());
+    // Pressed twice, it forgets nothing that the screen has not shown.
+    let effects = update(&mut model, Message::Action(Action::Insert('c')));
+    assert!(
+        matches!(
+            effects[..],
+            [Effect::ClearNotifications { received: 0, .. }]
+        ),
+        "{effects:?}"
+    );
     answer_poll(&mut model, held_notifications(0, 621..=621));
     assert_hints(&model, &["payload-621;", "Total Received: 1"]);
     assert!(!split_frame(&model).contains("dropped"));
@@ -17478,6 +17489,10 @@ fn a_long_progress_list_follows_its_selection() {
     update(&mut model, Message::Action(Action::Insert('3')));
     assert_hints(&model, &["7001"]);
     press_quietly(&mut model, [const { Action::Insert('j') }; 39]);
+    assert_hints(&model, &["7040"]);
+
+    // A poll that answers late belongs to the other tab and moves nothing here.
+    answer_poll(&mut model, held_notifications(0, 1..=2));
     assert_hints(&model, &["7040"]);
 }
 
@@ -20390,8 +20405,98 @@ fn cluster_config_overlay_filters_tabs_and_inserts_reviewed_ddl() {
 }
 
 #[test]
-fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
+fn the_data_browser_opens_the_selected_relation_and_no_other() {
+    use crate::postgres::ObjectKind;
+
+    // Nothing is selected, or something that holds no rows.
+    for mut model in [
+        connected(),
+        with_selected_object(ObjectKind::Function, "total"),
+    ] {
+        let effects = update(&mut model, Message::Action(Action::DataBrowser));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(model.data_browser.is_none());
+        assert_eq!(
+            model.buffer_notice.as_deref(),
+            Some("Select a table or view in the tree first.")
+        );
+    }
+
+    let mut model = with_selected_object(ObjectKind::View, "totals");
+    let effects = update(&mut model, Message::Action(Action::DataBrowser));
+    let [Effect::LoadBrowsePage { browse, .. }] = effects.as_slice() else {
+        panic!("expected a page load: {effects:?}");
+    };
+    assert_eq!((&*browse.schema, &*browse.table), ("public", "totals"));
+}
+
+#[test]
+fn a_pasted_answer_leaves_out_the_line_break_after_it() {
     let mut model = connected();
+    model.password_prompt = Some(crate::app::model::PasswordPrompt::new("target", "reason"));
+    update(&mut model, Message::Pasted("synthetic\r\n".into()));
+    let prompt = model.password_prompt.as_mut().expect("the prompt");
+    assert_eq!(prompt.take(), "synthetic");
+
+    for (pasted, length) in [("42\n", 2), ("two\nlines\n", 10)] {
+        let mut model = connected();
+        model.editor.set_text("SELECT :value");
+        update(&mut model, Message::Action(Action::RunBuffer));
+        update(&mut model, Message::Pasted(pasted.into()));
+        let prompt = model.parameter_prompt.as_ref().expect("the prompt");
+        assert_eq!(prompt.typed_length(), length, "{pasted:?}");
+    }
+}
+
+fn execution_with(set: ResultSet) -> Execution {
+    Execution {
+        job: JobId(41),
+        elapsed: std::time::Duration::from_millis(5),
+        status: ExecutionStatus::Succeeded,
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: None,
+            elapsed: std::time::Duration::from_millis(5),
+            notices: Vec::new(),
+        }],
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+        notice_report: crate::query::result::NoticeReport::default(),
+    }
+}
+
+#[test]
+fn a_values_cte_over_the_row_limit_says_how_many_rows_it_left_out() {
+    let limit = crate::query::copy_sql::MAX_TABLE_COPY_ROWS;
+    for (rows, notice) in [
+        (
+            limit,
+            format!("Inserted VALUES CTE ({limit} rows; not executed)."),
+        ),
+        (
+            limit + 1,
+            format!(
+                "Inserted VALUES CTE ({limit} of {} rows, capped at {limit}; not executed).",
+                limit + 1
+            ),
+        ),
+    ] {
+        let mut model = connected();
+        let mut set = crate::query::ResultSet::new(vec!["n".into()], 1_000);
+        for row in 0..rows {
+            set.push(vec![crate::query::value::Cell::Text(row.to_string())]);
+        }
+        model.last_execution = Some(execution_with(set));
+        model.result_grid.reset_for_result(&["n".into()]);
+        model.focus = Focus::Results;
+        update(&mut model, Message::Action(Action::InsertValuesCte));
+        assert_eq!(model.buffer_notice, Some(notice));
+    }
+}
+
+#[test]
+fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
     let effects = update(&mut model, Message::Action(Action::DataBrowser));
     assert_eq!(effects.len(), 1);
     let Effect::LoadBrowsePage { request, browse } = &effects[0] else {
@@ -20494,7 +20599,7 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
         let result = Box::new(result);
         update(model, Message::BrowsePageLoaded { request, result });
     };
-    let mut model = connected();
+    let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
     update(&mut model, Message::Action(Action::DataBrowser));
     let request = model.data_browser_request;
     assert!(press(&mut model, 'n').is_none(), "no page is loaded yet");
@@ -34884,7 +34989,7 @@ fn the_data_browser_drafts_nothing_by_a_key_that_a_child_table_can_repeat() {
                 "Cannot draft DELETE: a child table can hold the same key;",
             ),
         ] {
-            let mut model = connected();
+            let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
             update(&mut model, Message::Action(Action::DataBrowser));
             let browser = model.data_browser.as_mut().expect("an open browser");
             browser.loading = false;
@@ -34922,7 +35027,7 @@ fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
 
     // Returns the editor text and the browser status after one draft key.
     let draft = |types: [&str; 2], digits: &str, link: MetadataLink, key: char, column: usize| {
-        let mut model = connected();
+        let mut model = with_selected_object(crate::postgres::ObjectKind::Table, "orders");
         model.session_extra_float_digits = Some(digits.to_owned());
         model.metadata_link = link;
         let effects = update(&mut model, Message::Action(Action::DataBrowser));

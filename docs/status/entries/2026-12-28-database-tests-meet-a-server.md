@@ -1,6 +1,6 @@
 # Every database test meets a server in CI - 28 December 2026
 
-- **What was wrong**: the `PostgreSQL N` jobs named the tests to run by hand. 267 database tests in 55 files, and four in `src`, were not on that list. On a pull request they found no server, skipped and counted as passed. They ran against a server only before a release, on PostgreSQL 18.
+- **What was wrong**: the `PostgreSQL N` jobs named the tests to run by hand. 263 database tests in 54 files, and four in `src`, were not on that list. On a pull request they found no server, skipped and counted as passed. They ran against a server only before a release, on PostgreSQL 18.
 - **What changed**:
   - The jobs run every test of Ignatius on PostgreSQL 14, 15, 16, 17 and 18. There is no list left to forget.
   - `scripts/refuse-skipped-tests.sh` reads what the tests say and fails the job when one skipped. The skips that a job allows are printed.

@@ -12,6 +12,8 @@
 // Tests report skips to the developer running them; that is what stderr is for.
 #![allow(clippy::print_stderr)]
 
+use ignatius::app::grid::ResultGridState;
+use ignatius::audit::SecurityAuditSnapshot;
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
 use ignatius::postgres::session::StatementCancellation;
@@ -2588,6 +2590,63 @@ fn dependencies_are_read_in_both_directions_and_say_what_they_cannot_see() {
     assert!(found.is_empty());
 }
 
+/// The tree lists each overload under the same name, so no single one can be shown
+/// as the one that was chosen.
+#[test]
+fn a_definition_shows_every_overload_of_a_function() {
+    use ignatius::postgres::ObjectKind;
+    use ignatius::postgres::metadata::ObjectSummary;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("overloads_{}", std::process::id());
+    let run = |sql: &str| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(1)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{execution:?}"
+        );
+    };
+    run(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE FUNCTION {schema}.f(a int) RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION {schema}.f(a text) RETURNS text LANGUAGE sql AS 'SELECT a';
+         CREATE PROCEDURE {schema}.f(a int, b int) LANGUAGE sql AS 'SELECT 3';
+         CREATE AGGREGATE {schema}.f(numeric) (SFUNC = numeric_add, STYPE = numeric);
+         CREATE FUNCTION {schema}.alone() RETURNS int LANGUAGE sql AS 'SELECT 4'"
+    ));
+    let definition = |name: &str| {
+        fx.block_on(fx.session.definition(&ObjectSummary {
+            kind: ObjectKind::Function,
+            schema: schema.clone(),
+            name: name.to_owned(),
+            readable: true,
+            detail: None,
+        }))
+        .expect("definition")
+        .text
+    };
+    let (several, alone) = (definition("f"), definition("alone"));
+    // What is shown can be edited and run, so it must still be SQL.
+    run(&several);
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+
+    assert!(
+        several.starts_with("-- 4 routines have this name.\n"),
+        "{several}"
+    );
+    for part in [
+        "SELECT 1",
+        "SELECT a",
+        "SELECT 3",
+        "aggregate takes (numeric)",
+    ] {
+        assert!(several.contains(part), "{part}: {several}");
+    }
+    assert!(alone.starts_with("CREATE OR REPLACE FUNCTION"), "{alone}");
+}
+
 #[test]
 fn an_object_named_to_break_a_client_can_still_be_described() {
     use ignatius::postgres::ObjectKind;
@@ -3782,6 +3841,84 @@ fn security_audit_captures_roles_rls_policies_and_privilege_grants() {
         "grant contains INSERT: {:?}",
         grant.privileges
     );
+}
+
+#[test]
+fn the_reviewed_audit_scripts_run_and_change_nothing_when_they_are_not_edited() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = "audit_scripts";
+    let role = "audit_scripts_reader";
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(9303)));
+        assert_eq!(
+            done.status,
+            ExecutionStatus::Succeeded,
+            "{sql}\n{:?}",
+            done.error
+        );
+    };
+    let clean = format!("DROP SCHEMA IF EXISTS {schema} CASCADE; DROP ROLE IF EXISTS {role};");
+    run(&clean);
+    run(&format!(
+        "CREATE ROLE {role};
+         CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.notes (id int PRIMARY KEY, tenant int);
+         ALTER TABLE {schema}.notes ENABLE ROW LEVEL SECURITY;
+         CREATE POLICY own ON {schema}.notes AS RESTRICTIVE FOR UPDATE TO {role}
+             USING (tenant = 1) WITH CHECK (tenant = 2);
+         CREATE POLICY adds ON {schema}.notes FOR INSERT WITH CHECK (tenant = 3);
+         GRANT SELECT, INSERT ON {schema}.notes TO {role};
+         GRANT UPDATE ON {schema}.notes TO {role} WITH GRANT OPTION;"
+    ));
+    let audit = || {
+        fx.block_on(fx.session.security_audit(Some(schema)))
+            .expect("an audit")
+    };
+    let before = audit();
+    let grant = before
+        .grants
+        .iter()
+        .find(|grant| grant.grantee == role)
+        .expect("the grant");
+    assert_eq!(grant.privileges, ["INSERT", "SELECT", "UPDATE"]);
+    assert_eq!(grant.grantable, ["UPDATE"]);
+
+    run(&SecurityAuditSnapshot::reviewed_rls_remediation_sql(
+        &before.tables[0],
+    ));
+    run(&SecurityAuditSnapshot::reviewed_grant_sql(grant));
+    let after = audit();
+    run(&clean);
+    assert_eq!(after.tables, before.tables);
+    assert_eq!(after.grants, before.grants);
+}
+
+#[test]
+fn a_local_sort_gives_the_order_of_the_server() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let done = fx.block_on(fx.session.execute(
+        "SELECT v FROM unnest('{0.5,NaN,0,-0.05,2,Infinity,0.05,-Infinity,-2,10,1e-7}'::float8[]) \
+         WITH ORDINALITY AS t(v, n) ORDER BY n;
+         SELECT v FROM unnest('{0.5,NaN,0,-0.05,2,Infinity,0.05,-Infinity,-2,10,1e-7}'::float8[]) \
+         AS t(v) ORDER BY v;",
+        100,
+        JobId(9304),
+    ));
+    let sets: Vec<_> = done
+        .statements
+        .iter()
+        .filter_map(|statement| statement.result_set.as_ref())
+        .collect();
+    let mut grid = ResultGridState::new();
+    grid.toggle_sort(0);
+    let sorted: Vec<_> = grid
+        .sort_rows(&(0..sets[0].rows.len()).collect::<Vec<_>>(), sets[0])
+        .into_iter()
+        .map(|row| sets[0].rows[row].clone())
+        .collect();
+    assert_eq!(sorted, sets[1].rows);
 }
 
 #[test]
@@ -6789,6 +6926,13 @@ fn postgres_listen_notify_and_maintenance_operations() {
         "expected notification on channel {channel}"
     );
     assert_eq!(matched.unwrap().payload, payload);
+
+    // Reading keeps them. Forgetting what was read keeps only what is new.
+    let held = fx.block_on(fx.session.notifications());
+    assert_eq!(held, fx.block_on(fx.session.notifications()));
+    fx.session.forget_notifications(held.received());
+    let left = fx.block_on(fx.session.notifications());
+    assert_eq!(left, ignatius::ops::TakenNotifications::default());
 
     // 4. Unlisten from channel
     let unlisten_res = fx.block_on(fx.session.unlisten_channel(channel));

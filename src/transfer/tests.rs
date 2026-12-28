@@ -448,6 +448,11 @@ fn the_client_tools_get_the_resolved_tls_policy() {
             ("PGCONNECT_TIMEOUT", "3")
         ])
     );
+    assert!(
+        variables("postgres://u:p@db.example/d?connect_timeout=0")
+            .contains(&("PGCONNECT_TIMEOUT".to_owned(), "0".to_owned())),
+        "no limit has its own spelling, not a very large number"
+    );
     assert_eq!(
         variables("postgres://u:p@127.0.0.1/d"),
         pairs(&[("PGSSLMODE", "prefer"), timeout])

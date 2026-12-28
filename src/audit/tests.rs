@@ -61,7 +61,7 @@ fn sample_snapshot() -> SecurityAuditSnapshot {
             table: "orders".to_owned(),
             grantee: "analyst_readonly".to_owned(),
             privileges: vec!["SELECT".to_owned()],
-            is_grantable: false,
+            grantable: Vec::new(),
         }],
         truncated: false,
     }
@@ -152,7 +152,7 @@ fn the_report_and_the_comments_of_reviewed_scripts_escape_every_server_text() {
         table: name("t"),
         grantee: name("grantee"),
         privileges: vec!["SELECT".to_owned()],
-        is_grantable: false,
+        grantable: Vec::new(),
     };
     assert_report_is_safe(|name| {
         SecurityAuditSnapshot {
@@ -216,4 +216,75 @@ fn the_row_security_script_quotes_every_role() {
     assert!(everyone.contains("TO PUBLIC\n"), "{everyone}");
     let role = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&policy(&["PUBLIC"]));
     assert!(role.contains("TO \"PUBLIC\"\n"), "{role}");
+}
+
+#[test]
+fn the_row_security_script_alters_a_policy_that_exists() {
+    let snapshot = sample_snapshot();
+    let table = snapshot
+        .tables
+        .iter()
+        .find(|table| !table.policies.is_empty())
+        .expect("a table with a policy");
+    let sql = SecurityAuditSnapshot::reviewed_rls_remediation_sql(table);
+    assert!(
+        sql.contains("ALTER POLICY \"orders_tenant_isolation\" ON \"public\".\"orders\"\n"),
+        "{sql}"
+    );
+    // CREATE POLICY would fail, because the name is taken.
+    assert!(!sql.contains("CREATE POLICY"), "{sql}");
+}
+
+#[test]
+fn the_starter_policy_says_that_it_restricts_nothing() {
+    let sql = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&sample_snapshot().tables[0]);
+    assert!(
+        sql.contains("-- Starter policy: it lets every role read and change every row"),
+        "{sql}"
+    );
+}
+
+#[test]
+fn only_the_privileges_that_have_the_grant_option_are_granted_with_it() {
+    let mut snapshot = sample_snapshot();
+    let grant = &mut snapshot.grants[0];
+    grant.privileges = vec!["INSERT".into(), "SELECT".into(), "UPDATE".into()];
+    grant.grantable = vec!["SELECT".into()];
+    let sql = SecurityAuditSnapshot::reviewed_grant_sql(&snapshot.grants[0]);
+    assert!(
+        sql.contains(
+            "GRANT INSERT, UPDATE ON TABLE \"public\".\"orders\" TO \"analyst_readonly\";\n\
+             GRANT SELECT ON TABLE \"public\".\"orders\" TO \"analyst_readonly\" WITH GRANT OPTION;\n"
+        ),
+        "{sql}"
+    );
+    let text = snapshot.render_text(Some(AuditSection::Grants), true);
+    assert!(
+        text.contains("SOME         INSERT, SELECT, UPDATE (may grant SELECT)"),
+        "{text}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&snapshot.render_json()).expect("JSON");
+    assert_eq!(json["grants"][0]["is_grantable"], true);
+    assert_eq!(
+        json["grants"][0]["grantable_privileges"],
+        serde_json::json!(["SELECT"])
+    );
+}
+
+#[test]
+fn a_role_whose_name_only_looks_like_public_gets_its_own_grant() {
+    let mut snapshot = sample_snapshot();
+    snapshot.grants[0].grantee = "Public".into();
+    let sql = SecurityAuditSnapshot::reviewed_grant_sql(&snapshot.grants[0]);
+    assert!(sql.contains(" TO \"Public\";"), "{sql}");
+}
+
+#[test]
+fn the_json_says_whether_the_audit_was_cut_short() {
+    let mut snapshot = sample_snapshot();
+    for cut in [false, true] {
+        snapshot.truncated = cut;
+        let json: serde_json::Value = serde_json::from_str(&snapshot.render_json()).expect("JSON");
+        assert_eq!(json["truncated"], cut);
+    }
 }

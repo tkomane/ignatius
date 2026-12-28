@@ -27,7 +27,7 @@ pub enum DiagramFormat {
     Unicode,
     /// Terminal cards using 7-bit ASCII (`+---+`) and relationship arrows (`-->`).
     Ascii,
-    /// Mermaid `erDiagram` markdown syntax (`||--o{`, `||--|{`, `||--||`).
+    /// Mermaid `erDiagram` markdown syntax (`||--o{`, `|o--o{`, `||--o|`).
     Mermaid,
     /// Graphviz `digraph` with HTML-like table record nodes and column ports.
     Dot,
@@ -499,11 +499,13 @@ impl SchemaGraph {
     fn render_mermaid(&self) -> String {
         let mut out = String::from("erDiagram\n");
         for edge in &self.edges {
+            // The referenced table is on the left. A key that may be NULL makes
+            // that side optional. No key makes a row on the right exist.
             let connector = match (edge.cardinality, edge.nullable) {
-                (Cardinality::OneToOne, true) => "||--o|",
-                (Cardinality::OneToOne, false) => "||--||",
-                (Cardinality::OneToMany, true) => "||--o{",
-                (Cardinality::OneToMany, false) => "||--|{",
+                (Cardinality::OneToOne, true) => "|o--o|",
+                (Cardinality::OneToOne, false) => "||--o|",
+                (Cardinality::OneToMany, true) => "|o--o{",
+                (Cardinality::OneToMany, false) => "||--o{",
             };
             let _ = writeln!(
                 out,

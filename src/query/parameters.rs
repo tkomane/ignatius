@@ -110,8 +110,14 @@ pub fn discover(sql: &str) -> Result<ParameterTemplate, ParameterError> {
     let mut names = Vec::new();
     let mut occurrences = Vec::new();
     let mut i = 0usize;
+    // How many `[` are open, and whether a number, `)` or `]` came last. In
+    // `a[1:n]` no value can follow the 1, so the colon belongs to the slice.
+    let mut brackets = 0usize;
+    let mut after_value = false;
 
     while i < bytes.len() {
+        let followed_value = after_value;
+        after_value = false;
         match bytes[i] {
             b'\'' => i = statements::skip_single_quoted(sql, i),
             b'"' => i = statements::skip_double_quoted(sql, i),
@@ -133,6 +139,7 @@ pub fn discover(sql: &str) -> Result<ParameterTemplate, ParameterError> {
                 // consumed by the branch above.
                 i += 1;
             }
+            b':' if brackets > 0 && followed_value => i += 1,
             b':' => {
                 let Some(&first) = bytes.get(i + 1) else {
                     i += 1;
@@ -163,7 +170,17 @@ pub fn discover(sql: &str) -> Result<ParameterTemplate, ParameterError> {
                 i = end;
             }
             byte if is_identifier_start(byte) => i = unquoted_identifier_end(bytes, i),
-            _ => i += 1,
+            byte => {
+                match byte {
+                    b'[' => brackets += 1,
+                    b']' => brackets = brackets.saturating_sub(1),
+                    _ => {}
+                }
+                after_value = byte.is_ascii_digit()
+                    || matches!(byte, b')' | b']')
+                    || (followed_value && byte.is_ascii_whitespace());
+                i += 1;
+            }
         }
     }
 
