@@ -430,3 +430,45 @@ fn an_identity_column_is_overridden_and_a_table_can_refer_to_itself() {
         );
     }
 }
+
+/// A foreign key may point at a unique column beside the primary key.
+#[test]
+fn a_foreign_key_gets_values_of_the_column_it_references() {
+    let parent = TableKey::new("public", "country");
+    let column = |name: &str, data_type: &str, is_pk: bool, fk: Option<(&TableKey, &str)>| {
+        ColumnGenerator::infer(name, data_type, is_pk, false, fk, None)
+    };
+    let table = |key: &TableKey, columns: Vec<ColumnGenerator>| TableGenerator {
+        key: key.clone(),
+        columns,
+        has_identity: false,
+    };
+    let tables = [
+        table(
+            &parent,
+            vec![
+                column("id", "integer", true, None),
+                column("code", "uuid", false, None),
+            ],
+        ),
+        table(
+            &TableKey::new("public", "city"),
+            vec![
+                column("country_code", "uuid", false, Some((&parent, "code"))),
+                column("country_id", "integer", false, Some((&parent, "id"))),
+            ],
+        ),
+    ];
+    let report = generate_fixtures(&tables, 5, 42);
+    let made = |index: usize| -> Vec<&String> {
+        report.tables[0]
+            .rows
+            .iter()
+            .map(|row| &row[index])
+            .collect()
+    };
+    for row in &report.tables[1].rows {
+        assert!(made(1).contains(&&row[0]), "{row:?}");
+        assert!(made(0).contains(&&row[1]), "{row:?}");
+    }
+}
