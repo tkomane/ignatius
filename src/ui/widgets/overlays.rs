@@ -1702,25 +1702,25 @@ fn allocate_column_widths(needed: &[usize], avail: usize) -> Vec<usize> {
     widths
 }
 
-/// How the chord guide divides its keys over the rows that a terminal has.
+/// Which rows of a text a screen has room for.
 ///
 /// Drawing and scrolling both ask here, so neither can count other rows than the
 /// other.
-pub(crate) struct ChordGuideRows {
-    columns: usize,
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct RowWindow {
     total: usize,
     visible: usize,
 }
 
-impl ChordGuideRows {
+impl RowWindow {
     /// The first row to show, which never leaves a gap at the end.
-    fn offset(&self, scroll: usize) -> usize {
+    fn offset(self, scroll: usize) -> usize {
         scroll.min(self.total.saturating_sub(self.visible))
     }
 
-    /// Where a key scrolls the guide to, or `None` when it has nothing to scroll
-    /// or the key does not scroll.
-    pub(crate) fn navigate(&self, scroll: usize, action: &crate::app::Action) -> Option<usize> {
+    /// Where a key scrolls to, or `None` when there is nothing to scroll or the
+    /// key does not scroll.
+    pub(crate) fn navigate(self, scroll: usize, action: &crate::app::Action) -> Option<usize> {
         use crate::app::Action;
         use crate::app::message::Direction;
 
@@ -1739,6 +1739,53 @@ impl ChordGuideRows {
         };
         Some(self.offset(to))
     }
+
+    /// Which rows are shown and how to see the rest, for a bottom border of
+    /// `width`. `None` when all of them are shown.
+    fn position(
+        self,
+        scroll: usize,
+        keys: &str,
+        more: &str,
+        width: usize,
+        presentation: &Presentation,
+    ) -> Option<Line<'static>> {
+        if self.total <= self.visible {
+            return None;
+        }
+        let offset = self.offset(scroll);
+        let position = format!(
+            " Rows {}-{} of {}",
+            offset + 1,
+            offset + self.visible,
+            self.total
+        );
+        let dash = if presentation.glyphs.is_ascii() {
+            "-"
+        } else {
+            "\u{00b7}"
+        };
+        let wordings = [
+            format!("{position} {dash} {keys} {more} "),
+            format!("{position} {dash} {keys} "),
+            format!("{position} "),
+        ];
+        // The rows are counted at every size. How to move is said where it fits.
+        let wording = wordings
+            .iter()
+            .find(|wording| display_width(wording) <= width)
+            .unwrap_or(&wordings[2]);
+        Some(Line::styled(
+            wording.clone(),
+            presentation.theme.style(Token::Focus),
+        ))
+    }
+}
+
+/// How the chord guide divides its keys over the rows that a terminal has.
+pub(crate) struct ChordGuideRows {
+    columns: usize,
+    pub(crate) window: RowWindow,
 }
 
 /// Fits the keys of the chord guide into `area`.
@@ -1763,8 +1810,10 @@ pub(crate) fn chord_guide_rows(
     let height = chord_guide_area(total, area.width, presentation, area).height;
     ChordGuideRows {
         columns,
-        total,
-        visible: total.min(usize::from(height.saturating_sub(2))),
+        window: RowWindow {
+            total,
+            visible: total.min(usize::from(height.saturating_sub(2))),
+        },
     }
 }
 
@@ -1855,7 +1904,7 @@ pub(crate) fn render_chords(
         }
     };
 
-    let chord_area = chord_guide_area(guide.total, max_width, presentation, area);
+    let chord_area = chord_guide_area(guide.window.total, max_width, presentation, area);
     if chord_area.width < 4 || chord_area.height < 3 {
         return;
     }
@@ -1864,10 +1913,10 @@ pub(crate) fn render_chords(
     let inner_width = usize::from(chord_area.width.saturating_sub(2));
     let avail_col_width = inner_width.saturating_sub(divider_width * cols.saturating_sub(1));
     let col_widths = allocate_column_widths(&col_needed, avail_col_width);
-    let offset = guide.offset(scroll);
+    let offset = guide.window.offset(scroll);
 
-    let mut lines = Vec::with_capacity(guide.visible);
-    for i in offset..offset + guide.visible {
+    let mut lines = Vec::with_capacity(guide.window.visible);
+    for i in offset..offset + guide.window.visible {
         let mut spans = Vec::new();
         for (col_idx, col) in columns.iter().enumerate() {
             if col_idx > 0 {
@@ -1897,26 +1946,14 @@ pub(crate) fn render_chords(
     }
 
     let mut block = overlay_block_line(title_line, presentation);
-    if guide.visible < guide.total {
-        let position = format!(
-            " Rows {}-{} of {}",
-            offset + 1,
-            offset + guide.visible,
-            guide.total
-        );
-        let dash = if unicode { "\u{00b7}" } else { "-" };
-        let keys = keymap.scroll_keys();
-        let wordings = [
-            format!("{position} {dash} {keys} for more keys "),
-            format!("{position} {dash} {keys} "),
-            format!("{position} "),
-        ];
-        // The rows are counted at every size. How to move is said where it fits.
-        let wording = wordings
-            .iter()
-            .find(|wording| display_width(wording) <= inner_width)
-            .unwrap_or(&wordings[2]);
-        block = block.title_bottom(Line::styled(wording.clone(), theme.style(Token::Focus)));
+    if let Some(position) = guide.window.position(
+        scroll,
+        &keymap.scroll_keys(),
+        "for more keys",
+        inner_width,
+        presentation,
+    ) {
+        block = block.title_bottom(position);
     }
 
     Paragraph::new(lines).block(block).render(chord_area, buf);
@@ -3034,61 +3071,28 @@ pub(crate) fn render_schema_diff(
     );
 
     // Render tab bar
-    let tab_spans = vec![
-        Span::styled(
-            if state.active_tab == crate::app::model::SchemaDiffTab::DiffTree {
-                " [1] Schema Diff "
-            } else {
-                "  1  Schema Diff "
-            },
-            if state.active_tab == crate::app::model::SchemaDiffTab::DiffTree {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(
-            if presentation.glyphs.is_ascii() {
-                " | "
-            } else {
-                " \u{2502} "
-            },
-            theme.style(Token::Border),
-        ),
-        Span::styled(
-            if state.active_tab == crate::app::model::SchemaDiffTab::TableDesigner {
-                " [2] Table Designer "
-            } else {
-                "  2  Table Designer "
-            },
-            if state.active_tab == crate::app::model::SchemaDiffTab::TableDesigner {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(
-            if presentation.glyphs.is_ascii() {
-                " | "
-            } else {
-                " \u{2502} "
-            },
-            theme.style(Token::Border),
-        ),
-        Span::styled(
-            if state.active_tab == crate::app::model::SchemaDiffTab::MigrationSql {
-                " [3] Migration SQL "
-            } else {
-                "  3  Migration SQL "
-            },
-            if state.active_tab == crate::app::model::SchemaDiffTab::MigrationSql {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-    ];
-    Paragraph::new(Line::from(tab_spans)).render(tab_area, buf);
+    let tabs = numbered_tabs(
+        [
+            (
+                state.active_tab == crate::app::model::SchemaDiffTab::DiffTree,
+                "Schema Diff",
+                "Diff",
+            ),
+            (
+                state.active_tab == crate::app::model::SchemaDiffTab::TableDesigner,
+                "Table Designer",
+                "Designer",
+            ),
+            (
+                state.active_tab == crate::app::model::SchemaDiffTab::MigrationSql,
+                "Migration SQL",
+                "SQL",
+            ),
+        ],
+        tab_area.width,
+        presentation,
+    );
+    Paragraph::new(tabs).render(tab_area, buf);
 
     let visible_rows = usize::from(body_area.height);
 
@@ -3363,46 +3367,32 @@ pub(crate) fn render_import_wizard(
         chunks[3].height,
     );
 
-    let step_spans = vec![
-        Span::styled(" Step: ", theme.style(Token::Muted)),
-        Span::styled(
-            if state.step == crate::app::model::ImportWizardStep::SourceFile {
-                " [1] Source File "
-            } else {
-                "  1  Source File "
-            },
-            if state.step == crate::app::model::ImportWizardStep::SourceFile {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(
-            if state.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                " [2] Column Mapping "
-            } else {
-                "  2  Column Mapping "
-            },
-            if state.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-        Span::styled(
-            if state.step == crate::app::model::ImportWizardStep::Execute {
-                " [3] Review & Run "
-            } else {
-                "  3  Review & Run "
-            },
-            if state.step == crate::app::model::ImportWizardStep::Execute {
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD)
-            } else {
-                theme.style(Token::Muted)
-            },
-        ),
-    ];
-    Paragraph::new(Line::from(step_spans)).render(step_area, buf);
+    let mut steps = Line::styled(" Step: ", theme.style(Token::Muted));
+    let tabs = numbered_tabs(
+        [
+            (
+                state.step == crate::app::model::ImportWizardStep::SourceFile,
+                "Source File",
+                "File",
+            ),
+            (
+                state.step == crate::app::model::ImportWizardStep::ColumnMapping,
+                "Column Mapping",
+                "Columns",
+            ),
+            (
+                state.step == crate::app::model::ImportWizardStep::Execute,
+                "Review & Run",
+                "Run",
+            ),
+        ],
+        step_area
+            .width
+            .saturating_sub(u16::try_from(steps.width()).unwrap_or(u16::MAX)),
+        presentation,
+    );
+    steps.extend(tabs);
+    Paragraph::new(steps).render(step_area, buf);
 
     let visible_rows = usize::from(body_area.height);
 
@@ -4419,13 +4409,15 @@ pub(crate) fn render_routine_runner(
 /// Renders the Maintenance Operations & Pub/Sub Monitor overlay (`033-listen-notify-and-maintenance-ops`).
 ///
 /// `production` is the connection's classification. The guard line states what
-/// the next run will do, so it is derived here and never stored.
+/// the next run will do, so it is derived here and never stored. `window` is set
+/// to the rows of the runner tab that fit, which only drawing them can tell.
 pub(crate) fn render_maintenance_ops(
     state: &crate::app::model::MaintenanceOpsState,
     production: bool,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
+    window: &mut RowWindow,
 ) {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(88) / 100)
@@ -4557,9 +4549,9 @@ pub(crate) fn render_maintenance_ops(
         crate::app::model::MaintenanceOpsStep::PubSub => {
             let mut lines = Vec::new();
             let channel_str = if state.channels.is_empty() {
-                "(none - press [l] to listen)".to_owned()
+                "none".to_owned()
             } else {
-                state.channels.join(", ")
+                sanitize_for_display(&state.channels.join(", "))
             };
             lines.push(Line::from(vec![
                 Span::styled("Active Channels: ", theme.style(Token::Muted)),
@@ -4588,7 +4580,7 @@ pub(crate) fn render_maintenance_ops(
                     theme.style(Token::Muted),
                 ),
                 Span::styled(
-                    state.notifications.len().to_string(),
+                    state.notifications.received().to_string(),
                     theme.style(Token::Info),
                 ),
             ]));
@@ -4596,68 +4588,82 @@ pub(crate) fn render_maintenance_ops(
                 hairline_rule(presentation).repeat(usize::from(body_area.width)),
                 theme.style(Token::Border),
             )));
+            let kept = &state.notifications.events;
+            if state.notifications.dropped > 0 {
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "Showing the newest {}. {} older ones were dropped.",
+                        kept.len(),
+                        state.notifications.dropped
+                    ),
+                    theme.style(Token::Warning),
+                )));
+            }
 
-            if state.notifications.is_empty() {
+            // The text above the list wraps. The list has the rows that are left,
+            // so the selected one is always on the screen.
+            let mut list = Vec::new();
+            let head_rows = if kept.is_empty() {
                 lines.push(Line::from(Span::styled(
                     "No notifications received yet. Press [l] to LISTEN on target channel, [n] to NOTIFY, [r] to poll.",
                     theme.style(Token::Muted),
                 )));
+                body_area.height
             } else {
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("{:<20}", "RECEIVED"),
-                        theme.style(Token::Muted).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        format!("{:<16}", "CHANNEL"),
-                        theme.style(Token::Muted).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        format!("{:<8}", "PID"),
-                        theme.style(Token::Muted).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        "PAYLOAD",
-                        theme.style(Token::Muted).add_modifier(Modifier::BOLD),
-                    ),
-                ]));
-
-                let skip = if state.selected_idx >= visible_rows.saturating_sub(4) {
-                    state
-                        .selected_idx
-                        .saturating_sub(visible_rows.saturating_sub(5))
-                } else {
-                    0
+                let unicode = !presentation.glyphs.is_ascii();
+                // Two cells mark the selected row, and one parts it from the next.
+                let columns = |received: &str, channel: &str, pid: &str| {
+                    [(received, 24), (channel, 15), (pid, 7)]
+                        .map(|(text, width)| {
+                            pad_to_width(&truncate_to_width(text, width, unicode), width + 1)
+                        })
+                        .concat()
                 };
+                let row = |mark: &str, cells: String, payload: &str| {
+                    truncate_to_width(
+                        &format!("{mark}{cells}{payload}"),
+                        usize::from(body_area.width),
+                        unicode,
+                    )
+                };
+                lines.push(Line::from(Span::styled(
+                    row("  ", columns("RECEIVED", "CHANNEL", "PID"), "PAYLOAD"),
+                    theme.style(Token::Muted).add_modifier(Modifier::BOLD),
+                )));
 
-                for (idx, n) in state
-                    .notifications
-                    .iter()
-                    .enumerate()
-                    .skip(skip)
-                    .take(visible_rows.saturating_sub(3))
-                {
-                    let is_sel = idx == state.selected_idx;
-                    let style = if is_sel {
-                        theme.style(Token::Focus).add_modifier(Modifier::BOLD)
+                let selected = state.selected_idx.min(kept.len() - 1);
+                let head_rows = super::untrimmed_row_count(&lines, body_area.width)
+                    .min(body_area.height.saturating_sub(1));
+                let room = usize::from(body_area.height - head_rows);
+                let first = first_row_with_selection(selected, room);
+                for (idx, n) in kept.iter().enumerate().skip(first).take(room) {
+                    let (mark, style) = if idx == selected {
+                        (
+                            selected_row(presentation),
+                            theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                        )
                     } else {
-                        theme.style(Token::Text)
+                        ("  ", theme.style(Token::Text))
                     };
-
-                    let prefix = if is_sel {
-                        selected_row(presentation)
-                    } else {
-                        "  "
-                    };
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("{}{:<18}", prefix, n.timestamp), style),
-                        Span::styled(format!("{:<16}", sanitize_for_display(&n.channel)), style),
-                        Span::styled(format!("{:<8}", n.sender_pid), style),
-                        Span::styled(sanitize_for_display(&n.payload), style),
-                    ]));
+                    let cells = columns(
+                        &n.timestamp,
+                        &sanitize_for_display(&n.channel),
+                        &n.sender_pid.to_string(),
+                    );
+                    list.push(Line::from(Span::styled(
+                        row(mark, cells, &sanitize_for_display(&n.payload)),
+                        style,
+                    )));
                 }
-            }
-            Paragraph::new(lines).render(body_area, buf);
+                head_rows
+            };
+            let [head_area, list_area] =
+                Layout::vertical([Constraint::Length(head_rows), Constraint::Min(0)])
+                    .areas(body_area);
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .render(head_area, buf);
+            Paragraph::new(list).render(list_area, buf);
         }
         crate::app::model::MaintenanceOpsStep::Maintain => {
             let mut lines = Vec::new();
@@ -4804,8 +4810,6 @@ pub(crate) fn render_maintenance_ops(
                 for (number, notice) in (1..).zip(&res.notices) {
                     // VERBOSE reports several lines in one notice.
                     for (index, line) in notice.lines().enumerate() {
-                        // Those past the last row are cut, so the number says
-                        // that there are more.
                         let label = if index > 0 {
                             "          ".to_owned()
                         } else if total == 1 {
@@ -4827,9 +4831,25 @@ pub(crate) fn render_maintenance_ops(
             }
             // Wrapped, so a long name is never cut before the part that tells
             // two tables apart.
+            *window = RowWindow {
+                total: super::untrimmed_row_count(&lines, body_area.width).into(),
+                visible: visible_rows,
+            };
+            let first = u16::try_from(window.offset(state.scroll_y)).unwrap_or(u16::MAX);
             Paragraph::new(lines)
                 .wrap(Wrap { trim: false })
+                .scroll((first, 0))
                 .render(body_area, buf);
+            if let Some(position) = window.position(
+                state.scroll_y,
+                &format!("{} PgUp/PgDn", arrow_keys(presentation)),
+                "for more",
+                usize::from(inner.width),
+                presentation,
+            ) {
+                let border = Rect::new(inner.x, inner.bottom(), inner.width, 1);
+                Paragraph::new(position).render(border, buf);
+            }
         }
         crate::app::model::MaintenanceOpsStep::Progress => {
             let mut lines = Vec::new();
@@ -4870,13 +4890,11 @@ pub(crate) fn render_maintenance_ops(
                     theme.style(Token::Muted),
                 )));
             } else {
-                for (idx, entry) in state
-                    .progress
-                    .iter()
-                    .enumerate()
-                    .take(visible_rows.saturating_sub(2))
-                {
-                    let is_sel = idx == state.selected_idx;
+                let selected = state.selected_idx.min(state.progress.len() - 1);
+                let room = visible_rows.saturating_sub(lines.len()).max(1);
+                let first = first_row_with_selection(selected, room);
+                for (idx, entry) in state.progress.iter().enumerate().skip(first).take(room) {
+                    let is_sel = idx == selected;
                     let style = if is_sel {
                         theme.style(Token::Focus).add_modifier(Modifier::BOLD)
                     } else {
@@ -5475,13 +5493,14 @@ pub(crate) fn render_index_advisor(
     );
     render_capsule_bar(capsules, capsule_area, buf);
 
-    let redundant_tab = format!(" [1] Redundant ({redundant_cnt}) ");
-    let bloat_tab = format!(" [2] B-Tree Bloat ({bloated_cnt}) ");
-    let fk_tab = format!(" [3] Unindexed Foreign Keys ({unindexed_cnt}) ");
     render_overlay_tabs(
-        &[&redundant_tab, &bloat_tab, &fk_tab],
+        &[
+            OverlayTab::counted("Redundant", "Redundant", redundant_cnt),
+            OverlayTab::counted("B-Tree Bloat", "Bloat", bloated_cnt),
+            OverlayTab::counted("Unindexed Foreign Keys", "Foreign Keys", unindexed_cnt),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -5950,18 +5969,22 @@ pub(crate) fn render_wal_observability(
     );
     render_capsule_bar(capsules, capsule_area, buf);
 
-    let xid_tab = format!(
-        " [2] Transactions & XID Freeze ({}) ",
-        report_opt.map_or(0, |r| r.databases.len())
-    );
-    let standby_tab = format!(
-        " [3] Replication & Standbys ({}) ",
-        crate::telemetry::known(standby_cnt)
-    );
     render_overlay_tabs(
-        &[" [1] Checkpoints & WAL ", &xid_tab, &standby_tab],
+        &[
+            OverlayTab::new("Checkpoints & WAL", "WAL"),
+            OverlayTab::counted(
+                "Transactions & XID Freeze",
+                "XID Freeze",
+                report_opt.map_or(0, |r| r.databases.len()),
+            ),
+            OverlayTab::counted(
+                "Replication & Standbys",
+                "Standbys",
+                crate::telemetry::known(standby_cnt),
+            ),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -6722,12 +6745,14 @@ pub(crate) fn render_connection_pool(
     );
     render_capsule_bar(capsules, capsule_area, buf);
 
-    let tab_1 = format!(" [1] Pool Allocations & Queues ({pools_cnt}) ");
-    let tab_3 = format!(" [3] Client Wait Forensics ({wait_label}) ");
     render_overlay_tabs(
-        &[&tab_1, " [2] Server Connections & Saturation ", &tab_3],
+        &[
+            OverlayTab::counted("Pool Allocations & Queues", "Pools", pools_cnt),
+            OverlayTab::new("Server Connections & Saturation", "Servers"),
+            OverlayTab::counted("Client Wait Forensics", "Waiting", wait_label),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -7238,12 +7263,13 @@ pub(crate) fn render_data_masking(
     );
     render_capsule_bar(capsules, capsule_area, buf);
 
-    let tab_1 = format!(" [1] Sensitive Columns & Rules ({candidates_cnt}) ");
-    let tab_2 = format!(" [2] Generated Masked Views SQL ({policies_cnt}) ");
     render_overlay_tabs(
-        &[&tab_1, &tab_2],
+        &[
+            OverlayTab::counted("Sensitive Columns & Rules", "Rules", candidates_cnt),
+            OverlayTab::counted("Generated Masked Views SQL", "Views SQL", policies_cnt),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -7494,12 +7520,13 @@ pub(crate) fn render_data_sync(
         .sync_report
         .as_ref()
         .map_or(0, |r| r.table_progress.len());
-    let tab_1 = format!(" [1] Dependency Graph & Sync Plan ({tables_cnt}) ");
-    let tab_2 = format!(" [2] Live Transfer Telemetry ({report_tables_cnt}) ");
     render_overlay_tabs(
-        &[&tab_1, &tab_2],
+        &[
+            OverlayTab::counted("Dependency Graph & Sync Plan", "Plan", tables_cnt),
+            OverlayTab::counted("Live Transfer Telemetry", "Telemetry", report_tables_cnt),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -7804,12 +7831,13 @@ pub(crate) fn render_synthetic_seed(
     render_capsule_bar(capsules, capsule_area, buf);
 
     let preview_cnt = state.report.as_ref().map_or(0, |r| r.tables.len());
-    let tab_1 = format!(" [1] Table Generator Strategies ({tables_cnt}) ");
-    let tab_2 = format!(" [2] Generated Fixture Preview ({preview_cnt}) ");
     render_overlay_tabs(
-        &[&tab_1, &tab_2],
+        &[
+            OverlayTab::counted("Table Generator Strategies", "Strategies", tables_cnt),
+            OverlayTab::counted("Generated Fixture Preview", "Preview", preview_cnt),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -8940,13 +8968,14 @@ fn render_logical_replication_frame(
     );
     render_capsule_bar(capsules, capsule_area, buf);
 
-    let tab_1 = format!(" [1] Slots ({slots_cnt}) ");
-    let tab_2 = format!(" [2] Publications ({pubs_cnt}) ");
-    let tab_3 = format!(" [3] Subscriptions ({subs_cnt}) ");
     render_overlay_tabs(
-        &[&tab_1, &tab_2, &tab_3],
+        &[
+            OverlayTab::counted("Slots", "Slots", slots_cnt),
+            OverlayTab::counted("Publications", "Pubs", pubs_cnt),
+            OverlayTab::counted("Subscriptions", "Subs", subs_cnt),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -9435,47 +9464,31 @@ fn render_cluster_config_frame(
     );
     render_capsule_bar(capsules, capsule_area, buf);
 
-    let tab_labels = [
-        format!(" [1] Settings ({}) ", settings_rows.len()),
-        format!(" [2] HBA Auth ({}) ", hba_rows.len()),
-        format!(" [3] Extensions ({}) ", ext_rows.len()),
-        format!(" [4] Tablespaces ({}) ", ts_rows.len()),
-        format!(" [5] FDWs ({}) ", fdw_rows.len()),
-    ];
-    let mut tab_spans = Vec::new();
-    for (idx, label) in tab_labels.iter().enumerate() {
-        if idx > 0 {
-            tab_spans.push(Span::styled(" ", theme.style(Token::Border)));
-        }
-        let style = if idx == state.active_tab {
-            theme.active_tab(Token::Focus)
-        } else {
-            theme.style(Token::Text)
-        };
-        tab_spans.push(Span::styled(label.clone(), style));
+    // The key row names `m`, so only a filter that hides rows needs a badge.
+    let mut badges = Vec::new();
+    if state.modified_only {
+        badges.push(("[Modified-only: ON]".to_owned(), Token::Warning));
     }
-    tab_spans.push(Span::raw("  "));
-    let modified_badge = if state.modified_only {
-        " [m] Modified-only: ON "
-    } else {
-        " [m] Modified-only: OFF "
-    };
-    tab_spans.push(Span::styled(
-        modified_badge,
-        if state.modified_only {
-            theme.recessed_pill(Token::Warning)
-        } else {
-            theme.recessed_pill(Token::Text)
-        },
-    ));
     if !state.filter_text.is_empty() {
-        tab_spans.push(Span::raw("  "));
-        tab_spans.push(Span::styled(
-            format!(" [Filter: {}] ", sanitize_for_display(&state.filter_text)),
-            theme.recessed_pill(Token::Info),
+        badges.push((
+            format!("[Filter: {}]", sanitize_for_display(&state.filter_text)),
+            Token::Info,
         ));
     }
-    Paragraph::new(Line::from(tab_spans)).render(tab_area, buf);
+    render_overlay_tabs(
+        &[
+            OverlayTab::counted("Settings", "Settings", settings_rows.len()),
+            OverlayTab::counted("HBA Auth", "HBA", hba_rows.len()),
+            OverlayTab::counted("Extensions", "Ext", ext_rows.len()),
+            OverlayTab::counted("Tablespaces", "Spaces", ts_rows.len()),
+            OverlayTab::counted("FDWs", "FDWs", fdw_rows.len()),
+        ],
+        state.active_tab,
+        &badges,
+        presentation,
+        tab_area,
+        buf,
+    );
 
     let body_width = usize::from(body_area.width);
     let body_rows = usize::from(body_area.height).saturating_sub(1);
@@ -10436,12 +10449,12 @@ fn render_plan_diff_frame(
     };
     render_overlay_tabs(
         &[
-            " [1] Summary & Diff ",
-            " [2] Nodes ",
-            " [3] Buffers / WAL / Settings ",
+            OverlayTab::new("Summary & Diff", "Diff"),
+            OverlayTab::new("Nodes", "Nodes"),
+            OverlayTab::new("Buffers / WAL / Settings", "Buffers"),
         ],
         state.active_tab,
-        Some((mode_label.to_owned(), mode_token)),
+        &[(mode_label.to_owned(), mode_token)],
         presentation,
         tab_area,
         buf,
@@ -11150,11 +11163,11 @@ fn render_result_analytics_frame(
 
     render_overlay_tabs(
         &[
-            " [1] Column Profiles & Sparklines ",
-            " [2] Top Values & Detail ",
+            OverlayTab::new("Column Profiles & Sparklines", "Profiles"),
+            OverlayTab::new("Top Values & Detail", "Values"),
         ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -11586,35 +11599,98 @@ fn render_capsule_bar(capsules: Vec<Span<'static>>, area: Rect, buf: &mut Buffer
     Paragraph::new(Line::from(fitted)).render(area, buf);
 }
 
+/// One tab of a report screen. The row that draws it puts the number before it.
+struct OverlayTab<'a> {
+    label: &'a str,
+    /// Stands in where the row is too narrow for every whole label.
+    short: &'a str,
+    count: Option<String>,
+}
+
+impl<'a> OverlayTab<'a> {
+    const fn new(label: &'a str, short: &'a str) -> Self {
+        Self {
+            label,
+            short,
+            count: None,
+        }
+    }
+
+    fn counted(label: &'a str, short: &'a str, count: impl std::fmt::Display) -> Self {
+        Self {
+            count: Some(count.to_string()),
+            ..Self::new(label, short)
+        }
+    }
+}
+
+/// Draws the tabs of a report screen and the badges after them in one row, with
+/// the longest labels that leave every tab and badge whole. A row too narrow even
+/// for the open label and the badges loses the end of the last badge.
 fn render_overlay_tabs(
-    labels: &[&str],
+    tabs: &[OverlayTab<'_>],
     active_tab: usize,
-    trailing: Option<(String, Token)>,
+    badges: &[(String, Token)],
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
 ) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Names {
+        Whole,
+        Short,
+        OpenOnly,
+    }
+
     let theme = &presentation.theme;
-    let mut tab_spans = Vec::new();
-    for (idx, label) in labels.iter().enumerate() {
-        if idx > 0 {
-            tab_spans.push(Span::styled(" | ", theme.style(Token::Border)));
+    let row = |names: Names, pad: &str, bar: &'static str| {
+        let mut row = Line::default();
+        for (idx, tab) in tabs.iter().enumerate() {
+            if idx > 0 {
+                row.push_span(Span::styled(bar, theme.style(Token::Border)));
+            }
+            let open = idx == active_tab;
+            let mut text = format!("{pad}[{}]", idx + 1);
+            if open || names != Names::OpenOnly {
+                let label = if names == Names::Whole {
+                    tab.label
+                } else {
+                    tab.short
+                };
+                text.push(' ');
+                text.push_str(label);
+                if let Some(count) = &tab.count {
+                    text.push_str(&format!(" ({count})"));
+                }
+            }
+            text.push_str(pad);
+            let style = if open {
+                theme.active_tab(Token::Focus)
+            } else {
+                theme.style(Token::Text)
+            };
+            row.push_span(Span::styled(text, style));
         }
-        let style = if idx == active_tab {
-            theme.active_tab(Token::Focus)
-        } else {
-            theme.style(Token::Text)
-        };
-        tab_spans.push(Span::styled((*label).to_owned(), style));
-    }
-    if let Some((badge, token)) = trailing {
-        tab_spans.push(Span::raw("  "));
-        tab_spans.push(Span::styled(
-            format!(" {badge} "),
-            theme.recessed_pill(token),
-        ));
-    }
-    Paragraph::new(Line::from(tab_spans)).render(area, buf);
+        for (badge, token) in badges {
+            row.push_span(Span::raw(if pad.is_empty() { " " } else { "  " }));
+            row.push_span(Span::styled(
+                format!("{pad}{badge}{pad}"),
+                theme.recessed_pill(*token),
+            ));
+        }
+        row
+    };
+    let fitting = [
+        (Names::Whole, " ", " | "),
+        (Names::Short, " ", " | "),
+        (Names::Short, "", " | "),
+        (Names::Short, "", "|"),
+    ]
+    .into_iter()
+    .map(|(names, pad, bar)| row(names, pad, bar))
+    .find(|row| row.width() <= usize::from(area.width))
+    .unwrap_or_else(|| row(Names::OpenOnly, "", "|"));
+    Paragraph::new(fitting).render(area, buf);
 }
 
 /// The tabs of a screen in one row of `width`, with the longest labels that
@@ -12007,9 +12083,12 @@ fn render_query_bench_frame(
     render_capsule_bar(capsules, capsule_area, buf);
 
     render_overlay_tabs(
-        &[" [1] Summary & A/B Compare ", " [2] Latency Samples "],
+        &[
+            OverlayTab::new("Summary & A/B Compare", "Compare"),
+            OverlayTab::new("Latency Samples", "Samples"),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -12715,9 +12794,12 @@ fn render_schema_snapshot_frame(
         ("[BASELINE: NONE]".to_owned(), Token::Muted)
     };
     render_overlay_tabs(
-        &[" [1] Overview & Drift ", " [2] Catalog Tables "],
+        &[
+            OverlayTab::new("Overview & Drift", "Drift"),
+            OverlayTab::new("Catalog Tables", "Tables"),
+        ],
         state.active_tab,
-        Some(baseline_badge),
+        &[baseline_badge],
         presentation,
         tab_area,
         buf,
@@ -13253,9 +13335,12 @@ fn render_sql_runbook_frame(
     render_capsule_bar(capsules, capsule_area, buf);
 
     render_overlay_tabs(
-        &[" [1] Notebook Cells ", " [2] Safety Dry-Run Plan "],
+        &[
+            OverlayTab::new("Notebook Cells", "Cells"),
+            OverlayTab::new("Safety Dry-Run Plan", "Dry Run"),
+        ],
         state.active_tab,
-        None,
+        &[],
         presentation,
         tab_area,
         buf,
@@ -13724,14 +13809,14 @@ fn render_result_diff_frame(
     };
     render_overlay_tabs(
         &[
-            " [1] All ",
-            " [2] Diffs ",
-            " [3] Added ",
-            " [4] Removed ",
-            " [5] Changed ",
+            OverlayTab::new("All", "All"),
+            OverlayTab::new("Diffs", "Diffs"),
+            OverlayTab::new("Added", "Added"),
+            OverlayTab::new("Removed", "Removed"),
+            OverlayTab::new("Changed", "Changed"),
         ],
         active_filter_tab,
-        Some((key_badge, Token::Info)),
+        &[(key_badge, Token::Info)],
         presentation,
         tab_area,
         buf,

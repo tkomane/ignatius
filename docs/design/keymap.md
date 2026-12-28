@@ -309,7 +309,7 @@ a review before a locking operation on production, and real-time progress teleme
 `pg_stat_progress_vacuum`, `pg_stat_progress_cluster`, and `pg_stat_progress_create_index`.
 Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between Pub/Sub Monitor (`1`), Maintenance Runner (`2`), and Live Progress Telemetry (`3`).
-- `Up` / `Down` or `k` / `j` navigates notification stream records or active telemetry rows.
+- `Up` / `Down` or `k` / `j` navigates notification stream records or active telemetry rows. In the Maintenance Runner they scroll, as `PageUp`, `PageDown`, `Home` and `End` do. When rows are hidden, the bottom border says which are shown, such as `Rows 1-13 of 640`.
 - `t` opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
 - `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
@@ -319,7 +319,8 @@ Inside the overlay:
 - `Ctrl+C` asks PostgreSQL to cancel the running maintenance command. Maintenance runs on the query connection, so the overlay stays open until the server answers. Live Progress Telemetry still refreshes meanwhile.
 - The `Time Limits` line shows the `statement_timeout` and `lock_timeout` that PostgreSQL reports for the query connection, and `transaction_timeout` when it is set. They are read each time the tab is opened.
 - `e` loads the generated maintenance SQL into the SQL editor buffer as an undoable edit (`Ctrl+Z`).
-- `c` clears the notification buffer.
+- `r` on the Pub/Sub Monitor shows all that the connection still holds, each notification once. It holds the newest 500, and the screen says how many older ones were dropped.
+- `c` clears the notifications that the screen has read. One that arrived since is shown.
 - `Esc` closes the overlay without side effects, once no maintenance command is running.
 The scriptable `ignatius listen`, `ignatius notify`, and `ignatius maintain` CLI subcommands provide non-interactive parity.
 
