@@ -12,6 +12,10 @@ use std::io::{BufRead, IsTerminal, StdinLock};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// How long a complete statement waits for a Ctrl+C that was typed before it.
+/// Hearing of a signal takes far less, and nobody notices this.
+const SIGNAL_LAG: std::time::Duration = std::time::Duration::from_millis(10);
+
 /// What the wait for a line ended with.
 #[derive(Debug)]
 pub(super) enum Typed {
@@ -95,6 +99,21 @@ impl Lines {
         };
         if !heard {
             std::future::pending::<()>().await;
+        }
+    }
+
+    /// Whether Ctrl+C was pressed at a terminal just before the last line, or after it.
+    ///
+    /// The terminal sends the signal before the line, but this side can hear of
+    /// it after the line. A connection that stalls delivers Ctrl+C, a semicolon
+    /// and Enter at once, and the statement that Ctrl+C dropped would run.
+    pub(super) async fn interrupted_before_sending(&mut self) -> bool {
+        match self {
+            Self::Terminal(terminal) => {
+                let heard = tokio::time::timeout(SIGNAL_LAG, terminal.interrupts.recv()).await;
+                matches!(heard, Ok(Some(())))
+            }
+            Self::Stream(_) => false,
         }
     }
 

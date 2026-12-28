@@ -624,8 +624,8 @@ pub fn run(
             }
         };
 
-        if input.take_interrupt() {
-            // Pressed after the last line and before anything was sent.
+        if runtime.block_on(input.interrupted_before_sending()) {
+            // Pressed around the last line, and nothing was sent yet.
             writeln!(err, "\nCancelled. Nothing was sent.").ok();
             continue;
         }
