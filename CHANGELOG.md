@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: Paging through a table with inheritance children, in `ignatius browse` and the data browser, could miss rows when the table and a child hold the same key. The cursor of such a table now also has `tableoid` and `ctid`. **A script that passes only the key to `browse --after`** gets exit `2` when several rows have that key: pass every value of `next_cursor`. Other tables are read as before.
+- Fixed: `ddl`, `diff`, `docs`, `snapshot`, `partition status`, `restore-drill`, `fleet` and the object views could end with "could not open relation with OID" when another session dropped an object at that moment. They now read the catalogue again and leave the object out. Real damage to the catalogue is still reported.
 - Improved: `ignatius listen` writes each notification when it arrives, to the terminal, a pipe or the `--output` file. Before, it showed nothing until the wait ended.
 - Fixed: `ignatius listen` kept only the newest 500 notifications and did not say that it dropped older ones. It now writes all of them. When the program that reads the output is too slow and more than 10000 are waiting, it says how many are missing and exits `9`.
 - Fixed: `listen`, `profile-routine`, `profile-queries`, `index-advisor`, `wal-stats`, `pool-stats`, `mask-rules`, `maintain`, `restore-drill`, `bench` and the other commands that write a report noticed an `--output` path that cannot be written only at the end, and lost the result. They now refuse it with exit `2` before they connect.

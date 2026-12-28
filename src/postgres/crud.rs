@@ -7,8 +7,8 @@
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::crud::{
-    BrowsePage, BrowseRequest, KeysetCursor, PageDirection, SortAnchor, build_keyset_browse_sql,
-    cursor_for_row,
+    BrowsePage, BrowseRequest, KeyReach, KeysetCursor, PageDirection, ROW_ADDRESS, SortAnchor,
+    build_browse_sql, cursor_for_row_of,
 };
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::postgres::error::from_query_error;
@@ -57,6 +57,34 @@ SELECT EXISTS (
       AND a.attname = 'ctid'
       AND a.attnum < 0
 ) AS has_ctid
+"#;
+
+/// Whether a relation has inheritance children, and whether one of them allows NULL
+/// in a key column. The children of a partitioned table do not count: its primary
+/// key spans them all.
+const KEY_REACH_SQL: &str = r#"
+WITH RECURSIVE child AS (
+    SELECT i.inhrelid AS oid
+    FROM pg_catalog.pg_inherits i
+    JOIN pg_catalog.pg_class c ON c.oid = i.inhparent
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = $1
+      AND c.relname = $2
+      AND c.relkind <> 'p'
+    UNION
+    SELECT i.inhrelid
+    FROM pg_catalog.pg_inherits i
+    JOIN child ON i.inhparent = child.oid
+)
+SELECT EXISTS (SELECT 1 FROM child) AS shared,
+       EXISTS (
+           SELECT 1
+           FROM child
+           JOIN pg_catalog.pg_attribute a ON a.attrelid = child.oid
+           WHERE a.attname = ANY($3::text[])
+             AND a.attnum > 0
+             AND NOT a.attnotnull
+       ) AS nullable
 "#;
 
 /// Which of these columns the session prints in a way that does not lead back to
@@ -183,6 +211,98 @@ async fn relation_has_ctid(client: &Client, schema: &str, table: &str) -> Result
         .map_err(|err| from_query_error(&err, 1))
 }
 
+/// How many rows one primary key of this relation can name.
+async fn key_reach(client: &Client, req: &BrowseRequest) -> Result<KeyReach, Diagnostic> {
+    if req.pk_columns.is_empty() {
+        return Ok(KeyReach::OneRow);
+    }
+    let row = client
+        .query_one(KEY_REACH_SQL, &[&req.schema, &req.table, &req.pk_columns])
+        .await
+        .map_err(|err| from_query_error(&err, 1))?;
+    Ok(match (row.get("shared"), row.get("nullable")) {
+        (false, _) => KeyReach::OneRow,
+        (true, false) => KeyReach::Shared,
+        (true, true) => KeyReach::SharedOrNull,
+    })
+}
+
+/// The condition that finds the row a cursor names.
+fn row_condition(cursor: &KeysetCursor) -> String {
+    cursor
+        .pk_columns
+        .iter()
+        .zip(&cursor.pk_values)
+        .map(|(column, value)| {
+            let column = quote_identifier(column);
+            value.as_deref().map_or_else(
+                || format!("{column} IS NULL"),
+                |value| {
+                    format!(
+                        "{column} = {}",
+                        crate::query::identifiers::quote_literal(value)
+                    )
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+/// Completes a cursor that holds only the key, as `browse --after` can give it, on a
+/// relation where several rows can share that key. Refuses when they do.
+async fn find_row_address(
+    client: &Client,
+    req: &mut BrowseRequest,
+    reach: KeyReach,
+) -> Result<(), Diagnostic> {
+    let Some(cursor) = &mut req.cursor else {
+        return Ok(());
+    };
+    if reach == KeyReach::OneRow
+        || cursor.pk_columns != req.pk_columns
+        || cursor.pk_values.len() != req.pk_columns.len()
+    {
+        return Ok(());
+    }
+    let sql = format!(
+        "SELECT tableoid, ctid FROM {}.{} WHERE {} LIMIT 2;",
+        quote_identifier(&req.schema),
+        quote_identifier(&req.table),
+        row_condition(cursor),
+    );
+    let messages = client
+        .simple_query(&sql)
+        .await
+        .map_err(|err| from_query_error(&err, 1))?;
+    let rows: Vec<_> = messages
+        .iter()
+        .filter_map(|message| match message {
+            SimpleQueryMessage::Row(row) => Some([0, 1].map(|at| row.get(at).map(str::to_owned))),
+            _ => None,
+        })
+        .collect();
+    let address = match rows.as_slice() {
+        // No row has this key, so every address lies between its neighbours.
+        [] => ["0", "(0,0)"].map(|value| Some(value.to_owned())),
+        [address] => address.clone(),
+        _ => {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "several rows have the key to continue from",
+                "paging through a table with inheritance children",
+            )
+            .likely_cause("the table and its children each hold a row with this key")
+            .next_action(
+                "pass every value of the cursor that the page printed: the key, tableoid and ctid",
+            ));
+        }
+    };
+    cursor.pk_columns = reach.row_columns(&req.pk_columns);
+    cursor.pk_values.extend(address);
+    Ok(())
+}
+
 /// Refuses to continue from a value that was rounded on its way to the client,
 /// because the next page would then skip or repeat rows.
 async fn refuse_inexact_cursor(client: &Client, req: &BrowseRequest) -> Result<(), Diagnostic> {
@@ -217,28 +337,16 @@ async fn read_missing_sort_value(
     let Some(cursor) = &mut req.cursor else {
         return Ok(());
     };
-    if cursor.sort.is_some() || cursor.pk_values.len() != req.pk_columns.len() {
+    if cursor.sort.is_some() || cursor.pk_values.len() != cursor.pk_columns.len() {
         // A wrong number of values is refused with its own words below.
         return Ok(());
     }
-    let key = req
-        .pk_columns
-        .iter()
-        .zip(&cursor.pk_values)
-        .map(|(column, value)| {
-            let value = value.as_deref().map_or_else(
-                || "NULL".to_owned(),
-                crate::query::identifiers::quote_literal,
-            );
-            format!("{} = {value}", quote_identifier(column))
-        })
-        .collect::<Vec<_>>()
-        .join(" AND ");
     let sql = format!(
-        "SELECT {} FROM {}.{} WHERE {key} LIMIT 1;",
+        "SELECT {} FROM {}.{} WHERE {} LIMIT 1;",
         quote_identifier(&sort),
         quote_identifier(&req.schema),
         quote_identifier(&req.table),
+        row_condition(cursor),
     );
     let messages = client
         .simple_query(&sql)
@@ -282,12 +390,14 @@ pub async fn browse_table_page(
     if effective_req.pk_columns.is_empty() {
         effective_req.has_ctid = relation_has_ctid(client, &req.schema, &req.table).await?;
     }
+    let reach = key_reach(client, &effective_req).await?;
     if effective_req.cursor.is_some() {
         refuse_inexact_cursor(client, &effective_req).await?;
+        find_row_address(client, &mut effective_req, reach).await?;
         read_missing_sort_value(client, &mut effective_req).await?;
     }
 
-    let sql = build_keyset_browse_sql(&effective_req)?;
+    let sql = build_browse_sql(&effective_req, reach)?;
     let page_size = effective_req.effective_page_size();
     let reverse_rows = effective_req.needs_row_reversal();
 
@@ -331,7 +441,7 @@ pub async fn browse_table_page(
         }
     }
 
-    let columns = result_columns.unwrap_or_else(|| effective_req.columns.clone());
+    let mut columns = result_columns.unwrap_or_else(|| effective_req.columns.clone());
     let fetched_extra = raw_text_rows.len() > page_size;
     raw_text_rows.truncate(page_size);
     raw_cell_rows.truncate(page_size);
@@ -355,7 +465,7 @@ pub async fn browse_table_page(
     let next_cursor = if has_more {
         raw_text_rows
             .last()
-            .and_then(|row| cursor_for_row(&effective_req, &columns, row))
+            .and_then(|row| cursor_for_row_of(&effective_req, reach, &columns, row))
     } else {
         None
     };
@@ -363,10 +473,18 @@ pub async fn browse_table_page(
     let prev_cursor = if has_prev {
         raw_text_rows
             .first()
-            .and_then(|row| cursor_for_row(&effective_req, &columns, row))
+            .and_then(|row| cursor_for_row_of(&effective_req, reach, &columns, row))
     } else {
         None
     };
+
+    // The address of a row is for the cursor. It is not a column of the table.
+    if reach != KeyReach::OneRow {
+        let shown = columns.len().saturating_sub(ROW_ADDRESS.len());
+        columns.truncate(shown);
+        raw_text_rows.iter_mut().for_each(|row| row.truncate(shown));
+        raw_cell_rows.iter_mut().for_each(|row| row.truncate(shown));
+    }
 
     let mut result_set = ResultSet::new(columns.clone(), page_size);
     // The simple query returns text only; a separate prepare names the types.
@@ -376,6 +494,7 @@ pub async fn browse_table_page(
             statement
                 .columns()
                 .iter()
+                .take(columns.len())
                 .map(|column| Some(column.type_().name().to_owned()))
                 .collect(),
         );

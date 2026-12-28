@@ -9,6 +9,7 @@ pub mod crud;
 mod dbdoc;
 mod ddl;
 pub mod drill;
+mod dropped;
 pub mod error;
 mod fleet;
 pub mod growth;

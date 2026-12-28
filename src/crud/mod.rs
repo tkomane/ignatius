@@ -37,6 +37,37 @@ const TABLE_COL_MAX_WIDTH: usize = 32;
 /// Why there is no next page although more rows exist.
 pub const NO_KEY_TO_PAGE_BY: &str = "paging needs a primary key";
 
+/// The system columns that tell two rows with the same key apart: the table that
+/// holds the row, and its place in it.
+pub const ROW_ADDRESS: [&str; 2] = ["tableoid", "ctid"];
+
+/// How many rows of a relation one primary key can name.
+///
+/// A primary key covers one table. Reading an inheritance parent also reads its
+/// children, and they can hold the same key again, or even no key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyReach {
+    /// One row. This includes a partitioned table, whose key spans its partitions.
+    #[default]
+    OneRow,
+    /// Several rows, in the parent and its children.
+    Shared,
+    /// The same, and a child also allows NULL in a key column.
+    SharedOrNull,
+}
+
+impl KeyReach {
+    /// The columns that name one row: the key, and the row's address if it needs one.
+    #[must_use]
+    pub fn row_columns(self, pk_columns: &[String]) -> Vec<String> {
+        let mut columns = pk_columns.to_vec();
+        if self != Self::OneRow {
+            columns.extend(ROW_ADDRESS.map(str::to_owned));
+        }
+        columns
+    }
+}
+
 /// Sort direction for keyset-paginated table browsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -123,7 +154,8 @@ pub struct SortAnchor {
 /// Row position anchor used for keyset pagination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeysetCursor {
-    /// Primary-key column names in key order.
+    /// Primary-key column names in key order. On an inheritance parent
+    /// [`ROW_ADDRESS`] follows them, because the key alone can name several rows.
     pub pk_columns: Vec<String>,
     /// Primary-key values serialized in PostgreSQL text format (`None` for NULL).
     pub pk_values: Vec<Option<String>>,
@@ -214,6 +246,14 @@ impl BrowseRequest {
 /// Requests `LIMIT (clamped_page_size + 1)` rows so callers can determine
 /// `has_more` without running a separate `COUNT(*)`.
 pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic> {
+    build_browse_sql(req, KeyReach::OneRow)
+}
+
+/// The same for a relation whose key can name several rows.
+///
+/// Then [`ROW_ADDRESS`] completes the order and the cursor, and follows the
+/// requested columns in the result.
+pub fn build_browse_sql(req: &BrowseRequest, reach: KeyReach) -> Result<String, Diagnostic> {
     validate_identifier(&req.schema, "schema name")?;
     validate_identifier(&req.table, "table name")?;
 
@@ -266,7 +306,7 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
             )
             .next_action("provide primary key columns or browse without a cursor"));
         }
-        if cursor.pk_columns != req.pk_columns {
+        if cursor.pk_columns != reach.row_columns(&req.pk_columns) {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "keyset cursor columns do not match table primary key columns",
@@ -286,31 +326,17 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
         // A sort column inside the key leads the ORDER BY, so it leads here too.
         let mut key: Vec<_> = cursor.pk_columns.iter().zip(&cursor.pk_values).collect();
         key.sort_by_key(|(col, _)| req.sort_column.as_ref() != Some(*col));
-        let mut quoted_cols = Vec::with_capacity(key.len());
-        let mut quoted_vals = Vec::with_capacity(key.len());
-        for (col, opt_val) in key {
-            validate_identifier(col, "cursor primary key column")?;
-            let Some(val) = opt_val else {
-                return Err(Diagnostic::new(
-                    DiagnosticKind::Usage,
-                    format!("keyset cursor value for primary key column '{col}' cannot be NULL"),
-                    "building keyset browse query",
-                )
-                .next_action("supply non-null primary key values in the cursor"));
-            };
-            quoted_cols.push(quote_identifier(col));
-            quoted_vals.push(quote_literal(val)?);
-        }
-
-        let keyset_expr = if quoted_cols.len() == 1 {
-            format!("{} {cmp_op} {}", quoted_cols[0], quoted_vals[0])
+        // Comparing whole rows can use the index of the key, but never finds a NULL.
+        let stepwise = if reach == KeyReach::SharedOrNull {
+            key.len() - ROW_ADDRESS.len()
         } else {
-            format!(
-                "({}) {cmp_op} ({})",
-                quoted_cols.join(", "),
-                quoted_vals.join(", ")
-            )
+            0
         };
+        let mut keyset_expr = row_follows(&key[stepwise..], cmp_op)?;
+        for (col, value) in key[..stepwise].iter().rev() {
+            keyset_expr =
+                sorted_keyset_predicate(col, value.as_deref(), effective_order, &keyset_expr)?;
+        }
         where_clauses.push(match req.sort_outside_key() {
             None => keyset_expr,
             Some(sort_col) => {
@@ -333,7 +359,7 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
         });
     }
 
-    let select_list = if req.columns.is_empty() {
+    let mut select_list = if req.columns.is_empty() {
         "*".to_owned()
     } else {
         req.columns
@@ -343,6 +369,13 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
             .join(", ")
     };
 
+    let shared = reach != KeyReach::OneRow;
+    if shared {
+        for column in ROW_ADDRESS {
+            let _ = write!(select_list, ", {column}");
+        }
+    }
+
     let mut order_terms = Vec::new();
     if let Some(sort_col) = &req.sort_column {
         order_terms.push(format!("{} {order_kw}", quote_identifier(sort_col)));
@@ -351,6 +384,9 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
         if req.sort_column.as_deref() != Some(pk.as_str()) {
             order_terms.push(format!("{} {order_kw}", quote_identifier(pk)));
         }
+    }
+    if shared {
+        order_terms.extend(ROW_ADDRESS.map(|column| format!("{column} {order_kw}")));
     }
     if req.pk_columns.is_empty() && req.has_ctid {
         order_terms.push(format!("ctid {order_kw}"));
@@ -394,6 +430,30 @@ pub fn build_keyset_browse_sql(req: &BrowseRequest) -> Result<String, Diagnostic
     Ok(sql)
 }
 
+/// Which rows follow the cursor's row in the order of these columns.
+fn row_follows(key: &[(&String, &Option<String>)], cmp_op: &str) -> Result<String, Diagnostic> {
+    let mut columns = Vec::with_capacity(key.len());
+    let mut values = Vec::with_capacity(key.len());
+    for (col, value) in key {
+        validate_identifier(col, "cursor primary key column")?;
+        let Some(value) = value else {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("keyset cursor value for primary key column '{col}' cannot be NULL"),
+                "building keyset browse query",
+            )
+            .next_action("supply non-null primary key values in the cursor"));
+        };
+        columns.push(quote_identifier(col));
+        values.push(quote_literal(value)?);
+    }
+    Ok(if columns.len() == 1 {
+        format!("{} {cmp_op} {}", columns[0], values[0])
+    } else {
+        format!("({}) {cmp_op} ({})", columns.join(", "), values.join(", "))
+    })
+}
+
 /// Which rows follow the cursor's row when the sort column leads the order.
 ///
 /// PostgreSQL puts NULL last in ascending order and first in descending order.
@@ -428,7 +488,32 @@ pub fn cursor_for_row(
     columns: &[String],
     row: &[Option<String>],
 ) -> Option<KeysetCursor> {
-    let mut cursor = extract_cursor_from_row(columns, &req.pk_columns, row)?;
+    cursor_for_row_of(req, KeyReach::OneRow, columns, row)
+}
+
+/// The same for a relation whose key can name several rows. `columns` and `row`
+/// then hold [`ROW_ADDRESS`] too.
+#[must_use]
+pub fn cursor_for_row_of(
+    req: &BrowseRequest,
+    reach: KeyReach,
+    columns: &[String],
+    row: &[Option<String>],
+) -> Option<KeysetCursor> {
+    let names = reach.row_columns(&req.pk_columns);
+    let mut cursor = if reach == KeyReach::SharedOrNull && !req.pk_columns.is_empty() {
+        let value = |name| row.get(columns.iter().position(|column| column == name)?);
+        KeysetCursor {
+            pk_values: names
+                .iter()
+                .map(|name| value(name).cloned())
+                .collect::<Option<_>>()?,
+            pk_columns: names,
+            sort: None,
+        }
+    } else {
+        extract_cursor_from_row(columns, &names, row)?
+    };
     if let Some(sort) = req.sort_outside_key() {
         let index = columns.iter().position(|column| column == sort)?;
         cursor.sort = Some(SortAnchor {

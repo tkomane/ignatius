@@ -15,6 +15,7 @@
 
 use crate::connection::{ConnectionTarget, Endpoint, Host, SslMode, TargetSessionAttrs};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
+use crate::postgres::dropped::read_past_drops;
 use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
@@ -1221,7 +1222,7 @@ impl Session {
     pub async fn schemas(
         &self,
     ) -> Result<Vec<crate::postgres::metadata::SchemaSummary>, Diagnostic> {
-        crate::postgres::metadata::schemas(&self.client).await
+        read_past_drops(|| crate::postgres::metadata::schemas(&self.client)).await
     }
 
     /// Objects of one kind inside one schema.
@@ -1230,7 +1231,7 @@ impl Session {
         schema: &str,
         kind: crate::postgres::metadata::ObjectKind,
     ) -> Result<Vec<crate::postgres::metadata::ObjectSummary>, Diagnostic> {
-        crate::postgres::metadata::objects(&self.client, schema, kind).await
+        read_past_drops(|| crate::postgres::metadata::objects(&self.client, schema, kind)).await
     }
 
     /// Columns of a relation.
@@ -1239,7 +1240,7 @@ impl Session {
         schema: &str,
         relation: &str,
     ) -> Result<Vec<crate::postgres::metadata::ColumnInfo>, Diagnostic> {
-        crate::postgres::metadata::columns(&self.client, schema, relation).await
+        read_past_drops(|| crate::postgres::metadata::columns(&self.client, schema, relation)).await
     }
 
     /// Resolves a result source and reads the live facts required for a cell update.
@@ -1374,7 +1375,7 @@ impl Session {
         schema: Option<&str>,
     ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
         self.refuse_in_open_transaction("the diagram").await?;
-        crate::postgres::metadata::schema_graph(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::schema_graph(&self.client, schema)).await
     }
 
     /// Generates a deterministic DDL bundle for a single object or an entire schema.
@@ -1383,11 +1384,9 @@ impl Session {
         schema: &str,
         object: Option<&str>,
     ) -> Result<crate::ddl::DdlBundle, Diagnostic> {
-        self.read_catalogue(
-            "the DDL script",
-            "generating DDL",
-            crate::postgres::metadata::generate_ddl(&self.client, schema, object),
-        )
+        self.read_catalogue("the DDL script", "generating DDL", || {
+            crate::postgres::metadata::generate_ddl(&self.client, schema, object)
+        })
         .await
     }
 
@@ -1405,7 +1404,7 @@ impl Session {
     ) -> Result<crate::audit::SecurityAuditSnapshot, Diagnostic> {
         self.refuse_in_open_transaction("the security audit")
             .await?;
-        crate::postgres::metadata::security_audit(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::security_audit(&self.client, schema)).await
     }
 
     /// Reads the bounded retention and growth audit from catalog statistics.
@@ -1413,7 +1412,7 @@ impl Session {
         &self,
         options: &crate::growth::GrowthOptions,
     ) -> Result<crate::growth::GrowthSnapshot, Diagnostic> {
-        crate::postgres::growth::growth_snapshot(&self.client, options).await
+        read_past_drops(|| crate::postgres::growth::growth_snapshot(&self.client, options)).await
     }
 
     /// Reads the bounded partition tree for a schema.
@@ -1421,7 +1420,8 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::partition::PartitionSnapshot, Diagnostic> {
-        crate::postgres::partition::partition_snapshot(&self.client, schema).await
+        read_past_drops(|| crate::postgres::partition::partition_snapshot(&self.client, schema))
+            .await
     }
 
     /// Reads the bounded logical replication and slot safety overview.
@@ -1652,7 +1652,8 @@ impl Session {
         &self,
         schema: Option<&str>,
     ) -> Result<crate::snapshot::SchemaSnapshot, Diagnostic> {
-        crate::postgres::snapshot::capture_schema_snapshot(&self.client, schema).await
+        read_past_drops(|| crate::postgres::snapshot::capture_schema_snapshot(&self.client, schema))
+            .await
     }
 
     /// Reads the bounded read-only fleet observation through a fresh session.
@@ -1709,11 +1710,9 @@ impl Session {
         &self,
         schema: &str,
     ) -> Result<crate::migration::SchemaSnapshot, Diagnostic> {
-        self.read_catalogue(
-            "the schema comparison",
-            "comparing schemas",
-            crate::postgres::metadata::schema_snapshot(&self.client, schema, None),
-        )
+        self.read_catalogue("the schema comparison", "comparing schemas", || {
+            crate::postgres::metadata::schema_snapshot(&self.client, schema, None)
+        })
         .await
     }
 
@@ -1723,35 +1722,39 @@ impl Session {
         source_schema: &str,
         target_schema: &str,
     ) -> Result<crate::migration::SchemaDiff, Diagnostic> {
-        self.read_catalogue(
-            "the schema comparison",
-            "comparing schemas",
-            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema),
-        )
+        self.read_catalogue("the schema comparison", "comparing schemas", || {
+            crate::postgres::metadata::schema_diff(&self.client, source_schema, target_schema)
+        })
         .await
     }
 
     /// Runs catalogue reads in one read-only transaction of their own: they see
     /// one state of the catalogue, and the `search_path` they set ends with it.
-    async fn read_catalogue<T>(
+    async fn read_catalogue<T, F>(
         &self,
         what: &str,
         task: &str,
-        reads: impl Future<Output = Result<T, Diagnostic>>,
-    ) -> Result<T, Diagnostic> {
+        reads: impl Fn() -> F,
+    ) -> Result<T, Diagnostic>
+    where
+        F: Future<Output = Result<T, Diagnostic>>,
+    {
         let _gate = self.user_sql_gate.lock().await;
         self.require_autocommit(what, task, "catalogue query")
             .await?;
-        self.client
-            .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .await
-            .map_err(|error| from_query_error(&error, 1))?;
-        let result = reads.await;
-        self.client
-            .batch_execute("ROLLBACK")
-            .await
-            .map_err(|error| from_query_error(&error, 1))?;
-        result
+        read_past_drops(|| async {
+            self.client
+                .batch_execute("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                .await
+                .map_err(|error| from_query_error(&error, 1))?;
+            let result = reads().await;
+            self.client
+                .batch_execute("ROLLBACK")
+                .await
+                .map_err(|error| from_query_error(&error, 1))?;
+            result
+        })
+        .await
     }
 
     /// Reads live query execution statistics from pg_stat_statements.
@@ -1829,7 +1832,8 @@ impl Session {
     ) -> Result<crate::mask::MaskReport, Diagnostic> {
         self.refuse_in_open_transaction("the masking report")
             .await?;
-        crate::postgres::metadata::analyze_data_masking(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::analyze_data_masking(&self.client, schema))
+            .await
     }
 
     /// Discovers table dependencies (foreign keys) and constructs a topological graph.
@@ -1839,7 +1843,10 @@ impl Session {
     ) -> Result<crate::sync::DependencyGraph, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
         self.refuse_in_users_transaction("the sync plan").await?;
-        crate::postgres::metadata::discover_table_dependencies(&self.client, schema).await
+        read_past_drops(|| {
+            crate::postgres::metadata::discover_table_dependencies(&self.client, schema)
+        })
+        .await
     }
 
     /// Discovers exactly the tables that `schema` and `names` stand for, and
@@ -1860,7 +1867,7 @@ impl Session {
     ) -> Result<Vec<crate::seed::TableGenerator>, Diagnostic> {
         let _guard = self.user_sql_gate.lock().await;
         self.refuse_in_users_transaction("the seed plan").await?;
-        crate::postgres::metadata::analyze_seed_plan(&self.client, schema).await
+        read_past_drops(|| crate::postgres::metadata::analyze_seed_plan(&self.client, schema)).await
     }
 
     /// Makes a seed plan fit for a direct insert: refuses columns it has no
@@ -2372,7 +2379,10 @@ impl Session {
         routine_name: Option<&str>,
     ) -> Result<Vec<crate::routine::RoutineSignature>, Diagnostic> {
         self.refuse_in_open_transaction("the routine list").await?;
-        crate::postgres::metadata::discover_routines(&self.client, schema, routine_name).await
+        read_past_drops(|| {
+            crate::postgres::metadata::discover_routines(&self.client, schema, routine_name)
+        })
+        .await
     }
 
     /// Finds the one routine that `readings` of a typed name stand for.
@@ -3217,7 +3227,7 @@ impl Session {
         schema: &str,
         relation: &str,
     ) -> Result<Vec<crate::postgres::metadata::ObjectSummary>, Diagnostic> {
-        crate::postgres::metadata::indexes(&self.client, schema, relation).await
+        read_past_drops(|| crate::postgres::metadata::indexes(&self.client, schema, relation)).await
     }
 
     /// The definition of one object, as text.
@@ -3225,7 +3235,7 @@ impl Session {
         &self,
         object: &crate::postgres::metadata::ObjectSummary,
     ) -> Result<crate::postgres::metadata::Definition, Diagnostic> {
-        crate::postgres::metadata::definition(&self.client, object).await
+        read_past_drops(|| crate::postgres::metadata::definition(&self.client, object)).await
     }
 
     /// What an object depends on, and what depends on it.
@@ -3233,7 +3243,7 @@ impl Session {
         &self,
         object: &crate::postgres::metadata::ObjectSummary,
     ) -> Result<crate::postgres::metadata::Dependencies, Diagnostic> {
-        crate::postgres::metadata::dependencies(&self.client, object).await
+        read_past_drops(|| crate::postgres::metadata::dependencies(&self.client, object)).await
     }
 
     /// Reads one statement's structured PostgreSQL plan (payload-only compatibility).
@@ -3355,7 +3365,7 @@ impl Session {
     pub async fn extensions(
         &self,
     ) -> Result<Vec<crate::postgres::metadata::ObjectSummary>, Diagnostic> {
-        crate::postgres::metadata::extensions(&self.client).await
+        read_past_drops(|| crate::postgres::metadata::extensions(&self.client)).await
     }
 
     /// Reads ReadyForQuery using an empty Query on this backend.
