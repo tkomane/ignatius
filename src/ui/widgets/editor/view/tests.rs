@@ -217,3 +217,27 @@ fn hold_after_click_keeps_visible_offset_and_releases_offscreen_short_line() {
     // Zero capacity never holds.
     assert_eq!(Viewport::hold_after_click(&wide, 55, 0, 50), None);
 }
+
+#[test]
+fn qa_hold_after_click_handles_empty_line_and_wide_unit_at_right_edge_and_crlf() {
+    // Empty line while scrolled right releases the hold immediately.
+    assert_eq!(Viewport::hold_after_click("", 0, 30, 50), None);
+    // Single-column capacity never holds an offset past the caret.
+    assert_eq!(Viewport::hold_after_click("abcdef", 2, 1, 4), None);
+    // A line whose end lands exactly at old_offset (cell 50 == old_offset 50) keeps the hold.
+    let exact_edge = "e".repeat(50);
+    assert_eq!(
+        Viewport::hold_after_click(&exact_edge, 50, 30, 50),
+        Some(50)
+    );
+    // A 2-cell CJK character straddling the right edge (cells 79..81 in 50..80) advances follow to 51.
+    let right_wide = format!("{}界b", "a".repeat(79));
+    assert_eq!(Viewport::hold_after_click(&right_wide, 79, 30, 50), None);
+    assert_eq!(
+        Viewport::for_source_held(&right_wide, 79, 30, Some(50)).offset,
+        51
+    );
+    // Control byte inside line uses sanitized width consistently without panic.
+    let with_ctrl = format!("{}x\u{0007}yz", "a".repeat(52));
+    assert_eq!(Viewport::hold_after_click(&with_ctrl, 54, 30, 50), Some(50));
+}

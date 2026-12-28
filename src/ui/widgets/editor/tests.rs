@@ -2509,3 +2509,85 @@ fn typing_enter_and_arrows_after_click_scroll_normally_when_reaching_edge() {
     assert!(after_up.start < before_rows.start);
     assert!(after_up.contains(&(model.editor.position().0 - 1)));
 }
+
+#[test]
+fn qa_crlf_undo_redo_and_split_drag_keep_editor_viewport_valid() {
+    let text = (1..=40)
+        .map(|i| format!("SELECT {i}, '{}';\r\n", "x".repeat(90)))
+        .collect::<String>();
+    let mut model = editor_click_model(&text, (80, 24));
+    // Scroll down and right to the last line end.
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::MoveBufferEnd),
+    );
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Move(crate::app::Direction::Up)),
+    );
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::MoveLineEnd),
+    );
+    let rect = editor_text_rect(&model);
+    let before_rows = editor_visible_row_range(&model);
+    let before_col = editor_col_offset(&model);
+    assert!(before_rows.start > 0);
+    assert!(before_col > 0);
+
+    // Click inside visible CRLF text keeps viewport still.
+    editor_click(&mut model, rect.x + 2, rect.y + 1);
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), before_col);
+
+    // Edit, undo, redo all keep the caret inside the visible window.
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Insert('Z')),
+    );
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Undo),
+    );
+    let undo_rows = editor_visible_row_range(&model);
+    assert!(undo_rows.contains(&(model.editor.position().0 - 1)));
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Redo),
+    );
+    let redo_rows = editor_visible_row_range(&model);
+    assert!(redo_rows.contains(&(model.editor.position().0 - 1)));
+
+    // Shrinking the editor via vertical resize clears horizontal hold and keeps caret visible.
+    crate::app::update(&mut model, crate::app::Message::Resized(60, 20));
+    assert_eq!(model.editor.held_column, None);
+    let resized_rows = editor_visible_row_range(&model);
+    assert!(resized_rows.contains(&(model.editor.position().0 - 1)));
+
+    // Horizontal split drag that shortens editor height still keeps caret visible.
+    let geom = crate::ui::layout::pane_geometry(&model, Rect::new(0, 0, 60, 20));
+    if let Some(editor_pane) = geom.editor {
+        let border_y = editor_pane.bottom().saturating_sub(1);
+        let border_x = editor_pane.x + 2;
+        editor_mouse(
+            &mut model,
+            crate::app::message::MouseKind::Down(crate::app::message::MouseButton::Left),
+            border_x,
+            border_y,
+        );
+        editor_mouse(
+            &mut model,
+            crate::app::message::MouseKind::Drag(crate::app::message::MouseButton::Left),
+            border_x,
+            border_y.saturating_sub(3),
+        );
+        editor_mouse(
+            &mut model,
+            crate::app::message::MouseKind::Up(crate::app::message::MouseButton::Left),
+            border_x,
+            border_y.saturating_sub(3),
+        );
+        let dragged_rows = editor_visible_row_range(&model);
+        assert!(dragged_rows.contains(&(model.editor.position().0 - 1)));
+    }
+}
