@@ -5806,10 +5806,18 @@ impl Model {
         self.import_in_flight = None;
         if let Some(ops) = &mut self.maintenance_ops {
             ops.limits = None;
+            self.maintenance_limits_request = self.maintenance_limits_request.wrapping_add(1);
             if ops.run.take().is_some() {
+                self.maintenance_ops_request = self.maintenance_ops_request.wrapping_add(1);
                 ops.executing = false;
                 ops.status_message = Some(
                     "The connection ended during maintenance; its outcome is unknown.".to_owned(),
+                );
+            } else if ops.executing {
+                self.maintenance_ops_request = self.maintenance_ops_request.wrapping_add(1);
+                ops.executing = false;
+                ops.status_message = Some(
+                    "The connection ended before maintenance operations got an answer.".to_owned(),
                 );
             }
         }
