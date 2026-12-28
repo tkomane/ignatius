@@ -1306,6 +1306,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "--test notice_retention_contract",
         "--test sql_rewrite_server_contract",
         "--test qa_editor_rewrites_contract",
+        "--test qa_truthful_answers_contract",
         "--test plain_ctrl_c_contract",
         "--test qa_plain_ctrl_c_contract",
         "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
