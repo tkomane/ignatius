@@ -154,9 +154,9 @@ All 20 start together when a pull request to `main` opens, and again after every
 On 28 December 2026 a pull request waited about 17 minutes, which is how long the slowest
 check, macOS, usually took. The quickest was 10 minutes and the slowest 30.
 
-Green checks are not the end. A separate QA engineer, who did not write the change, adds
-tests that try to break it and has to sign it off. Someone else's pull request then waits
-for the owner, who decides.
+Green checks are not the end. A separate QA engineer, a person or an AI agent that did not
+write the change, adds tests that try to break it and has to sign it off. Someone else's
+pull request then waits for the owner, who decides.
 [Which checks GitHub enforces](verification.md#required-gates-before-merging)
 
 **From a fork** you get the same 20 jobs, with a token that can only read. On your first
@@ -199,8 +199,8 @@ at fault, for example because GitHub had no Mac, someone with write access has t
    silicon. Each is built three times: once to publish, and twice more to compare. Those two
    have to be equal byte for byte.
 5. **Try each archive** on its own system. The unpacked program has to report the right
-   version, commit and target. Then it is rolled back to a kept copy, and configuration and
-   history have to survive.
+   version, commit and target. Then a kept copy of the same program takes over again, as in a
+   rollback, and configuration and history have to survive.
 6. **Sign, apart from the project's code.** One job checks the files, a second signs exactly
    those, and a third confirms the result. Only the second can sign, and it runs nothing of
    the project.
@@ -217,7 +217,7 @@ The [release guide](release.md#steps) has the commands.
 
 | What could go wrong | What stops it |
 | --- | --- |
-| Someone changes an action or a container image that the pipeline uses | Each one is fixed to an exact commit or digest, and a test refuses anything else. Dependabot looks for updates every week and proposes one only seven days after it came out. It does not hold back a security fix |
+| Someone changes an action or a container image that the pipeline uses | Each one is fixed to an exact commit or digest, and a test refuses anything else. Dependabot looks for newer actions and crates every week and proposes one only seven days after it came out. It does not hold back a security fix. Images are renewed by hand |
 | A pull request asks for more rights than it should have | Its workflows can only read the source, apart from CodeQL, which may also file its findings. No workflow uses a stored secret, or a trigger that gives a stranger's code more rights |
 | A branch name or an input carries a command | Scripts receive such text as data and never as part of the script. A test holds this |
 | A test skips and looks like a pass | The PostgreSQL jobs read the output and fail, apart from a short list of known skips |
@@ -245,10 +245,10 @@ The [release guide](release.md#steps) has the commands.
   before it is signed, but not compiled there.
 - **Real terminals and screen readers are tried by hand,** and that is
   [not finished](../status.md#not-done).
-- **`0.1.0-rc.1` and `0.1.0-rc.2` are older than parts of this pipeline.** Their builds used
-  a shared cache, one job both checked and signed them, and their files are not locked. The
-  check at the top of this page works for both. No release has gone the new way yet, as of
-  28 December 2026.
+- **`0.1.0-rc.1` and `0.1.0-rc.2` are older than parts of this pipeline.** Their builds for
+  Linux and macOS used a shared cache, one job both checked and signed them, and their files
+  are not locked. The check at the top of this page works for both. No release has gone the
+  new way yet, as of 28 December 2026.
 
 ## Work on the pipeline
 
@@ -271,7 +271,7 @@ cargo xtask verify     # formatting, lints, documentation and the test suite
 cargo xtask security   # the rules below, and the scanners that you have
 ```
 
-The rules on this page are held by tests, so a workflow that breaks one is red. Start with
+Tests hold the rules for the workflows, so a workflow that breaks one is red. Start with
 [`tests/workflow_contract.rs`](../../tests/workflow_contract.rs). The files
 `tests/qa_*_contract.rs` hold the rules that came with a single change.
 
