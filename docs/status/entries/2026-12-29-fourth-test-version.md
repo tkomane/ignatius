@@ -15,8 +15,8 @@
   connection ([entry](2026-12-28-a-truthful-footer-and-calmer-reviews.md)) and less work for each
   key in a large buffer ([entry](2026-12-28-typing-in-a-large-buffer.md)).
 - **For scripts**: each line of that part of the notes was tried with the published
-  `0.1.0-rc.3` and this version, side by side on PostgreSQL 18.7. Only the cut of the pools,
-  waiting clients and foreign servers was not: there the new fields were seen, and `false`.
+  `0.1.0-rc.3` and this version, side by side on PostgreSQL 18.7, the cut lists with 52
+  databases, 51 pools, 55 waiting clients and 501 foreign servers.
 - **Known faults**: the notes list the 22 that can mislead someone about data or safety, or stop
   a common task. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc4). Each was looked for in
