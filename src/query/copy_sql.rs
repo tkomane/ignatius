@@ -1672,28 +1672,36 @@ pub fn build_column_values_cte(
     Ok((sql, count, truncated))
 }
 
-fn escape_markup(raw: &str, apos: &str) -> String {
-    let cleaned = crate::query::value::sanitize_for_display(raw);
-    let mut out = String::with_capacity(cleaned.len());
-    for ch in cleaned.chars() {
+/// Escapes text for markup. `line_break` and `tab` stand for themselves, since
+/// they are part of the value. Other control characters stay visible escapes:
+/// XML 1.0 has no notation for most of them.
+fn escape_markup(raw: &str, apos: &str, line_break: &str, tab: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str(apos),
-            other => out.push(other),
+            '\n' => out.push_str(line_break),
+            '\t' => out.push_str(tab),
+            '\r' => out.push_str("&#13;"),
+            other => out.push_str(&sanitize_for_display(other.encode_utf8(&mut [0; 4]))),
         }
     }
     out
 }
 
+/// A browser folds a bare line break, so it gets a `<br>`, as from `psql --html`.
 fn escape_html(raw: &str) -> String {
-    escape_markup(raw, "&#39;")
+    escape_markup(raw, "&#39;", "<br>\n", "\t")
 }
 
+/// Line breaks and tabs are references, because a parser changes a bare one in an
+/// attribute.
 fn escape_xml(raw: &str) -> String {
-    escape_markup(raw, "&apos;")
+    escape_markup(raw, "&apos;", "&#10;", "&#9;")
 }
 
 /// Formats visible retained result rows as an HTML `<table>` preserving `NULL`

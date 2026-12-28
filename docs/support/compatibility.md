@@ -2058,7 +2058,9 @@ ASCII separators when colour or Unicode styling is unavailable.
   `VALUES (...), (...)` tuple stream), `copy-table-toml` (bounded TOML 1.0
   `[[rows]]` array of tables commenting NULL fields as `# key = null`),
   `copy-table-xml` (bounded XML `<table>` document marking NULL cells as
-  `null="true"`), `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
+  `null="true"`). The XML forms write a line break or tab as a character reference, and
+  the HTML forms write a line break as `<br>`. Other control characters become a
+  visible escape such as `\x1B`. Also `copy-row-sql-values` (single-row escaped SQL `VALUES (...)`
   tuple), `copy-row-ascii` (single-row vertical ASCII `+---+` box table),
   `copy-row-psql-expanded` (single-row `psql \x` expanded record),
   `copy-row-copy-stdin` (single-row PostgreSQL `COPY ... FROM STDIN;` text block),
