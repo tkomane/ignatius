@@ -376,15 +376,17 @@ pub fn render_mermaid(document: &SchemaDocument) -> String {
         output.push_str("    }\n");
         for column in &relation.columns {
             if let Some(reference) = column.references.as_deref() {
-                let Some((table, referenced_column)) = split_reference(reference) else {
+                let Some((schema, table, referenced_column)) = split_reference(reference) else {
                     continue;
                 };
                 output.push_str(&format!(
-                    "    \"{}.{}\" }}o--|| \"{}.{}\" : \"{}\"\n",
-                    mermaid_label(&document.schema),
-                    mermaid_label(table),
+                    "    \"{}.{}\" }}o--{} \"{}.{}\" : \"{}\"\n",
                     mermaid_label(&document.schema),
                     mermaid_label(&relation.name),
+                    // A row whose column is NULL refers to no row.
+                    if column.nullable { "o|" } else { "||" },
+                    mermaid_label(schema),
+                    mermaid_label(table),
                     mermaid_label(&format!("{}.{}", column.name, referenced_column)),
                 ));
             }
@@ -419,10 +421,11 @@ fn mermaid_type(data_type: &str) -> String {
     }
 }
 
-fn split_reference(reference: &str) -> Option<(&str, &str)> {
+/// The schema, table and column of [`ColumnDocument::references`].
+fn split_reference(reference: &str) -> Option<(&str, &str, &str)> {
     let (relation, column) = reference.rsplit_once('.')?;
-    let table = relation.rsplit('.').next().unwrap_or(relation);
-    Some((table, column))
+    let (schema, table) = relation.rsplit_once('.')?;
+    Some((schema, table, column))
 }
 
 #[cfg(test)]

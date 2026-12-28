@@ -115,7 +115,14 @@ pub fn from_connect_error(err: &tokio_postgres::Error, target: &ConnectionTarget
     ))
     .technical("Host", target.host.display())
     .technical("Port", target.port.to_string())
-    .technical("Timeout", format!("{:?}", target.connect_timeout))
+    .technical(
+        "Timeout",
+        if target.connect_timeout == crate::connection::target::NO_CONNECT_LIMIT {
+            "none".to_owned()
+        } else {
+            format!("{:?}", target.connect_timeout)
+        },
+    )
 }
 
 /// Whether PostgreSQL ended the session with this error, as when it is shut down

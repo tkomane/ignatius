@@ -68,6 +68,9 @@ pub fn default_path() -> Option<PathBuf> {
 /// A malformed line is an error rather than something to skip: a service file is
 /// how a whole team reaches a database, and quietly ignoring half of it would
 /// send someone to the wrong server.
+///
+/// Where a service or a parameter is written twice, the first one counts, as in
+/// libpq. Otherwise `psql` and this client would reach different servers.
 pub fn load(path: &Path) -> Result<ServiceFile, Diagnostic> {
     let contents = std::fs::read_to_string(path).map_err(|err| {
         Diagnostic::new(
@@ -81,6 +84,7 @@ pub fn load(path: &Path) -> Result<ServiceFile, Diagnostic> {
 
     let mut services: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut current: Option<String> = None;
+    let mut repeated = false;
 
     for (index, raw) in contents.lines().enumerate() {
         let line = raw.trim();
@@ -89,6 +93,7 @@ pub fn load(path: &Path) -> Result<ServiceFile, Diagnostic> {
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             let name = name.trim().to_owned();
+            repeated = services.contains_key(&name);
             services.entry(name.clone()).or_default();
             current = Some(name);
             continue;
@@ -107,10 +112,13 @@ pub fn load(path: &Path) -> Result<ServiceFile, Diagnostic> {
                 "a parameter appears before any [service] heading",
             ));
         };
-        services
-            .entry(service.clone())
-            .or_default()
-            .insert(key.trim().to_ascii_lowercase(), value.trim().to_owned());
+        if !repeated {
+            services
+                .entry(service.clone())
+                .or_default()
+                .entry(key.trim().to_ascii_lowercase())
+                .or_insert_with(|| value.trim().to_owned());
+        }
     }
 
     Ok(ServiceFile {

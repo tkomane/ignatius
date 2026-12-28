@@ -297,21 +297,80 @@ fn text_sort_handles_case_and_short_rows_without_panicking() {
     );
 }
 
-#[test]
-fn decimal_parser_handles_signs_fractions_and_exponents() {
-    let values = ["-2", "-1.5", "0", ".5", "1e2", "1.00", "10"];
-    let mut keys: Vec<_> = values
-        .iter()
-        .filter_map(|value| DecimalKey::parse(value))
-        .collect();
-    keys.sort();
-    let rendered: Vec<(bool, String, i64)> = keys
+/// The first column of `set`, sorted ascending.
+fn sorted_ascending(set: &ResultSet) -> Vec<String> {
+    let mut state = ResultGridState::new();
+    state.toggle_sort(0);
+    let rows: Vec<usize> = (0..set.rows.len()).collect();
+    state
+        .sort_rows(&rows, set)
         .into_iter()
-        .map(|key| (key.negative, key.digits, key.scale))
-        .collect();
-    assert_eq!(rendered.len(), values.len());
-    assert!(DecimalKey::parse("NaN").is_none());
-    assert!(DecimalKey::parse("1e999999999999999999999").is_none());
+        .map(|row| set.rows[row][0].raw().unwrap_or("[null]").to_owned())
+        .collect()
+}
+
+#[test]
+fn sort_puts_a_fraction_below_one_above_zero_and_infinity_and_nan_where_the_server_does() {
+    let mut result = set(&[
+        &[Some("0.5")],
+        &[Some("NaN")],
+        &[Some("0")],
+        &[Some("-0.05")],
+        &[Some("Infinity")],
+        &[Some("0.05")],
+        &[Some("-Infinity")],
+        &[Some("-2")],
+        &[Some("2")],
+    ]);
+    result.set_column_types(vec![Some("numeric".into()), None]);
+    // What `SELECT v FROM t ORDER BY v` gives on PostgreSQL 14 and 18.
+    assert_eq!(
+        sorted_ascending(&result),
+        [
+            "-Infinity",
+            "-2",
+            "-0.05",
+            "0",
+            "0.05",
+            "0.5",
+            "2",
+            "Infinity",
+            "NaN"
+        ]
+    );
+}
+
+#[test]
+fn a_column_with_numbers_and_words_has_one_order_whatever_the_order_of_arrival() {
+    let values = ["10", "5a", "9", "Infinity", "", "apple", "2"];
+    let expected = ["", "2", "9", "10", "5a", "apple", "Infinity"];
+    for shift in 0..values.len() {
+        let mut result = ResultSet::new(vec!["v".into()], 20);
+        for index in 0..values.len() {
+            result.push(vec![Cell::Text(
+                values[(index + shift) % values.len()].into(),
+            )]);
+        }
+        result.set_column_types(vec![Some("text".into())]);
+        assert_eq!(sorted_ascending(&result), expected, "starting at {shift}");
+    }
+}
+
+#[test]
+fn sorting_many_numbers_and_words_does_not_panic() {
+    // The standard sort may panic when a comparison has no single order.
+    let mut result = ResultSet::new(vec!["v".into()], 5_000);
+    let mut seed = 7_u32;
+    for _ in 0..5_000 {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let number = (seed >> 16) % 500;
+        result.push(vec![Cell::Text(if seed & 0x8000 == 0 {
+            format!("{number}")
+        } else {
+            format!("{number}a")
+        })]);
+    }
+    assert_eq!(sorted_ascending(&result).len(), 5_000);
 }
 
 #[test]

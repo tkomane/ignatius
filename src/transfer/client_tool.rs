@@ -6,6 +6,7 @@
 //! environment and prefer is taken away. The child then reaches the server that
 //! was named, with the protection that was asked for, or it fails.
 
+use crate::connection::target::NO_CONNECT_LIMIT;
 use crate::connection::{ConnectionTarget, Host, SslMode, TargetSessionAttrs};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::quote_identifier;
@@ -100,7 +101,11 @@ impl ToolConnection {
         }
         set(
             "PGCONNECT_TIMEOUT",
-            target.connect_timeout.as_secs().to_string(),
+            if target.connect_timeout == NO_CONNECT_LIMIT {
+                "0".to_owned()
+            } else {
+                target.connect_timeout.as_secs().to_string()
+            },
         );
         if let Some(path) = per_host_passwords(target) {
             set("PGPASSFILE", path_text(path)?);

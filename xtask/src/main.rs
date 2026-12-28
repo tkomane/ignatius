@@ -653,21 +653,21 @@ fn install(args: &[&str]) -> Result<(), String> {
     };
 
     println!("Building a release binary...");
-    run(
-        "cargo",
-        &["build", "--release", "--package", "ignatius"],
-        &[],
-    )?;
-
-    let binary_name = if cfg!(windows) {
-        "ignatius.exe"
-    } else {
-        "ignatius"
-    };
-    let built = repo_root().join("target").join("release").join(binary_name);
-    if !built.exists() {
-        return Err(format!("expected a binary at {}", built.display()));
+    let build = Command::new("cargo")
+        .args(["build", "--release", "--package", "ignatius"])
+        .arg("--message-format=json-render-diagnostics")
+        .current_dir(repo_root())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|err| format!("could not start `cargo`: {err}"))?;
+    if !build.status.success() {
+        return Err(format!("the release build failed with {}", build.status));
     }
+    let built = built_binary(&String::from_utf8_lossy(&build.stdout))
+        .ok_or("the release build did not name the binary that it made")?;
+    let binary_name = built
+        .file_name()
+        .ok_or_else(|| format!("{} is not a binary", built.display()))?;
 
     std::fs::create_dir_all(&target_dir)
         .map_err(|err| format!("could not create {}: {err}", target_dir.display()))?;
@@ -687,6 +687,17 @@ fn install(args: &[&str]) -> Result<(), String> {
     }
     println!("\nRemove it again with:\n  rm {}", destination.display());
     Ok(())
+}
+
+/// The binary that Cargo says it made. Its place depends on the target directory
+/// and on the target, which the environment and Cargo's configuration can set.
+fn built_binary(messages: &str) -> Option<PathBuf> {
+    messages
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["reason"] == "compiler-artifact")
+        .filter(|message| message["target"]["name"] == "ignatius")
+        .find_map(|message| Some(PathBuf::from(message["executable"].as_str()?)))
 }
 
 /// Points git at the version-controlled hooks directory.

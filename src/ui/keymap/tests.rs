@@ -202,7 +202,16 @@ fn a_key_is_read_the_way_people_write_it() {
     }
 
     // And what it cannot read, it says it cannot read.
-    for text in ["", "ctrl+", "ctrl+r+t", "hyper+r", "f99", "notakey"] {
+    for text in [
+        "",
+        "ctrl+",
+        "ctrl+r+t",
+        "hyper+r",
+        "f99",
+        "notakey",
+        "shift+1",
+        "shift+space",
+    ] {
         assert!(parse_key(text).is_err(), "{text:?} should not parse");
     }
 }
@@ -1076,4 +1085,41 @@ fn keyed_upsert_typed_cte_and_create_table_exports_are_named_and_unbound() {
         );
         assert!(palette_reaches(&action), "{name}");
     }
+}
+
+/// A terminal sends Shift+R as a capital letter and Shift+Tab as its own code.
+#[test]
+fn a_binding_with_shift_answers_to_what_a_terminal_sends() {
+    let shift = KeyModifiers::SHIFT;
+    let alt = KeyModifiers::ALT;
+    for (spec, code, modifiers) in [
+        ("shift+r", KeyCode::Char('R'), shift),
+        ("shift+tab", KeyCode::BackTab, shift),
+        ("alt+shift+q", KeyCode::Char('Q'), alt | shift),
+        ("!", KeyCode::Char('!'), KeyModifiers::NONE),
+        ("!", KeyCode::Char('!'), shift),
+    ] {
+        let keys = configured(&[("run-buffer", KeySpec::One(spec.into()))]);
+        let keymap = Keymap::from_config(&keys).expect(spec);
+        assert_eq!(
+            keymap.resolve(&press(code, modifiers)),
+            Some(Action::RunBuffer),
+            "{spec}"
+        );
+        assert_ne!(
+            keymap.resolve(&press(KeyCode::Char('r'), KeyModifiers::NONE)),
+            Some(Action::RunBuffer)
+        );
+        assert_ne!(
+            keymap.resolve(&press(KeyCode::Tab, KeyModifiers::NONE)),
+            Some(Action::RunBuffer)
+        );
+    }
+    // A plain letter that is bound leaves its capital to the editor.
+    let keys = configured(&[("run-buffer", KeySpec::One("r".into()))]);
+    let keymap = Keymap::from_config(&keys).unwrap();
+    assert_eq!(
+        keymap.resolve(&press(KeyCode::Char('R'), shift)),
+        Some(Action::Insert('R'))
+    );
 }

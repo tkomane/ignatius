@@ -8,6 +8,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::result::{ResultRetention, ResultSet};
 use crate::query::value::{Cell, sanitize_for_display, truncate_to_width};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Read as _;
@@ -71,22 +72,7 @@ impl PinnedResult {
             return Err("Result data unavailable; cannot pin an unavailable result.".to_owned());
         }
 
-        let bounded_columns: Vec<String> =
-            set.columns.iter().take(MAX_DIFF_COLUMNS).cloned().collect();
-        let col_count = bounded_columns.len();
-        let bounded_types: Vec<Option<String>> =
-            set.column_types.iter().take(col_count).cloned().collect();
-
-        let mut captured =
-            ResultSet::with_column_types(bounded_columns, bounded_types, MAX_DIFF_ROWS);
-        let row_limit = set.rows.len().min(MAX_DIFF_ROWS);
-        for row in set.rows.iter().take(row_limit) {
-            let bounded_row: Vec<Cell> = row.iter().take(col_count).map(bound_cell).collect();
-            captured.rows.push(bounded_row);
-        }
-        captured.rows_seen = set.rows_seen;
-        captured.retention = set.retention;
-
+        let captured = bounded_copy(set);
         let truncated = set.is_truncated()
             || set.rows.len() > MAX_DIFF_ROWS
             || set.columns.len() > MAX_DIFF_COLUMNS;
@@ -612,6 +598,27 @@ impl ResultDiff {
     }
 }
 
+/// A copy of a result within the bounds of a diff. Both sides of a diff go
+/// through it, so that a bound never looks like a difference.
+fn bounded_copy(set: &ResultSet) -> ResultSet {
+    let columns: Vec<String> = set.columns.iter().take(MAX_DIFF_COLUMNS).cloned().collect();
+    let types: Vec<Option<String>> = set
+        .column_types
+        .iter()
+        .take(columns.len())
+        .cloned()
+        .collect();
+    let mut copy = ResultSet::with_column_types(columns, types, MAX_DIFF_ROWS);
+    for row in set.rows.iter().take(MAX_DIFF_ROWS) {
+        let cells = row.iter().take(copy.columns.len()).map(bound_cell);
+        let cells: Vec<Cell> = cells.collect();
+        copy.rows.push(cells);
+    }
+    copy.rows_seen = set.rows_seen;
+    copy.retention = set.retention;
+    copy
+}
+
 /// Computes a bounded A/B [`ResultDiff`] between a pinned baseline and a current [`ResultSet`].
 #[must_use]
 pub fn diff_results(
@@ -620,6 +627,10 @@ pub fn diff_results(
     key_column: Option<&str>,
 ) -> ResultDiff {
     let base_set = &baseline.result_set;
+    let current_truncated = current.is_truncated()
+        || current.rows.len() > MAX_DIFF_ROWS
+        || current.columns.len() > MAX_DIFF_COLUMNS;
+    let current = &bounded_copy(current);
     let schema_delta = compute_schema_delta(&base_set.columns, &current.columns);
     let display_columns = build_display_columns(&schema_delta);
 
@@ -825,7 +836,7 @@ pub fn diff_results(
         baseline_rows: base_rows.len(),
         current_rows: curr_rows.len(),
         baseline_truncated: baseline.truncated || base_set.rows.len() > MAX_DIFF_ROWS,
-        current_truncated: current.is_truncated() || current.rows.len() > MAX_DIFF_ROWS,
+        current_truncated,
         entries_truncated,
     }
 }
@@ -1227,15 +1238,24 @@ fn bound_cell(cell: &Cell) -> Cell {
     }
 }
 
+/// Keeps the start of a long value, with the length and a digest of all of it, so
+/// that two long values which differ further on still differ here. The result is
+/// within the bound itself, so bounding it again changes nothing.
 fn bound_text_cell(text: &str) -> Cell {
     if text.len() <= MAX_DIFF_CELL_BYTES {
         return Cell::Text(text.to_owned());
     }
-    let mut end = MAX_DIFF_CELL_BYTES;
+    let digest: String = Sha256::digest(text)
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let rest = format!("... [{} bytes in all, SHA-256 {digest}...]", text.len());
+    let mut end = MAX_DIFF_CELL_BYTES - rest.len();
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
     }
-    Cell::Text(format!("{}...", &text[..end]))
+    Cell::Text(format!("{}{rest}", &text[..end]))
 }
 
 fn summarize_sql(source_sql: Option<&str>) -> String {

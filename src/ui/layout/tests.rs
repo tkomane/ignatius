@@ -3331,6 +3331,49 @@ fn connection_details_explain_identity_transport_and_posture_without_secrets() {
     );
 }
 
+/// A short terminal cannot hold every fact at once, but shows each one.
+#[test]
+fn connection_details_scroll_to_their_last_fact() {
+    use crate::app::message::{Action, Direction, Message};
+
+    for size in [(80, 24), (60, 16)] {
+        let mut model = connected_model(Environment::Production);
+        model.connection_details = true;
+        model.size = size;
+        let draw = |model: &Model| render_to_string(model, &Keymap::new(), &rich(), size.0, size.1);
+        let press = |model: &mut Model, action: Action| {
+            let effects = crate::app::update(model, Message::Action(action));
+            assert!(effects.is_empty() && model.connection_details);
+        };
+
+        let first = draw(&model);
+        assert!(first.contains("Rows 1-"), "{first}");
+        assert!(!first.contains("Password routes"), "{first}");
+        press(&mut model, Action::Move(Direction::Down));
+        assert!(draw(&model).contains("Rows 2-"), "{}", draw(&model));
+
+        let mut seen = first;
+        for _ in 0..80 {
+            press(&mut model, Action::Move(Direction::Down));
+            seen.push_str(&draw(&model));
+        }
+        for fact in ["Target", "TLS", "Guarantee", "Password routes", "closes."] {
+            assert!(seen.contains(fact), "{fact:?} never shown at {size:?}");
+        }
+        // The last row is on screen, and one step up already moves.
+        let end = draw(&model);
+        assert!(end.contains("closes."), "{end}");
+        press(&mut model, Action::Move(Direction::Up));
+        assert_ne!(draw(&model), end);
+        press(&mut model, Action::MoveBufferStart);
+        assert!(draw(&model).contains("Rows 1-"));
+    }
+    let mut model = connected_model(Environment::Local);
+    model.connection_details = true;
+    let whole = render_to_string(&model, &Keymap::new(), &rich(), 140, 60);
+    assert!(!whole.contains("Rows 1-"), "{whole}");
+}
+
 #[test]
 fn connection_details_name_the_key_exchange_group_only_when_it_was_read() {
     use crate::postgres::KeyExchange;
@@ -6212,6 +6255,18 @@ fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     for owner in "mjtk(>%^&*)|+;!#@_/'\"?h".chars() {
         let mut open = connected_model(Environment::Local);
         open.size = (80, 24);
+        if owner == '_' {
+            // The data browser opens the selected table.
+            open.tree.roots = vec![crate::app::tree::Node::new(
+                crate::app::tree::NodeKind::Object(crate::postgres::ObjectSummary {
+                    kind: crate::postgres::ObjectKind::Table,
+                    schema: "public".into(),
+                    name: "orders".into(),
+                    readable: true,
+                    detail: None,
+                }),
+            )];
+        }
         press(&mut open, owner);
         let before = screen(&open);
         for (key, _, _) in crate::ui::keymap::CHORDS {
