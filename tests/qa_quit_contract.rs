@@ -6,10 +6,12 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ignatius::app::message::{Effect, MouseButton, MouseKind, MouseModifiers};
+use ignatius::app::tree::{Node, NodeKind};
 use ignatius::app::{Action, Focus, Message, Model, update};
 use ignatius::config::schema::KeySpec;
 use ignatius::config::{Density, ThemeChoice};
 use ignatius::connection::Environment;
+use ignatius::postgres::metadata::{ObjectKind, ObjectSummary};
 use ignatius::postgres::session::SessionInfo;
 use ignatius::postgres::tls::TlsState;
 use ignatius::query::result::{Execution, ExecutionStatus, NoticeReport, TransactionState};
@@ -175,6 +177,13 @@ fn plan() -> Model {
 
 fn browser() -> Model {
     let mut model = connected("");
+    model.tree.roots = vec![Node::new(NodeKind::Object(ObjectSummary {
+        kind: ObjectKind::Table,
+        schema: "public".into(),
+        name: "orders".into(),
+        readable: true,
+        detail: None,
+    }))];
     let effects = press(&mut model, Action::DataBrowser);
     assert!(
         matches!(effects[..], [Effect::LoadBrowsePage { .. }]),

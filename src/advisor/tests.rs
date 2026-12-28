@@ -397,3 +397,23 @@ fn the_health_score_does_not_wrap_around() {
     assert_eq!(report.redundant_indexes.len(), 100);
     assert_eq!(report.health_score(), 10);
 }
+
+#[test]
+fn long_index_names_stay_apart_after_postgresql_cuts_them() {
+    let name = |column: &str| {
+        UnindexedForeignKey {
+            constraint_name: "fk".into(),
+            schema: "public".into(),
+            child_table: "é".repeat(27),
+            columns: vec![column.into()],
+            parent_table: "parent".into(),
+        }
+        .suggested_index_name()
+    };
+    let (billing, shipping) = (name("billing_address_id"), name("shipping_address_id"));
+    assert_ne!(billing, shipping);
+    for name in [billing, shipping] {
+        // PostgreSQL keeps 63 bytes.
+        assert!(name.len() <= 63 && name.starts_with("idx_é"), "{name}");
+    }
+}

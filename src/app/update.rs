@@ -455,6 +455,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.buffer_notice = Some(crate::postgres::session::held_back_note(&names));
             Vec::new()
         }
+        Message::SharedSessionWarning(warning) => {
+            // The Results pane has room for all of it, and the status line may not.
+            if let Some(last) = &mut model.last_execution {
+                last.notice_report.left_behind = Some(warning.clone());
+            }
+            model.buffer_notice = Some(warning);
+            Vec::new()
+        }
         Message::ConnectingStep { step, target } => {
             if !model.banner_played {
                 model.banner_played = true;
@@ -541,6 +549,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.active_tx_isolation = None;
             }
             model.last_elapsed = Some(execution.elapsed);
+            if let Some(warning) = &execution.notice_report.left_behind {
+                model.buffer_notice = Some(warning.clone());
+            }
             model.error = execution.error.clone();
             model.error_expanded = false;
             model.error_location = location;
@@ -1428,8 +1439,9 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 ops.executing = false;
                 match *result {
                     Ok(()) => {
-                        if !ops.channels.contains(&channel) {
-                            ops.channels.push(channel.clone());
+                        let channels = ops.channels.get_or_insert_default();
+                        if !channels.contains(&channel) {
+                            channels.push(channel.clone());
                         }
                         ops.status_message = Some(format!("Subscribed to \"{channel}\""));
                     }
@@ -1461,9 +1473,32 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::ChannelUnsubscribed {
+            request,
+            channel,
+            result,
+        } => {
+            if request != model.maintenance_ops_request {
+                return Vec::new();
+            }
+            if let Some(ops) = &mut model.maintenance_ops {
+                ops.executing = false;
+                ops.status_message = Some(match *result {
+                    Ok(()) => {
+                        if let Some(channels) = &mut ops.channels {
+                            channels.retain(|c| c != &channel);
+                        }
+                        format!("Unsubscribed from \"{channel}\"")
+                    }
+                    Err(diag) => format!("Unsubscribe failed: {}", diag.headline),
+                });
+            }
+            Vec::new()
+        }
         Message::NotificationsPolled {
             request,
             notifications,
+            channels,
         } => {
             if request != model.maintenance_ops_request {
                 return Vec::new();
@@ -1471,6 +1506,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.executing = false;
                 ops.show_notifications(notifications);
+                ops.channels = channels;
             }
             Vec::new()
         }
@@ -2974,6 +3010,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
     let added_except_all = matches!(kind, StatementTransformKind::ToggleExceptAll)
         && edit.replacement.len() > edit.range.len();
     let added_ddl_keywords = edit.replacement.len() > edit.range.len();
+    let added_distinct = edit.replacement.len() > edit.range.len();
     let replacement = edit.replacement;
     let range = edit.range;
     let mapped_cursor = edit.cursor;
@@ -3009,11 +3046,7 @@ fn apply_statement_transform(model: &mut Model, kind: StatementTransformKind) ->
             }
         }
         StatementTransformKind::ToggleDistinct => {
-            if replacement
-                .split_whitespace()
-                .nth(1)
-                .is_some_and(|kw| kw.eq_ignore_ascii_case("DISTINCT"))
-            {
+            if added_distinct {
                 "Added DISTINCT to active SELECT statement (not executed).".to_owned()
             } else {
                 "Removed DISTINCT from active SELECT statement (not executed).".to_owned()
@@ -5586,6 +5619,7 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if !show_replace || query.is_empty() {
                 return Vec::new();
             }
+            let (_, capped) = model.editor.find_matches(&query, case_sensitive);
             let mut count = 0usize;
             edit_editor(model, |editor| {
                 count = editor.replace_all(&query, &replacement, case_sensitive);
@@ -5593,7 +5627,11 @@ fn find_replace_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if let Some(fr) = model.find_replace.as_mut() {
                 fr.active_match = 0;
             }
-            model.find_notice = Some(format!("Replaced {count} occurrence(s)."));
+            model.find_notice = Some(if capped && count > 0 {
+                format!("Replaced the first {count} occurrences. There are more.")
+            } else {
+                format!("Replaced {count} occurrence(s).")
+            });
         }
         Action::FindInBuffer => {
             open_find_replace(model, false);
@@ -6689,21 +6727,17 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
             return vec![Effect::Quit];
         }
         Action::Move(Direction::Up) | Action::Insert('k' | 'K') => {
-            if let Some(wizard) = &mut model.import_wizard {
-                if wizard.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                    wizard.move_column_selection(-1);
-                } else {
-                    wizard.scroll_y = wizard.scroll_y.saturating_sub(1);
-                }
+            if let Some(wizard) = &mut model.import_wizard
+                && wizard.step == crate::app::model::ImportWizardStep::ColumnMapping
+            {
+                wizard.move_column_selection(-1);
             }
         }
         Action::Move(Direction::Down) | Action::Insert('j' | 'J') => {
-            if let Some(wizard) = &mut model.import_wizard {
-                if wizard.step == crate::app::model::ImportWizardStep::ColumnMapping {
-                    wizard.move_column_selection(1);
-                } else {
-                    wizard.scroll_y = wizard.scroll_y.saturating_add(1);
-                }
+            if let Some(wizard) = &mut model.import_wizard
+                && wizard.step == crate::app::model::ImportWizardStep::ColumnMapping
+            {
+                wizard.move_column_selection(1);
             }
         }
         Action::Insert(' ') => {
@@ -7686,7 +7720,6 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 let channel = ops.channel_input.trim().to_owned();
                 if !channel.is_empty() {
                     ops.executing = true;
-                    ops.channels.retain(|c| c != &channel);
                     model.maintenance_ops_request = model.maintenance_ops_request.wrapping_add(1);
                     let request = model.maintenance_ops_request;
                     return vec![Effect::UnsubscribeChannel { request, channel }];
@@ -8321,6 +8354,22 @@ fn watch_tick(model: &mut Model) -> Vec<Effect> {
     start(model, sql, Some(SubmissionSource::WatchedQuery))
 }
 
+/// The selected relation, or that of the selected column, if it holds rows.
+pub(crate) fn browsable_relation(model: &Model) -> Option<(String, String)> {
+    use crate::postgres::ObjectKind;
+
+    let (object, _) = model.tree.selected_object_with_columns()?;
+    matches!(
+        object.kind,
+        ObjectKind::Table
+            | ObjectKind::PartitionedTable
+            | ObjectKind::View
+            | ObjectKind::MaterializedView
+            | ObjectKind::ForeignTable
+    )
+    .then(|| (object.schema.clone(), object.name.clone()))
+}
+
 /// Opens the keyset-paginated data browser and batch CRUD overlay (`053`).
 fn data_browser_open(model: &mut Model) -> Vec<Effect> {
     if model.data_browser.is_some() {
@@ -8330,21 +8379,9 @@ fn data_browser_open(model: &mut Model) -> Vec<Effect> {
     if !model.connection.is_ready() {
         return refuse(model, &Action::DataBrowser);
     }
-    let (schema, table) = selected_object(model)
-        .filter(|obj| {
-            matches!(
-                obj.kind,
-                crate::postgres::metadata::ObjectKind::Table
-                    | crate::postgres::metadata::ObjectKind::PartitionedTable
-                    | crate::postgres::metadata::ObjectKind::View
-                    | crate::postgres::metadata::ObjectKind::MaterializedView
-                    | crate::postgres::metadata::ObjectKind::ForeignTable
-            )
-        })
-        .map_or_else(
-            || ("public".to_owned(), "orders".to_owned()),
-            |obj| (obj.schema, obj.name),
-        );
+    let Some((schema, table)) = browsable_relation(model) else {
+        return refuse(model, &Action::DataBrowser);
+    };
 
     let state = crate::app::model::DataBrowserState::new(schema, table);
     let browse = state.request.clone();
@@ -8627,6 +8664,9 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 && let Some(diff) = &mut model.plan_diff
             {
                 diff.baseline_sql = sql.clone();
+                // Until its answer comes, no plan belongs to this SQL.
+                diff.baseline = None;
+                diff.recompute_diff();
                 diff.loading = true;
                 let analyze = diff.analyze_mode;
                 model.plan_diff_request = model.plan_diff_request.wrapping_add(1);
@@ -8651,6 +8691,8 @@ fn plan_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 && let Some(diff) = &mut model.plan_diff
             {
                 diff.candidate_sql = sql.clone();
+                diff.candidate = None;
+                diff.recompute_diff();
                 diff.loading = true;
                 let analyze = diff.analyze_mode;
                 model.plan_diff_request = model.plan_diff_request.wrapping_add(1);
@@ -11553,11 +11595,9 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
                 .and_then(|row| model.tree.node(&row.path))
                 .and_then(|node| match &node.kind {
                     crate::app::tree::NodeKind::Schema(summary) => {
-                        if summary
-                            .name
-                            .chars()
-                            .any(|ch| ch.is_whitespace() || ch == ',' || ch == '"')
-                        {
+                        if summary.name.chars().any(|ch| {
+                            ch.is_whitespace() || ch.is_ascii_uppercase() || ch == ',' || ch == '"'
+                        }) {
                             Some(crate::query::quote_identifier(&summary.name))
                         } else {
                             Some(summary.name.clone())
@@ -12402,6 +12442,15 @@ impl CellWherePredicate {
     }
 }
 
+/// Refuses a draft that compares these columns with rounded float text.
+fn refuse_rounded_floats(model: &mut Model, label: &str, columns: &[usize]) -> bool {
+    let rounded = model.floats_rounded(columns);
+    if rounded {
+        model.buffer_notice = Some(format!("Cannot insert {label}: {ROUNDED_FLOAT_REASON}."));
+    }
+    rounded
+}
+
 /// Inserts a query-ready `WHERE` clause for the selected retained cell into the
 /// active SQL editor as a single undoable edit without executing any SQL.
 fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate) -> Vec<Effect> {
@@ -12425,6 +12474,9 @@ fn insert_cell_where_predicate(model: &mut Model, predicate: CellWherePredicate)
         ));
         return Vec::new();
     };
+    if refuse_rounded_floats(model, label, &[model.selected_column]) {
+        return Vec::new();
+    }
     let built = model.visible_result().and_then(|set| {
         if !set.is_available() {
             return None;
@@ -12759,6 +12811,13 @@ fn insert_visible_row_sql(
 }
 
 fn insert_row_where_clause(model: &mut Model) -> Vec<Effect> {
+    let visible = model
+        .visible_result()
+        .map(|set| model.result_grid.visible_columns(set.columns.len()))
+        .unwrap_or_default();
+    if refuse_rounded_floats(model, "row WHERE clause", &visible) {
+        return Vec::new();
+    }
     insert_visible_row_sql(
         model,
         "row WHERE clause",
@@ -12824,6 +12883,9 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
         model.buffer_notice = Some(format!(
             "No visible retained rows are available for {label}."
         ));
+        return Vec::new();
+    }
+    if refuse_rounded_floats(model, label, &[model.selected_column]) {
         return Vec::new();
     }
     let built = model.visible_result().and_then(|set| {
@@ -13046,6 +13108,9 @@ fn insert_column_in_list(model: &mut Model) -> Vec<Effect> {
             Some("No visible retained rows are available for an IN list.".to_owned());
         return Vec::new();
     }
+    if refuse_rounded_floats(model, "IN list", &[model.selected_column]) {
+        return Vec::new();
+    }
     let built = model.visible_result().and_then(|set| {
         if !set.is_available() {
             return None;
@@ -13210,7 +13275,9 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
             Some("No visible retained rows are available for a VALUES CTE.".to_owned());
         return Vec::new();
     };
-    let (sql, included, truncated) = match result {
+    // The projection above already stops at the limit, so the builder cannot
+    // know that rows were left out.
+    let (sql, included, _) = match result {
         Ok(res) => res,
         Err(reason) => {
             model.buffer_notice = Some(format!("Cannot draft VALUES CTE: {reason}."));
@@ -13223,7 +13290,7 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
     });
     if inserted {
         model.focus = Focus::Editor;
-        model.buffer_notice = Some(if truncated {
+        model.buffer_notice = Some(if included < total_visible {
             format!(
                 "Inserted VALUES CTE ({included} of {total_visible} rows, capped at {}; not executed).",
                 crate::query::copy_sql::MAX_TABLE_COPY_ROWS
@@ -16233,7 +16300,7 @@ fn begin_plan(model: &mut Model, analyze: bool) -> Vec<Effect> {
     let sql = model.editor.text()[source.start..source.end]
         .trim()
         .to_owned();
-    if sql.is_empty() || is_explain_statement(&sql) {
+    if sql.is_empty() || super::discovery::is_explain_statement(&sql) {
         return refuse(model, &action);
     }
     if statements::single_statement(&sql).is_none() {
@@ -16275,7 +16342,8 @@ fn start_plan(
     {
         return Vec::new();
     }
-    if statements::single_statement(&sql).is_none() || is_explain_statement(&sql) {
+    if statements::single_statement(&sql).is_none() || super::discovery::is_explain_statement(&sql)
+    {
         return Vec::new();
     }
     let job = model.allocate_job();
@@ -16358,15 +16426,6 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
         ),
     }
     Vec::new()
-}
-
-/// Whether the statement is already a generated or user-authored EXPLAIN.
-fn is_explain_statement(sql: &str) -> bool {
-    let uncommented = statements::strip_comments(sql);
-    uncommented
-        .split_whitespace()
-        .next()
-        .is_some_and(|word| word.eq_ignore_ascii_case("explain"))
 }
 
 /// Selects one SQL statement, keeping a watch directive's editor context.
@@ -17520,6 +17579,7 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 }
                 Some(crate::app::palette::PaletteCommand::ConnectionDetails) => {
                     model.connection_details = true;
+                    model.connection_details_scroll = 0;
                     Vec::new()
                 }
                 Some(crate::app::palette::PaletteCommand::ConnectProfile(profile)) => {
@@ -17795,8 +17855,8 @@ fn notice_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
 
 /// Handles input while the read-only connection trust surface is open.
 ///
-/// The panel is intentionally a quiet inspection state. Typing and navigation
-/// are swallowed so a key cannot mutate an editor or selection hidden beneath
+/// The panel is intentionally a quiet inspection state. Movement keys scroll it,
+/// and typing is swallowed so a key cannot mutate an editor or selection hidden beneath
 /// it; Escape closes one layer, and the existing quit/palette paths remain
 /// available without requiring a second dismissal.
 fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -17818,10 +17878,16 @@ fn connection_details_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.should_quit = true;
             vec![Effect::Quit]
         }
-        // A trust panel must not leak keystrokes into the hidden editor.
-        Action::Insert(_) | Action::Backspace => Vec::new(),
-        // Other actions are deliberately ignored until the panel is closed.
-        _ => Vec::new(),
+        // A trust panel must not leak keystrokes into the hidden editor, so any key
+        // that does not scroll it is ignored until the panel is closed.
+        action => {
+            if let Some(scroll) =
+                crate::ui::widgets::palette::scroll_connection_details(model, &action)
+            {
+                model.connection_details_scroll = scroll;
+            }
+            Vec::new()
+        }
     }
 }
 
@@ -17861,14 +17927,21 @@ fn paste_action(model: &mut Model, text: String) -> Vec<Effect> {
     }
 
     if let Some(prompt) = model.password_prompt.as_mut() {
-        for character in text.chars() {
+        // A password manager or a file often adds the line break after it. The
+        // field is masked, so it would be sent unseen and refused.
+        for character in text.trim_end_matches('\n').chars() {
             prompt.push(character);
         }
         model.paste_notice = None;
         return Vec::new();
     }
     if let Some(prompt) = model.parameter_prompt.as_mut() {
-        for character in text.chars() {
+        // As above for one line. In a longer text the last line break may be meant.
+        let line = text
+            .strip_suffix('\n')
+            .filter(|line| !line.contains('\n'))
+            .unwrap_or(&text);
+        for character in line.chars() {
             prompt.push(character);
         }
         model.paste_notice = None;
@@ -20928,10 +21001,9 @@ fn finish_tx_control(
 
 fn apply_session_setting_error(model: &mut Model, diagnostic: crate::diagnostics::Diagnostic) {
     if diagnostic.kind == crate::diagnostics::DiagnosticKind::Connection
-        && let ConnectionState::Connected(info) =
-            std::mem::replace(&mut model.connection, ConnectionState::Disconnected)
+        && let ConnectionState::Connected(info) = &model.connection
     {
-        model.connection = ConnectionState::Lost { info };
+        model.connection = ConnectionState::Lost { info: info.clone() };
     } else if model.transaction == crate::query::result::TransactionState::Open
         && diagnostic.kind == crate::diagnostics::DiagnosticKind::Query
     {

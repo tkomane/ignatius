@@ -314,6 +314,7 @@ impl Notices {
                 .map(|entry| entry.notice)
                 .collect(),
             checkpoint: state.checkpoint,
+            left_behind: None,
         })
     }
 }
@@ -407,6 +408,7 @@ impl Operation<'_> {
                 .map(|entry| entry.notice)
                 .collect(),
             checkpoint: state.checkpoint,
+            left_behind: None,
         }
     }
 }

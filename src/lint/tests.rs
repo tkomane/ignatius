@@ -275,3 +275,51 @@ fn a_symbolic_link_is_refused_rather_than_followed() {
     let error = lint_file(&link).expect_err("must refuse");
     assert!(error.headline.contains("symbolic link"));
 }
+
+#[test]
+fn a_grant_of_one_privilege_on_all_tables_is_not_grant_all() {
+    assert_absent(
+        "GRANT SELECT ON ALL TABLES IN SCHEMA app TO reader;",
+        LintCode::GrantAll,
+    );
+    assert_absent(
+        "REVOKE GRANT OPTION FOR ALL ON orders FROM app;",
+        LintCode::GrantAll,
+    );
+    assert_has(
+        "grant /* x */ all privileges ON t TO app;",
+        LintCode::GrantAll,
+    );
+    assert_has(
+        "ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO app;",
+        LintCode::GrantAll,
+    );
+}
+
+#[test]
+fn a_comma_that_does_not_join_relations_is_not_a_cross_join() {
+    for sql in [
+        "REVOKE SELECT ON orders FROM ann, bob;",
+        "SELECT a IS DISTINCT FROM b, c FROM t;",
+        "SELECT sum(x) OVER w FROM t WINDOW w AS (ORDER BY a), v AS (ORDER BY b);",
+        "INSERT INTO t SELECT a, b FROM s ON CONFLICT (a) DO UPDATE SET a = 1, b = 2;",
+        "SELECT a FROM t FOR UPDATE OF t, s;",
+    ] {
+        assert_absent(sql, LintCode::ImplicitCrossJoin);
+    }
+    assert_has(
+        "SELECT a IS DISTINCT FROM b FROM t, s;",
+        LintCode::ImplicitCrossJoin,
+    );
+}
+
+#[test]
+fn a_missing_transaction_points_at_the_start_of_the_statement() {
+    let report = lint_source(None, "SELECT 1;\nALTER TABLE t ADD b int;\n");
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.code == LintCode::MissingTransaction.as_str())
+        .expect("the finding");
+    assert_eq!((finding.line, finding.column), (2, 1));
+}

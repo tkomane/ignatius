@@ -298,8 +298,12 @@ jobs:
           --test fleet_contract
           --test sql_rewrite_server_contract
           --test qa_editor_rewrites_contract
+          --test qa_truthful_answers_contract
           --test plain_ctrl_c_contract
           --test qa_plain_ctrl_c_contract
+          --test partition_contract
+          --test qa_truthful_b_contract
+          --test qa_smaller_faults_contract
       - name: Session and notice lifecycle guards over plain PostgreSQL
         env:
           IGNATIUS_TEST_PG_URI: postgres://ignatius_test:not-a-real-password-disposable-container@127.0.0.1:55432/ignatius_demo

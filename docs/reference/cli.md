@@ -47,7 +47,9 @@ The tables of `run-routine` and `profile-routine` escape control characters in w
 
 A notice has its `Detail:` and `Hint:` on the lines under it. The JSON also has its `context`, which is where the routine raised it.
 
-`ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that has to stay exact, so they cannot escape a name. When their output holds hidden control or bidirectional characters, in any format, they refuse to show it on a terminal and stop with exit code `2`. Send it to a file or a pipe to get it exactly.
+Behind a proxy that pools by transaction, `query` warns on stderr when the SQL left something, such as a setting, for the proxy's other clients. With `--format json` the warning is `shared_session_warning`. The exit code does not change ([connection poolers](../support/compatibility.md#connection-poolers)).
+
+`ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that has to stay exact, so they cannot escape a name. When their output holds hidden control or bidirectional characters, in any format, they refuse to show it on a terminal and stop with exit code `2`. Send it to a file or a pipe to get it exactly. `partition plan` reads up to 5000 partitions of the table that you name, and refuses a table with more, because the plan could miss one.
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
@@ -125,6 +127,7 @@ ignatius history export --format csv --output history.csv
 ignatius history clear --yes
 ignatius snippet list
 ignatius snippet show cache-hit-ratio
+ignatius snippet add month-end --file month-end.sql   # --force replaces your own of that name
 ignatius queries list --collection billing --tag finance
 ignatius queries show billing/monthly-revenue
 ignatius result-diff baseline.json current.json --key order_id

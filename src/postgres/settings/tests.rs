@@ -1,4 +1,5 @@
-use super::{Leaves, SessionSettings};
+use super::{Doubt, Leaves, SessionSettings, left_behind_note, probe_for_left};
+use crate::query::session_state::Left;
 use std::time::Duration;
 
 fn everything() -> SessionSettings {
@@ -136,4 +137,70 @@ fn only_a_setting_that_postgresql_reports_can_be_kept_by_a_proxy() {
     ] {
         assert!(lost.probe().is_none(), "{lost:?}");
     }
+}
+
+fn setting(name: &str) -> Left {
+    Left::Setting(Some(name.to_owned()))
+}
+
+#[test]
+fn a_note_names_what_was_left_and_advice_that_fits_it() {
+    for (left, expected) in [
+        (
+            vec![setting("work_mem")],
+            "work_mem can reach other clients of the proxy or be missing here. \
+             Use SET LOCAL in a transaction.",
+        ),
+        (
+            vec![Left::TemporaryObject("t".to_owned())],
+            "a temporary object can reach other clients of the proxy or be missing here. \
+             Use ON COMMIT DROP in a transaction.",
+        ),
+        (
+            vec![Left::AdvisoryLock("1".to_owned())],
+            "an advisory lock can reach other clients of the proxy or be missing here. \
+             Use pg_advisory_xact_lock in a transaction.",
+        ),
+        // No single way round fits both.
+        (
+            vec![setting("work_mem"), Left::Subscription("c".to_owned())],
+            "work_mem, the subscription to a channel can reach other clients of the proxy or be \
+             missing here. Connect directly or through a pool in session mode.",
+        ),
+        (
+            ["a", "b", "c", "d", "e"].map(setting).to_vec(),
+            "a, b, c and 2 more can reach other clients of the proxy or be missing here. \
+             Use SET LOCAL in a transaction.",
+        ),
+    ] {
+        assert_eq!(left_behind_note(&left, None, false), expected);
+    }
+}
+
+#[test]
+fn a_note_claims_and_shows_no_more_than_it_may() {
+    // Not known, so not claimed.
+    for (doubt, why) in [
+        (Doubt::Unasked, "got no answer in time"),
+        (Doubt::Unfinished, "had not finished"),
+    ] {
+        let unknown = left_behind_note(&[setting("work_mem")], Some(doubt), false);
+        assert!(
+            unknown.contains("may reach") && unknown.contains(why),
+            "{unknown}"
+        );
+    }
+    // The name can be the value of a parameter.
+    let private = left_behind_note(&[setting("s3cret"), setting("other")], None, true);
+    assert!(private.starts_with("a setting can reach"), "{private}");
+    let hostile = left_behind_note(&[setting("a\u{1b}[2J")], None, false);
+    assert!(!hostile.contains('\u{1b}'), "{hostile}");
+}
+
+#[test]
+fn a_typed_setting_is_asked_about_as_one_of_the_client_is() {
+    assert!(probe_for_left(&setting("timezone")).is_some());
+    assert!(probe_for_left(&setting("default_transaction_read_only")).is_some());
+    assert!(probe_for_left(&setting("work_mem")).is_none());
+    assert!(probe_for_left(&Left::Role).is_none());
 }

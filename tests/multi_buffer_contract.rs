@@ -140,7 +140,10 @@ fn preloaded_files_initialize_editor_buffers() {
     std::fs::write(&file2, "SELECT * FROM orders;").expect("write file2");
 
     let mut model = connected_model();
-    model.buffers.load_files(&[file1.clone(), file2.clone()]);
+    model
+        .buffers
+        .load_files(&[file1.clone(), file2.clone()])
+        .expect("load");
     model.sync_editor_from_active_buffer();
 
     assert_eq!(model.buffers.count(), 2);

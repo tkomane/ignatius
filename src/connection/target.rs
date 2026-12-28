@@ -480,7 +480,8 @@ pub const MAX_TIMEOUT_DURATION: Duration = Duration::from_secs(86_400);
 pub const MAX_SEARCH_PATH_SCHEMAS: usize = 32;
 
 /// Parses a comma-separated PostgreSQL `search_path` list into unquoted schema
-/// names (preserving `$user` as `"$user"`).
+/// names (preserving `$user` as `"$user"`). A name without quotes becomes lower
+/// case, as in PostgreSQL.
 pub fn parse_search_path(raw: &str) -> Result<Vec<String>, String> {
     if raw.trim().is_empty() {
         return Err("search_path cannot be empty".to_owned());
@@ -560,7 +561,7 @@ pub fn parse_search_path(raw: &str) -> Result<Vec<String>, String> {
             }
             out
         } else {
-            trimmed.to_owned()
+            trimmed.to_ascii_lowercase()
         };
         schemas.push(normalized);
     }
@@ -577,6 +578,33 @@ pub fn format_set_search_path_sql(schemas: &[String]) -> String {
         .map(|schema| crate::query::identifiers::quote_identifier(schema))
         .collect();
     format!("SET search_path TO {}", quoted.join(", "))
+}
+
+/// The connect timeout that never ends a connection attempt.
+pub const NO_CONNECT_LIMIT: Duration = Duration::MAX;
+
+/// Reads `connect_timeout` as libpq does: a whole number of seconds, where zero
+/// or less means no limit.
+fn parse_connect_timeout(input: &str) -> Result<Duration, Diagnostic> {
+    let seconds: i32 = input.trim().parse().map_err(|_| {
+        Diagnostic::new(
+            DiagnosticKind::Config,
+            format!("invalid connect_timeout {input:?}"),
+            "resolving the connection target",
+        )
+        .likely_cause("connect_timeout, or PGCONNECT_TIMEOUT, is a whole number of seconds")
+        .next_action("use a number such as 10, or 0 to wait without a limit")
+    })?;
+    Ok(u64::try_from(seconds).map_or(NO_CONNECT_LIMIT, connect_limit))
+}
+
+/// The limit for `seconds`, where zero is none.
+const fn connect_limit(seconds: u64) -> Duration {
+    if seconds == 0 {
+        NO_CONNECT_LIMIT
+    } else {
+        Duration::from_secs(seconds)
+    }
 }
 
 /// Parses a human-entered timeout duration (`0`/`0ms`/`0s`, integer seconds, or `ms`/`s`/`m`/`h`).
@@ -2601,12 +2629,10 @@ pub fn resolve(
     let application_name =
         layered("application_name", "PGAPPNAME").unwrap_or_else(|| config.application_name.clone());
 
-    let connect_timeout = layered("connect_timeout", "PGCONNECT_TIMEOUT")
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map_or_else(
-            || Duration::from_secs(config.connect_timeout_seconds),
-            Duration::from_secs,
-        );
+    let connect_timeout = match layered("connect_timeout", "PGCONNECT_TIMEOUT") {
+        Some(value) => parse_connect_timeout(&value)?,
+        None => connect_limit(config.connect_timeout_seconds),
+    };
 
     let parse_layered_timeout = |key: &str| -> Result<Option<Duration>, Diagnostic> {
         let text = parsed

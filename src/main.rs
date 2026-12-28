@@ -11,7 +11,11 @@ use std::io::Write;
 fn main() -> std::process::ExitCode {
     // Logging is opt-in and writes nothing unless IGNATIUS_LOG is set.
     let paths = ignatius::config::Paths::resolve();
-    let _logging = ignatius::diagnostics::logging::init(&paths.log_dir);
+    if let ignatius::diagnostics::logging::LoggingState::Unavailable { reason } =
+        ignatius::diagnostics::logging::init(&paths.log_dir)
+    {
+        let _ = writeln!(std::io::stderr(), "Warning: no log is written: {reason}");
+    }
 
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,

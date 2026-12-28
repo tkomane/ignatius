@@ -2322,3 +2322,48 @@ fn running_after_failed_execution_with_retained_result_labels_previous_result() 
         "stale Failed title must not remain while the next query runs:\n{text}"
     );
 }
+
+#[test]
+fn a_warning_about_a_shared_session_is_shown_whole_in_a_narrow_pane() {
+    let mut model = model_with(&["a"], &[]);
+    let execution = model.last_execution.as_mut().expect("an execution");
+    execution.statements[0].result_set = None;
+    execution.notice_report.left_behind =
+        Some("work_mem can reach other clients. Use SET LOCAL in a transaction.".to_owned());
+    let area = Rect::new(0, 0, 40, 8);
+    let shown = render(&model, &Presentation::default(), area);
+    let text: String = (0..area.height)
+        .map(|y| {
+            let row: String = (1..area.width - 1)
+                .map(|x| shown[(x, y)].symbol())
+                .collect();
+            row.trim().to_owned() + " "
+        })
+        .collect();
+    assert!(
+        text.contains("work_mem can reach other clients. Use SET LOCAL in a transaction."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_filter_with_more_terms_than_apply_says_so() {
+    let mut model = model_with(&["note"], &[vec![Cell::Text("a".into())]]);
+    let shown = |model: &Model| {
+        buffer_to_string(&render(
+            model,
+            &presentation_at(ColorDepth::TrueColor),
+            Rect::new(0, 0, 80, 20),
+        ))
+    };
+    model.result_filter = ["a"; 16].join(" ");
+    assert!(!shown(&model).contains("too long"));
+    // The last term matches nothing, and the row is still there.
+    model.result_filter.push_str(" zebra");
+    assert_eq!(model.filtered_rows().len(), 1);
+    let text = shown(&model);
+    assert!(
+        text.contains("filter too long: only 16 terms, 1024"),
+        "{text}"
+    );
+}

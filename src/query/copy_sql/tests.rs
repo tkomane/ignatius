@@ -833,6 +833,11 @@ fn cell_is_not_distinct_column_between_row_html_and_table_sql_values_work_and_bo
     assert!(num_trunc);
     assert_eq!(between_num, "WHERE \"qty\" BETWEEN '2' AND '10'");
 
+    let infinite = Cell::Text("Infinity".to_owned());
+    let (with_infinity, _, _) =
+        build_column_between_clause("qty", &[&n10, &infinite, &n2], 5).unwrap();
+    assert_eq!(with_infinity, "WHERE \"qty\" BETWEEN '2' AND 'Infinity'");
+
     let a = Cell::Text("beta".to_owned());
     let b = Cell::Text("alpha'1".to_owned());
     let str_cells = [&a, &b];
@@ -1692,5 +1697,65 @@ fn every_json_copy_refuses_two_columns_of_one_name() {
             refusal.contains("same name") && refusal.contains(" AS "),
             "{refusal}"
         );
+    }
+}
+
+#[test]
+fn html_and_xml_copies_keep_line_breaks_and_tabs() {
+    let cols = vec!["a\tb".to_owned()];
+    let row = vec![Cell::Text("one\ntwo\r\n\tthree \\n \u{202e}".to_owned())];
+    for html in [
+        build_row_html(&cols, &row).unwrap(),
+        build_table_html(&cols, &[row.as_slice()], 5).unwrap().0,
+    ] {
+        assert!(html.contains("<th>a\tb</th>"), "{html}");
+        assert!(
+            html.contains("<td>one<br>\ntwo&#13;<br>\n\tthree \\n \\u{202E}</td>"),
+            "{html}"
+        );
+    }
+    for xml in [
+        build_row_xml(&cols, &row).unwrap(),
+        build_table_xml(&cols, &[row.as_slice()], 5).unwrap().0,
+    ] {
+        assert!(
+            xml.contains(
+                "<column name=\"a&#9;b\">one&#10;two&#13;&#10;&#9;three \\n \\u{202E}</column>"
+            ),
+            "{xml}"
+        );
+    }
+}
+
+/// Checked with PyYAML 6.0 (YAML 1.1): bare, each of these reads back as a
+/// number, fails, or loses a character. YAML 1.2 differs only in some of them.
+#[test]
+fn yaml_quotes_what_a_reader_takes_for_something_else() {
+    for value in [
+        "0x1F", "0o17", "0b101", "1_000", "+1", ".inf", ".NaN", "+.INF", "=", "<<", "y", "N",
+    ] {
+        assert_eq!(yaml_scalar(value), format!("\"{value}\""));
+    }
+    for value in ["plain text", "caf\u{e9}", "$x", "(a)", "yesterday"] {
+        assert_eq!(yaml_scalar(value), value);
+    }
+    assert_eq!(yaml_scalar("a\u{85}b\u{2028}"), "\"a\\u0085b\\u2028\"");
+    assert_eq!(yaml_scalar("\u{feff}\u{7f}\n"), "\"\\uFEFF\\u007F\\n\"");
+    let row = build_row_yaml(&["a\u{7f}".to_owned()], &[Cell::Text("x".to_owned())]);
+    assert_eq!(row.as_deref(), Ok("\"a\\u007F\": x"));
+}
+
+#[test]
+fn yaml_and_toml_refuse_two_columns_of_one_name() {
+    let columns = ["id".to_owned(), "id".to_owned()];
+    let row = [Cell::Text("1".to_owned()), Cell::Text("2".to_owned())];
+    let rows = [row.as_slice()];
+    for result in [
+        build_row_yaml(&columns, &row),
+        build_row_toml(&columns, &row),
+        build_table_yaml(&columns, &rows, 5).map(|(text, _, _)| text),
+        build_table_toml(&columns, &rows, 5).map(|(text, _, _)| text),
+    ] {
+        assert_eq!(result, Err(REPEATED_KEY_COLUMN));
     }
 }

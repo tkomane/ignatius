@@ -965,3 +965,10 @@ fn saved_query_comment_headers_end_at_a_carriage_return() {
     assert_eq!(parsed.description.as_deref(), Some("d"));
     assert_eq!(summarise(text), "SELECT 1");
 }
+
+#[test]
+fn a_tag_is_redacted_like_the_rest_of_the_listing() {
+    let parsed =
+        parse_query_metadata_and_preview("-- @tags: finance, password=demo-fixture\nSELECT 1");
+    assert_eq!(parsed.tags, ["finance", "password=[redacted]"]);
+}

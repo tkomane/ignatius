@@ -138,7 +138,7 @@ fn truncation_is_stated_in_the_document() {
     let mut document = fixture();
     document.truncated = true;
     let text = render_markdown(&document);
-    assert!(text.contains("reached a relation or column bound"));
+    assert!(text.contains("reached a limit on what is read"));
 }
 
 #[test]
@@ -165,8 +165,26 @@ fn mermaid_renders_entities_and_a_foreign_key_relationship() {
     assert!(text.contains("integer order_id PK"));
     assert!(
         text.contains(
-            "\"public.customers\" }o--|| \"public.orders\" : \"customer_id.customer_id\""
+            "\"public.orders\" }o--|| \"public.customers\" : \"customer_id.customer_id\""
         ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_mermaid_relationship_keeps_an_optional_key_and_the_schema_it_points_to() {
+    let mut document = fixture();
+    for relation in &mut document.relations {
+        for column in &mut relation.columns {
+            if column.references.is_some() {
+                column.nullable = true;
+                column.references = Some("crm.customers.customer_id".to_owned());
+            }
+        }
+    }
+    let text = render_mermaid(&document);
+    assert!(
+        text.contains("\"public.orders\" }o--o| \"crm.customers\" : \"customer_id.customer_id\""),
         "{text}"
     );
 }
@@ -180,4 +198,14 @@ fn hostile_text_cannot_escape_a_markdown_cell_or_mermaid_label() {
 #[test]
 fn count_reports_columns_across_relations() {
     assert_eq!(fixture().column_count(), 4);
+}
+
+#[test]
+fn names_that_need_care_keep_links_and_diagrams_working() {
+    let mut document = fixture();
+    document.relations[1].name = "order_items".to_owned();
+    document.relations[1].columns[0].name = "1st note (é)".to_owned();
+    assert!(render_markdown(&document).contains("](#order_items)"));
+    let diagram = render_mermaid(&document);
+    assert!(diagram.contains(" _1st_note__é_"), "{diagram}");
 }

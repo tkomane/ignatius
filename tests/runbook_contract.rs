@@ -295,3 +295,24 @@ fn runbook_dry_run_works_offline_and_live_execution_enforces_expectations_and_wr
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The cells beyond the limit used to be left out, with exit 0.
+#[test]
+fn a_runbook_with_more_cells_than_the_limit_is_refused_whole() {
+    let root = root();
+    let file = root.join("long.md");
+    let path = file.to_str().expect("utf8");
+    let plan = |cells: usize| {
+        std::fs::write(&file, "```sql\nSELECT 1;\n```\n".repeat(cells)).expect("write runbook");
+        binary(&root)
+            .args(["runbook", "-f", path, "--dry-run"])
+            .output()
+            .expect("run runbook")
+    };
+    assert_eq!(code(&plan(200)), 0);
+    let refused = plan(201);
+    assert_eq!(code(&refused), 2, "{}", stdout(&refused));
+    assert!(stdout(&refused).is_empty(), "{}", stdout(&refused));
+    assert!(stderr(&refused).contains("more than 200 SQL cells"));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -171,7 +171,7 @@ fn json_and_mermaid_are_machine_clean_and_complete() {
     assert!(text.contains(&format!("\"{schema}.orders\" {{")), "{text}");
     assert!(
         text.contains(&format!(
-            "\"{schema}.customers\" }}o--|| \"{schema}.orders\""
+            "\"{schema}.orders\" }}o--|| \"{schema}.customers\""
         )),
         "{text}"
     );

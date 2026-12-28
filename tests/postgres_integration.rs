@@ -12,6 +12,8 @@
 // Tests report skips to the developer running them; that is what stderr is for.
 #![allow(clippy::print_stderr)]
 
+use ignatius::app::grid::ResultGridState;
+use ignatius::audit::SecurityAuditSnapshot;
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
 use ignatius::postgres::session::StatementCancellation;
@@ -2588,6 +2590,101 @@ fn dependencies_are_read_in_both_directions_and_say_what_they_cannot_see() {
     assert!(found.is_empty());
 }
 
+/// The list of partitions has a limit, and the other tables of a schema must not
+/// use it up for the one table that a plan is for.
+#[test]
+fn partitions_can_be_read_for_one_table_alone() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("one_table_{}", std::process::id());
+    let setup = format!(
+        "CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.a (d int) PARTITION BY RANGE (d);
+         CREATE TABLE {schema}.a_1 PARTITION OF {schema}.a FOR VALUES FROM (1) TO (2);
+         CREATE TABLE {schema}.b (d int) PARTITION BY RANGE (d);
+         CREATE TABLE {schema}.b_1 PARTITION OF {schema}.b FOR VALUES FROM (1) TO (2)"
+    );
+    let made = fx.block_on(fx.session.execute(&setup, 10, JobId(1)));
+    assert_eq!(made.status, ExecutionStatus::Succeeded, "{made:?}");
+    let read = |table| fx.block_on(fx.session.partition_snapshot(Some(&schema), table));
+    let (all, one) = (read(None), read(Some("b")));
+    let _ = fx.block_on(
+        fx.session
+            .execute(&format!("DROP SCHEMA {schema} CASCADE"), 10, JobId(2)),
+    );
+
+    assert_eq!(all.expect("both tables").parents.len(), 2);
+    let one = one.expect("one table").parents;
+    assert_eq!(one.len(), 1);
+    assert_eq!((one[0].table.as_str(), one[0].partitions.len()), ("b", 1));
+}
+
+/// The tree lists each overload under the same name, so no single one can be shown
+/// as the one that was chosen.
+#[test]
+fn a_definition_shows_every_overload_of_a_function() {
+    use ignatius::postgres::ObjectKind;
+    use ignatius::postgres::metadata::ObjectSummary;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("overloads_{}", std::process::id());
+    let run = |sql: &str| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(1)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{execution:?}"
+        );
+    };
+    run(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE FUNCTION {schema}.f(a int) RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION {schema}.f(a text) RETURNS text LANGUAGE sql AS 'SELECT a';
+         CREATE PROCEDURE {schema}.f(a int, b int) LANGUAGE sql AS 'SELECT 3';
+         CREATE AGGREGATE {schema}.f(numeric) (SFUNC = numeric_add, STYPE = numeric);
+         CREATE FUNCTION {schema}.alone() RETURNS int LANGUAGE sql AS 'SELECT 4'"
+    ));
+    let definition = |name: &str| {
+        fx.block_on(fx.session.definition(&ObjectSummary {
+            kind: ObjectKind::Function,
+            schema: schema.clone(),
+            name: name.to_owned(),
+            readable: true,
+            detail: None,
+        }))
+        .expect("definition")
+        .full_script(true)
+    };
+    let (several, alone) = (definition("f"), definition("alone"));
+    // What is shown can be edited and run, so it must still be SQL. The drops in
+    // front name each routine, or PostgreSQL refuses them as ambiguous.
+    run(&several);
+    run(&alone);
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+
+    assert!(
+        several.contains("\n\n-- 4 routines have this name.\n"),
+        "{several}"
+    );
+    assert_eq!(several.matches("DROP FUNCTION IF EXISTS").count(), 2);
+    assert_eq!(several.matches("DROP PROCEDURE IF EXISTS").count(), 1);
+    assert!(!several.contains("DROP AGGREGATE"), "{several}");
+    for part in [
+        "SELECT 1",
+        "SELECT a",
+        "SELECT 3",
+        "aggregate takes (numeric)",
+    ] {
+        assert!(several.contains(part), "{part}: {several}");
+    }
+    let dropped = format!("DROP FUNCTION IF EXISTS \"{schema}\".\"alone\"() CASCADE;\n\n");
+    assert!(
+        alone.starts_with(&format!("{dropped}CREATE OR REPLACE FUNCTION")),
+        "{alone}"
+    );
+}
+
 #[test]
 fn an_object_named_to_break_a_client_can_still_be_described() {
     use ignatius::postgres::ObjectKind;
@@ -3368,6 +3465,37 @@ fn w03_concurrent_column_drop_between_review_and_send_reports_clean_server_error
     );
 }
 
+/// The document said nothing of the constraints past the limit.
+#[test]
+fn a_document_of_more_constraints_than_the_limit_says_that_it_is_incomplete() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("many_checks_{}", std::process::id());
+    let checks = |count: usize| {
+        let one = |n: usize| format!("CONSTRAINT c_{n} CHECK (id > {n})");
+        (0..count).map(one).collect::<Vec<_>>().join(", ")
+    };
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 10, JobId(1)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{:?}", done.error);
+    };
+    run(&format!(
+        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (id int, {})",
+        checks(5000)
+    ));
+    let at_limit = fx.block_on(fx.session.schema_documentation(&schema));
+    run(&format!(
+        "ALTER TABLE {schema}.t ADD CONSTRAINT z CHECK (id > 0)"
+    ));
+    let over = fx.block_on(fx.session.schema_documentation(&schema));
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+
+    assert!(!at_limit.expect("5000").truncated);
+    let over = over.expect("5001");
+    assert!(over.truncated);
+    assert_eq!(over.relations[0].constraints.len(), 5000);
+}
+
 fn verify_schema_graph_cardinality(schema: &str) {
     use ignatius::diagram::{Cardinality, DiagramFormat};
 
@@ -3388,8 +3516,10 @@ fn verify_schema_graph_cardinality(schema: &str) {
          CREATE TABLE {schema}.orders (\
              order_id bigint PRIMARY KEY,\
              customer_id integer NOT NULL REFERENCES {schema}.customers(customer_id),\
-             notes text\
-         );"
+             notes text,\
+             is_open boolean NOT NULL DEFAULT true\
+         );\
+         CREATE UNIQUE INDEX one_open_order ON {schema}.orders (customer_id) WHERE is_open;"
     );
     let setup_res = fx.block_on(fx.session.execute(&setup_sql, 100, JobId(9001)));
     assert_eq!(
@@ -3421,6 +3551,7 @@ fn verify_schema_graph_cardinality(schema: &str) {
         .iter()
         .find(|e| e.source_table == "orders" && e.target_table == "customers")
         .expect("orders -> customers edge");
+    // The partial unique index allows many closed orders for one customer.
     assert_eq!(order_edge.cardinality, Cardinality::OneToMany);
 
     let mermaid = graph.render(DiagramFormat::Mermaid);
@@ -3583,7 +3714,7 @@ fn ddl_generator_reconstructs_enums_sequences_tables_constraints_indexes_trigger
         .expect("contains DROP TYPE");
 
     assert!(
-        drop_fn_pos < drop_view_pos || drop_view_pos < drop_table_pos,
+        drop_fn_pos < drop_table_pos && drop_view_pos < drop_table_pos,
         "views and functions must be dropped before tables"
     );
     assert!(
@@ -3782,6 +3913,84 @@ fn security_audit_captures_roles_rls_policies_and_privilege_grants() {
         "grant contains INSERT: {:?}",
         grant.privileges
     );
+}
+
+#[test]
+fn the_reviewed_audit_scripts_run_and_change_nothing_when_they_are_not_edited() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = "audit_scripts";
+    let role = "audit_scripts_reader";
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(9303)));
+        assert_eq!(
+            done.status,
+            ExecutionStatus::Succeeded,
+            "{sql}\n{:?}",
+            done.error
+        );
+    };
+    let clean = format!("DROP SCHEMA IF EXISTS {schema} CASCADE; DROP ROLE IF EXISTS {role};");
+    run(&clean);
+    run(&format!(
+        "CREATE ROLE {role};
+         CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.notes (id int PRIMARY KEY, tenant int);
+         ALTER TABLE {schema}.notes ENABLE ROW LEVEL SECURITY;
+         CREATE POLICY own ON {schema}.notes AS RESTRICTIVE FOR UPDATE TO {role}
+             USING (tenant = 1) WITH CHECK (tenant = 2);
+         CREATE POLICY adds ON {schema}.notes FOR INSERT WITH CHECK (tenant = 3);
+         GRANT SELECT, INSERT ON {schema}.notes TO {role};
+         GRANT UPDATE ON {schema}.notes TO {role} WITH GRANT OPTION;"
+    ));
+    let audit = || {
+        fx.block_on(fx.session.security_audit(Some(schema)))
+            .expect("an audit")
+    };
+    let before = audit();
+    let grant = before
+        .grants
+        .iter()
+        .find(|grant| grant.grantee == role)
+        .expect("the grant");
+    assert_eq!(grant.privileges, ["INSERT", "SELECT", "UPDATE"]);
+    assert_eq!(grant.grantable, ["UPDATE"]);
+
+    run(&SecurityAuditSnapshot::reviewed_rls_remediation_sql(
+        &before.tables[0],
+    ));
+    run(&SecurityAuditSnapshot::reviewed_grant_sql(grant));
+    let after = audit();
+    run(&clean);
+    assert_eq!(after.tables, before.tables);
+    assert_eq!(after.grants, before.grants);
+}
+
+#[test]
+fn a_local_sort_gives_the_order_of_the_server() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let done = fx.block_on(fx.session.execute(
+        "SELECT v FROM unnest('{0.5,NaN,0,-0.05,2,Infinity,0.05,-Infinity,-2,10,1e-7}'::float8[]) \
+         WITH ORDINALITY AS t(v, n) ORDER BY n;
+         SELECT v FROM unnest('{0.5,NaN,0,-0.05,2,Infinity,0.05,-Infinity,-2,10,1e-7}'::float8[]) \
+         AS t(v) ORDER BY v;",
+        100,
+        JobId(9304),
+    ));
+    let sets: Vec<_> = done
+        .statements
+        .iter()
+        .filter_map(|statement| statement.result_set.as_ref())
+        .collect();
+    let mut grid = ResultGridState::new();
+    grid.toggle_sort(0);
+    let sorted: Vec<_> = grid
+        .sort_rows(&(0..sets[0].rows.len()).collect::<Vec<_>>(), sets[0])
+        .into_iter()
+        .map(|row| sets[0].rows[row].clone())
+        .collect();
+    assert_eq!(sorted, sets[1].rows);
 }
 
 #[test]
@@ -6789,6 +6998,13 @@ fn postgres_listen_notify_and_maintenance_operations() {
         "expected notification on channel {channel}"
     );
     assert_eq!(matched.unwrap().payload, payload);
+
+    // Reading keeps them. Forgetting what was read keeps only what is new.
+    let held = fx.block_on(fx.session.notifications());
+    assert_eq!(held, fx.block_on(fx.session.notifications()));
+    fx.session.forget_notifications(held.received());
+    let left = fx.block_on(fx.session.notifications());
+    assert_eq!(left, ignatius::ops::TakenNotifications::default());
 
     // 4. Unlisten from channel
     let unlisten_res = fx.block_on(fx.session.unlisten_channel(channel));

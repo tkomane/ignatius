@@ -302,3 +302,25 @@ fn the_status_escapes_names_from_the_ledger() {
         })
     });
 }
+
+#[test]
+fn the_plan_escapes_names_from_the_file_system() {
+    crate::query::value::tests::assert_report_is_safe(|name| {
+        let plan = MigrationPlan {
+            entries: vec![MigrationEntry {
+                version: 1,
+                file: Some(MigrationFile {
+                    version: 1,
+                    raw_version: "001".to_owned(),
+                    name: name("first"),
+                    path: PathBuf::from("001_first.sql"),
+                    checksum: String::new(),
+                    sql: String::new(),
+                }),
+                record: None,
+                state: MigrationState::Pending,
+            }],
+        };
+        render_plan_table(&plan, None)
+    });
+}

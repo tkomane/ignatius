@@ -1929,6 +1929,7 @@ fn query_command(
         ));
         write_server_notices(err, &outcome.notice_report.unattributed).map_err(io_diagnostic)?;
         write_notice_counts(err, outcome.notice_report.counts).map_err(io_diagnostic)?;
+        write_left_behind(err, &outcome.notice_report).map_err(io_diagnostic)?;
         let outcome = outcome.value?;
         return match outcome {
             interactive::ExportOutcome::Completed(finished) => {
@@ -2038,12 +2039,20 @@ fn write_query_execution(
             status["source"] = "client".into();
             status["notice_report"] = execution.notice_report.to_json();
         }
+        if let Some(warning) = &execution.notice_report.left_behind {
+            if status.get("kind").is_none() {
+                status["kind"] = "shared_session".into();
+                status["source"] = "client".into();
+            }
+            status["shared_session_warning"] = warning.as_str().into();
+        }
         if status.get("kind").is_some() {
             writeln!(err, "{status}").map_err(io_diagnostic)?;
         }
     } else {
         write_server_notices(err, notices).map_err(io_diagnostic)?;
         write_notice_counts(err, execution.notice_report.counts).map_err(io_diagnostic)?;
+        write_left_behind(err, &execution.notice_report).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
@@ -2131,12 +2140,27 @@ fn write_query_failure(
         if !notices.is_empty() {
             value["notices"] = notices_json(&notices);
         }
+        if let Some(warning) = &report.left_behind {
+            value["shared_session_warning"] = warning.as_str().into();
+        }
         writeln!(err, "{value}").map_err(io_diagnostic)?;
         Ok(diagnostic.exit_code())
     } else {
         write_server_notices(err, notices).map_err(io_diagnostic)?;
         write_notice_counts(err, report.counts).map_err(io_diagnostic)?;
+        write_left_behind(err, report).map_err(io_diagnostic)?;
         Err(diagnostic)
+    }
+}
+
+/// Warns of what the SQL left on a server session that other clients get too.
+pub(crate) fn write_left_behind(
+    err: &mut impl Write,
+    report: &crate::query::result::NoticeReport,
+) -> std::io::Result<()> {
+    match &report.left_behind {
+        Some(warning) => writeln!(err, "Warning: {warning}"),
+        None => Ok(()),
     }
 }
 
@@ -2624,6 +2648,17 @@ fn diagram_command(
     };
 
     let rendered = graph.render(format);
+    // The terminal cards say so themselves. The other formats have no place for it.
+    if let Some(total) = graph.truncated_from
+        && !matches!(format, DiagramFormat::Unicode | DiagramFormat::Ascii)
+    {
+        writeln!(
+            err,
+            "Note: the diagram has {} of {total} tables. Name a schema or a table for a complete one.",
+            graph.tables.len()
+        )
+        .map_err(io_diagnostic)?;
+    }
 
     if let Some(ref destination) = args.output {
         let mut export = crate::query::export::Export::create(destination, args.force)?;
@@ -5481,9 +5516,16 @@ impl<'a> NotificationSink<'a> {
             CliStreamFormat::Table => crate::ops::render_notification_rows(&taken.events),
             CliStreamFormat::Jsonl => crate::ops::render_notifications_jsonl(&taken.events),
             CliStreamFormat::Plain => {
+                // Exact in a file or a pipe. A terminal would obey control
+                // characters in it.
+                let shown = self.file.is_none() && std::io::stdout().is_terminal();
                 let mut lines = String::new();
                 for event in &taken.events {
-                    lines.push_str(&event.payload);
+                    if shown {
+                        lines.push_str(&crate::query::sanitize_for_display(&event.payload));
+                    } else {
+                        lines.push_str(&event.payload);
+                    }
                     lines.push('\n');
                 }
                 lines
@@ -5824,6 +5866,17 @@ fn run_maintain(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    if !matches!(args.action, MaintainAction::Progress)
+        && (args.output.is_some() || args.format != CliRoutineFormat::Table)
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "--output and --format json work only with `maintain progress`",
+            "executing maintenance command",
+        )
+        .likely_cause("vacuum, analyze and reindex print one line and have no report")
+        .next_action("leave the option out; nothing was run"));
+    }
     require_writable_report(args.output.as_deref(), "executing maintenance command")?;
 
     let relation = match &args.action {
@@ -6054,13 +6107,7 @@ fn write_report_atomic(path: &Path, contents: &str) -> Result<(), Diagnostic> {
         return Err(io_diagnostic(error));
     }
     drop(file);
-    // Windows refuses a rename onto an existing file. The callers have
-    // already decided that replacement is allowed, so remove the destination
-    // there; on Unix the rename stays atomic.
-    #[cfg(windows)]
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
+    // This replaces an earlier report, on Windows too.
     if let Err(error) = std::fs::rename(&temporary, path) {
         let _ = std::fs::remove_file(&temporary);
         return Err(io_diagnostic(error));
@@ -7142,6 +7189,9 @@ pub enum SnippetAction {
         /// Inline SQL statement for the snippet.
         #[arg(short = 's', long, value_name = "SQL", conflicts_with = "file")]
         sql: Option<String>,
+        /// Replace your own snippet of that name.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -7283,6 +7333,7 @@ fn run_snippet(
             category,
             file,
             sql,
+            force,
         } => {
             let content = if let Some(raw_sql) = sql {
                 raw_sql.clone()
@@ -7333,6 +7384,7 @@ fn run_snippet(
                 cat,
                 &content,
                 Some(&snippets_dir),
+                *force,
             )?;
 
             if let Some(ref path) = saved.path {
@@ -7694,7 +7746,9 @@ fn run_partition_status(
         )
         .await
         .value?;
-        let result = session.partition_snapshot(args.schema.as_deref()).await;
+        let result = session
+            .partition_snapshot(args.schema.as_deref(), None)
+            .await;
         drop(session);
         result
     })?;
@@ -7739,20 +7793,13 @@ fn run_partition_plan(
         )
         .await
         .value?;
-        let result = session.partition_snapshot(Some(&schema)).await;
+        let result = session
+            .partition_snapshot(Some(&schema), Some(&table))
+            .await;
         drop(session);
         result
     })?;
-    let parent = snapshot.find(&schema, &table).ok_or_else(|| {
-        Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!("no partitioned table matches {schema}.{table}"),
-            "planning partition changes",
-        )
-        .likely_cause("the table is not partitioned, is outside the schema, or the name is quoted incorrectly")
-        .next_action("run `ignatius partition status` for this schema and use its qualified name")
-    })?;
-
+    let parent = partition_to_plan(&snapshot, &schema, &table)?;
     let plan = crate::partition::plan_partitions(
         parent,
         args.period.into_domain(),
@@ -7773,6 +7820,35 @@ fn run_partition_plan(
     )
     .map_err(io_diagnostic)?;
     Ok(ExitCode::Success)
+}
+
+/// The table that a plan is for, unless some of its partitions were left out.
+fn partition_to_plan<'a>(
+    snapshot: &'a crate::partition::PartitionSnapshot,
+    schema: &str,
+    table: &str,
+) -> Result<&'a crate::partition::PartitionParent, Diagnostic> {
+    let parent = snapshot.find(schema, table).ok_or_else(|| {
+        Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("no partitioned table matches {schema}.{table}"),
+            "planning partition changes",
+        )
+        .likely_cause("the table is not partitioned, is outside the schema, or the name is quoted incorrectly")
+        .next_action("run `ignatius partition status` for this schema and use its qualified name")
+    })?;
+    if snapshot.truncated_partitions {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "{schema}.{table} has more than {} partitions, so a plan could miss some",
+                crate::partition::MAX_PARTITIONS
+            ),
+            "planning partition changes",
+        )
+        .next_action("write the plan for this table by hand"));
+    }
+    Ok(parent)
 }
 
 fn partition_plan_diagnostic(error: crate::partition::PlanError) -> Diagnostic {
@@ -7796,50 +7872,18 @@ fn parse_plan_date(value: &str, flag: &str) -> Result<chrono::NaiveDate, Diagnos
     })
 }
 
-/// Splits `schema.table`, accepting double-quoted parts with `""` escapes.
+/// Reads `--table` for the partition commands, where the schema is required.
 fn parse_qualified_name(raw: &str) -> Result<(String, String), Diagnostic> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    let mut characters = raw.chars().peekable();
-    while let Some(character) = characters.next() {
-        if quoted {
-            match character {
-                '"' if characters.peek() == Some(&'"') => {
-                    current.push('"');
-                    characters.next();
-                }
-                '"' => quoted = false,
-                other => current.push(other),
-            }
-        } else if character == '"' {
-            quoted = true;
-        } else if character == '.' {
-            parts.push(std::mem::take(&mut current));
-        } else {
-            current.push(character);
-        }
-    }
-    if quoted {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            format!("unterminated quoted identifier in {raw}"),
-            "planning partition changes",
-        )
-        .next_action("close the quoted identifier"));
-    }
-    parts.push(current);
-    if parts.len() != 2 || parts.iter().any(String::is_empty) {
-        return Err(Diagnostic::new(
+    let doing = "planning partition changes";
+    match parse_typed_object_name(raw, doing)? {
+        (Some(schema), table) => Ok((schema, table)),
+        (None, _) => Err(Diagnostic::new(
             DiagnosticKind::Usage,
             format!("--table must be schema.table: {raw}"),
-            "planning partition changes",
+            doing,
         )
-        .next_action("qualify the table, for example billing.invoices"));
+        .next_action("qualify the table, for example billing.invoices")),
     }
-    let table = parts.pop().unwrap_or_default();
-    let schema = parts.pop().unwrap_or_default();
-    Ok((schema, table))
 }
 
 /// Arguments for the migration runner (`045-migration-runner-and-ledger`).
@@ -7939,6 +7983,16 @@ fn migrate_connect(
     let runtime = runtime()?;
     let session = runtime.block_on(purpose.connect(&target, &loaded.config))?;
     Ok((runtime, session))
+}
+
+/// Names an entry of the ledger that does not match its file.
+fn name_mismatch(
+    err: &mut impl Write,
+    state: &str,
+    entry: &crate::migrate::MigrationEntry,
+) -> Result<(), Diagnostic> {
+    let line = format!("{state}: {} {}", entry.raw_version(), entry.name());
+    writeln!(err, "{}", crate::query::sanitize_for_display(&line)).map_err(io_diagnostic)
 }
 
 /// Names the files that look like migrations and are not read.
@@ -8085,10 +8139,11 @@ fn run_migrate(
                     } else {
                         writeln!(out, "APPLIED  VERSION  NAME  MS").map_err(io_diagnostic)?;
                         for applied in &report.applied {
+                            let name = crate::query::sanitize_for_display(&applied.name);
                             writeln!(
                                 out,
-                                "{:<7} {:<8} {:<20} {}",
-                                "yes", applied.version, applied.name, applied.execution_ms
+                                "{:<7} {:<8} {name:<20} {}",
+                                "yes", applied.version, applied.execution_ms
                             )
                             .map_err(io_diagnostic)?;
                         }
@@ -8134,12 +8189,10 @@ fn run_migrate(
                 return Ok(ExitCode::Success);
             }
             for entry in plan.drifted() {
-                writeln!(err, "drifted: {} {}", entry.raw_version(), entry.name())
-                    .map_err(io_diagnostic)?;
+                name_mismatch(err, "drifted", entry)?;
             }
             for entry in plan.missing() {
-                writeln!(err, "missing: {} {}", entry.raw_version(), entry.name())
-                    .map_err(io_diagnostic)?;
+                name_mismatch(err, "missing", entry)?;
             }
             return Ok(ExitCode::Findings);
         }
@@ -9848,6 +9901,7 @@ fn run_analytics(
         },
     )?;
 
+    write_left_behind(err, &execution.notice_report).map_err(io_diagnostic)?;
     let result_set = extract_analytics_result_set(execution)?;
 
     match args.format {
@@ -10526,7 +10580,8 @@ pub enum CliRunbookFormat {
 pub struct RunbookArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name (optional with `--dry-run`).
     pub target: Option<String>,
-    /// Markdown SQL runbook file to parse and execute. Use `-` for standard input.
+    /// Markdown SQL runbook file to parse and execute, with at most 200 SQL cells.
+    /// Use `-` for standard input.
     #[arg(short = 'f', long, value_name = "PATH")]
     pub file: PathBuf,
     /// Execute or plan only the cell matching this `--name` slug.
@@ -10574,6 +10629,16 @@ fn load_markdown_runbook(
     };
 
     let runbook = crate::runbook::parse_markdown_runbook(&markdown, &title)?;
+    // Running the first cells and ending with success would hide the others.
+    if runbook.truncated {
+        let limit = crate::runbook::MAX_RUNBOOK_CELLS;
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("the runbook has more than {limit} SQL cells, so none was run"),
+            "parsing markdown SQL runbook",
+        )
+        .next_action(format!("split it into files of at most {limit} cells")));
+    }
     if let Some(cell_name) = selected_cell
         && runbook.find_cell(cell_name).is_none()
     {
@@ -10788,7 +10853,11 @@ async fn execute_runbook_live(
         let job = JobId((cell.index + 1) as u64);
         let execution = session.execute(&cell.sql, row_cap, job).await;
         let duration_ms = u64::try_from(execution.elapsed.as_millis()).unwrap_or(u64::MAX);
-        let record = evaluate_runbook_cell_execution(cell, &execution, duration_ms);
+        let mut record = evaluate_runbook_cell_execution(cell, &execution, duration_ms);
+        if let Some(warning) = &execution.notice_report.left_behind {
+            let before = record.message.map_or_else(String::new, |said| said + "; ");
+            record.message = Some(format!("{before}warning: {warning}"));
+        }
 
         // A statement timeout ends a cell in the same way, and the next one runs.
         cancelled |= execution.status == ExecutionStatus::Cancelled && cancellation.is_cancelled();

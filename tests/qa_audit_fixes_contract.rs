@@ -682,10 +682,15 @@ fn the_policy_script_gives_each_policy_back_to_the_same_roles() {
         .expect("the audit");
     let script = SecurityAuditSnapshot::reviewed_rls_remediation_sql(&audit.tables[0]);
     let shown = json(&audit.render_json());
+    // The script is run on the table that it was read from, where every policy
+    // exists, and has to bring back what changed since.
+    let other = &quoted[0];
     admin.rows(&format!(
-        "DROP POLICY everyone ON {schema}.t; DROP POLICY several ON {schema}.t; \
-         DROP POLICY \"named PUBLIC\" ON {schema}.t"
+        "ALTER POLICY everyone ON {schema}.t TO {other} USING (a > 9); \
+         ALTER POLICY several ON {schema}.t TO PUBLIC USING (a > 9) WITH CHECK (a > 9); \
+         ALTER POLICY \"named PUBLIC\" ON {schema}.t TO PUBLIC USING (a > 9)"
     ));
+    assert_ne!(policies(), before);
     let ran = admin.try_rows(&script);
     let after = policies();
     admin.rows(&format!("DROP SCHEMA {schema} CASCADE"));

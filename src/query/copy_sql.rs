@@ -6,6 +6,7 @@
 
 use crate::query::identifiers::quote_identifier;
 use crate::query::identifiers::quote_literal;
+use crate::query::number_order::NumberKey;
 use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
 use std::collections::HashSet;
 
@@ -366,6 +367,17 @@ pub fn build_in_list(
 
 /// Why a JSON copy refuses a result with two columns of one name.
 const REPEATED_JSON_COLUMN: &str = "two columns have the same name and JSON would keep only the last one; rename one with AS in the query";
+
+/// Why a YAML or TOML copy refuses a result with two columns of one name.
+const REPEATED_KEY_COLUMN: &str = "two columns have the same name, which YAML and TOML do not allow; rename one with AS in the query";
+
+fn ensure_unique_keys(columns: &[String]) -> Result<(), &'static str> {
+    if crate::query::result::repeated_columns(columns).is_empty() {
+        Ok(())
+    } else {
+        Err(REPEATED_KEY_COLUMN)
+    }
+}
 
 fn ensure_json_columns(columns: &[String]) -> Result<(), &'static str> {
     if crate::query::result::repeated_columns(columns).is_empty() {
@@ -1374,7 +1386,7 @@ pub fn build_column_not_in_list(
 fn is_yaml_keyword(raw: &str) -> bool {
     matches!(
         raw.to_ascii_lowercase().as_str(),
-        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off"
+        "null" | "~" | "true" | "false" | "yes" | "no" | "on" | "off" | "y" | "n"
     )
 }
 
@@ -1394,52 +1406,55 @@ fn format_yaml_key(raw: &str) -> Result<String, &'static str> {
     if bare_identifier {
         Ok(raw.to_owned())
     } else {
-        serde_json::to_string(raw).map_err(|_| "failed to format YAML key")
+        Ok(yaml_quoted(raw))
+    }
+}
+
+/// Characters that JSON leaves alone and YAML refuses or reads as a line break.
+const fn is_yaml_unprintable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+    )
+}
+
+fn yaml_quoted(raw: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(raw.len() + 2);
+    for ch in serde_json::Value::from(raw).to_string().chars() {
+        if is_yaml_unprintable(ch) {
+            let _ = write!(out, "\\u{:04X}", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// A string as a YAML scalar, quoted wherever YAML 1.1 or 1.2 could read the
+/// bare text as a number, a word of its own or syntax. A digit, `+` or `.` in
+/// front is enough for that: `0x1F`, `1_000`, `.inf`.
+pub(crate) fn yaml_scalar(raw: &str) -> String {
+    let needs_quotes = raw.is_empty()
+        || raw.trim().len() != raw.len()
+        || is_yaml_keyword(raw)
+        || raw.starts_with(|ch: char| ch.is_ascii_digit() || "+.=<".contains(ch))
+        || raw.chars().any(|ch| {
+            ch.is_control() || is_yaml_unprintable(ch) || ":#[]{},&*!|>'\"%@`?-\\".contains(ch)
+        });
+    if needs_quotes {
+        yaml_quoted(raw)
+    } else {
+        raw.to_owned()
     }
 }
 
 fn format_yaml_value(cell: Option<&Cell>) -> Result<String, &'static str> {
-    let Some(Cell::Text(raw)) = cell else {
-        return Ok("null".to_owned());
-    };
-    if raw.contains('\0') {
-        return Err("cell value contains a NUL byte");
-    }
-    let trimmed = raw.trim();
-    let needs_quotes = raw.is_empty()
-        || trimmed.len() != raw.len()
-        || is_yaml_keyword(raw)
-        || raw.parse::<i64>().is_ok()
-        || raw.parse::<f64>().is_ok()
-        || raw.chars().any(|ch| {
-            ch.is_control()
-                || matches!(
-                    ch,
-                    ':' | '#'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | ','
-                        | '&'
-                        | '*'
-                        | '!'
-                        | '|'
-                        | '>'
-                        | '\''
-                        | '"'
-                        | '%'
-                        | '@'
-                        | '`'
-                        | '?'
-                        | '-'
-                        | '\\'
-                )
-        });
-    if needs_quotes {
-        serde_json::to_string(raw).map_err(|_| "failed to format YAML value")
-    } else {
-        Ok(raw.clone())
+    match cell {
+        Some(Cell::Text(raw)) if raw.contains('\0') => Err("cell value contains a NUL byte"),
+        Some(Cell::Text(raw)) => Ok(yaml_scalar(raw)),
+        Some(Cell::Null) | None => Ok("null".to_owned()),
     }
 }
 
@@ -1448,6 +1463,7 @@ pub fn build_row_yaml(columns: &[String], row: &[Cell]) -> Result<String, &'stat
     if columns.is_empty() {
         return Err("no columns are available for YAML export");
     }
+    ensure_unique_keys(columns)?;
     let mut lines = Vec::with_capacity(columns.len());
     for (index, column) in columns.iter().enumerate() {
         let key = format_yaml_key(column)?;
@@ -1471,6 +1487,7 @@ pub fn build_table_yaml(
     if columns.is_empty() {
         return Err("no columns are available for YAML export");
     }
+    ensure_unique_keys(columns)?;
     if rows.is_empty() {
         return Err("no visible rows are available for YAML export");
     }
@@ -1672,28 +1689,36 @@ pub fn build_column_values_cte(
     Ok((sql, count, truncated))
 }
 
-fn escape_markup(raw: &str, apos: &str) -> String {
-    let cleaned = crate::query::value::sanitize_for_display(raw);
-    let mut out = String::with_capacity(cleaned.len());
-    for ch in cleaned.chars() {
+/// Escapes text for markup. `line_break` and `tab` stand for themselves, since
+/// they are part of the value. Other control characters stay visible escapes:
+/// XML 1.0 has no notation for most of them.
+fn escape_markup(raw: &str, apos: &str, line_break: &str, tab: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str(apos),
-            other => out.push(other),
+            '\n' => out.push_str(line_break),
+            '\t' => out.push_str(tab),
+            '\r' => out.push_str("&#13;"),
+            other => out.push_str(&sanitize_for_display(other.encode_utf8(&mut [0; 4]))),
         }
     }
     out
 }
 
+/// A browser folds a bare line break, so it gets a `<br>`, as from `psql --html`.
 fn escape_html(raw: &str) -> String {
-    escape_markup(raw, "&#39;")
+    escape_markup(raw, "&#39;", "<br>\n", "\t")
 }
 
+/// Line breaks and tabs are references, because a parser changes a bare one in an
+/// attribute.
 fn escape_xml(raw: &str) -> String {
-    escape_markup(raw, "&apos;")
+    escape_markup(raw, "&apos;", "&#10;", "&#9;")
 }
 
 /// Formats visible retained result rows as an HTML `<table>` preserving `NULL`
@@ -1851,29 +1876,16 @@ fn build_column_range_clause(
         });
     }
 
-    let numeric: Option<Vec<(&str, f64)>> = distinct
+    let numeric: Option<Vec<_>> = distinct
         .iter()
-        .map(|&s| {
-            s.trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite())
-                .map(|n| (s, n))
-        })
+        .map(|&s| NumberKey::parse(s).map(|key| (key, s)))
         .collect();
 
     let (min_raw, max_raw) = if let Some(nums) = numeric {
-        let mut min_pair = nums[0];
-        let mut max_pair = nums[0];
-        for &(s, n) in &nums[1..] {
-            if n < min_pair.1 || (n == min_pair.1 && s < min_pair.0) {
-                min_pair = (s, n);
-            }
-            if n > max_pair.1 || (n == max_pair.1 && s > max_pair.0) {
-                max_pair = (s, n);
-            }
-        }
-        (min_pair.0, max_pair.0)
+        (
+            nums.iter().min().map_or("", |least| least.1),
+            nums.iter().max().map_or("", |most| most.1),
+        )
     } else {
         let min_s = *distinct.iter().min().unwrap();
         let max_s = *distinct.iter().max().unwrap();
@@ -1900,7 +1912,7 @@ fn build_column_range_clause(
 
 /// Builds a `WHERE "col" BETWEEN '<min>' AND '<max>'` predicate from up to
 /// `max_values` distinct non-NULL column values (numeric ordering when every
-/// scanned non-NULL value parses as finite `f64`, otherwise lexicographical),
+/// scanned non-NULL value is a number, `Infinity` and `NaN` included, otherwise lexicographical),
 /// bounded by [`MAX_COPY_SQL_BYTES`].
 pub fn build_column_between_clause(
     column: &str,
@@ -1912,8 +1924,8 @@ pub fn build_column_between_clause(
 
 /// Builds a negated `WHERE "col" NOT BETWEEN '<min>' AND '<max>'` predicate from
 /// up to `max_values` distinct non-NULL column values (numeric ordering when
-/// every scanned non-NULL value parses as finite `f64`, otherwise
-/// lexicographical), bounded by [`MAX_COPY_SQL_BYTES`].
+/// every scanned non-NULL value is a number, `Infinity` and `NaN` included,
+/// otherwise lexicographical), bounded by [`MAX_COPY_SQL_BYTES`].
 pub fn build_column_not_between_clause(
     column: &str,
     cells: &[&Cell],
@@ -2095,6 +2107,7 @@ pub fn build_row_toml(columns: &[String], row: &[Cell]) -> Result<String, &'stat
     if columns.is_empty() {
         return Err("no columns are available for TOML export");
     }
+    ensure_unique_keys(columns)?;
     let keys = columns
         .iter()
         .map(|column| format_toml_key(column))
@@ -2121,6 +2134,7 @@ pub fn build_table_toml(
         "TOML export row limit must be at least 1",
         "no retained rows are available for TOML export",
     )?;
+    ensure_unique_keys(columns)?;
     let keys = columns
         .iter()
         .map(|column| format_toml_key(column))

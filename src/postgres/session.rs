@@ -20,7 +20,9 @@ use crate::postgres::error::{
     from_connect_error, from_parameterized_query_error, from_query_error, safe_sqlstate,
 };
 use crate::postgres::notices::{Notices, Operation};
-use crate::postgres::settings::{Leaves, Probe, READ_ONLY_PROBE, SessionSettings};
+use crate::postgres::settings::{
+    Doubt, Leaves, Probe, READ_ONLY_PROBE, SessionSettings, left_behind_note, probe_for_left,
+};
 use crate::postgres::tls::{KeyExchange, TlsState, client_config, observed_connector};
 use crate::query::result::RetentionReason;
 use crate::query::result::retention_budget::{
@@ -30,6 +32,7 @@ use crate::query::result::{
     Execution, ExecutionStatus, JobId, Notice, NoticeCheckpoint, NoticeReport, NoticeScope,
     Reported, ResultSet, StatementResult,
 };
+use crate::query::session_state::{Answered, SessionTrace};
 use crate::query::statements;
 use crate::query::value::Cell;
 use crate::sync::preflight::TableShape;
@@ -55,6 +58,8 @@ pub struct TxControlOutcome {
     pub isolation: Option<crate::query::tx::IsolationLevel>,
     /// Diagnostic if the control statement was refused or failed.
     pub error: Option<Diagnostic>,
+    /// What the ended transaction left for other clients of a proxy.
+    pub left_behind: Option<String>,
 }
 
 /// What is known about a live session.
@@ -145,6 +150,8 @@ pub struct Session {
     /// Where to open a second connection to the proxy that answers this one. `None`
     /// if the server session is this client's own until it disconnects.
     lent_by: Option<Box<ConnectionTarget>>,
+    /// What typed SQL left on the server session. Only kept when that is lent.
+    trace: std::sync::Mutex<SessionTrace>,
 }
 
 /// The revision of user SQL on one backend and whether it still holds the gate.
@@ -851,6 +858,65 @@ impl Session {
         }
     }
 
+    /// Notes a statement that the server carried out, if other clients can get the
+    /// server session after it. `private` SQL holds values of parameters.
+    fn trace_statement(&self, sql: &str, answered: Answered, private: bool) {
+        if self.lent_by.is_some() {
+            self.trace().ran(sql, answered, private);
+        }
+    }
+
+    /// Notes that a statement failed. In an open transaction the end decides.
+    fn trace_failure(&self, transaction: crate::query::result::TransactionState) {
+        if transaction == crate::query::result::TransactionState::Autocommit {
+            self.trace().failed_and_idle();
+        }
+    }
+
+    fn trace(&self) -> std::sync::MutexGuard<'_, SessionTrace> {
+        self.trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Warns of what typed SQL left on the server session, if the proxy lends that
+    /// to other clients too. Each thing is said once.
+    ///
+    /// Nothing is said while a transaction is open: it can still be rolled back, and
+    /// the proxy cannot be asked, because it keeps the session for this client until
+    /// then.
+    pub(crate) async fn left_behind(&self) -> Option<String> {
+        let target = self.lent_by.as_ref()?;
+        let traced = self.trace().take()?;
+        if self.is_closed() {
+            return None;
+        }
+        let ask = |probe| what_lasts(&self.client, target, &self.tls, probe);
+        let mut known = match ask(None).await {
+            Some(Lasts::Everything) => return None,
+            found => found.is_some(),
+        };
+        let mut left = Vec::new();
+        for one in traced.left {
+            // A pool too full to answer once is not asked again: each try can wait.
+            if known && let Some(probe) = probe_for_left(&one) {
+                match ask(Some(probe)).await {
+                    Some(Lasts::Everything | Lasts::TheSetting) => continue,
+                    found => known = found.is_some(),
+                }
+            }
+            left.push(one);
+        }
+        let doubt = if !known {
+            Some(Doubt::Unasked)
+        } else if traced.unsure {
+            Some(Doubt::Unfinished)
+        } else {
+            None
+        };
+        (!left.is_empty()).then(|| left_behind_note(&left, doubt, traced.private))
+    }
+
     /// As [`Self::lock_to_leave`], for a control of the client.
     ///
     /// The connection works, and the client takes [`DiagnosticKind::Connection`]
@@ -918,12 +984,30 @@ impl Session {
                         reason,
                         operation.action_label(),
                     )),
+                    left_behind: None,
                 };
             }
         };
         let _guard = self.user_sql_gate.lock().await;
+        // PostgreSQL answers a COMMIT in a failed transaction with a rollback.
+        let failed = self.lent_by.is_some()
+            && self.transaction_state().await == crate::query::result::TransactionState::Failed;
         let error = match self.client.batch_execute(&sql).await {
-            Ok(()) => None,
+            Ok(()) => {
+                use crate::query::tx::TxOperation;
+                let committed = matches!(operation, TxOperation::Commit) && !failed;
+                let ended = matches!(operation, TxOperation::Commit | TxOperation::Rollback);
+                self.trace_statement(
+                    &sql,
+                    Answered {
+                        idle: ended,
+                        committed,
+                        rolled_back: ended && !committed,
+                    },
+                    false,
+                );
+                None
+            }
             Err(err) => {
                 let mut diag = from_query_error(&err, 0);
                 diag.attempted = operation.action_label().to_owned();
@@ -938,6 +1022,9 @@ impl Session {
         } else {
             self.transaction_state().await
         };
+        if error.is_some() {
+            self.trace_failure(transaction);
+        }
         let isolation = if error.is_none()
             && transaction == crate::query::result::TransactionState::Open
             && matches!(
@@ -960,6 +1047,7 @@ impl Session {
             transaction,
             isolation,
             error,
+            left_behind: self.left_behind().await,
         }
     }
 
@@ -1422,13 +1510,16 @@ impl Session {
         read_past_drops(|| crate::postgres::growth::growth_snapshot(&self.client, options)).await
     }
 
-    /// Reads the bounded partition tree for a schema.
+    /// Reads the bounded partition tree for a schema, or for one table in it.
     pub async fn partition_snapshot(
         &self,
         schema: Option<&str>,
+        table: Option<&str>,
     ) -> Result<crate::partition::PartitionSnapshot, Diagnostic> {
-        read_past_drops(|| crate::postgres::partition::partition_snapshot(&self.client, schema))
-            .await
+        read_past_drops(|| {
+            crate::postgres::partition::partition_snapshot(&self.client, schema, table)
+        })
+        .await
     }
 
     /// Reads the bounded logical replication and slot safety overview.
@@ -2593,20 +2684,20 @@ impl Session {
 
         for msg in query_messages {
             match msg {
+                // Arrives also when no row follows.
+                tokio_postgres::SimpleQueryMessage::RowDescription(described) => {
+                    columns = described
+                        .iter()
+                        .map(|column| column.name().to_owned())
+                        .collect();
+                }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
-                    if columns.is_empty() {
-                        let len = row.columns().len();
-                        for i in 0..len {
-                            columns.push(row.columns()[i].name().to_string());
-                        }
-                    }
                     rows.push(
                         (0..row.len())
                             .map(|i| Cell::from_option(row.get(i)))
                             .collect(),
                     );
                 }
-                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
                 _ => {}
             }
         }
@@ -2992,6 +3083,20 @@ impl Session {
             .batch_execute(&sql)
             .await
             .map_err(|e| from_query_error(&e, 1))
+    }
+
+    /// The channels this session listens on, however it came to do so. `None` when
+    /// the server does not say, for example in a failed transaction.
+    pub async fn listening_channels(&self) -> Option<Vec<String>> {
+        let rows = self
+            .client
+            .query(
+                "SELECT channel::text FROM pg_catalog.pg_listening_channels() AS channel ORDER BY 1",
+                &[],
+            )
+            .await
+            .ok()?;
+        Some(rows.iter().map(|row| row.get(0)).collect())
     }
 
     /// Unsubscribes from an asynchronous pub/sub channel using UNLISTEN (`033-listen-notify-and-maintenance-ops`).
@@ -3420,13 +3525,26 @@ impl Session {
         let sql = self.held_back.for_transaction(read_only);
         self.statement_step(&sql, "opening a transaction for the statement")
             .await?;
+        let opened = Answered {
+            idle: false,
+            committed: false,
+            rolled_back: false,
+        };
+        self.trace_statement("BEGIN", opened, false);
         Ok(true)
     }
 
     /// Ends the transaction that [`Self::begin_statement`] opened.
     pub(crate) async fn commit_statement(&self) -> Result<(), Diagnostic> {
         self.statement_step("COMMIT", "ending the statement's transaction")
-            .await
+            .await?;
+        let committed = Answered {
+            idle: true,
+            committed: true,
+            rolled_back: false,
+        };
+        self.trace_statement("COMMIT", committed, false);
+        Ok(())
     }
 
     async fn statement_step(&self, sql: &str, attempted: &str) -> Result<(), Diagnostic> {
@@ -3491,16 +3609,25 @@ impl Session {
 
         let mut rows = 0u64;
         let mut seen_columns = false;
+        let mut completed = 0usize;
+        let mut failed = false;
 
-        while let Some(message) = stream.next().await {
-            let message =
-                message.map_err(|err| StreamStop::Server(Box::new(privacy.diagnostic(&err, 1))))?;
+        let ended = loop {
+            let message = match stream.next().await {
+                None => break Ok(rows),
+                Some(Ok(message)) => message,
+                Some(Err(err)) => {
+                    // The driver also refuses a COPY, which the server carries out.
+                    failed = err.as_db_error().is_some();
+                    break Err(StreamStop::Server(Box::new(privacy.diagnostic(&err, 1))));
+                }
+            };
             match message {
                 tokio_postgres::SimpleQueryMessage::RowDescription(columns) => {
                     if seen_columns {
                         // A second result set cannot be appended to the first
                         // without inventing a meaning for the join.
-                        return Err(StreamStop::Server(Box::new(
+                        break Err(StreamStop::Server(Box::new(
                             Diagnostic::new(
                                 DiagnosticKind::Usage,
                                 "an export needs a single result set",
@@ -3512,21 +3639,59 @@ impl Session {
                     }
                     seen_columns = true;
                     let names = columns.iter().map(|c| c.name().to_owned()).collect();
-                    sink(StreamEvent::Columns(names)).map_err(StreamStop::Sink)?;
+                    if let Err(error) = sink(StreamEvent::Columns(names)) {
+                        break Err(StreamStop::Sink(error));
+                    }
                 }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
                     let cells = (0..row.len())
                         .map(|i| Cell::from_option(row.get(i)))
                         .collect();
-                    sink(StreamEvent::Row(cells)).map_err(StreamStop::Sink)?;
+                    if let Err(error) = sink(StreamEvent::Row(cells)) {
+                        break Err(StreamStop::Sink(error));
+                    }
                     rows += 1;
                 }
-                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
+                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => completed += 1,
                 _ => {}
             }
-        }
+        };
 
-        Ok(rows)
+        if self.lent_by.is_some() && crate::query::session_state::leaves_something(sql) {
+            let private = matches!(privacy, QueryPrivacy::Parameterized);
+            // The server goes on with what this client no longer reads, and its end
+            // decides what stays. Nothing else can be asked before that is read. After
+            // the end there is one closed error.
+            let rest = async {
+                while let Some(message) = stream.next().await {
+                    match message {
+                        Ok(tokio_postgres::SimpleQueryMessage::CommandComplete(_)) => {
+                            completed += 1;
+                        }
+                        Ok(_) => {}
+                        Err(err) if err.is_closed() => break,
+                        Err(err) => failed |= err.as_db_error().is_some(),
+                    }
+                }
+            };
+            let read = tokio::time::timeout(SECOND_CONNECTION_LIMIT, rest).await;
+            let mut trace = self.trace();
+            if read.is_err() {
+                // Still running, so this is only what may stay.
+                let idle = !trace.is_open();
+                trace.ran_together(sql, usize::MAX, idle, private);
+                trace.is_unsure();
+            } else {
+                let idle =
+                    stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle);
+                let ran = if failed { completed } else { usize::MAX };
+                trace.ran_together(sql, ran, idle && !failed, private);
+                if failed && idle {
+                    trace.failed_and_idle();
+                }
+            }
+        }
+        ended
     }
 
     /// Binds named values and streams the resulting simple query.
@@ -3657,6 +3822,7 @@ impl Session {
             )
             .await;
         execution.notice_report = operation.finish();
+        execution.notice_report.left_behind = self.left_behind().await;
         execution
     }
 
@@ -3742,6 +3908,7 @@ impl Session {
         }
         .await;
         execution.notice_report = operation.finish();
+        execution.notice_report.left_behind = self.left_behind().await;
         execution
     }
 
@@ -3807,6 +3974,7 @@ impl Session {
         } else {
             self.transaction_state().await
         };
+        self.trace_failure(transaction);
         Execution {
             notice_report: crate::query::result::NoticeReport::default(),
             job,
@@ -3986,6 +4154,15 @@ impl Session {
         // no error. Only the command tag tells.
         let rolled_back = stream.command_tag() == Some("ROLLBACK")
             && !crate::query::classify::asks_to_roll_back(sql);
+        self.trace_statement(
+            sql,
+            Answered {
+                idle: stream.transaction_status() == Some(tokio_postgres::TransactionStatus::Idle),
+                committed: stream.command_tag() == Some("COMMIT"),
+                rolled_back: stream.command_tag() == Some("ROLLBACK"),
+            },
+            matches!(query.privacy, QueryPrivacy::Parameterized),
+        );
 
         // Capture only the completed query phase before prepare/describe.
         // This is an observation boundary, not a causal protocol fence.
@@ -4775,6 +4952,7 @@ async fn connect_candidate(
         notice_privacy,
         connection_lost,
         held_back,
+        trace: std::sync::Mutex::default(),
     })
 }
 
@@ -4895,10 +5073,14 @@ async fn what_lasts(
 async fn renames_statements(client: &Client) -> bool {
     const NAMES: &str = "SELECT name::text FROM pg_catalog.pg_prepared_statements \
          WHERE statement LIKE '%name given by a pooler%'";
-    client.query(NAMES, &[]).await.map_or(true, |rows| {
+    let renamed = client.query(NAMES, &[]).await.map_or(true, |rows| {
         rows.iter()
             .any(|row| row.get::<_, &str>(0).starts_with("PGBOUNCER_"))
-    })
+    });
+    // The statement is closed without waiting for an answer. A client that left
+    // before the answer came would make PgBouncer close the server session.
+    let _ = client.simple_query("").await;
+    renamed
 }
 
 /// How long [`what_lasts`] may take. A full pool makes it wait.
