@@ -142,9 +142,9 @@ build cache, and the one job that can sign runs no code of the project, only on 
 whose digests a read-only job checked.
 `release-publish.yml` checks both again and is the only one that can publish. The
 test versions `0.1.0-rc.1`, `0.1.0-rc.2` and `0.1.0-rc.3` went through all three, on
-25 December, 27 December and @@PUBLISHED_DAY@@. What remains: whoever can merge a change to
-these workflows can publish, and the files of the first two can still be replaced on
-GitHub. Later ones are locked.
+25, 27 and 28 December 2026. What remains: whoever can merge a change to these workflows
+can publish, and the files of the first two can still be replaced on GitHub. Later ones
+are locked.
 [Publishing workflow](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)
 
 ## The owner's Mac as a test machine

@@ -4,48 +4,48 @@
     {
       "artefacts": [
         {
-          "build_identity": "ci/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@",
-          "checksum": "@@SHA_MACOS@@",
+          "build_identity": "ci/52360323229-1",
+          "checksum": "fb2c3a7e50df52fa3c617fb30261b5698f8ba68b7a256630fb44c035d4bfa5fe",
           "checksum_algorithm": "sha256",
           "checksum_status": "present",
           "format": "tar.gz",
           "name": "ignatius-0.1.0-rc.3-aarch64-apple-darwin.tar.gz",
           "provenance_status": "verified",
           "signature_status": "verified",
-          "size_bytes": "@@SIZE_MACOS@@",
+          "size_bytes": 10019645,
           "source_revision": "cb2a5a098e6b5bc86257cd650dc14f70cf02d014",
           "target": "aarch64-apple-darwin"
         },
         {
-          "build_identity": "ci/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@",
-          "checksum": "@@SHA_WINDOWS@@",
+          "build_identity": "ci/52360323229-1",
+          "checksum": "e6522b24c5c076d99432845b03f802aa1fd61908fa1a2b92b666f3f640d246ab",
           "checksum_algorithm": "sha256",
           "checksum_status": "present",
           "format": "zip",
           "name": "ignatius-0.1.0-rc.3-x86_64-pc-windows-msvc.zip",
           "provenance_status": "verified",
           "signature_status": "verified",
-          "size_bytes": "@@SIZE_WINDOWS@@",
+          "size_bytes": 10443811,
           "source_revision": "cb2a5a098e6b5bc86257cd650dc14f70cf02d014",
           "target": "x86_64-pc-windows-msvc"
         },
         {
-          "build_identity": "ci/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@",
-          "checksum": "@@SHA_LINUX@@",
+          "build_identity": "ci/52360323229-1",
+          "checksum": "385688abe38030707ef8072585bc25e061c85940ffa27aeb29e3113748066028",
           "checksum_algorithm": "sha256",
           "checksum_status": "present",
           "format": "tar.gz",
           "name": "ignatius-0.1.0-rc.3-x86_64-unknown-linux-gnu.tar.gz",
           "provenance_status": "verified",
           "signature_status": "verified",
-          "size_bytes": "@@SIZE_LINUX@@",
+          "size_bytes": 10585913,
           "source_revision": "cb2a5a098e6b5bc86257cd650dc14f70cf02d014",
           "target": "x86_64-unknown-linux-gnu"
         }
       ],
-      "build_identity": "ci/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@",
+      "build_identity": "ci/52360323229-1",
       "evidence_reference": {
-        "path": "release-evidence/runs/0.1.0-rc.3/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@/index.json",
+        "path": "release-evidence/runs/0.1.0-rc.3/52360323229-1/index.json",
         "product_version": "0.1.0-rc.3",
         "source_revision": "cb2a5a098e6b5bc86257cd650dc14f70cf02d014",
         "status": "complete"
@@ -102,7 +102,7 @@
         "product_version": "0.1.0-rc.3",
         "source_revision": "cb2a5a098e6b5bc86257cd650dc14f70cf02d014",
         "status": "verified",
-        "observed_at": "@@OBSERVED_AT@@"
+        "observed_at": "2026-12-28T19:36:37Z"
       }
     },
     {

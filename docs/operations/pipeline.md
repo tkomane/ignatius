@@ -251,7 +251,7 @@ The [release guide](release.md#steps) has the commands.
 - **`0.1.0-rc.1` and `0.1.0-rc.2` are older than parts of this pipeline.** Their builds for
   Linux and macOS used a shared cache, one job both checked and signed them, and their files
   are not locked. The check at the top of this page works for both. `0.1.0-rc.3`, published
-  on @@PUBLISHED_DAY@@, is the first that went the new way.
+  on 28 December 2026, is the first that went the new way.
 
 ## Work on the pipeline
 

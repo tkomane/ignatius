@@ -15,13 +15,19 @@
   while this version is the newest commit of `main`. The [steps](../../operations/release.md#steps)
   say so now, and that a published release cannot be corrected any more.
 - **Before the tag**: the tests passed on Apple silicon, and both release workflows were
-  rehearsed on the same commit. It was the first run at GitHub of the signing in three jobs
-  and of the builds without a cache. @@REHEARSAL_REMARKS@@
-- **Published** on @@PUBLISHED_DAY@@ at @@PUBLISHED_TIME@@ SAST as a pre-release with
-  @@FILE_COUNT@@ files, the first that GitHub locks
+  rehearsed on the same commit. It was the first run at GitHub of the signing in three jobs.
+  A job of the rehearsal lost its Mac at GitHub, and GitHub had no Mac in time for two more,
+  for the test on Apple silicon and for one job of the tag's own build. **Re-run failed jobs**
+  completed each: three times for the rehearsal, once for the test and once for the build.
+- **Published** on 28 December 2026 at 21:36 SAST as a pre-release with 23 files,
+  the first that GitHub locks
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
   [runs and checksums](../../operations/release.md#current-candidate-review)).
-- **Tried from the public page**: @@PUBLIC_CHECKS@@
+- **Tried from the public page**: all 23 files have the digests that GitHub gives. The Linux
+  archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25. The macOS and
+  Windows archives passed the hosted installation checks only. The attestation command of the
+  notes was not run from outside GitHub, because this environment cannot reach the Sigstore
+  root of trust.
 - **Known fault**, also in `0.1.0-rc.2` by its code: in the workbench, a single `SELECT` that
   ends in one unclosed double quote, such as `SELECT 1 "`, never finishes. The screen says
   "Running" until you quit with `Ctrl+Q` twice, and `Ctrl+C` does not help. The statement
