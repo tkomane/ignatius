@@ -546,3 +546,71 @@ fn statement_range_at_and_navigation_match_split_at_every_byte_offset() {
         assert_eq!(prev_statement_start(empty, 0), None, "{empty:?}");
     }
 }
+
+#[test]
+fn qa_is_effectively_empty_and_span_lookup_match_reference_on_adversarial_inputs() {
+    for sample in [
+        "",
+        "   \t\r\n  ",
+        "\u{00A0}-- comment\n/* c */",
+        "/* outer /* inner */ still outer */",
+        "/* unclosed comment with SELECT 1",
+        "-- cr comment\r-- second\r\n/* third */",
+        "-- cr comment\rSELECT 1",
+        "/",
+        "-",
+        "/* c */ 'x'",
+        "/* /* nested */ */ -- line\nSELECT 'ok'",
+    ] {
+        let reference = strip_comments(sample).trim().is_empty();
+        assert_eq!(
+            is_effectively_empty_str(sample),
+            reference,
+            "sample={sample:?}"
+        );
+    }
+
+    for sql in [
+        "/* lead */ CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC CASE WHEN true THEN RETURN 1; END; END; SELECT 'é';",
+        "CREATE RULE r AS ON INSERT TO t DO (SELECT 'a;b'; INSERT INTO log VALUES (1)); SELECT 2",
+        "SELECT $tag$body; with 'quotes' and /* comment */$tag$; -- unclosed tail\n/* open",
+        "SELECT 'unterminated string; still inside",
+        "-- only comment\r/* nested /* c */ */ ; ;",
+    ] {
+        let statements = split(sql);
+        for offset in (0..=sql.len()).chain([usize::MAX]) {
+            let expected = statements
+                .iter()
+                .find(|s| offset >= s.start && offset <= s.end)
+                .or_else(|| statements.iter().rev().find(|s| s.end <= offset))
+                .or_else(|| statements.first())
+                .cloned();
+            assert_eq!(
+                statement_at(sql, offset),
+                expected,
+                "sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                statement_range_at(sql, offset),
+                expected.as_ref().map(|s| (s.start, s.end)),
+                "sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                next_statement_start(sql, offset),
+                statements
+                    .iter()
+                    .find(|s| s.start > offset)
+                    .map(|s| s.start),
+                "next sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                prev_statement_start(sql, offset),
+                statements
+                    .iter()
+                    .rfind(|s| s.start < offset)
+                    .map(|s| s.start),
+                "prev sql={sql:?} offset={offset}"
+            );
+        }
+    }
+}
