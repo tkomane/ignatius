@@ -3647,9 +3647,21 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleSidebar => {
             let previous = model.focus;
+            let shown = objects_pane_drawn(model);
             model.sidebar_visible = !model.sidebar_visible;
             if !model.sidebar_visible && model.focus == Focus::Objects {
                 model.focus = Focus::Editor;
+            }
+            // A zoomed pane or a narrow terminal shows one pane at a time.
+            if objects_pane_drawn(model) == shown {
+                model.buffer_notice = Some(
+                    if model.sidebar_visible {
+                        "The object tree is on, but out of sight."
+                    } else {
+                        "The object tree is off."
+                    }
+                    .to_owned(),
+                );
             }
             if model.focus != previous && model.allows_motion() {
                 model.motion.begin_focus_pulse();
@@ -3684,19 +3696,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         // The result grid is out of sight, so a change to it could not be seen.
-        Action::OpenResultControls
-        | Action::JumpToResultColumn
-        | Action::JumpToResultRow
-        | Action::SortResultColumn
-        | Action::ToggleFreezeFirstColumn
-        | Action::ResetResultView
-        | Action::HideResultColumn
-        | Action::ShowAllResultColumns
-        | Action::ToggleColumnStats
-        | Action::NarrowColumn
-        | Action::WidenColumn
-        | Action::ToggleExpandedRow
-            if let Some(reason) = crate::app::discovery::hides_result_grid(model) =>
+        ref grid
+            if crate::app::discovery::works_on_result_grid(grid)
+                && let Some(reason) = crate::app::discovery::hides_result_grid(model) =>
         {
             say(model, reason)
         }
@@ -3876,6 +3878,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             if model.buffers.close_active() {
                 if nothing_to_close {
                     only_buffer_notice(model);
+                } else {
+                    unseen_editor_notice(model, "Closed the editor buffer.".to_owned());
                 }
                 sync_editor_after_buffer_change(model, previous_buffer_id);
                 if previous_count > 1 && model.allows_motion() {
@@ -3892,6 +3896,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let previous_buffer_id = model.buffers.active_buffer().id;
             model.sync_active_buffer_from_editor();
             model.buffers.next_buffer();
+            let title = model.buffers.active_buffer().title.clone();
+            unseen_editor_notice(model, format!("The editor holds {title} now."));
             only_buffer_notice(model);
             sync_editor_after_buffer_change(model, previous_buffer_id);
             if model.buffers.active_idx != previous_idx && model.allows_motion() {
@@ -3905,6 +3911,8 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let previous_buffer_id = model.buffers.active_buffer().id;
             model.sync_active_buffer_from_editor();
             model.buffers.prev_buffer();
+            let title = model.buffers.active_buffer().title.clone();
+            unseen_editor_notice(model, format!("The editor holds {title} now."));
             only_buffer_notice(model);
             sync_editor_after_buffer_change(model, previous_buffer_id);
             if model.buffers.active_idx != previous_idx && model.allows_motion() {
@@ -3972,6 +3980,11 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::ToggleEditorSplit => {
             model.sync_active_buffer_from_editor();
             model.buffers.cycle_split_mode();
+            let split = match model.buffers.split_mode {
+                crate::buffer::EditorSplitMode::None => "The editor is not split now.",
+                _ => "The editor is split now.",
+            };
+            unseen_editor_notice(model, split.to_owned());
             only_buffer_notice(model);
             Vec::new()
         }
@@ -4052,7 +4065,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::ToggleExpandedRow => {
             model.expanded_row = !model.expanded_row;
-            next_rows_notice(model);
+            if model.visible_result().is_none() {
+                row_layout_notice(model);
+            }
             Vec::new()
         }
         Action::ToggleInspector => {
@@ -5755,19 +5770,77 @@ fn say(model: &mut Model, reason: &str) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Says how the next rows open, when there are none on screen to show it.
-fn next_rows_notice(model: &mut Model) {
-    if model.visible_result().is_none() || crate::app::discovery::hides_result_grid(model).is_some()
+/// Says how rows are shown, for when the screen itself cannot show it.
+fn row_layout_notice(model: &mut Model) {
+    model.buffer_notice = Some(
+        if model.expanded_row {
+            "Rows show expanded."
+        } else {
+            "Rows show as a table."
+        }
+        .to_owned(),
+    );
+}
+
+/// Says what changed in the editor when another pane has its place.
+fn unseen_editor_notice(model: &mut Model, message: String) {
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    if crate::ui::layout::pane_geometry(model, area)
+        .editor
+        .is_none()
     {
-        model.buffer_notice = Some(
-            if model.expanded_row {
-                "The next rows open expanded."
-            } else {
-                "The next rows open as a table."
-            }
-            .to_owned(),
-        );
+        model.buffer_notice = Some(message);
     }
+}
+
+/// Whether the object tree has a place on screen.
+fn objects_pane_drawn(model: &Model) -> bool {
+    let area = ratatui::layout::Rect::new(0, 0, model.size.0, model.size.1);
+    crate::ui::layout::pane_geometry(model, area)
+        .objects
+        .is_some()
+}
+
+/// What is open over the panes, and which pane a key would reach.
+fn open_surface(model: &Model) -> impl PartialEq + use<> {
+    let screens = [
+        model.help_open,
+        model.notice_details.is_some(),
+        model.inspector.is_some(),
+        model.definition.is_some(),
+        model.schema_diagram.is_some(),
+        model.server_activity.is_some(),
+        model.security_audit.is_some(),
+        model.schema_diff.is_some(),
+        model.import_wizard.is_some(),
+        model.routine_runner.is_some(),
+        model.maintenance_ops.is_some(),
+        model.completion.menu.is_some(),
+        model.find_replace.is_some(),
+        model.tree.filtering,
+        model.result_filtering,
+        model.query_performance.is_some(),
+        model.index_advisor.is_some(),
+        model.wal_observability.is_some(),
+        model.connection_pool.is_some(),
+        model.data_masking.is_some(),
+        model.data_sync.is_some(),
+        model.synthetic_seed.is_some(),
+        model.snippet_library.is_some(),
+        model.lint_findings.is_some(),
+        model.logical_replication.is_some(),
+        model.cluster_config.is_some(),
+        model.data_browser.is_some(),
+        model.plan_diff.is_some(),
+        model.result_analytics.is_some(),
+        model.result_diff.is_some(),
+        model.query_bench.is_some(),
+        model.schema_snapshot.is_some(),
+        model.sql_runbook.is_some(),
+        model.palette.is_some(),
+        model.name_prompt.is_some(),
+    ];
+    (screens, model.focus)
 }
 
 /// Says why SQL was not sent. A refresh says it in words of its own.
@@ -16171,7 +16244,7 @@ fn run_metacommand(
     match command {
         crate::metacommand::MetaCommand::ToggleExpanded(explicit) => {
             model.expanded_row = explicit.unwrap_or(!model.expanded_row);
-            next_rows_notice(model);
+            row_layout_notice(model);
             Vec::new()
         }
         crate::metacommand::MetaCommand::ToggleTiming(explicit) => {
@@ -16988,12 +17061,14 @@ fn resolve_prefix(model: &mut Model, action: Action) -> Vec<Effect> {
             match chord {
                 Some(chord) => {
                     let covered = model.help_open || pane_input_owned(model);
+                    let reopens = chord == Action::Complete && model.completion.menu.is_some();
+                    let surface = open_surface(model);
                     let effects = apply_action(model, chord);
-                    // An open screen takes only its own keys.
+                    // An open screen that keeps a key for itself stays as it was.
                     if covered
+                        && !reopens
                         && effects.is_empty()
-                        && (model.help_open || pane_input_owned(model))
-                        && model.palette.is_none()
+                        && open_surface(model) == surface
                         && model.buffer_notice.is_none()
                     {
                         if model.overlay_holds_session() {

@@ -5907,8 +5907,14 @@ fn states_that_refuse_chords() -> Vec<(&'static str, Model)> {
         &[&[Cell::Text("7".into())]],
     );
 
+    let mut buffers = ready();
+    buffers.buffers.new_buffer(None, None);
+    let mut buffers_behind_results = buffers.clone();
+    buffers_behind_results.focus = Focus::Results;
     let mut states = vec![
         ("disconnected", disconnected),
+        ("two buffers", buffers),
+        ("two buffers", buffers_behind_results),
         ("history off", history_off),
         ("failed transaction", failed_transaction),
         ("an EXPLAIN in the editor", explain),
@@ -5938,9 +5944,15 @@ fn no_chord_leaves_the_screen_as_it_was() {
 
     let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
     let mut silent = Vec::new();
-    for (width, height) in [(80, 24), (120, 40)] {
+    for (width, height, zoomed) in [
+        (80, 24, false),
+        (80, 24, true),
+        (60, 20, false),
+        (120, 40, false),
+    ] {
         for (name, mut state) in states_that_refuse_chords() {
             state.size = (width, height);
+            state.splits.zoomed = zoomed;
             state.sidebar_visible = true;
             let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, width, height);
             let before = screen(&state);
@@ -5950,7 +5962,7 @@ fn no_chord_leaves_the_screen_as_it_was() {
                 let effects = update(&mut model, Message::Action(Action::Insert(*key)));
                 if effects.is_empty() && screen(&model) == before {
                     silent.push(format!(
-                        "Ctrl+K {key} ({action:?}), {name}, focus {:?}, {width}x{height}",
+                        "Ctrl+K {key} ({action:?}), {name}, focus {:?}, {width}x{height}, zoomed {zoomed}",
                         state.focus
                     ));
                 }

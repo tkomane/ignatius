@@ -951,6 +951,9 @@ pub fn retained_result_refresh_source(model: &Model) -> Result<String, String> {
 /// Whether an existing action can do useful work in the current model.
 #[must_use]
 pub fn action_is_available(model: &Model, action: &Action) -> bool {
+    if works_on_result_grid(action) && hides_result_grid(model).is_some() {
+        return false;
+    }
     let ctx = context(model);
     match action {
         Action::RunBuffer => {
@@ -1982,6 +1985,11 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
     if action_is_available(model, action) {
         return None;
     }
+    if works_on_result_grid(action)
+        && let Some(reason) = hides_result_grid(model)
+    {
+        return Some(reason.to_owned());
+    }
     let ctx = context(model);
     let connection = match ctx.connection {
         ConnectionPosture::Disconnected => Some("connect first"),
@@ -2415,7 +2423,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a retained result with columns".to_owned()
             }
@@ -2424,7 +2432,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "at least two visible result columns".to_owned()
             }
@@ -2433,7 +2441,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "at least one hidden result column".to_owned()
             }
@@ -2442,7 +2450,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             if ctx.focus != Focus::Results {
                 "focus the Results pane".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a retained result with visible rows".to_owned()
             }
@@ -2479,7 +2487,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a selected retained result cell".to_owned()
             }
@@ -2490,7 +2498,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a retained result with visible columns".to_owned()
             }
@@ -2501,7 +2509,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "an active Results filter".to_owned()
             }
@@ -2512,7 +2520,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "an active Results filter".to_owned()
             }
@@ -2523,7 +2531,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "an active Results column sort".to_owned()
             }
@@ -2549,7 +2557,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a retained result column with visible rows".to_owned()
             }
@@ -2577,7 +2585,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a selected retained result row".to_owned()
             }
@@ -2608,7 +2616,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a retained result with visible rows".to_owned()
             }
@@ -2619,7 +2627,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else {
                 "a retained result with columns".to_owned()
             }
@@ -2630,7 +2638,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
             } else if model.phase.is_busy() {
                 "wait for the current query".to_owned()
             } else if model.plan.is_visible() {
-                "close the query plan first".to_owned()
+                plan_in_the_way(model).to_owned()
             } else if model.environment().is_production() {
                 "a connection not classified as production".to_owned()
             } else if model.connection.info().is_some_and(|info| info.read_only) {
@@ -3822,17 +3830,56 @@ fn cell_update_action_is_available(model: &Model) -> bool {
         })
 }
 
-/// What has to go before the result grid is on screen again.
+/// Whether an action opens, changes or reads the drawing of the result grid.
+pub(crate) const fn works_on_result_grid(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::OpenResultControls
+            | Action::JumpToResultColumn
+            | Action::JumpToResultRow
+            | Action::SortResultColumn
+            | Action::ToggleFreezeFirstColumn
+            | Action::ResetResultView
+            | Action::HideResultColumn
+            | Action::ShowAllResultColumns
+            | Action::ToggleColumnStats
+            | Action::NarrowColumn
+            | Action::WidenColumn
+            | Action::ToggleExpandedRow
+    )
+}
+
+/// How to get past a query plan on screen. `Esc` does not close one that loads.
+fn plan_in_the_way(model: &Model) -> &'static str {
+    if model.plan.is_loading() {
+        "wait for the query plan"
+    } else {
+        "close the query plan first"
+    }
+}
+
+/// What has to happen before the result grid is on screen again.
 pub(crate) fn hides_result_grid(model: &Model) -> Option<&'static str> {
+    use crate::ui::layout::{pane_geometry, usable_terminal_size};
+
+    let (width, height) = model.size;
     // Rows of the query before stay on screen while the next one runs.
-    if model.phase.is_busy() && model.visible_result().is_none() {
+    if model.phase.is_busy() && !model.plan.is_visible() && model.visible_result().is_none() {
         Some("wait for the current query")
     } else if model.plan.is_visible() {
-        Some("close the query plan first")
+        Some(plan_in_the_way(model))
+    } else if model.transaction == TransactionState::Failed && model.is_tx_or_query_busy() {
+        Some("wait for the current operation to finish")
     } else if model.transaction == TransactionState::Failed {
         Some("run ROLLBACK first")
     } else if model.error.is_some() {
         Some("close the error first")
+    } else if usable_terminal_size(width, height)
+        && pane_geometry(model, ratatui::layout::Rect::new(0, 0, width, height))
+            .results
+            .is_none()
+    {
+        Some("focus the Results pane")
     } else {
         None
     }
@@ -3841,7 +3888,7 @@ pub(crate) fn hides_result_grid(model: &Model) -> Option<&'static str> {
 /// What a command on the rows of the Results pane still needs.
 fn rows_prerequisite(model: &Model) -> String {
     if model.plan.is_visible() {
-        "close the query plan first"
+        plan_in_the_way(model)
     } else if model.visible_result().is_none_or(|set| set.rows.is_empty()) {
         "run a query that returns rows first"
     } else if model.filtered_rows().is_empty() {

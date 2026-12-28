@@ -1699,7 +1699,7 @@ fn result_grid_navigation_and_quick_controls_discover_in_results() {
         assert!(!action_is_available(&model, action), "{action:?}");
         assert_eq!(
             action_prerequisite(&model, action),
-            Some("close the query plan first".to_owned())
+            Some("wait for the query plan".to_owned())
         );
     }
 }
