@@ -260,7 +260,8 @@ fn a_parameter_value_stays_hidden_in_every_part_of_a_notice() {
 #[test]
 fn a_flood_of_long_details_is_shortened_counted_and_never_an_error() {
     let Some(uri) = uri_or_skip() else { return };
-    // 40 notices of 70 000 bytes of detail are more than the 1 MiB kept.
+    // 40 details of 70 000 bytes are more than the 1 MiB kept for details, and
+    // that must cost no message.
     let sql = "DO $$ BEGIN FOR i IN 1..40 LOOP \
                RAISE NOTICE 'number %', i USING DETAIL = repeat('d', 70000), HINT = 'the hint'; \
                END LOOP; END $$;";
@@ -268,26 +269,129 @@ fn a_flood_of_long_details_is_shortened_counted_and_never_an_error() {
     assert_eq!(json.code, Some(0), "{}", json.err);
     let status = one_object(&json.err);
     let notices = status["notices"].as_array().expect("a list");
-    assert_eq!(notices.len(), 15, "15 of 64 KiB and their other fields fit");
+    assert_eq!(notices.len(), 40, "every message is there");
     for (index, notice) in notices.iter().enumerate() {
         assert_eq!(notice["message"], format!("number {}", index + 1));
-        assert_eq!(notice["hint"], "the hint");
-        let detail = notice["detail"].as_str().expect("a detail");
-        assert!(detail.len() <= 65_536 && detail.ends_with("[notice truncated]"));
+        assert_eq!(notice["hint"], "the hint", "a short hint still fits");
+        // 15 of 64 KiB fit beside the hints and contexts. The rest are left out.
+        match notice["detail"].as_str() {
+            Some(detail) => {
+                assert!(index < 15, "{index}");
+                assert!(detail.len() <= 65_536 && detail.ends_with("[notice truncated]"));
+            }
+            None => assert!(index >= 15, "{index}"),
+        }
     }
-    assert_eq!(status["notice_report"]["omitted"]["count"], 25);
-    assert_eq!(status["notice_report"]["shortened"]["count"], 15);
+    let report = &status["notice_report"];
+    assert_eq!(report["omitted"]["count"], 0);
+    assert_eq!(
+        report["shortened"]["count"], 40,
+        "cut or left out, once each"
+    );
+    assert_eq!(report["limits"]["remark_bytes"], 1_048_576);
 
     let text = query(&uri, &[], sql);
     assert_eq!(text.code, Some(0));
+    assert!(!text.err.contains("Client omitted"));
     assert!(
         text.err
-            .contains("Client omitted 25 observed server notices")
+            .contains("Client shortened 40 retained server notice")
     );
-    assert!(
-        text.err
-            .contains("Client shortened 15 retained server notice")
+}
+
+/// What a flood is made of, for each command that shows the notices of a call.
+const FLOODS: &str = "\
+    CREATE FUNCTION deep(n int) RETURNS int LANGUAGE plpgsql SET search_path FROM CURRENT \
+    AS $$ BEGIN RAISE NOTICE 'said %.', n; IF n > 1 THEN PERFORM deep(n - 1); END IF; \
+    RETURN n; END $$; \
+    CREATE FUNCTION stack(a int DEFAULT 1) RETURNS int IMMUTABLE LANGUAGE plpgsql \
+    SET search_path FROM CURRENT AS $$ BEGIN PERFORM deep(200); RETURN a; END $$; \
+    CREATE FUNCTION long(a int DEFAULT 1) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN \
+    FOR i IN 1..40 LOOP RAISE NOTICE 'said %.', i USING DETAIL = repeat('d', 70000); END LOOP; \
+    RETURN a; END $$; \
+    CREATE FUNCTION many(a int DEFAULT 1) RETURNS int IMMUTABLE LANGUAGE plpgsql AS $$ BEGIN \
+    FOR i IN 1..300 LOOP RAISE NOTICE 'said %.', i; END LOOP; RETURN a; END $$;";
+
+#[test]
+fn every_command_shows_all_messages_or_says_how_many_are_missing() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(&uri, "floods", FLOODS);
+    let omitted = "Client omitted 44 observed server notices";
+    let shortened = "Client shortened 40 retained server notice";
+    for (function, shown, says) in [
+        ("stack", 200, None),
+        ("long", 40, Some(shortened)),
+        ("many", 256, Some(omitted)),
+    ] {
+        let name = format!("{}.{function}", schema.name);
+        // Building the index raises them too, so the table is made for each.
+        let table = format!("{}.t_{function}", schema.name);
+        let made = query(
+            &uri,
+            &[],
+            &format!(
+                "SET search_path = {}; CREATE TABLE {table} AS SELECT 1 AS a; \
+                 CREATE INDEX ON {table} ({function}(a));",
+                schema.name
+            ),
+        );
+        assert_eq!(made.code, Some(0), "{}", made.err);
+
+        for arguments in [
+            vec!["run-routine", &uri, &name],
+            vec!["run-routine", &uri, &name, "-f", "json"],
+            vec!["profile-routine", &uri, &name],
+            vec!["profile-routine", &uri, &name, "-f", "json"],
+            vec!["maintain", &uri, "reindex", &table],
+        ] {
+            let ran = run(&arguments, "");
+            assert_eq!(ran.code, Some(0), "{}", ran.err);
+            let place = if arguments[0] == "maintain" {
+                &ran.err
+            } else {
+                &ran.out
+            };
+            let what = format!("{} of {function}", arguments[0]);
+            // Not the `RAISE` in the source that a profile shows.
+            let messages = place
+                .split("said ")
+                .skip(1)
+                .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+            assert_eq!(messages.count(), shown, "{what}");
+            let lines: Vec<_> = ran
+                .err
+                .lines()
+                .filter(|line| line.starts_with("Client "))
+                .collect();
+            match says {
+                Some(says) => assert!(lines.len() == 1 && lines[0].starts_with(says), "{what}"),
+                None => assert!(lines.is_empty(), "{what}: {lines:?}"),
+            }
+            assert!(!ran.out.contains("Client "), "{what}: stdout is the report");
+            if arguments.contains(&"json") {
+                serde_json::from_str::<Value>(&ran.out).expect("still one JSON value");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cut_context_keeps_the_innermost_call_and_says_that_it_is_cut() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(&uri, "context", FLOODS);
+    let sql = format!(
+        "SET search_path = {}; SELECT deep(60) AS value",
+        schema.name
     );
+    let status = one_object(&query(&uri, &["--format", "json"], &sql).err);
+    let notices = status["notices"].as_array().expect("a list");
+    assert_eq!(notices.len(), 60);
+    let deepest = notices[59]["context"].as_str().expect("a context");
+    assert!(deepest.len() <= 1024, "{}", deepest.len());
+    assert!(deepest.starts_with("PL/pgSQL function "), "{deepest}");
+    assert!(deepest.ends_with("[notice truncated]"), "{deepest}");
+    // A cut context is not a loss that the user is told of.
+    assert_eq!(status["notice_report"], Value::Null, "{status}");
 }
 
 #[test]
@@ -480,6 +584,51 @@ fn the_profile_tab_lists_the_notices_of_the_sample_call() {
             assert!(screen.contains(part), "{part}\n{screen}");
         }
     }
+}
+
+#[test]
+fn a_wide_hint_ends_in_an_ellipsis_and_five_arguments_leave_the_row() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(
+        &uri,
+        "wide",
+        "CREATE FUNCTION f(a int DEFAULT 1, b int DEFAULT 2, c int DEFAULT 3, d int DEFAULT 4, \
+         e int DEFAULT 5, g int DEFAULT 6) RETURNS int LANGUAGE plpgsql AS $$ BEGIN \
+         RAISE NOTICE 'said' USING HINT = repeat('wide ', 40) || 'END'; RETURN 77; END $$;",
+    );
+    let mut runner = Runner::open(&uri, &schema);
+    runner.call();
+    for (tier, mark) in [(GlyphTier::Unicode, "\u{2026}"), (GlyphTier::Ascii, "...")] {
+        let small = runner.screen(tier, 80, 24);
+        assert!(small.contains("ROW: '77'"), "{small}");
+        let tall = runner.screen(tier, 80, 40);
+        let hint = tall
+            .lines()
+            .find(|line| line.contains("Hint: wide"))
+            .expect("the hint");
+        assert!(hint.contains(mark), "{hint}");
+    }
+}
+
+#[test]
+fn long_notices_do_not_slow_the_profile_tab() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = Schema::create(
+        &uri,
+        "slow",
+        "CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN FOR i IN 1..15 LOOP \
+         RAISE NOTICE 'said' USING DETAIL = repeat(chr(27), 65000); END LOOP; RETURN 1; END $$;",
+    );
+    let mut runner = Runner::open(&uri, &schema);
+    runner.profile();
+    let start = std::time::Instant::now();
+    for _ in 0..10 {
+        let screen = runner.screen(GlyphTier::Unicode, 80, 24);
+        assert!(screen.contains("[NOTICE] said"), "{screen}");
+    }
+    // One frame took seconds before. The margin is for a busy machine.
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(5), "10 frames took {took:?}");
 }
 
 #[test]
