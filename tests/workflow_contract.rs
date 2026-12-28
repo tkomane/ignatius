@@ -1534,10 +1534,6 @@ fn shared_ci_uses_reviewed_immutable_postgresql_fixtures() {
     let images = fs::read_to_string(root.join("docker/postgres-images.env"))
         .expect("read PostgreSQL fixture digest map");
 
-    assert!(
-        workflow.contains("tags: [\"v*\"]"),
-        "tagged source must receive the same CI coverage as main"
-    );
     for expected in [
         "postgres-fixture-drift:\n    name: Reviewed PostgreSQL fixture drift",
         "      check_postgres_fixture_drift:\n        description:",
@@ -1775,14 +1771,38 @@ fn fixture_drift_reports_every_matching_major_and_succeeds() {
 
 #[cfg(unix)]
 #[test]
-fn fixture_drift_reports_simultaneous_14_and_18_changes_before_failing() {
+fn fixture_drift_warns_about_moved_images_and_stays_green() {
     let (output, summary, inspections) = fixture_drift_run("drift");
-    assert!(!output.status.success());
+    // A newer image is no fault here. A run that is red each week for it hides the
+    // advisory that is one.
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_every_fixture_major_is_reported(&summary);
     assert_eq!(inspections.len(), 5);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("PostgreSQL 14-alpine moved"));
-    assert!(stderr.contains("PostgreSQL 18-alpine moved"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // GitHub reads an annotation only at the start of a line.
+    let warned: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("::warning file=docker/postgres-images.env,"))
+        .filter_map(|line| line.split_once("::"))
+        .map(|(title, _)| title)
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            "title=PostgreSQL 14 image moved",
+            "title=PostgreSQL 18 image moved"
+        ]
+    );
+    let moved: Vec<_> = summary
+        .lines()
+        .filter(|line| line.contains("**moved**"))
+        .map(|line| &line[..5])
+        .collect();
+    assert_eq!(moved, ["| 14 ", "| 18 "]);
 }
 
 #[cfg(unix)]

@@ -35,10 +35,13 @@ assistive-technology hand observations separately.
 The weekly CI run compares each upstream `postgres:<major>-alpine` manifest
 index with the reviewed digest in [the fixture map](../../docker/postgres-images.env).
 An authorized maintainer can repeat the comparison through the CI workflow's
-`check_postgres_fixture_drift` manual input. A moved or unreadable digest fails
-the comparison and the summary records the result for each major. Separate
-concurrency groups let the scheduled comparison finish when a push or manual
-run starts on the same ref.
+`check_postgres_fixture_drift` manual input. The summary of the run has a table with
+the result for each major. A moved digest is a warning there and leaves the run green,
+because a newer image is not a fault. A digest that cannot be read, or an answer that is
+not a digest, fails the run. So a red weekly run asks for action at once, and
+[the release steps](release.md#steps) ask for a look at the table. Separate concurrency
+groups let the scheduled comparison finish when a push or manual run starts on the same
+ref.
 
 Every CI run checks the workflows in two independent jobs. `GitHub Actions
 semantics` runs digest-pinned actionlint without network access. `GitHub Actions
@@ -85,8 +88,12 @@ A pull request from a fork gets a token that cannot re-run jobs, so there the
 gate can only report. The weekly CI run no longer includes macOS.
 
 A newer push cancels the running checks of the same pull request. On `main` each
-commit keeps its own, so a merge never shows the one before it as cancelled. A
-version tag on that commit has checks of its own too.
+commit keeps its own, so a merge never shows the one before it as cancelled.
+
+A version tag starts only `release.yml`, and none of these checks. The commit under it has
+to be [green on `main`](release.md#steps) first. The release checks that the commit is on
+`main`, then runs the complete Linux gate with PostgreSQL 18 again before it builds
+anything. It does not repeat the Windows and macOS tests or the other PostgreSQL versions.
 
 What can still turn a check red while the code is fine:
 

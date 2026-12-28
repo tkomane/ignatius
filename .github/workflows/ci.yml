@@ -418,8 +418,9 @@ jobs:
             docker rm --force "$IGNATIUS_SOCKET_CONTAINER" || true
           fi
 
-  # Pinned fixtures use reviewed bytes. Check for upstream changes weekly
-  # and allow an explicit manual comparison after a digest update.
+  # Pinned fixtures use reviewed bytes. Check for upstream changes weekly and allow an
+  # explicit manual comparison after a digest update. A newer image is news and not a
+  # fault, so it is a warning. Only an answer that cannot be read or trusted fails.
   postgres-fixture-drift:
     name: Reviewed PostgreSQL fixture drift
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.check_postgres_fixture_drift)
@@ -457,10 +458,11 @@ jobs:
               drift_status=1
               continue
             fi
-            printf "| %s | \`%s\` | \`%s\` |\n" "$major" "$expected_digest" "$actual" >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$actual" != "$expected_digest" ]]; then
-              echo "PostgreSQL ${major}-alpine moved from $expected_digest to $actual; review and update docker/postgres-images.env" >&2
-              drift_status=1
+            if [[ "$actual" == "$expected_digest" ]]; then
+              printf "| %s | \`%s\` | the same |\n" "$major" "$expected_digest" >> "$GITHUB_STEP_SUMMARY"
+            else
+              printf "| %s | \`%s\` | **moved** to \`%s\` |\n" "$major" "$expected_digest" "$actual" >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning file=docker/postgres-images.env,title=PostgreSQL ${major} image moved::PostgreSQL ${major}-alpine moved from $expected_digest to $actual; review and update docker/postgres-images.env"
             fi
           done
           exit "$drift_status"
