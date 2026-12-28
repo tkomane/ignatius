@@ -849,18 +849,22 @@ async fn w06_crlf_line_endings_are_trimmed_cleanly_from_token() {
 }
 
 #[test]
-fn only_the_registry_supplied_entra_definition_has_an_msi_launch_route() {
+fn only_the_registry_supplied_definitions_have_a_package_launch_route() {
     let configured = BTreeMap::new();
     let (stock, launch) = resolve_provider("entra", &configured).unwrap();
     assert_eq!(launch, Launch::BuiltInEntra);
-    for name in ["aws", "gcp"] {
-        assert_eq!(
-            resolve_provider(name, &configured).unwrap().1,
-            Launch::Direct
-        );
-    }
-    let configured = BTreeMap::from([("entra".into(), stock.clone()), ("Entra".into(), stock)]);
-    for name in ["entra", "Entra"] {
+    let (gcp, launch) = resolve_provider("gcp", &configured).unwrap();
+    assert_eq!(launch, Launch::BuiltInGcp);
+    assert_eq!(
+        resolve_provider("aws", &configured).unwrap().1,
+        Launch::Direct
+    );
+    let configured = BTreeMap::from([
+        ("entra".into(), stock.clone()),
+        ("Entra".into(), stock),
+        ("gcp".into(), gcp),
+    ]);
+    for name in ["entra", "Entra", "gcp"] {
         assert_eq!(
             resolve_provider(name, &configured).unwrap().1,
             Launch::Direct
@@ -1008,6 +1012,95 @@ async fn started_denied_and_configured_commands_never_consult_the_msi() {
     assert_ne!(denied.kind(), io::ErrorKind::NotFound);
 }
 
+/// A package whose interpreter is `python`, and the environment that finds it.
+fn gcloud_package(
+    directory: &std::path::Path,
+    python: &std::path::Path,
+) -> impl Fn(&str) -> Option<std::ffi::OsString> + use<> {
+    for file in ["bin/gcloud.cmd", "lib/gcloud.py"] {
+        let file = directory.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"marker only").unwrap();
+    }
+    let environment = BTreeMap::from([
+        ("PATH", directory.join("bin").into_os_string()),
+        ("CLOUDSDK_PYTHON", python.as_os_str().to_owned()),
+    ]);
+    move |name| environment.get(name).cloned()
+}
+
+fn stock_gcp() -> Provider {
+    find(&registry(&BTreeMap::new()), "gcp").unwrap()
+}
+
+#[tokio::test]
+async fn a_missing_gcloud_starts_the_package_on_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("absent-native.exe");
+    let variable = gcloud_package(directory.path(), &std::env::current_exe().unwrap());
+    let child = spawn_gcloud(
+        &stock_gcp(),
+        missing.to_str().unwrap(),
+        &[],
+        || false,
+        variable,
+    )
+    .expect("the package's interpreter should start");
+    // The interpreter is this test binary, and libtest rejects Python's `-S`.
+    let output = collect_provider_output(child).await.unwrap();
+    assert!(!output.status.success());
+}
+
+#[tokio::test]
+async fn a_native_gcloud_is_used_without_looking_for_a_package() {
+    let executable = std::env::current_exe().unwrap();
+    let child = spawn_gcloud(
+        &stock_gcp(),
+        executable.to_str().unwrap(),
+        &["--list".to_owned()],
+        || panic!("nothing was looked up, so nothing took time"),
+        |_| panic!("the package lookup must not run"),
+    )
+    .unwrap();
+    assert!(
+        collect_provider_output(child)
+            .await
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[tokio::test]
+async fn each_gcloud_that_cannot_start_says_what_is_missing() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("absent-native.exe");
+    let missing = missing.to_str().unwrap();
+    let provider = stock_gcp();
+
+    let absent = spawn_gcloud(&provider, missing, &[], || false, |_| None).unwrap_err();
+    assert_eq!(absent.kind, DiagnosticKind::Config);
+    assert!(
+        absent
+            .headline
+            .ends_with("is not installed, or is not on the path")
+    );
+
+    let python = directory.path().join("absent-python.exe");
+    let variable = gcloud_package(directory.path(), &python);
+    let broken = spawn_gcloud(&provider, missing, &[], || false, &variable).unwrap_err();
+    assert_eq!(broken.kind, DiagnosticKind::Config);
+    assert!(
+        broken
+            .headline
+            .contains("its Python interpreter was not found")
+    );
+
+    let late = spawn_gcloud(&provider, missing, &[], || true, &variable).unwrap_err();
+    assert_eq!(late.kind, DiagnosticKind::Connection);
+    assert!(late.headline.contains("did not answer within"));
+}
+
 /// The CI helper starts this test once per route with a private Azure CLI
 /// profile. Only the installed CLI's version is requested or compared.
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -1104,35 +1197,31 @@ async fn installed_windows_aws_cli_version() {
     std::fs::write("probe-result", "version-matched").expect("write the AWS version receipt");
 }
 
-/// The opt-in Windows archive probe measures the stock bare-name launch with
-/// a harmless version command. The separate vendor control runs in its harness.
+/// The opt-in helper puts Google's pinned archive on `PATH` and starts this test
+/// once per route. `bare` is the plain launch, which finds no program. `resolved`
+/// is the whole built-in command, unchanged. Google's CLI is given a synthetic
+/// token to print.
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[tokio::test]
 #[ignore = "requires scripts/check-windows-gcloud-archive.ps1 and the pinned x64 archive"]
-async fn windows_gcloud_archive_version() {
+async fn windows_gcloud_archive_launch() {
     use secrecy::ExposeSecret;
 
-    let expected = std::env::var("IGNATIUS_TEST_GCLOUD_VERSION").expect("pinned archive version");
-    let mut target = target(SslMode::VerifyFull);
-    target.auth = Some("gcp".to_owned());
-    let (mut provider, launch) =
+    let expected = std::env::var("IGNATIUS_TEST_GCLOUD_TOKEN").expect("synthetic token");
+    let (provider, launch) =
         resolve_provider("gcp", &BTreeMap::new()).expect("built-in GCP provider");
-    assert_eq!(launch, Launch::Direct);
-    assert_eq!(provider.command.first().map(String::as_str), Some("gcloud"));
-    assert_eq!(provider.extract, Extract::Raw);
-    provider.command.truncate(1);
-    provider
-        .command
-        .extend(["version", "--format=json"].map(str::to_owned));
-    provider.extract = Extract::JsonField("Google Cloud SDK".to_owned());
+    assert_eq!(launch, Launch::BuiltInGcp);
+    let route = std::env::var("IGNATIUS_TEST_GCLOUD_ROUTE").expect("archive probe route");
+    let launch = match route.as_str() {
+        "bare" => Launch::Direct,
+        "resolved" => launch,
+        _ => panic!("unsupported archive probe route"),
+    };
 
-    let receipt = match fetch_selected(&provider, &target, launch).await {
-        Ok(version) => {
-            assert!(
-                version.expose_secret() == expected,
-                "GCP version differs from the pinned archive"
-            );
-            "version-matched"
+    let receipt = match fetch_selected(&provider, &target(SslMode::VerifyFull), launch).await {
+        Ok(token) => {
+            assert!(token.expose_secret() == expected, "another token was read");
+            "token-read"
         }
         Err(error)
             if error.kind == DiagnosticKind::Config
@@ -1140,10 +1229,7 @@ async fn windows_gcloud_archive_version() {
         {
             "missing-program"
         }
-        Err(error) => panic!(
-            "unexpected GCP version command diagnostic ({:?})",
-            error.kind
-        ),
+        Err(error) => panic!("unexpected {route} diagnostic: {}", error.headline),
     };
-    std::fs::write("probe-result", receipt).expect("write the GCP version receipt");
+    std::fs::write("probe-result", receipt).expect("write the launch receipt");
 }

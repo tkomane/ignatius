@@ -22,7 +22,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind, redaction};
 use secrecy::SecretString;
 use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -349,6 +349,7 @@ pub async fn fetch(
 enum Launch {
     Direct,
     BuiltInEntra,
+    BuiltInGcp,
 }
 
 fn resolve_provider(
@@ -356,10 +357,11 @@ fn resolve_provider(
     configured: &BTreeMap<String, Provider>,
 ) -> Result<(Provider, Launch), Box<Diagnostic>> {
     let provider = find(&registry(configured), name)?;
-    let launch = if name == "entra" && !configured.contains_key(name) {
-        Launch::BuiltInEntra
-    } else {
-        Launch::Direct
+    let launch = match name {
+        _ if configured.contains_key(name) => Launch::Direct,
+        "entra" => Launch::BuiltInEntra,
+        "gcp" => Launch::BuiltInGcp,
+        _ => Launch::Direct,
     };
     Ok((provider, launch))
 }
@@ -463,6 +465,42 @@ fn spawn_provider(
     }
 }
 
+/// Starts `gcloud`, or the package that holds it when only its batch file is on `PATH`.
+fn spawn_gcloud(
+    provider: &Provider,
+    program: &str,
+    arguments: &[String],
+    expired: impl Fn() -> bool,
+    variable: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Child, Box<Diagnostic>> {
+    let failed = |error: io::Error| could_not_run(provider, program, &error.to_string());
+    match capture_command_output(Command::new(program).args(arguments)).spawn() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        result => return result.map_err(failed),
+    }
+    let found = crate::platform::google_cloud_cli::find(&variable);
+    if expired() {
+        return Err(timed_out(provider, program));
+    }
+    let Some(package) = found else {
+        return Err(not_found(provider, program));
+    };
+    let Some(python) = &package.python else {
+        return Err(no_interpreter(provider, program, &package.root));
+    };
+    let mut command = Command::from(
+        package
+            .command(python, arguments, &variable)
+            .map_err(failed)?,
+    );
+    capture_command_output(&mut command)
+        .spawn()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => no_interpreter(provider, program, &package.root),
+            _ => failed(error),
+        })
+}
+
 async fn fetch_selected(
     provider: &Provider,
     target: &ConnectionTarget,
@@ -498,6 +536,18 @@ async fn fetch_selected(
             // Preserve Tokio's timeout behavior outside the clock's range.
             None => tokio::time::timeout(provider.timeout, wait).await,
         }
+    } else if cfg!(windows) && launch == Launch::BuiltInGcp {
+        let start = Instant::now();
+        let child = spawn_gcloud(
+            provider,
+            &program,
+            &arguments,
+            || start.elapsed() >= provider.timeout,
+            |name| std::env::var_os(name),
+        )?;
+        // Finding the package counts against the same limit.
+        let left = provider.timeout.saturating_sub(start.elapsed());
+        tokio::time::timeout(left, collect_provider_output(child)).await
     } else {
         let mut command = Command::new(&program);
         let child = capture_command_output(command.args(&arguments))
@@ -700,6 +750,27 @@ fn not_found(provider: &Provider, program: &str) -> Box<Diagnostic> {
         ))
         .next_action(format!("install it, then {}", provider.remedy))
         .technical("Provider", provider.name.clone()),
+    )
+}
+
+/// The Google Cloud CLI is there, so saying that it is not installed would be wrong.
+fn no_interpreter(provider: &Provider, program: &str, root: &Path) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::new(
+            DiagnosticKind::Config,
+            format!("{program} is installed, but its Python interpreter was not found"),
+            format!("asking {} for a credential", provider.name),
+        )
+        .likely_cause(
+            "the Google Cloud CLI was installed without its bundled Python, or CLOUDSDK_PYTHON \
+             does not name a python.exe",
+        )
+        .next_action(
+            "install the Google Cloud CLI with its bundled Python and leave CLOUDSDK_PYTHON \
+             unset, or set it to the full path of a python.exe that Google supports",
+        )
+        .technical("Provider", provider.name.clone())
+        .technical("Google Cloud CLI", root.display().to_string()),
     )
 }
 
