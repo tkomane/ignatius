@@ -1929,8 +1929,10 @@ so do its YAML and TOML copies.
 writes no file and exits `9`. `analytics` reads one result set and refuses more.
 
 `--format insert` is deliberately explicit: it requires a non-empty
-`--insert-table TABLE` and rejects `--no-header`. The table and every result
-column are quoted as identifiers; NULL becomes SQL `NULL`; and every non-NULL
+`--insert-table TABLE` and rejects `--no-header`. `TABLE` is `name` or
+`schema.name`. The first dot ends the schema, so a table `a.b` without a schema needs
+double quotes: `'"a.b"'`. Each part
+and every result column are quoted as identifiers; NULL becomes SQL `NULL`; and every non-NULL
 cell is emitted as an escaped PostgreSQL text literal. The client does not infer
 source types. Duplicate column labels and NUL-containing text are refused
 before output, and multiple result sets become separate INSERT statements.
@@ -2641,7 +2643,7 @@ has no release artefact claim.
 The published archives of `0.1.0-rc.3` are build `ci/52360323229-1`. On hosted
 runners they passed the installation and rollback checks for all three targets,
 and their repeat builds matched byte for byte. The published Linux archive also
-passed @@SPOT_CHECKS@@ spot checks against PostgreSQL 18.7 and 14.25.
+passed 25 spot checks against PostgreSQL 18.7 and 14.25.
 [Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3) and
 [evidence](../../release-evidence/runs/0.1.0-rc.3/52360323229-1/release-record.json).
 Hand use on the three systems is still open, as the table says.

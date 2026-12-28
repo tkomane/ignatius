@@ -13,6 +13,7 @@
 //! - SQL INSERT output requires an explicit table, quotes identifiers, emits SQL
 //!   NULL or escaped text literals, and never executes what it writes.
 
+use crate::query::identifiers::parse_object_name;
 use crate::query::quote_identifier;
 use crate::query::result::{Execution, ResultSet};
 use crate::query::value::{Cell, display_width, pad_to_width, sanitize_for_display};
@@ -79,18 +80,39 @@ impl Default for OutputOptions {
 
 /// Validates output options before a target or server is touched.
 pub fn validate_options(options: &OutputOptions) -> Result<(), crate::diagnostics::Diagnostic> {
-    if options.format == Format::Insert
-        && options
-            .insert_table
-            .as_deref()
-            .is_none_or(|table| table.trim().is_empty())
-    {
-        return Err(crate::diagnostics::Diagnostic::new(
-            crate::diagnostics::DiagnosticKind::Usage,
-            "INSERT output needs a non-empty destination table",
-            "validating output options",
-        )
-        .next_action("pass --insert-table TABLE with --format insert"));
+    if options.format == Format::Insert {
+        let Some(table) = options.insert_table.as_deref() else {
+            return Err(crate::diagnostics::Diagnostic::new(
+                crate::diagnostics::DiagnosticKind::Usage,
+                "INSERT output needs a non-empty destination table",
+                "validating output options",
+            )
+            .next_action("pass --insert-table TABLE with --format insert"));
+        };
+        if table.trim().is_empty() {
+            return Err(crate::diagnostics::Diagnostic::new(
+                crate::diagnostics::DiagnosticKind::Usage,
+                "INSERT output needs a non-empty destination table",
+                "validating output options",
+            )
+            .next_action("pass --insert-table TABLE with --format insert"));
+        }
+        if table.contains('\0') {
+            return Err(crate::diagnostics::Diagnostic::new(
+                crate::diagnostics::DiagnosticKind::Usage,
+                "INSERT output destination table cannot contain NUL bytes",
+                "validating output options",
+            )
+            .next_action("remove NUL bytes from --insert-table"));
+        }
+        if let Err(error) = parse_object_name(table) {
+            return Err(crate::diagnostics::Diagnostic::new(
+                crate::diagnostics::DiagnosticKind::Usage,
+                format!("INSERT output destination table is invalid: {error}"),
+                "validating output options",
+            )
+            .next_action("pass --insert-table TABLE or --insert-table SCHEMA.TABLE"));
+        }
     }
     if options.format == Format::Insert && !options.header {
         return Err(crate::diagnostics::Diagnostic::new(
@@ -394,6 +416,7 @@ fn write_insert(
         .insert_table
         .as_deref()
         .ok_or_else(|| invalid_input("INSERT output needs a destination table"))?;
+    let quoted_table = quoted_insert_table(table)?;
     // Validate every result set before writing the first statement. A later
     // duplicate label or NUL must not leave an earlier result set looking like
     // a complete export on stdout.
@@ -406,11 +429,28 @@ fn write_insert(
             if wrote_statement {
                 writeln!(out)?;
             }
-            write_insert_row(out, table, &set.columns, row)?;
+            write_insert_row(out, &quoted_table, &set.columns, row)?;
             wrote_statement = true;
         }
     }
     Ok(())
+}
+
+fn quoted_insert_table(table: &str) -> io::Result<String> {
+    if table.contains('\0') {
+        return Err(invalid_input(
+            "INSERT output destination table cannot contain NUL bytes",
+        ));
+    }
+    let (schema, name) = parse_object_name(table).map_err(|error| {
+        invalid_input(&format!(
+            "INSERT output destination table is invalid: {error}"
+        ))
+    })?;
+    Ok(match schema {
+        Some(schema) => format!("{}.{}", quote_identifier(&schema), quote_identifier(&name)),
+        None => quote_identifier(&name),
+    })
 }
 
 fn validate_insert_set(set: &ResultSet) -> io::Result<()> {
@@ -448,7 +488,7 @@ fn validate_insert_row(columns: &[String], row: &[Cell]) -> io::Result<()> {
 
 fn write_insert_row(
     out: &mut impl Write,
-    table: &str,
+    quoted_table: &str,
     columns: &[String],
     row: &[Cell],
 ) -> io::Result<()> {
@@ -465,8 +505,7 @@ fn write_insert_row(
         .join(", ");
     writeln!(
         out,
-        "INSERT INTO {} ({columns}) VALUES ({values});",
-        quote_identifier(table)
+        "INSERT INTO {quoted_table} ({columns}) VALUES ({values});"
     )
 }
 
@@ -594,6 +633,7 @@ fn table_widths(set: &ResultSet) -> Vec<usize> {
 pub struct StreamWriter {
     format: Format,
     options: OutputOptions,
+    insert_table_sql: Option<String>,
     columns: Vec<String>,
     rows: u64,
 }
@@ -618,9 +658,19 @@ impl StreamWriter {
             .next_action("export as csv, tsv, ndjson or insert with --insert-table"));
         }
         validate_options(&options)?;
+        let insert_table_sql = if options.format == Format::Insert {
+            let table = options
+                .insert_table
+                .as_deref()
+                .expect("validated insert_table");
+            Some(quoted_insert_table(table).expect("validated insert_table"))
+        } else {
+            None
+        };
         Ok(Self {
             format: options.format,
             options,
+            insert_table_sql,
             columns: Vec::new(),
             rows: 0,
         })
@@ -657,8 +707,7 @@ impl StreamWriter {
             }
             let result = write_insert_row(
                 out,
-                self.options
-                    .insert_table
+                self.insert_table_sql
                     .as_deref()
                     .ok_or_else(|| invalid_input("INSERT output needs a destination table"))?,
                 &self.columns,

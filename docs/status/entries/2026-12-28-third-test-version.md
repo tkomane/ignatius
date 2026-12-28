@@ -24,12 +24,16 @@
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
   [runs and checksums](../../operations/release.md#current-candidate-review)).
 - **Tried from the public page**: all 23 files have the digests that GitHub gives. The Linux
-  archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25. The macOS and
+  archive passed 25 spot checks on PostgreSQL 18.7 and 14.25. The macOS and
   Windows archives passed the hosted installation checks only. The attestation command of the
   notes was not run from outside GitHub, because this environment cannot reach the Sigstore
   root of trust.
-- **Known fault**, also in `0.1.0-rc.2` by its code: in the workbench, a single `SELECT` that
-  ends in one unclosed double quote, such as `SELECT 1 "`, never finishes. The screen says
-  "Running" until you quit with `Ctrl+Q` twice, and `Ctrl+C` does not help. The statement
-  never reaches the server, and the text comes back after a restart. The cause is `lex` in
-  `src/query/update.rs`. It was tried live on 28 December 2026.
+- **Known fault**, tried live in the published version and also in `0.1.0-rc.2` by its code:
+  in the workbench, a single statement that ends in one unclosed double quote, such as
+  `SELECT 1 "`, or in an unclosed name whose last letter is not plain ASCII, such as
+  `SELECT "é`, stays at "Running" and never reaches the server. `Ctrl+C` does not help.
+  Quitting with `Ctrl+Q` loses the text, and the program does not end. Closing the terminal
+  window instead keeps the text for the next start, although the old process has to be ended
+  by hand. `main` no longer has it ([entry](2026-12-28-unclosed-quotes-and-shared-lexer.md)).
+- **Smaller fault of the same version**: in a light terminal with 256 or more colours and the
+  default theme, three lines of the "Still running" question are black on a dark box.

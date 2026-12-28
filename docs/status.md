@@ -29,7 +29,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release path | On 28 December 2026 `v0.1.0-rc.3` was built, signed, checked again and published by the three release workflows, as the two test versions before it were. The public Linux archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-28-third-test-version.md) |
+| Release path | On 28 December 2026 `v0.1.0-rc.3` was built, signed, checked again and published by the three release workflows, as the two test versions before it were. The public Linux archive passed 25 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-28-third-test-version.md) |
 
 ## Not done
 
@@ -61,8 +61,8 @@ below are still open.
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub
   does not require them for a merge. The owner has decided to add them to the ruleset.
   [Checks](operations/verification.md#required-gates-before-merging)
-- In the workbench, a single `SELECT` that ends in one unclosed double quote never finishes,
-  and only quitting ends it. It never reaches the server. `0.1.0-rc.3` has this fault.
+- `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
+  `main` has the fix, and no published version has it yet.
   [Entry](status/entries/2026-12-28-third-test-version.md)
 
 ## Waiting for the owner
