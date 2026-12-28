@@ -1101,3 +1101,183 @@ fn ascii_case_insensitive_helpers_match_lowercase_prefix_and_sort_order() {
     assert!(is_relation_keyword("FROM") && is_relation_keyword("jOiN"));
     assert!(!is_relation_keyword("SELECT"));
 }
+
+#[test]
+fn qa_ascii_case_insensitive_helpers_match_std_reference_on_unicode_and_boundaries() {
+    let samples = [
+        "",
+        "k",
+        "K",
+        "\u{212a}",
+        "ß",
+        "SS",
+        "ss",
+        "café",
+        "CAFÉ",
+        "Café",
+        "rocket 🚀",
+        "alpha",
+        "ALPHA",
+        "alpha_1",
+        "a",
+        "ab",
+        "\0",
+    ];
+    for &left in &samples {
+        let left_lower = left.to_ascii_lowercase();
+        for &right in &samples {
+            let right_lower = right.to_ascii_lowercase();
+            assert_eq!(
+                starts_with_ascii_case_insensitive(left, right),
+                left_lower.starts_with(&right_lower),
+                "starts_with({left:?}, {right:?})"
+            );
+            assert_eq!(
+                cmp_ascii_case_insensitive(left, right),
+                left_lower.cmp(&right_lower),
+                "cmp({left:?}, {right:?})"
+            );
+        }
+    }
+
+    for kw in ["from", "FROM", "Join", "uPdAtE", "INTO", "references"] {
+        assert!(is_relation_keyword(kw), "{kw}");
+    }
+    for non in ["", "from_x", "join\u{212a}", "select", "where"] {
+        assert!(!is_relation_keyword(non), "{non}");
+    }
+    for kw in ["select", "WITH", "Values", "TABLE"] {
+        assert!(is_query_start_keyword(kw), "{kw}");
+    }
+    for non in ["", "from", "select_1", "insert"] {
+        assert!(!is_query_start_keyword(non), "{non}");
+    }
+    for kw in [
+        "SELECT",
+        "where",
+        "GROUP",
+        "having",
+        "WINDOW",
+        "order",
+        "LIMIT",
+        "offset",
+        "FETCH",
+        "for",
+        "UNION",
+        "intersect",
+        "EXCEPT",
+        "set",
+        "VALUES",
+        "returning",
+    ] {
+        assert!(is_from_list_terminator(kw), "{kw}");
+    }
+    assert!(!is_from_list_terminator("from"));
+    assert!(!is_from_list_terminator("join"));
+}
+
+#[test]
+fn qa_uppercase_keywords_prefix_override_and_joins_preserve_exact_behavior() {
+    let catalog = CompletionCatalog {
+        objects: vec![
+            CatalogObject {
+                kind: CatalogObjectKind::Table,
+                schema: "public".into(),
+                name: "users".into(),
+                readable: true,
+                detail: None,
+            },
+            CatalogObject {
+                kind: CatalogObjectKind::Table,
+                schema: "public".into(),
+                name: "orders".into(),
+                readable: true,
+                detail: None,
+            },
+        ],
+        relations: vec![
+            CatalogRelation {
+                schema: "public".into(),
+                name: "users".into(),
+                columns: vec![
+                    CatalogColumn {
+                        name: "id".into(),
+                        data_type: "bigint".into(),
+                    },
+                    CatalogColumn {
+                        name: "ID_extra".into(),
+                        data_type: "text".into(),
+                    },
+                    CatalogColumn {
+                        name: "kelvin_\u{212a}".into(),
+                        data_type: "double precision".into(),
+                    },
+                ],
+            },
+            CatalogRelation {
+                schema: "public".into(),
+                name: "orders".into(),
+                columns: vec![
+                    CatalogColumn {
+                        name: "id".into(),
+                        data_type: "bigint".into(),
+                    },
+                    CatalogColumn {
+                        name: "user_id".into(),
+                        data_type: "bigint".into(),
+                    },
+                ],
+            },
+        ],
+        ..CompletionCatalog::default()
+    };
+
+    // Mixed-case prefix_override ranks exact case-insensitive matches (from both u and o) before longer prefix match.
+    let sql = "SELECT  FROM public.users u JOIN public.orders o ON o.user_id = u.id";
+    let res = complete_with_prefix(sql, "SELECT ".len(), Some(&catalog), Some("ID"));
+    let labels: Vec<&str> = res.candidates.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["id", "id", "ID_extra"]);
+
+    // Non-ASCII Kelvin sign must not fold to ASCII 'k' under ASCII case-insensitive matching.
+    let joined_u = "SELECT u. FROM public.users u JOIN public.orders o ON o.user_id = u.id";
+    let kelvin = complete_with_prefix(
+        joined_u,
+        "SELECT u.".len(),
+        Some(&catalog),
+        Some("KELVIN_K"),
+    );
+    assert!(kelvin.candidates.is_empty(), "{kelvin:?}");
+    let kelvin_exact = complete_with_prefix(
+        joined_u,
+        "SELECT u.".len(),
+        Some(&catalog),
+        Some("KELVIN_\u{212a}"),
+    );
+    assert_eq!(
+        kelvin_exact.scope,
+        CompletionScope::QualifiedColumns("u".into())
+    );
+    assert_eq!(kelvin_exact.candidates.len(), 1);
+    assert_eq!(kelvin_exact.candidates[0].label, "kelvin_\u{212a}");
+
+    // Uppercase FROM list with comma preserves relation-position schema lookup even when aliased `public`.
+    let from_comma = "SELECT * FROM public.users AS public, public.";
+    let rels = complete(from_comma, from_comma.len(), Some(&catalog));
+    assert_eq!(rels.scope, CompletionScope::Schema("public".into()));
+    assert!(rels.candidates.iter().any(|c| c.label == "orders"));
+    assert!(rels.candidates.iter().any(|c| c.label == "users"));
+
+    // Uppercase FROM/JOIN/USING still resolves USING candidates cleanly.
+    let using_sql = "SELECT * FROM public.users JOIN public.orders USING (";
+    let using_res = complete(using_sql, using_sql.len(), Some(&catalog));
+    assert_eq!(inserted_columns(&using_res), ["\"id\""]);
+
+    // Inside a WHERE clause, a comma must NOT be treated as a FROM-list relation separator.
+    let where_comma = "SELECT * FROM public.users AS public WHERE id IN (1, public.";
+    let where_res = complete(where_comma, where_comma.len(), Some(&catalog));
+    assert_eq!(
+        where_res.scope,
+        CompletionScope::QualifiedColumns("public".into())
+    );
+    assert!(!where_res.candidates.iter().any(|c| c.label == "orders"));
+}
