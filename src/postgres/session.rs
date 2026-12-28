@@ -2587,6 +2587,28 @@ impl Session {
         })
     }
 
+    /// The lower of `limit` and the session's own `statement_timeout`, in milliseconds.
+    ///
+    /// A limit of the client is a ceiling. It never gives a statement more time
+    /// than the user, the role or the database allows.
+    async fn at_most_statement_timeout(&self, limit: u64) -> Result<u64, Diagnostic> {
+        let row = self
+            .client
+            .query_one(
+                "SELECT setting::bigint FROM pg_catalog.pg_settings \
+                 WHERE name OPERATOR(pg_catalog.=) 'statement_timeout'",
+                &[],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 0))?;
+        let session = u64::try_from(row.get::<_, i64>(0)).unwrap_or(0);
+        Ok(if session == 0 {
+            limit
+        } else {
+            session.min(limit)
+        })
+    }
+
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
     ///
     /// A call with an argument that no parameter takes, or one PostgreSQL could
@@ -2612,6 +2634,7 @@ impl Session {
                 "executing routine",
             ));
         }
+        check_routine_timeout_semantics(routine, options)?;
         let withdrawn = || {
             Diagnostic::new(
                 DiagnosticKind::Cancelled,
@@ -2632,22 +2655,87 @@ impl Session {
         if cancellation.is_cancelled() {
             return Err(withdrawn());
         }
-        let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
-
-        let sql = crate::routine::build_test_harness_sql(
+        let timeout_ms = match options.timeout_ms {
+            Some(limit) => Some(self.at_most_statement_timeout(limit).await?),
+            None => None,
+        };
+        let sql = crate::routine::build_test_harness_sql_with_timeout(
             routine,
             &options.args,
             options.rollback_savepoint,
+            timeout_ms,
         );
 
-        let start = std::time::Instant::now();
-        let query_messages = match self.client.simple_query(&sql).await {
-            Ok(messages) => messages,
-            Err(error) => {
+        let (query_messages, elapsed_ms, captured_notices) = if let Some(timeout_ms) = timeout_ms {
+            // PostgreSQL starts the statement_timeout timer once per simple-query
+            // protocol message using the value in effect before the message begins.
+            // Sending BEGIN + SET LOCAL in its own message ensures the timeout applies
+            // to the routine call itself and vanishes when the transaction ends.
+            let timeout_sql = crate::routine::local_statement_timeout_sql(timeout_ms);
+            let setup_sql = if options.rollback_savepoint {
+                format!("BEGIN;\n{timeout_sql}\nSAVEPOINT ignatius_routine_test;")
+            } else {
+                format!("BEGIN;\n{timeout_sql}")
+            };
+            if let Err(error) = self.client.batch_execute(&setup_sql).await {
+                let diagnostic = from_query_error(&error, 1);
+                if !self.is_closed() {
+                    let _ = self.client.batch_execute("ROLLBACK").await;
+                }
+                return Err(diagnostic);
+            }
+
+            // A cancel that arrived while the limit was set stopped nothing.
+            if cancellation.is_cancelled() {
+                self.client
+                    .batch_execute("ROLLBACK")
+                    .await
+                    .map_err(|error| from_query_error(&error, 1))?;
+                return Err(withdrawn());
+            }
+
+            let call_sql = crate::routine::build_routine_call_sql(routine, &options.args);
+            let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
+            let start = std::time::Instant::now();
+            let query_messages = match self.client.simple_query(&call_sql).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    let mut diagnostic = from_query_error(&error, 1);
+                    if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err() {
+                        diagnostic
+                            .headline
+                            .push_str(". Rollback could not be confirmed");
+                        diagnostic = diagnostic.next_action(
+                            "check the connection and transaction state before continuing",
+                        );
+                    } else if !options.rollback_savepoint
+                        && !cancellation.is_cancelled()
+                        && error.code() == Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
+                    {
+                        let limit = std::time::Duration::from_millis(timeout_ms).as_secs_f64();
+                        diagnostic.headline.push_str(&format!(
+                            ". The call had {limit} s, and its changes were not kept"
+                        ));
+                    } else if !options.rollback_savepoint
+                        && diagnostic.kind == DiagnosticKind::Connection
+                    {
+                        diagnostic.headline = "the connection closed during the routine call, so \
+                                                   whether its changes were kept is unknown"
+                            .to_owned();
+                    }
+                    return Err(diagnostic);
+                }
+            };
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+            let finish_sql = if options.rollback_savepoint {
+                "ROLLBACK TO SAVEPOINT ignatius_routine_test;\nROLLBACK;"
+            } else {
+                "COMMIT;"
+            };
+            if let Err(error) = self.client.batch_execute(finish_sql).await {
                 let mut diagnostic = from_query_error(&error, 1);
                 if options.rollback_savepoint {
-                    // An error skips the harness's own ROLLBACK, which would
-                    // leave the session inside its failed transaction.
                     if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err() {
                         diagnostic
                             .headline
@@ -2658,15 +2746,45 @@ impl Session {
                     }
                 } else if diagnostic.kind == DiagnosticKind::Connection {
                     diagnostic.headline = "the connection closed during the routine call, so \
-                                           whether its changes were kept is unknown"
+                                               whether its changes were kept is unknown"
                         .to_owned();
                 }
                 return Err(diagnostic);
             }
-        };
 
-        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        let captured_notices = operation.deliver_statement();
+            // A deferred trigger speaks at the commit, which belongs to the call.
+            (query_messages, elapsed_ms, operation.deliver_statement())
+        } else {
+            let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
+            let start = std::time::Instant::now();
+            let query_messages = match self.client.simple_query(&sql).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    let mut diagnostic = from_query_error(&error, 1);
+                    if options.rollback_savepoint {
+                        // An error skips the harness's own ROLLBACK, which would
+                        // leave the session inside its failed transaction.
+                        if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err()
+                        {
+                            diagnostic
+                                .headline
+                                .push_str(". Rollback could not be confirmed");
+                            diagnostic = diagnostic.next_action(
+                                "check the connection and transaction state before continuing",
+                            );
+                        }
+                    } else if diagnostic.kind == DiagnosticKind::Connection {
+                        diagnostic.headline = "the connection closed during the routine call, so \
+                                                   whether its changes were kept is unknown"
+                            .to_owned();
+                    }
+                    return Err(diagnostic);
+                }
+            };
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let captured_notices = operation.deliver_statement();
+            (query_messages, elapsed_ms, captured_notices)
+        };
 
         let notices = captured_notices
             .into_iter()
@@ -2993,6 +3111,7 @@ impl Session {
         &self,
         options: &crate::ops::MaintenanceOptions,
     ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
+        check_maintenance_session_guards(&self.info, options)?;
         let mut options = options.clone();
         if options.target.is_none()
             && matches!(
@@ -3016,23 +3135,6 @@ impl Session {
         let sql = crate::ops::build_maintenance_sql(&options).map_err(|e| {
             Diagnostic::new(DiagnosticKind::Usage, e, "validating maintenance options")
         })?;
-        // The CLI and the workbench ask first. This is the backstop for a
-        // caller that did not.
-        if self.info.environment.is_production()
-            && options.kind.needs_production_confirmation()
-            && !options.confirm_production
-        {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "refusing {} against a production database without confirmation",
-                    options.kind.display_name()
-                ),
-                "executing maintenance command",
-            )
-            .likely_cause("it takes AccessExclusiveLock, which blocks concurrent reads and writes")
-            .next_action("confirm the operation for production, then run it again"));
-        }
 
         let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
 
@@ -4195,13 +4297,12 @@ impl Session {
 
     /// Describes one already-received result without replaying its SQL.
     ///
-    /// Match the count and names, plus the type OID and modifier when the
-    /// original workbench descriptor is available. A failed prepare or
-    /// mismatch leaves the result available as server text.
-    ///
-    /// Without `sql` no lookup is sent. The types then come from the
-    /// descriptor that arrived with the rows, which numbers them: the built-in
-    /// ones have a name here and the others stay unnamed.
+    /// When `sql` is available (idle outside a transaction), a separate
+    /// `prepare` looks up the column types — including custom, domain, and
+    /// extension types — and stays strictly outside the query's notice
+    /// attribution phase (parse/describe notices belong to the unattributed
+    /// bucket). When `sql` is unavailable (inside a transaction), types are
+    /// resolved locally from the wire `RowDescription` OIDs.
     async fn describe_columns(
         &self,
         sql: Option<&str>,
@@ -4734,6 +4835,78 @@ fn retained_value_limit_diagnostic(statement_number: usize, bytes: usize) -> Dia
          streaming export as csv, tsv, ndjson or insert, or select a smaller value.",
     )
     .technical("Limit", limit.to_string())
+}
+
+/// Refuses a per-call `timeout_ms` on a non-rollback procedure call.
+///
+/// Applying `SET LOCAL statement_timeout` requires wrapping the call in an
+/// explicit `BEGIN ... COMMIT` block, which changes transaction semantics for
+/// procedures that manage their own `COMMIT`/`ROLLBACK` statements (PostgreSQL
+/// rejects them with SQLSTATE `2D000`).
+fn check_routine_timeout_semantics(
+    routine: &crate::routine::RoutineSignature,
+    options: &crate::routine::RoutineExecutionOptions,
+) -> Result<(), Diagnostic> {
+    if options.timeout_ms.is_some()
+        && !options.rollback_savepoint
+        && routine.kind == crate::routine::RoutineKind::Procedure
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            "cannot combine a per-call timeout with non-rollback procedure execution",
+            "executing routine",
+        )
+        .likely_cause(
+            "applying SET LOCAL statement_timeout requires an explicit transaction block, \
+             which breaks procedures that execute internal COMMIT or ROLLBACK",
+        )
+        .next_action(
+            "enable rollback for a bounded test call, or configure the session statement_timeout instead",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses maintenance when the session is read-only or when a locking
+/// operation targets production without confirmation.
+///
+/// The CLI and the workbench check first; this is the backstop for any caller
+/// that reaches [`Session::execute_maintenance`] directly.
+fn check_maintenance_session_guards(
+    info: &SessionInfo,
+    options: &crate::ops::MaintenanceOptions,
+) -> Result<(), Diagnostic> {
+    if info.read_only {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing {} on a read-only session",
+                options.kind.display_name()
+            ),
+            "executing maintenance command",
+        )
+        .likely_cause(
+            "PostgreSQL executes VACUUM, ANALYZE, REINDEX, and CLUSTER even when \
+             default_transaction_read_only = on, so the server would not refuse it",
+        )
+        .next_action("connect without read-only mode to run maintenance"));
+    }
+    if info.environment.is_production()
+        && options.kind.needs_production_confirmation()
+        && !options.confirm_production
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing {} against a production database without confirmation",
+                options.kind.display_name()
+            ),
+            "executing maintenance command",
+        )
+        .likely_cause("it takes AccessExclusiveLock, which blocks concurrent reads and writes")
+        .next_action("confirm the operation for production, then run it again"));
+    }
+    Ok(())
 }
 
 /// Opens a session, applying the resolved target's policy.

@@ -393,6 +393,28 @@ fn build_test_harness_sql_wraps_in_savepoint_rollback() {
 }
 
 #[test]
+fn build_test_harness_sql_with_timeout_sets_local_statement_timeout_and_clamps() {
+    let func = sample_function();
+    let mut args = BTreeMap::new();
+    args.insert("subtotal".to_string(), text("50.0"));
+
+    let rollback_timed = build_test_harness_sql_with_timeout(&func, &args, true, Some(10_000));
+    assert!(rollback_timed.contains(
+        "BEGIN;\nSET LOCAL statement_timeout = '10000ms';\nSAVEPOINT ignatius_routine_test;"
+    ));
+    assert!(rollback_timed.contains("ROLLBACK TO SAVEPOINT ignatius_routine_test;\nROLLBACK;"));
+
+    let commit_timed = build_test_harness_sql_with_timeout(&func, &args, false, Some(2_500));
+    assert!(commit_timed.contains("BEGIN;\nSET LOCAL statement_timeout = '2500ms';\n"));
+    assert!(commit_timed.ends_with("\nCOMMIT;"));
+
+    assert_eq!(
+        local_statement_timeout_sql(u64::MAX),
+        format!("SET LOCAL statement_timeout = '{}ms';", i32::MAX)
+    );
+}
+
+#[test]
 fn static_inspect_routine_source_catches_unbounded_mutation() {
     let proc = sample_procedure();
     let findings = static_inspect_routine_source(&proc);
