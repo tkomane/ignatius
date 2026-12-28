@@ -135,13 +135,6 @@ pub fn remove_reviewed(
 ) -> Result<ReviewedRemoval, Diagnostic> {
     const ATTEMPTED: &str = "removing a user snippet";
     SnippetLibrary::validate_name(id)?;
-    if id.contains(':') || id.chars().any(char::is_control) {
-        return Err(Diagnostic::new(
-            DiagnosticKind::Usage,
-            "a snippet name cannot contain a colon or control characters",
-            ATTEMPTED,
-        ));
-    }
     let path = directory.join(format!("{id}.sql"));
     if path.as_os_str() != reviewed_path.as_os_str() {
         return Err(Diagnostic::new(
@@ -221,8 +214,12 @@ fn storage_error(path: &Path, attempted: &str, error: &io::Error) -> Diagnostic 
 }
 
 fn encode_snippet(title: &str, description: &str, category: SnippetCategory, sql: &str) -> String {
+    // A second line would be read back as part of the SQL.
+    let line = |text: &str| text.replace(['\r', '\n'], " ");
     format!(
-        "-- Title: {title}\n-- Description: {description}\n-- Category: {}\n\n{sql}",
+        "-- Title: {}\n-- Description: {}\n-- Category: {}\n\n{sql}",
+        line(title),
+        line(description),
         category.label()
     )
 }
@@ -561,6 +558,14 @@ $$ LANGUAGE plpgsql;"#.into(),
             )
             .next_action("use only alphanumeric characters, dashes, and underscores"));
         }
+        if trimmed.contains(':') || trimmed.chars().any(char::is_control) {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "a snippet name cannot contain a colon or control characters",
+                "validating snippet name",
+            )
+            .next_action("use only alphanumeric characters, dashes, and underscores"));
+        }
         Ok(())
     }
 
@@ -585,10 +590,11 @@ $$ LANGUAGE plpgsql;"#.into(),
                     "saving snippet",
                 )
             })?;
+            check_directory(dir, "saving snippet")?;
             let file_path = dir.join(format!("{id}.sql"));
             let text = encode_snippet(title, description, category, sql);
             let version = FileVersion::from_bytes(text.as_bytes());
-            std::fs::write(&file_path, text.as_bytes()).map_err(|e| {
+            crate::platform::write_atomic(&file_path, text.as_bytes()).map_err(|e| {
                 Diagnostic::new(
                     DiagnosticKind::Usage,
                     format!("could not write snippet file {}: {e}", file_path.display()),
@@ -652,7 +658,7 @@ $$ LANGUAGE plpgsql;"#.into(),
 
             let (title, description, category, sql) = decode_snippet(stem, &content);
             let id = stem.to_string();
-            // Don't overwrite existing built-ins with same id
+            // The user's own file wins over a built-in with the same id.
             self.snippets.retain(|s| s.id != id);
             self.snippets.push(Snippet {
                 id,
