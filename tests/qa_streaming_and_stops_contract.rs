@@ -91,6 +91,7 @@ impl Scratch {
         self.root.path()
     }
 
+    #[cfg(unix)]
     fn path(&self, name: &str) -> String {
         self.root().join(name).display().to_string()
     }
@@ -99,6 +100,7 @@ impl Scratch {
         sql(self.root(), &self.uri, text)
     }
 
+    #[cfg(unix)]
     fn admin(&self, text: &str) -> String {
         sql(self.root(), &self.admin, text)
     }
@@ -203,21 +205,22 @@ fn a_path_that_cannot_hold_a_report_is_refused_before_connecting() {
     std::fs::write(&cells, "```sql\nSELECT 1;\n```\n").expect("a runbook");
     let cells = cells.to_str().expect("UTF-8 path");
     std::fs::write(root.path().join("file"), "").expect("a file");
-    let mut paths = vec![
-        // A folder that is not there, where a file name was expected.
-        "absent/".to_owned(),
-        "file/report".to_owned(),
-        "file/deep/report".to_owned(),
-        format!("absent/{}", "n".repeat(300)),
-    ];
+    let long = format!("absent/{}", "n".repeat(300));
     #[cfg(unix)]
-    {
+    std::os::unix::fs::symlink(root.path().join("nowhere"), root.path().join("unmounted"))
+        .expect("a link");
+    let paths = [
+        // A folder that is not there, where a file name was expected.
+        "absent/",
+        "file/report",
+        "file/deep/report",
+        &long,
         // Such as a link to a disk that is not mounted.
-        let link = root.path().join("unmounted");
-        std::os::unix::fs::symlink(root.path().join("nowhere"), link).expect("a link");
-        paths.push("unmounted/report".to_owned());
-        paths.push("unmounted/deep/report".to_owned());
-    }
+        #[cfg(unix)]
+        "unmounted/report",
+        #[cfg(unix)]
+        "unmounted/deep/report",
+    ];
     let mut late = Vec::new();
     for command in [
         vec!["bench", NOWHERE, "-c", "SELECT 1"],
@@ -225,7 +228,7 @@ fn a_path_that_cannot_hold_a_report_is_refused_before_connecting() {
         vec!["activity", NOWHERE],
         vec!["docs", NOWHERE, "--schema", "public"],
     ] {
-        for path in &paths {
+        for path in paths {
             let output = format!("{}/{path}", root.path().display());
             let output = run(
                 root.path(),
