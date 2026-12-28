@@ -631,6 +631,7 @@ pub async fn browse_table_page(
         has_prev,
         next_cursor: next_cursor.clone(),
         prev_cursor: prev_cursor.clone(),
+        key_reach: reach,
     };
 
     Ok(BrowsePageResult {

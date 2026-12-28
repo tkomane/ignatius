@@ -20128,6 +20128,7 @@ fn data_browser_overlay_paginates_and_generates_pk_guarded_crud_sql() {
             sort: None,
         }),
         prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
     };
     let mut browse_rs = crate::query::result::ResultSet::new(vec!["id".into()], 50);
     browse_rs.push(vec![crate::query::value::Cell::Text("101".into())]);
@@ -20185,6 +20186,7 @@ fn the_data_browser_keeps_its_page_sort_and_cursors_together() {
                 has_prev: false,
                 next_cursor: next.clone(),
                 prev_cursor: None,
+                key_reach: crate::crud::KeyReach::OneRow,
             },
             result_set: crate::query::result::ResultSet::new(columns, 50),
             sql: String::new(),
@@ -34573,6 +34575,61 @@ fn a_cell_update_refuses_a_primary_key_rounded_by_extra_float_digits() {
 }
 
 #[test]
+fn the_data_browser_drafts_nothing_by_a_key_that_a_child_table_can_repeat() {
+    use crate::crud::KeyReach;
+    for (reach, drafted) in [
+        (KeyReach::OneRow, true),
+        (
+            KeyReach::Shared {
+                nullable: false,
+                addressed: true,
+            },
+            false,
+        ),
+    ] {
+        for (key, refusal) in [
+            (
+                'g',
+                "Cannot draft UPDATE: a child table can hold the same key;",
+            ),
+            (
+                'd',
+                "Cannot draft DELETE: a child table can hold the same key;",
+            ),
+        ] {
+            let mut model = connected();
+            update(&mut model, Message::Action(Action::DataBrowser));
+            let browser = model.data_browser.as_mut().expect("an open browser");
+            browser.loading = false;
+            browser.page = Some(crate::crud::BrowsePage {
+                schema: "public".into(),
+                table: "orders".into(),
+                columns: vec!["id".into()],
+                pk_columns: vec!["id".into()],
+                rows: vec![vec![Some("2".into())]],
+                page_size: 50,
+                has_more: false,
+                has_prev: false,
+                next_cursor: None,
+                prev_cursor: None,
+                key_reach: reach,
+            });
+            update(&mut model, Message::Action(Action::Insert(key)));
+            assert_eq!(model.data_browser.is_none(), drafted, "{key} {reach:?}");
+            assert_eq!(
+                model.editor.text().contains("WHERE \"id\" = '2'"),
+                drafted,
+                "{key} {reach:?}"
+            );
+            if let Some(browser) = &model.data_browser {
+                let status = browser.status_message.as_deref().expect("a reason");
+                assert!(status.starts_with(refusal), "{status}");
+            }
+        }
+    }
+}
+
+#[test]
 fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
     use crate::app::model::MetadataLink;
 
@@ -34600,6 +34657,7 @@ fn data_browser_drafts_refuse_page_text_rounded_on_the_session_connection() {
                 has_prev: false,
                 next_cursor: None,
                 prev_cursor: None,
+                key_reach: crate::crud::KeyReach::OneRow,
             },
             result_set,
             sql: String::new(),

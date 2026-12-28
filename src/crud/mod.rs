@@ -865,6 +865,10 @@ pub struct BrowsePage {
     pub next_cursor: Option<KeysetCursor>,
     /// Cursor pointing at the first row of this page when `has_prev` is true.
     pub prev_cursor: Option<KeysetCursor>,
+    /// How many rows one key of this page can name. A statement that names a row by
+    /// its key is only safe for [`KeyReach::OneRow`].
+    #[serde(skip)]
+    pub key_reach: KeyReach,
 }
 
 impl BrowsePage {

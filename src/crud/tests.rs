@@ -403,6 +403,7 @@ fn browse_page_renderers_produce_plain_ascii_and_distinguish_null() {
             sort: None,
         }),
         prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
     };
 
     let table = page.render_table();

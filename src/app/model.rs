@@ -2541,6 +2541,12 @@ impl DataBrowserState {
                     .to_owned(),
             );
         }
+        if page.key_reach != crate::crud::KeyReach::OneRow {
+            let op = if delete_row { "DELETE" } else { "UPDATE" };
+            return Err(format!(
+                "Cannot draft {op}: a child table can hold the same key; use ONLY in SQL."
+            ));
+        }
         // DELETE matches the key; UPDATE also writes the selected cell back.
         let selected =
             (!delete_row).then(|| self.selected_col.min(page.columns.len().saturating_sub(1)));
