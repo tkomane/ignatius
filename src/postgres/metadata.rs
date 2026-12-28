@@ -3318,14 +3318,14 @@ pub async fn connection_pool_telemetry(
             for r in rows {
                 let db_name: String = r.try_get("database").unwrap_or_else(|_| "-".to_string());
                 let user_name: String = r.try_get("user").unwrap_or_else(|_| "-".to_string());
-                let cl_active: i64 = r.try_get("cl_active").unwrap_or(0);
-                let cl_waiting: i64 = r.try_get("cl_waiting").unwrap_or(0);
-                let sv_active: i64 = r.try_get("sv_active").unwrap_or(0);
-                let sv_idle: i64 = r.try_get("sv_idle").unwrap_or(0);
-                let sv_used: i64 = r.try_get("sv_used").unwrap_or(0);
-                let sv_tested: i64 = r.try_get("sv_tested").unwrap_or(0);
-                let sv_login: i64 = r.try_get("sv_login").unwrap_or(0);
-                let maxwait: i64 = r.try_get("maxwait").unwrap_or(0);
+                let cl_active = decode_pgbouncer_i64(&r, "cl_active");
+                let cl_waiting = decode_pgbouncer_i64(&r, "cl_waiting");
+                let sv_active = decode_pgbouncer_i64(&r, "sv_active");
+                let sv_idle = decode_pgbouncer_i64(&r, "sv_idle");
+                let sv_used = decode_pgbouncer_i64(&r, "sv_used");
+                let sv_tested = decode_pgbouncer_i64(&r, "sv_tested");
+                let sv_login = decode_pgbouncer_i64(&r, "sv_login");
+                let maxwait = decode_pgbouncer_i64(&r, "maxwait");
                 let pool_mode: String = r
                     .try_get("pool_mode")
                     .unwrap_or_else(|_| "transaction".to_string());
@@ -3901,6 +3901,53 @@ pub async fn analyze_seed_plan(
     result.extend(table_cols.into_values());
 
     Ok(result)
+}
+
+/// Row accessor for integer metrics emitted by PgBouncer's `SHOW POOLS` console,
+/// which may type counters as `INT8`, `INT4`, `INT2`, or `TEXT` across versions.
+pub(crate) trait PgBouncerIntSource {
+    fn try_get_i64(&self, column: &str) -> Option<i64>;
+    fn try_get_i32(&self, column: &str) -> Option<i32>;
+    fn try_get_i16(&self, column: &str) -> Option<i16>;
+    fn try_get_str(&self, column: &str) -> Option<&str>;
+}
+
+impl PgBouncerIntSource for tokio_postgres::Row {
+    fn try_get_i64(&self, column: &str) -> Option<i64> {
+        self.try_get::<_, Option<i64>>(column).ok().flatten()
+    }
+
+    fn try_get_i32(&self, column: &str) -> Option<i32> {
+        self.try_get::<_, Option<i32>>(column).ok().flatten()
+    }
+
+    fn try_get_i16(&self, column: &str) -> Option<i16> {
+        self.try_get::<_, Option<i16>>(column).ok().flatten()
+    }
+
+    fn try_get_str(&self, column: &str) -> Option<&str> {
+        self.try_get::<_, Option<&str>>(column).ok().flatten()
+    }
+}
+
+/// Decodes a PgBouncer integer metric regardless of wire type (`INT8`, `INT4`,
+/// `INT2`, or `TEXT`), returning `0` for `NULL`, missing columns, or non-integer text.
+pub(crate) fn decode_pgbouncer_i64(source: &impl PgBouncerIntSource, column: &str) -> i64 {
+    if let Some(value) = source.try_get_i64(column) {
+        return value;
+    }
+    if let Some(value) = source.try_get_i32(column) {
+        return i64::from(value);
+    }
+    if let Some(value) = source.try_get_i16(column) {
+        return i64::from(value);
+    }
+    if let Some(text) = source.try_get_str(column)
+        && let Ok(value) = text.trim().parse::<i64>()
+    {
+        return value;
+    }
+    0
 }
 
 #[cfg(test)]

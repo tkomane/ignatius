@@ -75,3 +75,68 @@ fn schema_counts_default_to_zero_rather_than_being_absent() {
     assert_eq!(summary.count(ObjectKind::View), 0);
     assert_eq!(summary.total(), 18);
 }
+
+#[derive(Clone)]
+enum MockPgBouncerCell {
+    Int8(i64),
+    Int4(i32),
+    Int2(i16),
+    Text(String),
+    Null,
+}
+
+struct MockPgBouncerRow(BTreeMap<&'static str, MockPgBouncerCell>);
+
+impl PgBouncerIntSource for MockPgBouncerRow {
+    fn try_get_i64(&self, column: &str) -> Option<i64> {
+        match self.0.get(column) {
+            Some(MockPgBouncerCell::Int8(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn try_get_i32(&self, column: &str) -> Option<i32> {
+        match self.0.get(column) {
+            Some(MockPgBouncerCell::Int4(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn try_get_i16(&self, column: &str) -> Option<i16> {
+        match self.0.get(column) {
+            Some(MockPgBouncerCell::Int2(value)) => Some(*value),
+            _ => None,
+        }
+    }
+
+    fn try_get_str(&self, column: &str) -> Option<&str> {
+        match self.0.get(column) {
+            Some(MockPgBouncerCell::Text(value)) => Some(value.as_str()),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn pgbouncer_integer_decoder_accepts_int8_int4_int2_text_and_falls_back_cleanly() {
+    let mut cells = BTreeMap::new();
+    cells.insert("cl_active", MockPgBouncerCell::Int4(42));
+    cells.insert("cl_waiting", MockPgBouncerCell::Int8(7_000_000_000));
+    cells.insert("sv_active", MockPgBouncerCell::Int2(12));
+    cells.insert("sv_idle", MockPgBouncerCell::Text(" 19 ".to_owned()));
+    cells.insert("sv_used", MockPgBouncerCell::Text("-3".to_owned()));
+    cells.insert("sv_tested", MockPgBouncerCell::Null);
+    cells.insert("sv_login", MockPgBouncerCell::Text("not-a-number".to_owned()));
+    cells.insert("maxwait", MockPgBouncerCell::Text("".to_owned()));
+    let row = MockPgBouncerRow(cells);
+
+    assert_eq!(decode_pgbouncer_i64(&row, "cl_active"), 42);
+    assert_eq!(decode_pgbouncer_i64(&row, "cl_waiting"), 7_000_000_000);
+    assert_eq!(decode_pgbouncer_i64(&row, "sv_active"), 12);
+    assert_eq!(decode_pgbouncer_i64(&row, "sv_idle"), 19);
+    assert_eq!(decode_pgbouncer_i64(&row, "sv_used"), -3);
+    assert_eq!(decode_pgbouncer_i64(&row, "sv_tested"), 0);
+    assert_eq!(decode_pgbouncer_i64(&row, "sv_login"), 0);
+    assert_eq!(decode_pgbouncer_i64(&row, "maxwait"), 0);
+    assert_eq!(decode_pgbouncer_i64(&row, "missing_col"), 0);
+}
