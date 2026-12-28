@@ -173,13 +173,14 @@ A/AAAA records. Registrar availability, domain purchase, and formal legal
 trademark clearance in relevant jurisdictions remain owner-only actions.
 
 **Second look on 2026-12-28:** the search of 15 August missed a tool with the same
-command, because GitHub's search does not look at topics.
+command. It asked GitHub for `ignatius postgres`, which still finds nothing. The tool has
+the topic `postgresql`, and a search for `ignatius postgresql` does find it.
 
 | Found | What it is |
 | --- | --- |
 | [noormdev/ignatius](https://github.com/noormdev/ignatius) | Open-source tool that draws data models from Markdown files. Its command is `ignatius`, one of its topics is `postgresql`, and it can install to `~/.local/bin`. On GitHub since 31 May 2026, version 0.27.1 of 1 December, 5 stars. Its page does not say that it connects to a database |
-| Ignatius, `ignatius.io` | A US platform for public-sector forms and databases, bought by OpenGov in February 2025. Whether the name is still used was not confirmed |
-| Ignatius Press | Its owner holds US marks for IGNATIUS PRESS and IGNATIUS BOOK FAIRS |
+| Ignatius, `ignatius.io` | A US platform for public-sector forms and workflows, bought by OpenGov in February 2025. Whether the name is still used was not confirmed |
+| Ignatius Press | Trademark directories list US marks of its owner for IGNATIUS PRESS and IGNATIUS BOOK FAIRS |
 
 `ignatius` is still free on crates.io, npm and PyPI. No trademark register was searched,
 because they are interactive pages. The owner decided on 28 December 2026 to keep the

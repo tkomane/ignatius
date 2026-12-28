@@ -764,7 +764,12 @@ put that directory on `PATH`. A versioned binary or directory is preferable to
 overwriting the previous one. The repository's `cargo --locked xtask install` command
 builds from a source checkout; it is not the installer for a release archive.
 For example, after the first-start check, a Unix user can keep releases
-side-by-side and point a stable per-user link at the selected one:
+side-by-side and point a stable per-user link at the selected one.
+
+The last line of the block below replaces what is at `~/.local/bin/ignatius`. The
+unrelated tool [noormdev/ignatius](https://github.com/noormdev/ignatius) has the same
+command name, and its installer can use that folder too. Look with `type -a ignatius`
+first, and choose another folder if it is there.
 
 ```bash
 version='<product-version>'
@@ -774,11 +779,6 @@ mkdir -p "$install_root" "$HOME/.local/bin"
 install -m 0755 "$stage/ignatius" "$install_root/ignatius"
 ln -sfn "$install_root/ignatius" "$HOME/.local/bin/ignatius"
 ```
-
-The last line replaces what is at `~/.local/bin/ignatius`. The unrelated tool
-[noormdev/ignatius](https://github.com/noormdev/ignatius) has the same command name, and
-its installer can use that folder too. Look with `type -a ignatius` first, and choose
-another folder if it is there.
 
 The install root is separate from `~/.config/ignatius` and
 `~/.local/share/ignatius`, which hold user state. Add `$HOME/.local/bin` to

@@ -178,7 +178,7 @@ ignatius connect "postgres://app_user@db.internal:5432/analytics"
 ignatius connect --check @production-orders    # test a profile and exit
 ```
 
-Another open-source tool, for drawing data models, also has the command `ignatius` and can install to the same folder. If you use both, keep them in different folders: `type -a ignatius` lists what your shell finds, and `ignatius version` of this one answers `Ignatius` and a version number.
+Another open-source tool, for drawing data models, also has the command `ignatius` and can install to the same folder, where the later one replaces the other. If you use both, give this one its own folder with `cargo xtask install --dir PATH`. In bash and zsh, `type -a ignatius` lists what your shell finds, and `ignatius version` of this one answers `Ignatius` and a version number.
 
 Passwords come from the URI, `PGPASSWORD`, `.pgpass` or a masked prompt, and are never written to configuration or history. Profiles can also ask your `az`, `aws` or `gcloud` CLI for a short-lived token. [Connecting](docs/reference/connecting.md) covers failover, timeouts, certificates and cloud identity.
 
