@@ -1241,6 +1241,93 @@ async fn a_current_profile_resolver_installs_its_reconnect_target() {
     ));
 }
 
+/// Listening for Ctrl+C starts with the first look at the interruption. A random order
+/// skips that look in about half of the rounds, so all of 64 pass only with a fixed one.
+#[tokio::test]
+async fn a_statement_that_is_done_at_once_still_starts_the_listening_for_ctrl_c() {
+    for round in 0..64 {
+        let listening = std::cell::Cell::new(false);
+        let interrupted = std::future::poll_fn(|_| {
+            listening.set(true);
+            std::task::Poll::<()>::Pending
+        });
+        let result = run_until_interrupted(std::future::ready(round), interrupted, async || {
+            panic!("nobody pressed Ctrl+C")
+        })
+        .await;
+        assert_eq!(result, round);
+        assert!(listening.get(), "round {round}: nobody listens for Ctrl+C");
+    }
+}
+
+/// The statement ends only because the server was asked, and its own result comes back.
+#[tokio::test]
+async fn ctrl_c_asks_once_and_the_statement_still_gives_the_result() {
+    let asked = std::cell::Cell::new(0);
+    let mut looks = 0;
+    let statement = std::future::poll_fn(|cx| {
+        if asked.get() > 0 {
+            return std::task::Poll::Ready("cancelled by the server");
+        }
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
+    });
+    let interrupted = std::future::poll_fn(|cx| {
+        looks += 1;
+        if looks == 3 {
+            return std::task::Poll::Ready(());
+        }
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
+    });
+    let result = run_until_interrupted(statement, interrupted, async || {
+        // Delivering the request takes a while.
+        tokio::task::yield_now().await;
+        asked.set(asked.get() + 1);
+    })
+    .await;
+    assert_eq!(result, "cancelled by the server");
+    assert_eq!(asked.get(), 1);
+    assert_eq!(looks, 3);
+}
+
+/// A request that reaches the server before the statement stops nothing, and the
+/// Ctrl+C is used up. The statement has to be on its way first.
+#[tokio::test]
+async fn ctrl_c_that_was_already_waiting_asks_after_the_statement_is_sent() {
+    let events = std::cell::RefCell::new(Vec::new());
+    let statement = async {
+        events.borrow_mut().push("sent");
+        while events.borrow().last() != Some(&"asked") {
+            tokio::task::yield_now().await;
+        }
+        "cancelled by the server"
+    };
+    let result = run_until_interrupted(statement, std::future::ready(()), async || {
+        events.borrow_mut().push("asked");
+    })
+    .await;
+    assert_eq!(result, "cancelled by the server");
+    assert_eq!(events.into_inner(), ["sent", "asked"]);
+}
+
+#[tokio::test]
+async fn without_ctrl_c_nothing_asks_the_server_to_cancel() {
+    for looks in 0..8 {
+        let statement = async {
+            for _ in 0..looks {
+                tokio::task::yield_now().await;
+            }
+            looks
+        };
+        let result = run_until_interrupted(statement, std::future::pending(), async || {
+            panic!("nobody pressed Ctrl+C")
+        })
+        .await;
+        assert_eq!(result, looks);
+    }
+}
+
 #[test]
 fn the_starter_buffer_is_useful_and_names_the_run_key() {
     let text = starter_query();
