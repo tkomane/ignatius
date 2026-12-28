@@ -853,6 +853,7 @@ fn reference_journeys_j1_through_j8_preserve_safety_recovery_and_visual_cues() {
         severity: "WARNING".to_owned(),
         message: "table will be scanned sequentially".to_owned(),
         code: Some("01000".to_owned()),
+        ..Notice::default()
     };
     model.notices.push(warning_notice);
     model.transaction = TransactionState::Open;

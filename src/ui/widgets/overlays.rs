@@ -4090,10 +4090,19 @@ pub(crate) fn render_routine_runner(
                         theme.style(Token::Muted),
                     ),
                 ]));
+                let outcome_ends = lines.len();
+                let joiner = format!(" {vbar} ");
+                for row in res.rows.iter().take(5) {
+                    lines.push(routine_result_row(row, &joiner, presentation));
+                }
+                if res.rows.len() > 5 {
+                    lines.push(Line::from(Span::styled(
+                        format!("  ... and {} more rows", res.rows.len() - 5),
+                        theme.style(Token::Muted),
+                    )));
+                }
                 let total = res.notices.len();
                 for (number, notice) in (1..).zip(&res.notices) {
-                    // Those past the last row are cut, so the number says that
-                    // there are more.
                     let place = if total == 1 {
                         String::new()
                     } else {
@@ -4116,13 +4125,14 @@ pub(crate) fn render_routine_runner(
                         ))
                     }));
                 }
-                let joiner = format!(" {vbar} ");
-                for row in res.rows.iter().take(5) {
-                    lines.push(routine_result_row(row, &joiner, presentation));
-                }
-                if res.rows.len() > 5 {
+                // What does not fit is counted, so nothing is cut unseen.
+                if let Some(cut @ 1..) = lines.len().checked_sub(visible_rows) {
+                    lines.truncate(outcome_ends.max(visible_rows.saturating_sub(1)));
                     lines.push(Line::from(Span::styled(
-                        format!("  ... and {} more rows", res.rows.len() - 5),
+                        format!(
+                            "  ... {} more lines. ignatius run-routine shows all.",
+                            cut + 1
+                        ),
                         theme.style(Token::Muted),
                     )));
                 }
@@ -4174,15 +4184,6 @@ pub(crate) fn render_routine_runner(
                         Token::Muted
                     };
                     lines.push(Line::from(Span::styled(note, theme.style(token))));
-                }
-                // The values it was made with are still set: changing one clears
-                // the profile. The report's own SQL has the rollback around it.
-                if prof.invocation_sql.is_some() {
-                    let call_sql = crate::routine::build_routine_call_sql(r, &state.args);
-                    lines.push(Line::from(vec![
-                        Span::styled("Sample call: ", theme.style(Token::Muted)),
-                        Span::styled(sanitize_for_display(&call_sql), theme.style(Token::Text)),
-                    ]));
                 }
                 if let Some(error) = &prof.sample_call_error {
                     lines.push(Line::from(Span::styled(

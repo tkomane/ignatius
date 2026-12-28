@@ -330,9 +330,8 @@ impl RoutineNotice {
 /// What the server said beside a message, one line for each part it gave, safe
 /// to display.
 fn detail_and_hint(detail: Option<&str>, hint: Option<&str>) -> Vec<String> {
-    [("Detail", detail), ("Hint", hint)]
-        .into_iter()
-        .filter_map(|(label, text)| Some(format!("{label}: {}", sanitize_for_display(text?))))
+    crate::query::result::notice_remarks(detail, hint)
+        .map(|(label, text)| format!("{label}: {}", sanitize_for_display(text)))
         .collect()
 }
 

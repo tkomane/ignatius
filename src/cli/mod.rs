@@ -2063,7 +2063,7 @@ fn observed_notices<'a>(
     let connection: Vec<_> = report
         .unattributed
         .iter()
-        .filter(|notice| !notices.contains(notice))
+        .filter(|notice| !notices.iter().any(|said| said.says_the_same_as(notice)))
         .collect();
     notices.extend(connection);
     notices
@@ -2077,6 +2077,9 @@ fn notices_json(notices: &[&crate::query::Notice]) -> serde_json::Value {
                 "severity": notice.severity,
                 "message": notice.message,
                 "code": notice.code,
+                "detail": notice.detail,
+                "hint": notice.hint,
+                "context": notice.context,
             })
         })
         .collect()
@@ -2094,6 +2097,19 @@ fn write_server_notices<'a>(
             crate::query::sanitize_for_display(&notice.severity),
             crate::query::value::sanitize_lines_for_display(&notice.message, "  | ")
         )?;
+        write_notice_remarks(err, notice)?;
+    }
+    Ok(())
+}
+
+/// Writes the detail and hint of a notice under it, where the server gave them.
+pub(crate) fn write_notice_remarks(
+    err: &mut impl Write,
+    notice: &crate::query::Notice,
+) -> std::io::Result<()> {
+    for (label, text) in notice.remarks() {
+        let text = crate::query::value::sanitize_lines_for_display(text, "    | ");
+        writeln!(err, "  {label}: {text}")?;
     }
     Ok(())
 }

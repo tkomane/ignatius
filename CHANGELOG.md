@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The detail and hint of a notice, such as `RAISE NOTICE ... USING HINT` gives, were lost. `run-routine`, `profile-routine`, `query`, `maintain`, plain mode and the routine runner now show them under the notice. The JSON of `query`, `run-routine` and `profile-routine` has `detail`, `hint` and `context`. After a statement with parameters all three stay hidden, as the message does.
+- Improved: The routine runner shows the returned rows before the notices, and counts the lines that do not fit. Its profile tab lists the notices of the sample call.
 - Fixed: Paging through a table with inheritance children, in `ignatius browse` and the data browser, could miss rows when the table and a child hold the same key. The cursor of such a table now also has `tableoid` and `ctid`. **A script that passes only the key to `browse --after`** gets exit `2` when several rows have that key: pass every value of `next_cursor`. Other tables are read as before.
 - Fixed: `ddl`, `diff`, `docs`, `snapshot`, `partition status`, `restore-drill`, `fleet` and the object views could end with "could not open relation with OID" when another session dropped an object at that moment. They now read the catalogue again and leave the object out. Real damage to the catalogue is still reported.
 - Improved: `ignatius listen` writes each notification when it arrives, to the terminal, a pipe or the `--output` file. Before, it showed nothing until the wait ended.

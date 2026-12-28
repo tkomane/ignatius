@@ -264,7 +264,7 @@ pub struct Reported<T> {
 }
 
 /// A message the server sent alongside a result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Notice {
     /// Server severity, for example `NOTICE` or `WARNING`.
     pub severity: String,
@@ -272,6 +272,52 @@ pub struct Notice {
     pub message: String,
     /// SQLSTATE, when the server supplied one.
     pub code: Option<String>,
+    /// More about it, such as `RAISE ... USING DETAIL` gives.
+    pub detail: Option<String>,
+    /// What to do about it, such as `RAISE ... USING HINT` gives.
+    pub hint: Option<String>,
+    /// Where it was raised, as the server's call stack.
+    pub context: Option<String>,
+}
+
+impl Notice {
+    /// The labelled parts that follow the message, in the order `psql` has
+    /// them. The text is the server's own, so escape it before display.
+    ///
+    /// The context is left out, as `psql` leaves it out for all but errors.
+    pub fn remarks(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        notice_remarks(self.detail.as_deref(), self.hint.as_deref())
+    }
+
+    /// Whether both say the same thing, wherever each was raised.
+    #[must_use]
+    pub fn says_the_same_as(&self, other: &Self) -> bool {
+        self.severity == other.severity
+            && self.message == other.message
+            && self.code == other.code
+            && self.detail == other.detail
+            && self.hint == other.hint
+    }
+
+    /// The message with its [remarks](Self::remarks), each on a line of its own.
+    #[must_use]
+    pub fn into_text(self) -> String {
+        let mut text = self.message.clone();
+        for (label, remark) in self.remarks() {
+            text.push_str(&format!("\n{label}: {remark}"));
+        }
+        text
+    }
+}
+
+/// [`Notice::remarks`] for a message that is held in another type.
+pub(crate) fn notice_remarks<'a>(
+    detail: Option<&'a str>,
+    hint: Option<&'a str>,
+) -> impl Iterator<Item = (&'static str, &'a str)> {
+    [("Detail", detail), ("Hint", hint)]
+        .into_iter()
+        .filter_map(|(label, text)| text.map(|text| (label, text)))
 }
 
 /// Retains a notice message without allowing one server message to dominate

@@ -44,6 +44,22 @@ async fn user_sql_activity_notifies_after_passive_and_foreground_gate_releases()
     );
 }
 
+fn retain_notice(
+    notices: &Notices,
+    privacy: &AtomicBool,
+    severity: &str,
+    message: &str,
+    code: &str,
+) {
+    let raised = crate::postgres::notices::Raised {
+        severity,
+        message,
+        code,
+        ..Default::default()
+    };
+    notices.retain(privacy, raised);
+}
+
 #[test]
 fn the_driver_configuration_mirrors_the_resolved_target() {
     let target = target("postgres://app@db.example.net:6432/orders?sslmode=require");

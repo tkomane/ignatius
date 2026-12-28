@@ -1,13 +1,23 @@
 use super::*;
 
+fn say(notices: &Notices, privacy: &AtomicBool, severity: &str, message: &str, code: &str) {
+    let raised = Raised {
+        severity,
+        message,
+        code,
+        ..Raised::default()
+    };
+    notices.retain(privacy, raised);
+}
+
 #[test]
 fn dropped_operation_preserves_pending_and_reports_lost_prefix_once() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
     let operation = notices.begin(NoticeScope::Query);
-    notices.retain(&privacy, "NOTICE", "synthetic prefix", "00000");
+    say(&notices, &privacy, "NOTICE", "synthetic prefix", "00000");
     assert_eq!(operation.take_statement().len(), 1);
-    notices.retain(&privacy, "NOTICE", "synthetic pending", "00000");
+    say(&notices, &privacy, "NOTICE", "synthetic pending", "00000");
     drop(operation);
     let report = notices
         .take_idle()
@@ -29,7 +39,7 @@ fn delivered_notices_are_not_abandoned_and_an_omission_is_still_owed() {
     let privacy = AtomicBool::new(false);
     let operation = notices.begin(NoticeScope::Query);
     for index in 0..5 {
-        notices.retain(&privacy, "INFO", &index.to_string(), "00000");
+        say(&notices, &privacy, "INFO", &index.to_string(), "00000");
     }
     assert_eq!(operation.deliver_statement().len(), 5);
     assert_eq!(notices.checkpoint().totals, NoticeCounts::default());
@@ -37,7 +47,7 @@ fn delivered_notices_are_not_abandoned_and_an_omission_is_still_owed() {
 
     let operation = notices.begin(NoticeScope::Query);
     for index in 0..=MAX_NOTICE_COUNT {
-        notices.retain(&privacy, "INFO", &index.to_string(), "00000");
+        say(&notices, &privacy, "INFO", &index.to_string(), "00000");
     }
     assert_eq!(operation.deliver_statement().len(), MAX_NOTICE_COUNT);
     let next = notices.begin(NoticeScope::Query).finish();
@@ -49,17 +59,17 @@ fn delivered_notices_are_not_abandoned_and_an_omission_is_still_owed() {
 fn statement_drains_and_idle_adoption_never_restore_active_allowance() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
-    notices.retain(&privacy, "NOTICE", "synthetic idle", "00000");
+    say(&notices, &privacy, "NOTICE", "synthetic idle", "00000");
     let operation = notices.begin(NoticeScope::Query);
     for index in 0..255 {
-        notices.retain(&privacy, "NOTICE", &index.to_string(), "00000");
+        say(&notices, &privacy, "NOTICE", &index.to_string(), "00000");
         assert_eq!(operation.take_statement().len(), 1);
         assert!(
             notices.take_idle().is_none(),
             "public drains cannot evade active spending"
         );
     }
-    notices.retain(&privacy, "WARNING", "synthetic overflow", "01000");
+    say(&notices, &privacy, "WARNING", "synthetic overflow", "01000");
     assert!(operation.take_statement().is_empty());
     let report = operation.finish();
     assert_eq!(report.retained, Some(256));
@@ -69,7 +79,7 @@ fn statement_drains_and_idle_adoption_never_restore_active_allowance() {
     assert_eq!(report.checkpoint.totals.omitted, NoticeCount::Exact(1));
     assert!(notices.take_idle().is_none());
     let next = notices.begin(NoticeScope::Query);
-    notices.retain(&privacy, "NOTICE", "new operation", "00000");
+    say(&notices, &privacy, "NOTICE", "new operation", "00000");
     assert_eq!(next.take_statement().len(), 1);
     assert_eq!(next.finish().retained, Some(1));
 }
@@ -81,9 +91,10 @@ fn field_bytes_utf8_shortening_and_ordered_prefix_are_independent_bounds() {
     let operation = notices.begin(NoticeScope::Query);
     let message = "界".repeat(30_000);
     for _ in 0..17 {
-        notices.retain(&privacy, "NOTICE", &message, "00000");
+        say(&notices, &privacy, "NOTICE", &message, "00000");
     }
-    notices.retain(
+    say(
+        &notices,
         &privacy,
         "NOTICE",
         "small later value must stay omitted",
@@ -109,13 +120,14 @@ fn oversized_severity_or_code_rejects_the_prefix_before_owned_copies() {
         let notices = Notices::default();
         let privacy = AtomicBool::new(false);
         let huge = "x".repeat(MAX_NOTICE_TEXT_BYTES + 1);
-        notices.retain(
+        say(
+            &notices,
             &privacy,
             if severity { &huge } else { "NOTICE" },
             "small",
             if severity { "00000" } else { &huge },
         );
-        notices.retain(&privacy, "NOTICE", "later small message", "00000");
+        say(&notices, &privacy, "NOTICE", "later small message", "00000");
         let report = notices.take_idle().unwrap();
         assert_eq!(report.retained, Some(0));
         assert!(report.unattributed.is_empty());
@@ -127,10 +139,17 @@ fn oversized_severity_or_code_rejects_the_prefix_before_owned_copies() {
 fn parameter_entry_rewrites_backlog_before_charging_and_stays_private() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
-    notices.retain(&privacy, "secret severity", &"s".repeat(70_000), "bad-code");
+    say(
+        &notices,
+        &privacy,
+        "secret severity",
+        &"s".repeat(70_000),
+        "bad-code",
+    );
     notices.activate_privacy(&privacy);
     let operation = notices.begin(NoticeScope::Export);
-    notices.retain(
+    say(
+        &notices,
         &privacy,
         "transformed secret",
         &"p".repeat(2 * 1024 * 1024),
@@ -149,7 +168,13 @@ fn parameter_entry_rewrites_backlog_before_charging_and_stays_private() {
     }
     assert_eq!(report.unattributed[0].code, None);
     let next = notices.begin(NoticeScope::Query);
-    notices.retain(&privacy, "new secret", "secret notice after drain", "00000");
+    say(
+        &notices,
+        &privacy,
+        "new secret",
+        "secret notice after drain",
+        "00000",
+    );
     assert_eq!(
         next.finish().unattributed[0].message,
         super::super::session::PRIVATE_NOTICE_MESSAGE
@@ -161,14 +186,14 @@ fn empty_messages_count_and_exact_field_byte_boundary_is_admitted() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
     for _ in 0..257 {
-        notices.retain(&privacy, "", "", "");
+        say(&notices, &privacy, "", "", "");
     }
     let report = notices.take_idle().unwrap();
     assert_eq!(report.retained, Some(256));
     assert_eq!(report.counts.omitted, NoticeCount::Exact(1));
     let notices = Notices::default();
     let severity = "x".repeat(MAX_NOTICE_TEXT_BYTES - 1);
-    notices.retain(&privacy, &severity, "", "x");
+    say(&notices, &privacy, &severity, "", "x");
     let report = notices.take_idle().unwrap();
     assert_eq!(report.retained, Some(1));
     assert!(!report.counts.needs_report());
@@ -184,7 +209,7 @@ fn saturation_is_a_lower_bound_and_poison_is_unknown_never_empty() {
     }
     let privacy = AtomicBool::new(false);
     for _ in 0..257 {
-        notices.retain(&privacy, "", "", "");
+        say(&notices, &privacy, "", "", "");
     }
     let report = notices.take_idle().unwrap();
     assert_eq!(report.checkpoint.revision, u64::MAX);
@@ -216,7 +241,7 @@ fn pending_shortening_waits_for_transfer_and_private_rewrite_suppresses_it() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
     let operation = notices.begin(NoticeScope::Query);
-    notices.retain(&privacy, "NOTICE", &"x".repeat(70_000), "00000");
+    say(&notices, &privacy, "NOTICE", &"x".repeat(70_000), "00000");
     drop(operation);
     assert_eq!(
         notices.checkpoint().totals.shortened,
@@ -236,8 +261,14 @@ fn dropped_ordinary_pending_shortening_is_committed_once_on_actual_transfer() {
     let privacy = AtomicBool::new(false);
     let operation = notices.begin(NoticeScope::Query);
     // A server-forged suffix is not provenance for shortening.
-    notices.retain(&privacy, "NOTICE", "short ... [notice truncated]", "00000");
-    notices.retain(&privacy, "NOTICE", &"x".repeat(70_000), "00000");
+    say(
+        &notices,
+        &privacy,
+        "NOTICE",
+        "short ... [notice truncated]",
+        "00000",
+    );
+    say(&notices, &privacy, "NOTICE", &"x".repeat(70_000), "00000");
     drop(operation);
     assert_eq!(notices.checkpoint().totals.shortened, NoticeCount::Exact(0));
     let report = notices.take_idle().unwrap();
@@ -251,11 +282,11 @@ fn dropped_ordinary_pending_shortening_is_committed_once_on_actual_transfer() {
 fn probe_query_describe_and_final_probe_have_distinct_in_memory_transfers() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
-    notices.retain(&privacy, "NOTICE", "idle prelude", "00000");
+    say(&notices, &privacy, "NOTICE", "idle prelude", "00000");
     let operation = notices.begin(NoticeScope::Query);
-    notices.retain(&privacy, "NOTICE", "semantics probe", "00000");
+    say(&notices, &privacy, "NOTICE", "semantics probe", "00000");
     operation.hold_unattributed();
-    notices.retain(&privacy, "NOTICE", "actual query phase", "00000");
+    say(&notices, &privacy, "NOTICE", "actual query phase", "00000");
     let statement = operation.take_statement();
     assert_eq!(
         statement
@@ -264,9 +295,15 @@ fn probe_query_describe_and_final_probe_have_distinct_in_memory_transfers() {
             .collect::<Vec<_>>(),
         ["actual query phase"]
     );
-    notices.retain(&privacy, "NOTICE", "prepare describe", "00000");
+    say(&notices, &privacy, "NOTICE", "prepare describe", "00000");
     operation.hold_unattributed();
-    notices.retain(&privacy, "NOTICE", "final transaction probe", "00000");
+    say(
+        &notices,
+        &privacy,
+        "NOTICE",
+        "final transaction probe",
+        "00000",
+    );
     let report = operation.finish();
     assert_eq!(report.retained, Some(5));
     assert_eq!(
@@ -289,9 +326,9 @@ fn dropped_shortened_prefix_commits_once_but_pending_private_text_does_not() {
     let notices = Notices::default();
     let privacy = AtomicBool::new(false);
     let operation = notices.begin(NoticeScope::Query);
-    notices.retain(&privacy, "NOTICE", &"x".repeat(70_000), "00000");
+    say(&notices, &privacy, "NOTICE", &"x".repeat(70_000), "00000");
     assert_eq!(operation.take_statement().len(), 1);
-    notices.retain(&privacy, "NOTICE", &"y".repeat(70_000), "00000");
+    say(&notices, &privacy, "NOTICE", &"y".repeat(70_000), "00000");
     drop(operation);
     assert_eq!(notices.checkpoint().totals.shortened, NoticeCount::Exact(1));
     notices.activate_privacy(&privacy);
@@ -308,7 +345,7 @@ fn retirement_snapshot_includes_uncommitted_active_and_idle_without_resetting() 
     let privacy = AtomicBool::new(false);
     let operation = notices.begin(NoticeScope::Query);
     for _ in 0..257 {
-        notices.retain(&privacy, "NOTICE", "synthetic", "00000");
+        say(&notices, &privacy, "NOTICE", "synthetic", "00000");
     }
     assert_eq!(notices.checkpoint().totals.omitted, NoticeCount::Exact(0));
     assert_eq!(notices.retirement_counts().omitted, NoticeCount::Exact(1));
@@ -318,10 +355,10 @@ fn retirement_snapshot_includes_uncommitted_active_and_idle_without_resetting() 
         NoticeCount::Exact(0),
         "snapshot does not commit"
     );
-    notices.retain(&privacy, "NOTICE", "still exhausted", "00000");
+    say(&notices, &privacy, "NOTICE", "still exhausted", "00000");
     assert_eq!(operation.finish().counts.omitted, NoticeCount::Exact(2));
     for _ in 0..257 {
-        notices.retain(&privacy, "NOTICE", "idle", "00000");
+        say(&notices, &privacy, "NOTICE", "idle", "00000");
     }
     assert_eq!(notices.retirement_counts().omitted, NoticeCount::Exact(3));
     assert_eq!(notices.checkpoint().totals.omitted, NoticeCount::Exact(2));
@@ -345,4 +382,56 @@ fn notice_peer_zero_loss_windows_have_distinct_order_without_empty_idle_churn() 
     let checkpoint = notices.checkpoint();
     assert!(notices.take_idle().is_none());
     assert_eq!(notices.checkpoint(), checkpoint);
+}
+
+#[test]
+fn detail_hint_and_context_are_kept_and_spend_the_allowance() {
+    let notices = Notices::default();
+    let privacy = AtomicBool::new(false);
+    let long = "d".repeat(MAX_NOTICE_MESSAGE_BYTES + 1);
+    let raised = Raised {
+        severity: "NOTICE",
+        message: "short",
+        code: "00000",
+        detail: Some(&long),
+        hint: Some("a hint"),
+        context: Some("a place"),
+    };
+    for _ in 0..17 {
+        notices.retain(&privacy, raised);
+    }
+    let report = notices.take_idle().unwrap();
+    // 1 MiB holds 15 of them: with the other fields, 16 would be too much.
+    assert_eq!(report.retained, Some(15));
+    assert_eq!(report.counts.omitted, NoticeCount::Exact(2));
+    assert_eq!(report.counts.shortened, NoticeCount::Exact(15));
+    let kept = &report.unattributed[0];
+    let detail = kept.detail.as_deref().unwrap();
+    assert!(detail.ends_with("[notice truncated]") && detail.len() <= MAX_NOTICE_MESSAGE_BYTES);
+    assert_eq!(kept.hint.as_deref(), Some("a hint"));
+    assert_eq!(kept.context.as_deref(), Some("a place"));
+    assert_eq!(raised.kept_bytes(), Some(Bucket::bytes(kept)));
+}
+
+#[test]
+fn a_private_notice_loses_its_detail_hint_and_context_too() {
+    let notices = Notices::default();
+    let privacy = AtomicBool::new(false);
+    let raised = Raised {
+        severity: "NOTICE",
+        message: "secret",
+        code: "00000",
+        detail: Some("secret"),
+        hint: Some("secret"),
+        context: Some("secret"),
+    };
+    notices.retain(&privacy, raised);
+    notices.activate_privacy(&privacy);
+    notices.retain(&privacy, raised);
+    let held = notices.state_for_tests();
+    assert_eq!(held.len(), 2);
+    for notice in held {
+        assert_eq!(notice, super::super::session::private_notice(Some("00000")));
+        assert!(!format!("{notice:?}").contains("secret"));
+    }
 }
