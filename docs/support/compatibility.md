@@ -69,8 +69,9 @@ then, and `null` in JSON, never zero.
 - **Other databases.** `wal-stats` names the oldest table, and `maintain progress`
   the table it works on, only in the connected database.
 - **Objects dropped while a report reads them.** They are left out. When PostgreSQL
-  raises an error instead of giving no answer, the report ends with that error.
-  Running it again works.
+  raises an error instead of giving no answer, the catalogue is read again, up to 10
+  times. An object that is missing twice in a row is damage to the catalogue, and the
+  report ends with the error. Your own statements are never sent again.
 - **A part that failed.** When one of the queries behind `index-advisor`,
   `wal-stats` or `pool-stats` fails, the rest is still shown. That part reads
   `Not available` with the reason. In JSON it is `null`, and `not_available`
@@ -106,6 +107,14 @@ then, and `null` in JSON, never zero.
   page. `--after` takes the key of the last row, and with `--sort` that row must
   still exist. Paging is refused when `extra_float_digits` or `DateStyle` makes
   the session round a value it would continue from.
+  A table with inheritance children can hold one key several times. Its cursor also
+  has `tableoid` and `ctid`, and `--after` takes all of them, as in
+  `--after '2,16400,(0,1)'`. The key alone is refused when several rows have it. Before
+  PostgreSQL 18 a child row can have no key: write it as `null`. A role with `SELECT`
+  on the columns but not on the table cannot read `tableoid` and `ctid`. It pages by
+  the key, and gets no cursor where several rows share it or it is `NULL`. An `UPDATE` moves a row to
+  another `ctid`. In a foreign child whose rows have no `ctid`
+  of their own, rows with the same key can still be missed.
 - **`maintain`.** PostgreSQL skips a table that the role may not maintain, or a
   view, with only a warning. If you named it, the exit code is `7`. For the whole
   database it is `0`, and the message says that tables were skipped.

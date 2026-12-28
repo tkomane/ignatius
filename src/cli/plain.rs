@@ -18,6 +18,10 @@ use crate::query::statements;
 use secrecy::SecretString;
 use std::fmt::Write as _;
 
+mod typed;
+
+use typed::Typed;
+
 /// A command that is not SQL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -238,6 +242,19 @@ pub fn confirmation_accepted(pending: &PendingRun, answer: &str) -> bool {
     }
 }
 
+/// What Ctrl+C at a prompt did, and the way out for someone who wanted to leave.
+///
+/// `\q` is SQL inside a started statement, so this is where that person hears
+/// that it works now.
+#[must_use]
+pub fn dropped_line(continuing: bool) -> &'static str {
+    if continuing {
+        "Dropped the unfinished statement. It was not sent. Type \\q to leave."
+    } else {
+        "Nothing is waiting to run. Type \\q to leave."
+    }
+}
+
 /// The text `\?` prints.
 #[must_use]
 pub fn help_text() -> String {
@@ -254,7 +271,8 @@ pub fn help_text() -> String {
          scripts, pass --param-env NAME=VARIABLE; values stay out of arguments\n\
          and output remains data-only.\n\
          \n\
-         Ctrl+C cancels a running statement. Ctrl+D leaves.\n\
+         Ctrl+C cancels a running statement, or drops the one you are typing.\n\
+         Ctrl+D leaves. In a started statement, \\q is SQL: press Ctrl+C first.\n\
          This is {}'s plain mode: no full-screen interface, nothing that only\n\
          makes sense to an eye. Run without --plain for the full-screen client.",
         crate::branding::PRODUCT_NAME
@@ -275,7 +293,6 @@ pub fn run(
 ) -> Result<crate::ExitCode, crate::diagnostics::Diagnostic> {
     use crate::cli::output::{Format, OutputOptions, write_execution};
     use crate::query::result::JobId;
-    use std::io::BufRead;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -336,8 +353,11 @@ pub fn run(
     let mut namespace_names = Vec::new();
     let mut namespace: Option<(u64, Option<crate::query::completion::EffectiveNamespace>)> = None;
     let mut pending_completion: Option<crate::query::completion::CompletionResult> = None;
-    let stdin = std::io::stdin();
-    let mut lines = stdin.lock().lines();
+    // From here on Ctrl+C no longer ends the client by itself.
+    let mut input = {
+        let _runtime = runtime.enter();
+        typed::Lines::open()?
+    };
 
     loop {
         write_plain_idle(err, &session)?;
@@ -354,11 +374,19 @@ pub fn run(
         .ok();
         err.flush().ok();
 
-        let Some(line) = lines.next() else {
-            // End of input. Leaving quietly is the right answer to Ctrl+D.
-            writeln!(err).ok();
-            write_plain_idle(err, &session)?;
-            return Ok(crate::ExitCode::Success);
+        let line = match runtime.block_on(input.next()) {
+            Typed::Line(line) => line,
+            Typed::End => {
+                // Leaving quietly is the right answer to Ctrl+D.
+                writeln!(err).ok();
+                write_plain_idle(err, &session)?;
+                return Ok(crate::ExitCode::Success);
+            }
+            Typed::Interrupted => {
+                drop_typed(err, &mut reader);
+                pending_completion = None;
+                continue;
+            }
         };
         let line = line.map_err(|error| {
             crate::diagnostics::Diagnostic::new(
@@ -420,7 +448,16 @@ pub fn run(
             Input::Command(Command::Complete { prefix }) => {
                 if completion_catalog.is_none() && transaction == TransactionState::Autocommit {
                     writeln!(err, "Loading schema snapshot for completion...").ok();
-                    let loaded = runtime.block_on(session.completion_catalog());
+                    let (loaded, interrupted) = runtime.block_on(cancel_when_interrupted(
+                        &session,
+                        &mut input,
+                        session.completion_catalog(),
+                    ));
+                    if interrupted {
+                        drop_typed(err, &mut reader);
+                        pending_completion = None;
+                        continue;
+                    }
                     match loaded {
                         Ok(catalog) => {
                             namespace_names = crate::app::completion::namespace_names(&catalog);
@@ -442,9 +479,18 @@ pub fn run(
                         {
                             // Denied or unavailable observations stay unresolved until user SQL
                             // gives us a new reason to query PostgreSQL again.
-                            let observation = runtime
-                                .block_on(session.read_effective_namespace(&namespace_names))
-                                .map_or((epoch, None), |(epoch, result)| (epoch, result.ok()));
+                            let (read, interrupted) = runtime.block_on(cancel_when_interrupted(
+                                &session,
+                                &mut input,
+                                session.read_effective_namespace(&namespace_names),
+                            ));
+                            if interrupted {
+                                drop_typed(err, &mut reader);
+                                pending_completion = None;
+                                continue;
+                            }
+                            let observation =
+                                read.map_or((epoch, None), |(epoch, result)| (epoch, result.ok()));
                             namespace = Some(observation);
                         }
                         namespace
@@ -537,11 +583,14 @@ pub fn run(
             };
             write!(err, "{}", confirmation_question(&pending)).ok();
             err.flush().ok();
-            let answer = lines
-                .next()
-                .transpose()
-                .unwrap_or_default()
-                .unwrap_or_default();
+            let answer = match runtime.block_on(input.next()) {
+                Typed::Line(answer) => answer.unwrap_or_default(),
+                Typed::End => String::new(),
+                Typed::Interrupted => {
+                    writeln!(err).ok();
+                    String::new()
+                }
+            };
             if !confirmation_accepted(&pending, &answer) {
                 writeln!(err, "Cancelled. Nothing was sent.").ok();
                 continue;
@@ -575,15 +624,21 @@ pub fn run(
             }
         };
 
-        let execution = runtime.block_on(
-            crate::cli::interactive::execute_cancellable_with_parameters(
-                &session,
-                &sql,
-                parameters.as_ref(),
-                config.query.max_buffered_rows,
-                JobId(1),
-            ),
-        );
+        if runtime.block_on(input.interrupted_before_sending()) {
+            // Pressed around the last line, and nothing was sent yet.
+            writeln!(err, "\nCancelled. Nothing was sent.").ok();
+            continue;
+        }
+        let execution = runtime.block_on(crate::cli::interactive::execute_until_interrupted(
+            &session,
+            &sql,
+            parameters.as_ref(),
+            config.query.max_buffered_rows,
+            JobId(1),
+            input.interrupted(),
+        ));
+        // Pressed again while the server was stopping: the same request.
+        input.take_interrupt();
         transaction = execution.transaction;
 
         // Stdout carries rows and nothing else, so a transcript can be piped
@@ -640,6 +695,35 @@ pub fn run(
             Err(diagnostic) => {
                 writeln!(err, "{}", diagnostic.headline).ok();
             }
+        }
+    }
+}
+
+/// Drops the typed statement after Ctrl+C and says so.
+fn drop_typed(err: &mut impl std::io::Write, reader: &mut Reader) {
+    // The terminal left the cursor behind what was typed.
+    writeln!(err, "\n{}", dropped_line(reader.is_continuing())).ok();
+    reader.clear();
+}
+
+/// Waits for a schema read, and asks the server to cancel it on Ctrl+C.
+///
+/// The read is awaited either way, so the connection is free again afterwards.
+/// The flag says whether Ctrl+C was pressed.
+async fn cancel_when_interrupted<T>(
+    session: &crate::postgres::Session,
+    input: &mut typed::Lines,
+    read: impl Future<Output = T>,
+) -> (T, bool) {
+    if matches!(input, typed::Lines::Stream(_)) {
+        return (read.await, false);
+    }
+    let mut read = std::pin::pin!(read);
+    tokio::select! {
+        answer = &mut read => (answer, false),
+        () = input.interrupted() => {
+            let _ = session.cancel_handle().cancel().await;
+            (read.await, true)
         }
     }
 }

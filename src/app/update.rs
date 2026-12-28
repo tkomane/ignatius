@@ -8355,8 +8355,7 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 && page.has_more
                 && page.next_cursor.is_none()
             {
-                browser.status_message =
-                    Some(format!("No next page: {}.", crate::crud::NO_KEY_TO_PAGE_BY));
+                browser.status_message = Some(format!("No next page: {}.", page.why_no_cursor()));
             }
             let next_req = if let Some(browser) = &mut model.data_browser
                 && let Some(page) = &browser.page
@@ -8375,6 +8374,14 @@ fn data_browser_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('p' | 'P' | '[') => {
+            if let Some(browser) = &mut model.data_browser
+                && let Some(page) = &browser.page
+                && page.has_prev
+                && page.prev_cursor.is_none()
+            {
+                browser.status_message =
+                    Some(format!("No previous page: {}.", page.why_no_cursor()));
+            }
             let prev_req = if let Some(browser) = &mut model.data_browser
                 && let Some(page) = &browser.page
                 && page.has_prev

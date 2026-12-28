@@ -61,3 +61,5 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](../pr
 ## Plain Mode
 
 `ignatius --plain connect "$DATABASE_URL"` starts a line-oriented interactive mode with no alternate screen, colour, or box drawing, built for screen readers, `TERM=dumb`, and pipes while preserving every production safeguard and transaction cue.
+
+At a terminal, `Ctrl+C` cancels a running statement. At a prompt it drops the statement you are typing, with all its lines, and says so. An open transaction stays open. `Ctrl+D` or `\q` leaves; inside a started statement `\q` is SQL, so press `Ctrl+C` first.
