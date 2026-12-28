@@ -518,6 +518,147 @@ fn an_export_that_fails_still_says_what_it_left() {
     assert!(silent.is_empty(), "no warning:\n{}", silent.join("\n"));
 }
 
+/// An export cannot hold a COPY, and it says so. Behind a proxy it has to come to that
+/// end too, and to say what the SQL before the COPY left.
+#[test]
+fn an_export_that_meets_a_copy_ends_and_says_what_it_left() {
+    let Some(uri) = uri_or_skip() else { return };
+    let directory = tempfile::tempdir().expect("a directory");
+    let mut wrong = Vec::new();
+    // A few bytes, and more than the driver takes in at once.
+    for rows in [1, 20_000] {
+        let shared = pooled(&uri, 1, Lends::Transaction);
+        let sql = format!("{SET}; COPY (SELECT generate_series(1, {rows})) TO STDOUT");
+        let file = directory.path().join(format!("{rows}.csv"));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ignatius"))
+            .env("IGNATIUS_CONFIG_DIR", directory.path())
+            .env("IGNATIUS_DATA_DIR", directory.path().join("data"))
+            .env("IGNATIUS_NO_SETUP", "1")
+            .args(["query", &shared, "--format", "csv", "-c", &sql, "--output"])
+            .arg(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start ignatius");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while child.try_wait().expect("the client").is_none() {
+            if Instant::now() > deadline {
+                wrong.push(format!("{rows} rows: still running after 20 seconds"));
+                child.kill().expect("stop the client");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ended = child.wait_with_output().expect("the client");
+        let stays = query(&shared, "SHOW work_mem").0 == "work_mem\n7MB\n";
+        let err = text(&ended.stderr);
+        if stays && !err.contains("other clients") {
+            wrong.push(format!("{rows} rows: no warning: {err}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// To name a temporary object is not to make one, and `ON COMMIT DROP` is what the
+/// warning itself advises.
+#[test]
+fn a_statement_that_only_names_pg_temp_is_not_warned_about() {
+    let Some(uri) = uri_or_skip() else { return };
+    let shared = pooled(&uri, 1, Lends::Transaction);
+    let (staging, kept) = (unique("staging"), unique("kept"));
+    let mut wrong = Vec::new();
+    for inside in [
+        format!("CREATE INDEX ON pg_temp.{staging} (a)"),
+        format!("CREATE TABLE {kept} AS TABLE pg_temp.{staging}"),
+        format!("CREATE TABLE {kept} (LIKE pg_temp.{staging})"),
+        "CREATE FUNCTION pg_temp.qa_f() RETURNS int LANGUAGE sql AS 'SELECT 1'; \
+         DROP FUNCTION pg_temp.qa_f()"
+            .to_owned(),
+    ] {
+        let sql =
+            format!("BEGIN; CREATE TEMP TABLE {staging} (a int) ON COMMIT DROP; {inside}; COMMIT");
+        let said = query(&shared, &sql).1;
+        // Nothing temporary is there after it.
+        let left = "SELECT count(*) FROM pg_class WHERE relnamespace = pg_my_temp_schema()";
+        assert_eq!(query(&shared, left).0, "count\n0\n", "{sql}");
+        query(&shared, &format!("DROP TABLE IF EXISTS {kept}"));
+        if !said.is_empty() {
+            wrong.push(format!("{sql}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "nothing is left:\n{}", wrong.join(""));
+}
+
+/// A full disk stops the file and not the server, which carries out the rest. What
+/// that decides is said, and a session of one's own is told nothing.
+#[test]
+fn a_destination_that_refuses_rows_does_not_hide_what_stays() {
+    let Some(uri) = uri_or_skip() else { return };
+    let shared = pooled(&uri, 1, Lends::Transaction);
+    let rows = "SELECT generate_series(1, 5000) AS a";
+    block_on(async {
+        for (uri, sql, expected) in [
+            (&shared, format!("{SET}; {rows}"), Some(SAID)),
+            // The end of the request undoes it.
+            (&shared, format!("{SET}; {rows}; SELECT 1 / 0"), None),
+            (
+                &shared,
+                format!("{SET}; COMMIT; {rows}; SELECT 1 / 0"),
+                Some(SAID),
+            ),
+            (&uri, format!("{SET}; {rows}"), None),
+        ] {
+            let ours = open(uri).await;
+            let mut full = |_| Err(std::io::Error::other("no space"));
+            assert!(ours.stream(&sql, &mut full).await.is_err(), "{sql}");
+            let said = warning(&ours, "SELECT 1").await;
+            assert_eq!(said.as_deref(), expected, "{sql}");
+        }
+        // In a transaction that is still open, its end decides.
+        let ours = open(&shared).await;
+        for (end, expected) in [("ROLLBACK", None), ("COMMIT", Some(SAID))] {
+            assert_eq!(warning(&ours, "BEGIN").await, None);
+            let mut full = |_| Err(std::io::Error::other("no space"));
+            let sql = format!("{SET}; {rows}");
+            assert!(ours.stream(&sql, &mut full).await.is_err());
+            assert_eq!(warning(&ours, end).await.as_deref(), expected, "{end}");
+        }
+    });
+}
+
+/// The server can go on for long after the export has failed. The client does not wait
+/// for that, and says only what may be.
+#[test]
+fn an_export_that_failed_does_not_wait_for_a_long_rest() {
+    let Some(uri) = uri_or_skip() else { return };
+    let shared = pooled(&uri, 2, Lends::Transaction);
+    let rows = "SELECT generate_series(1, 5000) AS a";
+    let sql = format!("{SET}; {rows}; {rows}; SELECT pg_sleep(25)");
+    let directory = tempfile::tempdir().expect("a directory");
+    for (uri, limit, warns) in [(&shared, 20, true), (&uri, 5, false)] {
+        let file = directory.path().join(format!("{warns}.csv"));
+        let file = file.to_str().expect("a printable path");
+        let started = Instant::now();
+        let ran = ignatius(
+            &[
+                "query", uri, "--format", "csv", "--output", file, "-c", &sql,
+            ],
+            "",
+            &[],
+        );
+        let took = started.elapsed();
+        let err = text(&ran.stderr);
+        assert!(err.contains("a single result set"), "{err}");
+        assert!(took < Duration::from_secs(limit), "{took:?}");
+        assert_eq!(
+            err.contains("work_mem may reach other clients"),
+            warns,
+            "{err}"
+        );
+    }
+}
+
 /// Statements that run a query of their own can call what leaves something.
 #[test]
 fn a_query_inside_another_statement_is_seen() {
