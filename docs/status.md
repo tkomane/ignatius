@@ -61,11 +61,8 @@ that found it.
 **Commands**
 
 - A `CREATE RULE` with several actions in parentheses is split at their semicolons and
-  fails. Paging through an inheritance parent can miss a row that shares its key with
-  another. [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
-- An object dropped while a report runs can end the report with an error. Running it
-  again works.
-  [Entry](status/archive/2026-12.md#a-report-no-longer-fails-or-shows-zero-when-postgresql-has-no-answer---24-december-2026)
+  fails.
+  [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
 - The detail and hint of a notice never reach the result of a routine.
   [Entry](status/archive/2026-12.md#the-routine-tables-escape-what-the-server-sends---22-december-2026)
 
