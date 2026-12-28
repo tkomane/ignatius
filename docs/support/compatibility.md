@@ -1521,7 +1521,13 @@ that the plan reports none.
 
 After the driver connects, each query, export or plan observation window admits
 at most 256 server notices and 1 MiB of retained UTF-8 severity/message/SQLSTATE
-fields. The existing 64 KiB per-message shortening remains. Successful statement
+fields. Details, hints and contexts have 1 MiB of their own, so that they cannot push
+out a message. A message, detail or hint over 64 KiB is shortened, and a detail or
+hint that no longer fits is left out. The notice then counts once as shortened. A
+context is cut at 1 KiB, innermost call first, and then ends in `[notice truncated]`.
+One that no longer fits is `null`. Neither is counted.
+`run-routine`, `profile-routine` and `maintain` give the same counts on stderr. When a routine
+fails, the notices that came before the error are there too. Successful statement
 drains do not replenish the whole-operation allowance; idle/metadata storage is
 separately bounded and pending idle entries are charged to the next operation.
 Later messages are counted as omitted rather than causing SQL replay, rollback,
@@ -1531,7 +1537,8 @@ retention limits, not incoming-frame, aggregate-result or process-memory limits.
 Client omission, shortening and abandoned-delivery counts use explicit exact,
 lower-bound or unknown wording. Scripted formats keep stdout data unchanged.
 `ignatius query` writes the messages themselves, such as `NOTICE` and `WARNING`,
-to stderr as `psql` does. With `--format json` they are the `notices` of the one
+to stderr as `psql` does, each with its detail and hint. The context, which is where
+the notice was raised, is in the JSON only. With `--format json` they are the `notices` of the one
 status object on stderr. JSON success adds that object when needed; a JSON error
 keeps its existing single diagnostic object with additive `notice_report` and
 `notices`.

@@ -23,7 +23,12 @@ client-authored, never a forged server `Notice`.
 
 Each execute/stream/explain operation gets **256 admitted entries and 1,048,576
 retained UTF-8 bytes**, cumulatively across all statement drains and internal
-probes. Severity, retained message and retained SQLSTATE all count. Keep the
+probes. Severity, retained message and retained SQLSTATE all count. Since
+28 December 2026 a notice also keeps its detail, hint and context. They spend a
+second allowance of 1,048,576 bytes and can never cause an omission. A detail or
+hint has the per-message limit; one that is cut or left out counts the notice as
+shortened. A context is cut at 1,024 bytes and is not counted. The private form
+drops all three. Keep the
 existing 65,536-byte message rule and its UTF-8/suffix behavior. Admission is an
 ordered prefix: after count or byte exhaustion, copy no later notice text and
 count omissions. A shortened message counts as shortened only if admitted.
