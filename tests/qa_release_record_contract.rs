@@ -20,7 +20,7 @@ const RC1_EVIDENCE: &str = "release-evidence/runs/0.1.0-rc.1/51764200261-1";
 /// Each version that was published, with the SHA-256 of the files that GitHub offers
 /// for it, under the names they have in the repository. They were copied from GitHub,
 /// not from the repository. The archives and licence texts are not kept here.
-const PUBLISHED: [(&str, &str); 2] = [
+const PUBLISHED: [(&str, &str); 3] = [
     (
         RC1, // As GitHub reported them on 25 December 2026.
         "\
@@ -63,6 +63,28 @@ b33bf560fea759207f7195b6bb1d10ab719d96c058a0e4475d977843567f0630  runtime/x86_64
 4c2e5f88647a44c17cf2eb659437984259c2a3ce3703ad0be58f85fa3f542370  trust-verification-summary.json
 44f5f1394e957f7b5c9f2425dfb6b1b105ba555df971cecbaa14a4dc77f7f051  x86_64-pc-windows-msvc.cdx.json
 40162a3483de1abb9da903627eee540117b3cad4130f49943d043f68a4712237  x86_64-unknown-linux-gnu.cdx.json
+",
+    ),
+    (
+        "0.1.0-rc.3", // As GitHub reported them on 28 December 2026.
+        "\
+269e94f378b43c4209bc0023c6080a39a9d24304a0820a26b569e0c6efa24f14  SHA256SUMS
+f2ce9d820cb1a9c182ceab418a5b9cf83a637ab03cb2a2dd588424eb609a0d56  aarch64-apple-darwin.cdx.json
+788d798b3300dff768c4cf9abaf161b4cc058cff37fa326013e9f163ca33495b  ignatius-0.1.0-rc.3-aarch64-apple-darwin.tar.gz.intoto.jsonl
+4a53460ff60cf960b5344d4c82a5b46279797e8930d692536dcf54e29b5f0674  ignatius-0.1.0-rc.3-aarch64-apple-darwin.tar.gz.sigstore.json
+ade167de14c58d8f79b3d31cc218cd6b7dc814b9ffdcf99573767452e84078c3  ignatius-0.1.0-rc.3-x86_64-pc-windows-msvc.zip.intoto.jsonl
+188ad2ea8ac6f161adb9cf4175a730ebbef11bc97206067e8227d355272322ba  ignatius-0.1.0-rc.3-x86_64-pc-windows-msvc.zip.sigstore.json
+aeb1445a84a8961502fcb01c9b4e0873947f7c8a873ff0fa3c829e2710e76c05  ignatius-0.1.0-rc.3-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl
+e1c37d824932495d6f69bde84ae058cc8ffabf57968ae9eb02d28f0f9f6340cf  ignatius-0.1.0-rc.3-x86_64-unknown-linux-gnu.tar.gz.sigstore.json
+83279cd5def109a3e91516f13a4f0c3125d233b9317e8ab8a7ca4ccc036376f7  index.json
+2f0b39e385ac73af91aa9f0dea8df8d8ad857cd69a1be286f5f25e3071aa4637  release-manifest.json
+6cb191a7d97d3d467157d59a6143d4992927b6356a7b96b8ca7d9b5fecb0f18f  release-record.json
+09195df2851844b2f6e1468ace23dd06dff4d8a9841f06218ab73951b441000f  runtime/aarch64-apple-darwin.json
+b3e44690502ac1ebf5e5b0427dcbd8f733992b8001651f8deae6e26612e08339  runtime/x86_64-pc-windows-msvc.json
+a0ed0bd9b6d5b71e1126b9476868feee3b69a5d88e9ce8db89df8e07eb1de9c5  runtime/x86_64-unknown-linux-gnu.json
+55c3c463e9fb9d4aca377e0d56097de493f7e29b92babbf829cca405474651ae  trust-verification-summary.json
+c0d333271691901f32e66c54a8e4a575bd10bdd96119adad81d95a5a87070d9c  x86_64-pc-windows-msvc.cdx.json
+e2c7b4730bfb05865d6184e951eac55b9d61466be3ed24eb76a1aef7308db4b2  x86_64-unknown-linux-gnu.cdx.json
 ",
     ),
 ];
@@ -615,7 +637,111 @@ fn the_evidence_of_every_published_version_is_what_was_published() {
     }
 }
 
-/// The comparison above must see every single file, whatever is wrong with it.
+/// A page with single spaces, so that a line can end anywhere.
+fn page(path: &str) -> String {
+    let text = std::fs::read_to_string(repository().join(path))
+        .unwrap_or_else(|error| panic!("{path}: {error}"));
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `2026-12-28T19:36:37Z` as the pages say it, in South Africa.
+fn published_words(observed_at: &str) -> String {
+    let zone = chrono::FixedOffset::east_opt(2 * 3600).expect("a zone");
+    let time = chrono::DateTime::parse_from_rfc3339(observed_at).expect("a time");
+    let time = time.with_timezone(&zone);
+    time.format("on %-d %B %Y** at %H:%M SAST").to_string()
+}
+
+/// What the release guide says of a published version and its record does not.
+fn differences(guide: &str, record: &Value, evidence: &str) -> Vec<String> {
+    let version = text(record, "product_version");
+    let tag = format!("the tag `v{version}` on");
+    let parts: Vec<&str> = guide.split("**Published ").collect();
+    let part = parts.iter().find(|part| part.contains(&tag));
+    let Some(part) = part.and_then(|part| part.split(" ### ").next()) else {
+        return vec![format!("no passage of {version}")];
+    };
+    let runs = "https://github.com/tkomane/ignatius/actions/runs";
+    let summary = parse(
+        &repository()
+            .join(evidence)
+            .join("trust-verification-summary.json"),
+    );
+    let mut expected = vec![
+        format!("{tag} `{}`", text(record, "source_revision")),
+        format!("`{}`", text(record, "build_identity")),
+        format!("[build]({runs}/{})", text(&summary, "candidate_run")),
+        format!("[signing]({runs}/{})", text(&summary, "signing_run_id")),
+        format!("ignatius/releases/tag/v{version})"),
+        format!("(../../{evidence}/release-record.json)"),
+    ];
+    if version != RC1 {
+        // The passage of the first one says "the same day".
+        let observed = text(&record["publication_evidence"], "observed_at");
+        expected.push(published_words(observed));
+    }
+    let artefacts = record["artefacts"].as_array().expect("artefacts");
+    let rows = artefacts.iter().map(|item| {
+        let (target, checksum) = (text(item, "target"), text(item, "checksum"));
+        format!("| `{target}` | `{checksum}` |")
+    });
+    expected.extend(rows);
+    let part = part.replace("[Build]", "[build]");
+    expected.retain(|words| !part.contains(words.as_str()));
+    expected
+}
+
+/// A person copies the runs, the time and the checksums into the pages by hand.
+#[test]
+fn the_pages_say_of_every_published_version_what_its_record_says() {
+    let catalogue = parse(&repository().join("release-notes/catalog.json"));
+    let evidence = published_evidence(&catalogue);
+    let records = catalogue["records"].as_array().expect("records");
+    let find = |version: &str| {
+        let mut all = records.iter();
+        all.find(|record| record["product_version"] == version)
+            .expect("a record")
+    };
+    let guide = page("docs/operations/release.md");
+    for (version, _) in PUBLISHED {
+        let found = differences(&guide, find(version), &evidence[version]);
+        assert_eq!(found, Vec::<String>::new(), "{version}");
+    }
+
+    // The pages that name one version name the newest.
+    let (newest, _) = PUBLISHED[PUBLISHED.len() - 1];
+    let record = find(newest);
+    assert!(guide.contains(&format!(" the newest `{newest}` since ")));
+    let build = text(record, "build_identity");
+    let compatibility = page("docs/support/compatibility.md");
+    let words = format!("The published archives of `{newest}` are build `{build}`.");
+    assert!(compatibility.contains(&words), "{words}");
+    assert!(compatibility.contains(&format!("{}/release-record.json", evidence[newest])));
+    let status = page("docs/status.md");
+    let words = format!("- `{newest}` has been a public test version since ");
+    assert!(status.contains(&words), "{words}");
+    let pipeline = page("docs/operations/pipeline.md");
+    assert!(pipeline.contains(&format!(" version={newest} ")));
+
+    // Every one of these facts is compared: a wrong one is noticed.
+    for (pointer, wrong) in [
+        ("/source_revision", json!("a".repeat(40))),
+        ("/build_identity", json!("ci/1-1")),
+        ("/artefacts/0/checksum", json!("0".repeat(64))),
+        ("/artefacts/2/checksum", json!("0".repeat(64))),
+        (
+            "/publication_evidence/observed_at",
+            json!("2026-12-28T19:37:36Z"),
+        ),
+    ] {
+        let mut record = record.clone();
+        *record.pointer_mut(pointer).expect("field") = wrong;
+        let found = differences(&guide, &record, &evidence[newest]);
+        assert_eq!(found.len(), 1, "{pointer}: {found:?}");
+    }
+}
+
+/// The comparison of the evidence must see every single file, whatever is wrong with it.
 #[test]
 fn one_changed_missing_or_added_file_is_noticed_in_every_version() {
     let copy = Copy::new();
