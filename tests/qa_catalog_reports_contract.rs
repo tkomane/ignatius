@@ -255,7 +255,7 @@ fn diagrams_and_docs_show_every_key_with_what_it_allows() {
 #[test]
 fn a_limit_is_named_from_the_first_thing_left_out() {
     let Some(uri) = uri_or_skip() else { return };
-    let database = unique("limits");
+    let database = unique("full");
     let fixture = Fixture {
         uri: uri.clone(),
         drop: format!("DROP DATABASE IF EXISTS {database} WITH (FORCE)"),
