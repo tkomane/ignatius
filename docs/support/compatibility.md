@@ -46,6 +46,78 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
+## Known faults of 0.1.0-rc.4
+
+The [release notes](../../release-notes/0.1.0-rc.4.md#known-limitations) list the faults that
+can mislead you or stop a common task. These are all the others that we know of. None is known
+to change data in your database by itself.
+
+**Connecting**
+
+- `PGOPTIONS` with a setting other than the time limits, `search_path` and read-only is
+  refused.
+- An unescaped colon in a `.pgpass` password is accepted. `psql` cuts the password there.
+- An empty `PGCONNECT_TIMEOUT` counts as not set. `psql` refuses it.
+- On Windows, the Azure CLI is found only from Microsoft's installer, and `gcloud` only from
+  Google's own package.
+- `pool-stats` cannot read the admin console of PgBouncer. Connect it to a database.
+- The warning about a `SET` behind a pooler does not see what a function or `DO` block sets.
+- A password written in an unusual place can still show in a message.
+  [What is not recognised](../security/data-handling.md#redaction-boundary)
+
+**SQL and `psql`**
+
+- With `standard_conforming_strings` off, sending, highlighting and formatting still read
+  the text as if it were on. [Details](#differences-from-psql)
+- `a[low:high]` asks for a parameter `:high`. Write `a[low : high]`.
+- Format writes `- a` for `-a`. The meaning stays.
+- In plain mode on production, a mistyped word such as `SELEC` is called a write.
+
+**Reports and commands**
+
+- `audit`, `diagram`, `growth` and `partition` give an empty report for
+  `--schema information_schema` and `pg_catalog`.
+- `seed --insert` fails, and rolls back, for a foreign key of several columns, a `CHECK`
+  constraint, and a unique column that is no integer key.
+- `docs` in Mermaid draws a foreign key with a unique index as "many".
+- `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
+- `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
+- `browse --table` accepts text around a quoted name, and `browse --after` refuses a text key
+  that holds a comma.
+- `analytics` leaves `NaN` out of the mean and the percentiles.
+- `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
+  does.
+- A `restore-drill` that is killed leaves its scratch database behind.
+- An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
+  `Ctrl+C` writes them.
+
+**Workbench**
+
+- After `kill -9` or a crash, the recovered text can lack what you typed in the last two
+  seconds.
+- When the part that reads the keys fails, only closing the window or a signal ends the
+  client. The text is kept then.
+- An import cannot be cancelled on the import screen while it runs.
+- A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
+- In the data browser, `s` keeps the first column that you sorted by until you close it.
+- The Pub/Sub screen uses only the channel `events`.
+- The object tree lists procedures and aggregates under functions.
+- The routine runner does not scroll to all notices of a call. It counts the others.
+- The preview of the test data generator starts at the first table, not at the selected one.
+- "Go to row" reads `1,2,3` as 123.
+- A click in the empty space after the last column of the results selects nothing. A click
+  in a scrolled editor puts the caret on the right line, but the text moves.
+
+**Looks**
+
+- Tables of `browse`, `analytics`, some copies and some lists do not line up with wide
+  characters, such as Japanese.
+- A tab in pasted SQL is shown as `\t`, and a tab as delimiter as nothing in the import screen.
+- In a window of about 42 columns, the keys at the bottom are cut off.
+- An unknown `theme` in the configuration gets a message that names only four of the nine.
+- Box drawing is used when any of `LC_ALL`, `LC_CTYPE` and `LANG` says UTF-8, also when the
+  first one that counts does not.
+
 ## What a report cannot see
 
 PostgreSQL gives no answer in some cases. Ignatius shows `unknown`, `-` or `?`
@@ -1809,7 +1881,8 @@ production-classified destination. An unconfirmed write stops before the
 source or destination authenticates or connects. Dry runs are available
 without that confirmation. `--target @profile` uses the profile's
 environment. For a literal destination, use `--target-environment`.
-The existing `--environment` flag classifies the source.
+The existing `--environment` flag classifies the source, and `--read-only` is
+about the source too.
 
 `--statement-timeout` limits only the source. The destination takes its limit
 from its own address or profile, or from the configuration. With none set, a

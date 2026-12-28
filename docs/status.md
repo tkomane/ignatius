@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-28.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-29.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -16,13 +16,12 @@ is in the [dated entries](#where-a-new-entry-goes).
   It replaces `0.1.0-rc.2` of 27 December, which has faults that could change or remove the
   wrong rows. Its [notes](../release-notes/0.1.0-rc.3.md) say what changes for scripts.
 - `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
-  `main` has the fix, and no published version has it yet
+  `0.1.0-rc.4` has the fix, and no published version has it yet
   ([entry](status/entries/2026-12-28-third-test-version.md)).
 - `0.1.0-rc.4` is prepared to replace it, and is not tagged or published yet. The owner
   approved it on
   [28 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28).
-  Its [notes](../release-notes/0.1.0-rc.4.md) say what changes for scripts and list the
-  known faults.
+  Its [notes](../release-notes/0.1.0-rc.4.md) say what changes for scripts.
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -64,7 +63,8 @@ Also missing, without a task of their own:
 
 What PostgreSQL features, settings and platforms are supported is in
 [compatibility](support/compatibility.md), with the limits of each command. The faults that
-a user can meet are in the [notes of 0.1.0-rc.4](../release-notes/0.1.0-rc.4.md#known-limitations).
+a user can meet are in the [notes of 0.1.0-rc.4](../release-notes/0.1.0-rc.4.md#known-limitations)
+and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-of-010-rc4).
 
 ## Waiting for the owner
 

@@ -10,7 +10,7 @@ source can generate user-facing notes.
 
 ## [0.1.0-rc.4]
 
-28 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.4.md) first. They say why, what changes for scripts and which faults are known.
+29 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.4.md) first. They say why, what changes for scripts and which faults are known.
 
 - Fixed: The maintenance runner says that the session is read-only and starts nothing there.
 - Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.

@@ -36,7 +36,7 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**Prepared on 28 December 2026, not tagged and not published:** `0.1.0-rc.4`
+**Prepared on 29 December 2026, not tagged and not published:** `0.1.0-rc.4`
 ([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28),
 [notes](../../release-notes/0.1.0-rc.4.md)). The newest published version is the next one.
 
