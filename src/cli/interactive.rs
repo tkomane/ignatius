@@ -874,6 +874,12 @@ async fn event_loop(
     let mut namespace_observer: Option<namespace::NamespaceObserver> = None;
 
     loop {
+        // The notice tick comes by four times a second, so this is never late.
+        if let Some(place) = crate::ui::terminal::take_worker_panic() {
+            tracing::error!(target: "ignatius::interactive", "a background task stopped at {place}");
+            crate::app::update(&mut model, Message::WorkerStopped { place });
+            draw(&mut terminal, &mut model, &keymap)?;
+        }
         for (index,pending) in pending_installs.iter_mut().enumerate() {
             if let Some(install)=pending.take() {
                 let slot=if index==0{&session}else{&metadata};
