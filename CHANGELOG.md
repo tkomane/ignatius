@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: The tabs of the workbench screens are no longer cut in a narrow terminal. Their names get shorter, and where that is not enough only the open tab keeps its name. At 80x24 the last tabs of the index advisor, WAL stats, connection pool and server config were cut, and so was the `ANALYZE` or `ESTIMATE` mode of the plan diff. Server config shows its `Modified-only` badge only while that filter is on.
+- Fixed: The maintenance runner scrolls to all notices of a run, with the arrow and page keys, `Home` and `End`, and says which rows it shows. At 80x24 it showed the first two notices of `VACUUM VERBOSE` and no way to the others.
+- Fixed: On the Pub/Sub screen, `r` added every notification again that was already shown. Each is now shown once. When more than 500 arrived, the screen says how many older ones were dropped. `c` clears for good: the next `r` no longer brings them back.
+- Fixed: A long list on the live progress screen follows the selected row, and a long payload on the Pub/Sub screen ends in an ellipsis where it is cut.
 - Fixed: In plain mode with input from a pipe, `Ctrl+C` between two statements could end the client when the first statement had been answered at once. Now it only cancels a running statement there.
 - Fixed: On Windows, the `gcp` sign-in said that `gcloud` is not installed when it was, because Google's package has a `gcloud.cmd` and no `gcloud.exe`. Ignatius now finds the package on `PATH` and starts it without a shell. When the package has no Python of its own, the message says so and names `CLOUDSDK_PYTHON`. A `gcloud.cmd` that a package manager puts in another folder is not followed: put the package's own `bin` folder on `PATH`.
 - Fixed: Profiling in the routine runner (`p`) ignored the values that you set and called the routine with its defaults or `NULL`. It now uses them, shows the call it made, and clears the report when you change a value.

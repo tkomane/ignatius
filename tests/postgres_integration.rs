@@ -1278,7 +1278,7 @@ fn backend_loss_during_statement_two_preserves_bounded_prefix_and_skips_suffix()
     assert_eq!(error.statement_number, Some(2));
     assert_eq!(sqlstate(&error), "57P01");
     assert!(error.headline.contains("outcome unknown"));
-    let notifications = fx.block_on(observer.notifications());
+    let notifications = fx.block_on(observer.notifications()).events;
     let received: Vec<_> = notifications
         .iter()
         .filter(|event| event.channel == channel)
@@ -6774,10 +6774,10 @@ fn postgres_listen_notify_and_maintenance_operations() {
 
     // 3. Wait for async notification message loop to deliver to session
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut notifications = fx.block_on(fx.session.notifications());
+    let mut notifications = fx.block_on(fx.session.notifications()).events;
     while notifications.is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
-        notifications = fx.block_on(fx.session.notifications());
+        notifications = fx.block_on(fx.session.notifications()).events;
     }
     assert!(
         !notifications.is_empty(),

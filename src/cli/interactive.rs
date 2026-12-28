@@ -1445,6 +1445,17 @@ async fn event_loop(
                         tx.clone(),
                         reader(&session, &metadata),
                         request,
+                        0,
+                        Arc::clone(&connection_generation),
+                        connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                    );
+                }
+                Effect::ClearNotifications { request, received } => {
+                    spawn_poll_notifications(
+                        tx.clone(),
+                        reader(&session, &metadata),
+                        request,
+                        received,
                         Arc::clone(&connection_generation),
                         connection_generation.load(std::sync::atomic::Ordering::SeqCst),
                     );
@@ -3890,10 +3901,13 @@ fn spawn_dispatch_notification(
     });
 }
 
+/// Reads the notifications that the session holds, after it forgot the first
+/// `forget` of them.
 fn spawn_poll_notifications(
     tx: mpsc::UnboundedSender<Message>,
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
+    forget: u64,
     generation: Arc<std::sync::atomic::AtomicU64>,
     request_generation: u64,
 ) {
@@ -3905,6 +3919,7 @@ fn spawn_poll_notifications(
         let Some(session) = opened else {
             return;
         };
+        session.forget_notifications(forget);
         let notifications = session.notifications().await;
         if !connection_generation_is_current(&generation, request_generation) {
             return;

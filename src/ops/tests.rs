@@ -354,7 +354,7 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
     };
     let mut queue = NotificationQueue::new(3);
     (1..=5).for_each(|n| queue.push(event(n)));
-    assert_eq!(payloads(&queue.waiting()), ["3", "4", "5"]);
+    assert_eq!(payloads(&queue.waiting().events), ["3", "4", "5"]);
 
     let taken = queue.take();
     assert_eq!(payloads(&taken.events), ["3", "4", "5"]);
@@ -368,4 +368,35 @@ fn a_full_queue_keeps_the_newest_and_counts_what_gave_way() {
         (payloads(&taken.events), taken.dropped),
         (vec!["3".into()], 2)
     );
+}
+
+#[test]
+fn forgetting_what_was_read_leaves_what_arrived_since() {
+    let event = |payload: usize| PubSubNotification {
+        timestamp: "2026-12-28 01:00:00 UTC".into(),
+        channel: "orders".into(),
+        sender_pid: 7,
+        payload: payload.to_string(),
+    };
+    let left = |queue: &NotificationQueue| -> (Vec<String>, u64) {
+        let held = queue.waiting();
+        let payloads = held.events.into_iter().map(|event| event.payload);
+        (payloads.collect(), held.dropped)
+    };
+    let mut queue = NotificationQueue::new(3);
+    (1..=5).for_each(|n| queue.push(event(n)));
+    let read = queue.waiting().received();
+    assert_eq!(read, 5);
+
+    // Two more arrive before the read ones are forgotten.
+    (6..=7).for_each(|n| queue.push(event(n)));
+    queue.forget(read);
+    assert_eq!(left(&queue), (vec!["6".into(), "7".into()], 0));
+
+    // Unread ones that were dropped still count.
+    (8..=10).for_each(|n| queue.push(event(n)));
+    queue.forget(1);
+    assert_eq!(left(&queue), (vec!["8".into(), "9".into(), "10".into()], 1));
+    queue.forget(u64::MAX);
+    assert_eq!(left(&queue), (vec![], 0));
 }
