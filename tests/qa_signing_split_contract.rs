@@ -183,11 +183,13 @@ fn every_documented_dispatch_names_the_inputs_that_the_workflow_has() {
     assert!(seen.contains("release-sign.yml") && seen.contains("release-publish.yml"));
 }
 
-#[cfg(unix)]
+// Linux only, like the jobs. Their scripts need its `sha256sum` and its Bash, and a Mac
+// without GitHub's additions has others.
+#[cfg(target_os = "linux")]
 #[path = "support/own_repository.rs"]
 mod own_repository;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod runner {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
@@ -743,11 +745,8 @@ done < "$manifest/SHA256SUMS"
         assert_eq!(written, super::read(&format!("{EVIDENCE}/{summary}")));
 
         world.publish(REQUEST).expect("publishing accepts the run");
-        // macOS has a Bash from before `mapfile`. The job runs on Linux.
-        if cfg!(target_os = "linux") {
-            let step = "Verify checksums, inventories, signatures and provenance";
-            world.publish(step).expect("publishing accepts the files");
-        }
+        let step = "Verify checksums, inventories, signatures and provenance";
+        world.publish(step).expect("publishing accepts the files");
     }
 
     #[test]
