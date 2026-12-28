@@ -775,6 +775,11 @@ install -m 0755 "$stage/ignatius" "$install_root/ignatius"
 ln -sfn "$install_root/ignatius" "$HOME/.local/bin/ignatius"
 ```
 
+The last line replaces what is at `~/.local/bin/ignatius`. The unrelated tool
+[noormdev/ignatius](https://github.com/noormdev/ignatius) has the same command name, and
+its installer can use that folder too. Look with `type -a ignatius` first, and choose
+another folder if it is there.
+
 The install root is separate from `~/.config/ignatius` and
 `~/.local/share/ignatius`, which hold user state. Add `$HOME/.local/bin` to
 `PATH` if it is not already there.
@@ -1455,9 +1460,10 @@ ensure compromised identities cannot publish or validate releases:
   binaries. `release-publish.yml` attaches both, and `LICENSE`, to the GitHub
   Release, because the archives hold only the binary. Live public tagging and publication still
   require explicit owner authorization after human acceptance gates pass.
-- GitHub's immutable releases are switched off for this repository, so the
-  assets of a published release could be replaced. ADR-0008 expects an immutable
-  release. The owner can switch it on in the repository settings.
+- GitHub's immutable releases are switched on since 28 December 2026, as ADR-0008
+  expects. Files and tag of every release published after that are locked, so a
+  faulty release needs a new version. The notes can still be edited. The setting does
+  not reach back: files of `0.1.0-rc.1` and `0.1.0-rc.2` can still be replaced.
 
 ## Support and deprecation
 
