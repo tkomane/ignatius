@@ -20,7 +20,7 @@ const RC1_EVIDENCE: &str = "release-evidence/runs/0.1.0-rc.1/51764200261-1";
 /// Each version that was published, with the SHA-256 of the files that GitHub offers
 /// for it, under the names they have in the repository. They were copied from GitHub,
 /// not from the repository. The archives and licence texts are not kept here.
-const PUBLISHED: [(&str, &str); 2] = [
+const PUBLISHED: [(&str, &str); 3] = [
     (
         RC1, // As GitHub reported them on 25 December 2026.
         "\
@@ -63,6 +63,12 @@ b33bf560fea759207f7195b6bb1d10ab719d96c058a0e4475d977843567f0630  runtime/x86_64
 4c2e5f88647a44c17cf2eb659437984259c2a3ce3703ad0be58f85fa3f542370  trust-verification-summary.json
 44f5f1394e957f7b5c9f2425dfb6b1b105ba555df971cecbaa14a4dc77f7f051  x86_64-pc-windows-msvc.cdx.json
 40162a3483de1abb9da903627eee540117b3cad4130f49943d043f68a4712237  x86_64-unknown-linux-gnu.cdx.json
+",
+    ),
+    (
+        "0.1.0-rc.3", // As GitHub reported them on @@PUBLISHED_DAY@@.
+        "\
+@@PUBLISHED_SUMS@@
 ",
     ),
 ];

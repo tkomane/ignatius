@@ -12,7 +12,7 @@
   jobs** completed each: once for the test and the rehearsal, twice for the build.
 - **Published** on 27 December 2026 at 23:57 SAST as a pre-release with 23 files
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
-  [runs and checksums](../../operations/release.md#current-candidate-review)).
+  [runs and checksums](../../operations/release.md#second-test-version---27-december-2026)).
 - **Tried from the public page**: all 23 files have the digests that GitHub gives. The Linux
   archive passed 21 spot checks on PostgreSQL 18.7 and 14.25, and `snapshot check` says
   "INCOMPLETE" there for 501 tables. The macOS and Windows archives passed the hosted

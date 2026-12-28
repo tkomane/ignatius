@@ -2638,12 +2638,12 @@ The non-publishing release workflow defines the first archive targets. A target
 is not inferred from the host that verifies it, and a target outside this table
 has no release artefact claim.
 
-The published archives of `0.1.0-rc.2` are build `ci/52169787512-1`. On hosted
+The published archives of `0.1.0-rc.3` are build `ci/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@`. On hosted
 runners they passed the installation and rollback checks for all three targets,
 and their repeat builds matched byte for byte. The published Linux archive also
-passed 21 spot checks against PostgreSQL 18.7 and 14.25.
-[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2) and
-[evidence](../../release-evidence/runs/0.1.0-rc.2/52169787512-1/release-record.json).
+passed @@SPOT_CHECKS@@ spot checks against PostgreSQL 18.7 and 14.25.
+[Release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3) and
+[evidence](../../release-evidence/runs/0.1.0-rc.3/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@/release-record.json).
 Hand use on the three systems is still open, as the table says.
 
 The 20 November rehearsal bound source `5e5712a` and build `ci/44721590021-1`.

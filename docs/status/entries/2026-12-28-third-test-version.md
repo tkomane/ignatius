@@ -1,4 +1,4 @@
-# The third test version is prepared - 28 December 2026
+# The third test version is published - 28 December 2026
 
 - **Why**: `0.1.0-rc.2` has faults that are fixed on `main`, some of which could change or
   remove the wrong rows: a rule with several actions was split
@@ -14,9 +14,16 @@
 - **The procedure**: `release.yml` no longer takes a commit, so the rehearsal has to start
   while this version is the newest commit of `main`. The [steps](../../operations/release.md#steps)
   say so now, and that a published release cannot be corrected any more.
-- **Not proven yet**: the signing workflow in three jobs and the builds without a cache have
-  not run at GitHub, and nothing has been published since immutable releases are on.
-- **Next**: tests on Apple silicon and a rehearsal of both release workflows on this commit.
-  The signing rehearsal writes to a public log, so it needs the owner's yes first. The tag
-  needs one of its own, and the signatures and the pre-release come after it. The release
-  record follows after it is published.
+- **Before the tag**: the tests passed on Apple silicon, and both release workflows were
+  rehearsed on the same commit. It was the first run at GitHub of the signing in three jobs
+  and of the builds without a cache. @@REHEARSAL_REMARKS@@
+- **Published** on @@PUBLISHED_DAY@@ at @@PUBLISHED_TIME@@ SAST as a pre-release with
+  @@FILE_COUNT@@ files, the first that GitHub locks
+  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
+  [runs and checksums](../../operations/release.md#current-candidate-review)).
+- **Tried from the public page**: @@PUBLIC_CHECKS@@
+- **Known fault**, also in `0.1.0-rc.2` by its code: in the workbench, a single `SELECT` that
+  ends in one unclosed double quote, such as `SELECT 1 "`, never finishes. The screen says
+  "Running" until you quit with `Ctrl+Q` twice, and `Ctrl+C` does not help. The statement
+  never reaches the server, and the text comes back after a restart. The cause is `lex` in
+  `src/query/update.rs`. It was tried live on 28 December 2026.
