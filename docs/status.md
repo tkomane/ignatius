@@ -64,13 +64,6 @@ that found it.
   fails.
   [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
 
-**Connection poolers**
-
-- A `SET` that you type still reaches other clients of a pool that works by transaction,
-  and nothing warns about it. No proxy other than PgBouncer was tried.
-  [Entry](status/archive/2026-12.md#a-setting-changed-in-the-client-stays-off-a-shared-server-session---24-december-2026),
-  [what to use](support/compatibility.md#connection-poolers)
-
 **Project**
 
 - `PostgreSQL 15`, `16`, `17` and `GitHub Actions security audit` run in CI, but GitHub

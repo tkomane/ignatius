@@ -224,6 +224,9 @@ pub struct NoticeReport {
     pub unattributed: Vec<Notice>,
     /// Cumulative committed counters, for duplicate-safe consumer transfer.
     pub checkpoint: NoticeCheckpoint,
+    /// The client's own warning that the SQL left something on a server session
+    /// that a proxy gives to other clients. It holds no value.
+    pub left_behind: Option<String>,
 }
 impl Default for NoticeReport {
     fn default() -> Self {
@@ -240,6 +243,7 @@ impl NoticeReport {
             counts: NoticeCounts::default(),
             unattributed: Vec::new(),
             checkpoint: NoticeCheckpoint::default(),
+            left_behind: None,
         }
     }
     /// No invented counts when accounting is unavailable.
@@ -251,6 +255,7 @@ impl NoticeReport {
             counts: NoticeCounts::UNKNOWN,
             unattributed: Vec::new(),
             checkpoint: NoticeCheckpoint::UNKNOWN,
+            left_behind: None,
         }
     }
     /// Additive value-free stderr representation.
