@@ -35,7 +35,8 @@ jobs:
     # start on any branch, so it has another name and never answers for that check.
     name: ${{ github.event_name == 'workflow_dispatch' && 'macOS tests on Apple silicon' || 'Test on macOS' }}
     runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}
-    timeout-minutes: 30
+    # Intel Macs differ: 14 to 25 minutes on 28 December 2026. A run that hangs ends here.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
