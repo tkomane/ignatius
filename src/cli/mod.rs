@@ -5329,7 +5329,10 @@ fn profile_routine_command(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let session = rt.block_on(ConnectFor::OwnWork.connect(&target, &loaded.config))?;
+    let session = rt.block_on(crate::postgres::session::connect(
+        &target,
+        std::time::Duration::from_secs(30),
+    ))?;
 
     let routine = rt.block_on(session.find_routine(&readings))?;
     let report = rt.block_on(session.profile_routine(&routine, &sample_args))?;
@@ -7202,7 +7205,10 @@ fn run_seed(
     let target = authenticate_target(target, &loaded.config)?;
 
     let rt = runtime()?;
-    let mut session = rt.block_on(ConnectFor::OwnWork.connect(&target, &loaded.config))?;
+    let mut session = rt.block_on(crate::postgres::session::connect(
+        &target,
+        std::time::Duration::from_secs(30),
+    ))?;
 
     let selected =
         rt.block_on(session.discover_selected_tables(args.schema.as_deref(), &args.tables))?;

@@ -1310,14 +1310,15 @@ Each approval covers one run on one connection, and nothing carries over to the
 next. Other maintenance, and a routine call with rollback on, runs at once. The
 CLI applies the same rule through `--confirm-production` on `maintain` and
 `run-routine`; it has no `CLUSTER` command. `profile-routine` always needs the flag
-there, and so does `runbook --allow-writes` when a cell that would run writes. No
-maintenance runs on a read-only connection, although PostgreSQL would allow it. Rollback undoes only what
+there, and so does `runbook --allow-writes` when a cell that would run writes. On a
+read-only connection `maintain` and the maintenance screen run nothing but the progress
+view. PostgreSQL itself allows it there, so `VACUUM` in `query` or a runbook still runs. Rollback undoes only what
 PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
 
 Where a routine call runs depends on rollback:
 
-- **Off**: on your own session. A function call ends after 30 seconds and changes
-  nothing. A procedure follows the timeouts of the session, because it may commit by
+- **Off**: on your own session. A function call ends after 30 seconds, or sooner
+  when the session has a lower limit, and its changes are rolled back. A procedure follows the timeouts of the session, because it may commit by
   itself. The call is refused while a
   statement is running there, while a transaction is open or has failed, and
   when the session is read-only. The screen stays open until the call ends, and

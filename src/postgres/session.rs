@@ -2587,6 +2587,28 @@ impl Session {
         })
     }
 
+    /// The lower of `limit` and the session's own `statement_timeout`, in milliseconds.
+    ///
+    /// A limit of the client is a ceiling. It never gives a statement more time
+    /// than the user, the role or the database allows.
+    async fn at_most_statement_timeout(&self, limit: u64) -> Result<u64, Diagnostic> {
+        let row = self
+            .client
+            .query_one(
+                "SELECT setting::bigint FROM pg_catalog.pg_settings \
+                 WHERE name OPERATOR(pg_catalog.=) 'statement_timeout'",
+                &[],
+            )
+            .await
+            .map_err(|error| from_query_error(&error, 0))?;
+        let session = u64::try_from(row.get::<_, i64>(0)).unwrap_or(0);
+        Ok(if session == 0 {
+            limit
+        } else {
+            session.min(limit)
+        })
+    }
+
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
     ///
     /// A call with an argument that no parameter takes, or one PostgreSQL could
@@ -2633,16 +2655,18 @@ impl Session {
         if cancellation.is_cancelled() {
             return Err(withdrawn());
         }
+        let timeout_ms = match options.timeout_ms {
+            Some(limit) => Some(self.at_most_statement_timeout(limit).await?),
+            None => None,
+        };
         let sql = crate::routine::build_test_harness_sql_with_timeout(
             routine,
             &options.args,
             options.rollback_savepoint,
-            options.timeout_ms,
+            timeout_ms,
         );
 
-        let (query_messages, elapsed_ms, captured_notices) = if let Some(timeout_ms) =
-            options.timeout_ms
-        {
+        let (query_messages, elapsed_ms, captured_notices) = if let Some(timeout_ms) = timeout_ms {
             // PostgreSQL starts the statement_timeout timer once per simple-query
             // protocol message using the value in effect before the message begins.
             // Sending BEGIN + SET LOCAL in its own message ensures the timeout applies
@@ -2661,6 +2685,15 @@ impl Session {
                 return Err(diagnostic);
             }
 
+            // A cancel that arrived while the limit was set stopped nothing.
+            if cancellation.is_cancelled() {
+                self.client
+                    .batch_execute("ROLLBACK")
+                    .await
+                    .map_err(|error| from_query_error(&error, 1))?;
+                return Err(withdrawn());
+            }
+
             let call_sql = crate::routine::build_routine_call_sql(routine, &options.args);
             let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
             let start = std::time::Instant::now();
@@ -2676,6 +2709,14 @@ impl Session {
                             "check the connection and transaction state before continuing",
                         );
                     } else if !options.rollback_savepoint
+                        && !cancellation.is_cancelled()
+                        && error.code() == Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
+                    {
+                        let limit = std::time::Duration::from_millis(timeout_ms).as_secs_f64();
+                        diagnostic.headline.push_str(&format!(
+                            ". The call had {limit} s, and its changes were not kept"
+                        ));
+                    } else if !options.rollback_savepoint
                         && diagnostic.kind == DiagnosticKind::Connection
                     {
                         diagnostic.headline = "the connection closed during the routine call, so \
@@ -2686,7 +2727,6 @@ impl Session {
                 }
             };
             let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-            let captured_notices = operation.deliver_statement();
 
             let finish_sql = if options.rollback_savepoint {
                 "ROLLBACK TO SAVEPOINT ignatius_routine_test;\nROLLBACK;"
@@ -2712,7 +2752,8 @@ impl Session {
                 return Err(diagnostic);
             }
 
-            (query_messages, elapsed_ms, captured_notices)
+            // A deferred trigger speaks at the commit, which belongs to the call.
+            (query_messages, elapsed_ms, operation.deliver_statement())
         } else {
             let operation = self.notices.begin(crate::query::result::NoticeScope::Query);
             let start = std::time::Instant::now();
