@@ -6099,6 +6099,36 @@ fn a_key_that_does_not_run_sql_says_why() {
 
 /// An open screen keeps the keys that are not its own, and has to say so.
 #[test]
+fn a_width_key_that_cannot_change_the_column_says_why() {
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, 80, 24);
+    let mut table = connected_model(Environment::Local);
+    with_rows(&mut table, &["id"], &[&[Cell::Text("1".into())]]);
+    table.size = (80, 24);
+    table.focus = Focus::Results;
+    let column = crate::app::grid::MAX_COLUMN_WIDTH;
+    for (action, reason) in [
+        (Action::NarrowColumn, "This column is as narrow as it gets."),
+        (Action::WidenColumn, "This column is as wide as it gets."),
+    ] {
+        let mut model = table.clone();
+        for _ in 0..column {
+            update(&mut model, Message::Action(action.clone()));
+        }
+        assert!(screen(&model).contains(reason), "{}", screen(&model));
+
+        let mut expanded = table.clone();
+        expanded.expanded_row = true;
+        update(&mut expanded, Message::Action(action));
+        assert!(screen(&expanded).contains("Show the rows as a table first."));
+        assert_eq!(expanded.result_grid, table.result_grid);
+    }
+}
+
+#[test]
 fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     use crate::app::update::update;
     use crate::app::{Action, Message};

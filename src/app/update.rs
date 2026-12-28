@@ -193,11 +193,28 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     if settles_motion(&message) {
         model.motion.settle();
     }
+    let said = footer_words(model);
     let effects = reduce(model, message);
+    // The footer has room for one message, and draws a paste or a format result
+    // before the words of a later key. The newest one is the one to read.
+    let says = footer_words(model);
+    if says.iter().any(Option::is_some) && says != said {
+        model.paste_notice = None;
+        model.format_notice = None;
+    }
     if !model.allows_motion() || model.holds_motion_still() {
         model.motion.settle();
     }
     effects
+}
+
+/// The words that a key can leave in the footer.
+fn footer_words(model: &Model) -> [Option<String>; 3] {
+    [
+        model.insert_template_notice.clone(),
+        model.find_notice.clone(),
+        model.buffer_notice.clone(),
+    ]
 }
 
 /// Whether a message is input that must win over any transition.
@@ -3695,10 +3712,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 refuse(model, &Action::OpenConnectionPicker)
             }
         }
-        // The result grid is out of sight, so a change to it could not be seen.
+        // What the command changes is out of sight, so the change could not be seen.
         ref grid
-            if crate::app::discovery::works_on_result_grid(grid)
-                && let Some(reason) = crate::app::discovery::hides_result_grid(model) =>
+            if let Some(reason) = crate::app::discovery::grid_command_waits_for(model, grid) =>
         {
             say(model, reason)
         }
@@ -4143,15 +4159,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CopyPlanTree => begin_copy_plan_tree(model),
         Action::CopyValue => {
             let effects = begin_copy(model);
-            // The notice is drawn above the grid. Say it below when that is hidden.
-            if let Some(notice) = &model.clipboard_notice {
-                let message = notice.message().to_string();
-                if let Some(reason) = crate::app::discovery::hides_result_grid(model) {
-                    say(model, reason);
-                } else if model.expanded_row {
-                    say(model, &message);
-                }
-            }
+            say_unseen_copy_notice(model);
             effects
         }
         Action::CopyRowAsJson => begin_copy_retained(model, crate::app::model::CopyKind::RowJson),
@@ -11238,6 +11246,33 @@ fn refuse_unavailable_result(model: &mut Model) -> bool {
     true
 }
 
+/// Says a copy notice in the footer when its own place above the grid does not show it.
+///
+/// Copying reads the retained value, so an error or a failed transaction over the grid
+/// hides the notice without being the reason for it.
+fn say_unseen_copy_notice(model: &mut Model) {
+    let Some(notice) = &model.clipboard_notice else {
+        return;
+    };
+    let hidden = crate::app::discovery::hides_result_grid(model);
+    let busy = model.phase.is_busy();
+    if hidden.is_none() && !busy && !model.expanded_row && model.cell_update_notice.is_none() {
+        return;
+    }
+    let unavailable = matches!(notice, crate::app::model::ClipboardNotice::Unavailable);
+    let message = notice.message();
+    let reason = if !unavailable {
+        None
+    } else if busy {
+        Some("wait for the current query")
+    } else if model.plan.is_visible() || model.visible_result().is_none() {
+        hidden
+    } else {
+        None
+    };
+    say(model, reason.unwrap_or(&message));
+}
+
 /// Opens a value-free copy confirmation for the selected retained cell.
 fn begin_copy(model: &mut Model) -> Vec<Effect> {
     if refuse_unavailable_result(model) {
@@ -11347,6 +11382,13 @@ fn begin_set_search_path(model: &mut Model) -> Vec<Effect> {
 
 /// Opens a value-free copy confirmation for retained result data (JSON, CSV, or Markdown).
 fn begin_copy_retained(model: &mut Model, kind: crate::app::model::CopyKind) -> Vec<Effect> {
+    let effects = open_retained_copy(model, kind);
+    say_unseen_copy_notice(model);
+    effects
+}
+
+/// Opens the copy question for retained rows, or leaves the notice that says why not.
+fn open_retained_copy(model: &mut Model, kind: crate::app::model::CopyKind) -> Vec<Effect> {
     if refuse_unavailable_result(model) {
         return Vec::new();
     }
@@ -15725,8 +15767,12 @@ fn begin_refresh_result(model: &mut Model) -> Vec<Effect> {
     let source = match crate::app::discovery::retained_result_refresh_source(model) {
         Ok(source) => source,
         Err(reason) => {
-            // The notice is drawn above the grid. Say it below when that is hidden.
-            if model.expanded_row || crate::app::discovery::hides_result_grid(model).is_some() {
+            // The notice is drawn above the grid. Say it below when it is not seen there.
+            if model.expanded_row
+                || model.cell_update_notice.is_some()
+                || model.clipboard_notice.is_some()
+                || crate::app::discovery::hides_result_grid(model).is_some()
+            {
                 say(model, &reason);
             }
             model.refresh_notice = Some(reason);
@@ -16655,7 +16701,17 @@ fn apply_grid_command(model: &mut Model, command: GridCommand) -> Vec<Effect> {
             } else {
                 -step
             };
-            let _ = model.result_grid.adjust_width(column, automatic, delta);
+            let before = model.result_grid.width_for(column, automatic);
+            if model.result_grid.adjust_width(column, automatic, delta) == before {
+                model.buffer_notice = Some(
+                    if delta < 0 {
+                        "This column is as narrow as it gets."
+                    } else {
+                        "This column is as wide as it gets."
+                    }
+                    .to_owned(),
+                );
+            }
         }
         GridCommand::ToggleTypes => {
             let has_types = model

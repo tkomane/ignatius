@@ -951,15 +951,17 @@ pub fn retained_result_refresh_source(model: &Model) -> Result<String, String> {
 /// Whether an existing action can do useful work in the current model.
 #[must_use]
 pub fn action_is_available(model: &Model, action: &Action) -> bool {
-    if works_on_result_grid(action) && hides_result_grid(model).is_some() {
+    if grid_command_waits_for(model, action).is_some() {
         return false;
     }
     let ctx = context(model);
     match action {
         Action::RunBuffer => {
-            !model.is_tx_or_query_busy()
+            // A local directive needs no session, so transaction control does not hold it up.
+            !model.phase.is_busy()
                 && ctx.editor_has_text
-                && (ctx.connection == ConnectionPosture::Connected
+                && ((ctx.connection == ConnectionPosture::Connected
+                    && !model.is_tx_or_query_busy())
                     || crate::metacommand::can_run_offline(
                         model.editor.text(),
                         model.watch.is_some(),
@@ -1985,9 +1987,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
     if action_is_available(model, action) {
         return None;
     }
-    if works_on_result_grid(action)
-        && let Some(reason) = hides_result_grid(model)
-    {
+    if let Some(reason) = grid_command_waits_for(model, action) {
         return Some(reason.to_owned());
     }
     let ctx = context(model);
@@ -3831,7 +3831,7 @@ fn cell_update_action_is_available(model: &Model) -> bool {
 }
 
 /// Whether an action opens, changes or reads the drawing of the result grid.
-pub(crate) const fn works_on_result_grid(action: &Action) -> bool {
+const fn works_on_result_grid(action: &Action) -> bool {
     matches!(
         action,
         Action::OpenResultControls
@@ -3847,6 +3847,25 @@ pub(crate) const fn works_on_result_grid(action: &Action) -> bool {
             | Action::WidenColumn
             | Action::ToggleExpandedRow
     )
+}
+
+/// What has to happen before the effect of a grid command can be seen.
+pub(crate) fn grid_command_waits_for(model: &Model, action: &Action) -> Option<&'static str> {
+    if !works_on_result_grid(action) {
+        return None;
+    }
+    // Expanded rows have no column widths, no frozen column and no summary bar.
+    let table_only = matches!(
+        action,
+        Action::NarrowColumn
+            | Action::WidenColumn
+            | Action::ToggleFreezeFirstColumn
+            | Action::ToggleColumnStats
+    );
+    hides_result_grid(model).or_else(|| {
+        (table_only && model.expanded_row && model.visible_result().is_some())
+            .then_some("show the rows as a table first")
+    })
 }
 
 /// How to get past a query plan on screen. `Esc` does not close one that loads.
