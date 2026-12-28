@@ -1917,6 +1917,46 @@ fn the_password_prompt_shows_a_count_and_never_a_character() {
 }
 
 #[test]
+fn the_password_promise_is_whole_beside_a_long_reason() {
+    let mut model = connected_model(Environment::Local);
+    for reason in [
+        "the server asked",
+        "the server requires a password and none was given for role \"reporting_reader\"",
+        "password authentication failed for user \"a_role_with_a_rather_long_name_for_reports\" \
+         on a server that says a little more about it than most do",
+    ] {
+        let target = "reporting_reader@database-primary.internal.example.net:5432/orders_archive";
+        let mut prompt = crate::app::model::PasswordPrompt::new(target, reason);
+        for ch in "hunter2".chars() {
+            prompt.push(ch);
+        }
+        model.password_prompt = Some(prompt);
+        for presentation in [
+            rich(),
+            presentation(ThemeChoice::Dark, false, GlyphTier::Ascii),
+        ] {
+            for (width, height) in [(80, 24), (120, 36)] {
+                let frame = render_to_string(&model, &Keymap::new(), &presentation, width, height);
+                let words = boxed_words(&frame, "Password");
+                for whole in [
+                    reason,
+                    target,
+                    "It is used for this connection and kept nowhere: not in the \
+                     configuration file, not in the history, not on disk.",
+                ] {
+                    // A name wider than the box breaks inside, so spaces do not count.
+                    let squeeze = |text: &str| text.replace(' ', "");
+                    assert!(
+                        squeeze(&words).contains(&squeeze(whole)),
+                        "{width}x{height} cuts {whole:?}:\n{frame}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_parameter_prompt_shows_progress_literal_semantics_and_only_a_mask() {
     let mut model = connected_model(Environment::Local);
     let mut prompt = crate::app::model::ParameterPrompt::new(
@@ -6191,4 +6231,74 @@ fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     press(&mut activity, 'j');
     assert!(activity.server_activity.is_none());
     assert_eq!(activity.buffer_notice, None, "its own key still closes it");
+}
+
+#[test]
+fn the_status_bar_and_the_palette_lead_with_the_format_key_that_works_everywhere() {
+    use crate::app::{Message, update};
+
+    let mut model = connected_model(Environment::Local);
+    model.focus = Focus::Editor;
+    model.editor.set_text("select 1;");
+    let frame =
+        |model: &Model| render_to_string(model, &Keymap::new(), &model.presentation, 120, 36);
+
+    let text = frame(&model);
+    let rail = text.lines().last().expect("a status bar");
+    assert!(rail.contains("Ctrl+K q Format"), "{rail}");
+    assert!(!text.contains("Ctrl+Shift+F"), "{text}");
+
+    model.keymap_snapshot = Keymap::new().snapshot();
+    for (search, label, keys) in [
+        (
+            "format the sql",
+            "Format the SQL buffer",
+            "Ctrl+K q / Ctrl+Shift+F",
+        ),
+        (
+            "duplicate the cur",
+            "Duplicate the current line",
+            "Ctrl+Shift+D",
+        ),
+    ] {
+        let mut model = model.clone();
+        update(&mut model, Message::Action(Action::OpenPalette));
+        for ch in search.chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        let text = frame(&model);
+        assert!(text.contains(label), "{text}");
+        assert!(text.contains(keys), "{text}");
+        assert!(!text.contains("enhanced terminal"), "{text}");
+    }
+}
+
+/// The words inside the bordered box with this title, joined across its rows.
+pub(crate) fn boxed_words(frame: &str, title: &str) -> String {
+    let rows: Vec<Vec<char>> = frame.lines().map(|row| row.chars().collect()).collect();
+    let (top, row) = rows
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.iter().collect::<String>().contains(title))
+        .expect("the box is on screen");
+    let text: String = row.iter().collect();
+    let at = text[..text.find(title).unwrap_or(0)].chars().count();
+    let left = (0..at)
+        .rev()
+        .find(|&x| "\u{256d}\u{250c}\u{250f}+".contains(row[x]))
+        .expect("a top left corner");
+    let right = (at..row.len())
+        .find(|&x| "\u{256e}\u{2510}\u{2513}+".contains(row[x]))
+        .expect("a top right corner");
+    rows[top + 1..]
+        .iter()
+        .take_while(|row| !"\u{2570}\u{2514}\u{2517}+".contains(row[left]))
+        .map(|row| row[left + 1..right].iter().collect::<String>())
+        .flat_map(|row| {
+            row.split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

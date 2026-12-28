@@ -42,19 +42,18 @@ fn every_wrapped_help_row_reaches_actual_cells_with_remaps_in_both_densities() {
                 .filter(|line| line.spans.len() == 2)
                 .map(|line| line.spans[1].content.as_ref())
                 .collect();
-            let expected: String = model
-                .keymap_snapshot
-                .bindings
-                .iter()
-                .map(|binding| binding.description.as_str())
-                .chain(
-                    model
-                        .keymap_snapshot
-                        .chords
-                        .iter()
-                        .map(|chord| chord.description.as_str()),
-                )
-                .collect();
+            // The chord of a key that many terminals keep stands above it.
+            let mut chords: Vec<_> = model.keymap_snapshot.chords.iter().collect();
+            let mut expected = String::new();
+            for binding in &model.keymap_snapshot.bindings {
+                if binding.after_chord
+                    && let Some(at) = chords.iter().position(|key| key.action == binding.action)
+                {
+                    expected.push_str(&chords.remove(at).description);
+                }
+                expected.push_str(&binding.description);
+            }
+            expected.extend(chords.iter().map(|chord| chord.description.as_str()));
             assert_eq!(without_space(described), without_space(expected));
             let total = first.rows.len();
             let mut visited = vec![false; total];
@@ -195,5 +194,35 @@ fn help_intro_mentions_shift_and_mouse_config() {
     assert!(
         text.contains("ui.mouse = false"),
         "help must mention setting ui.mouse = false: {text}"
+    );
+}
+
+#[test]
+fn help_shows_the_format_chord_above_the_key_that_many_terminals_keep() {
+    let model = Model::new(100);
+    let view = build(&model, &model.presentation, Rect::new(0, 0, 100, 30));
+    let rows: Vec<(&str, &str)> = view
+        .rows
+        .iter()
+        .filter(|row| row.spans.len() == 2)
+        .map(|row| (row.spans[0].content.trim(), row.spans[1].content.as_ref()))
+        .collect();
+    let at = |key: &str| {
+        let found: Vec<usize> = (0..rows.len()).filter(|&row| rows[row].0 == key).collect();
+        assert_eq!(found.len(), 1, "{key} is listed once: {rows:?}");
+        found[0]
+    };
+    let chord = at("Ctrl+K q");
+    assert_eq!(rows[chord].1, "Format the SQL buffer");
+    assert_eq!(
+        rows[chord + 1],
+        (
+            "Ctrl+Shift+F",
+            "Format the SQL buffer (enhanced terminal modifiers)"
+        )
+    );
+    assert_eq!(
+        rows[at("Ctrl+Shift+D")].1,
+        "Duplicate the current line (enhanced terminal modifiers)"
     );
 }

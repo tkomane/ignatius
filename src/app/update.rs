@@ -19,8 +19,8 @@ mod guided_commands;
 mod saved_queries;
 use crate::app::model::{
     ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, MetadataLink, Model,
-    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, ScreenOperation, SubmissionSource,
-    UpdateCandidate, UpdateLookup, UpdatePrompt,
+    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, QuitQuestion, ScreenOperation,
+    SubmissionSource, UpdateCandidate, UpdateLookup, UpdatePrompt,
 };
 use crate::platform::ReviewedRemoval;
 use crate::query::completion::CompletionScope;
@@ -195,9 +195,18 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
         model.motion.settle();
         list_window::settle(model);
     }
+    let answers_quit = answers_quit_question(&message);
+    if answers_quit && model.quit_question == QuitQuestion::Asked {
+        model.quit_question = QuitQuestion::Answering;
+    }
     let said = footer_words(model);
     let answers = result_answers(model);
     let effects = reduce(model, message);
+    model.quit_question = match model.quit_question {
+        QuitQuestion::Asked if model.unfinished_work().is_none() => QuitQuestion::Outrun,
+        QuitQuestion::Answering | QuitQuestion::Outrun if answers_quit => QuitQuestion::Unasked,
+        unchanged => unchanged,
+    };
     say_new_answers(model, &answers);
     // The footer has room for one message, and draws a paste or a format result
     // before the words of a later key. The newest one is the one to read.
@@ -210,6 +219,31 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
         model.motion.settle();
     }
     effects
+}
+
+/// Whether a message is a key, a paste or a click, which answers the question
+/// that quitting asked or takes it away.
+const fn answers_quit_question(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::Action(_)
+            | Message::InputAtSize { .. }
+            | Message::Pasted(_)
+            | Message::Mouse {
+                kind: crate::app::message::MouseKind::Down(_),
+                ..
+            }
+    )
+}
+
+/// Asks before the first quit while the user's own work still runs, and says
+/// whether it asked. The next quit always leaves, whatever the server does.
+fn asked_before_quitting(model: &mut Model) -> bool {
+    let asks = model.quit_question == QuitQuestion::Unasked && model.unfinished_work().is_some();
+    if asks {
+        model.quit_question = QuitQuestion::Asked;
+    }
+    asks
 }
 
 /// The answers that have a place in the Results pane: cell update, copy, refresh, comparison.
@@ -290,6 +324,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             prepare_to_quit(model);
             vec![Effect::ShutdownAfterSignal]
         }
+        Message::InterruptSignal => quit(model),
         Message::InputAtSize {
             action,
             columns,
@@ -3466,6 +3501,22 @@ fn prepare_to_quit(model: &mut Model) {
 }
 
 fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
+    if action == Action::Quit && asked_before_quitting(model) {
+        return Vec::new();
+    }
+    if model.quit_question == QuitQuestion::Answering {
+        match action {
+            // It closes one layer, and the question is the top one.
+            Action::Dismiss => return Vec::new(),
+            // The question says that this key cancels, so it does, even where
+            // the screen or the key guide underneath keeps it for itself.
+            Action::Cancel if matches!(model.phase, QueryPhase::Running { .. }) => {
+                return cancel_query(model);
+            }
+            Action::Cancel => model.prefix_pending = false,
+            _ => {}
+        }
+    }
     if matches!(action, Action::SwitchTheme) {
         return switch_theme_action(model);
     }
@@ -10006,6 +10057,17 @@ fn handle_mouse(
     // A drag ends on Up of any button, regardless of modifiers or position.
     if matches!(kind, MouseKind::Up(_)) {
         model.mouse.drag = None;
+        return Vec::new();
+    }
+
+    // The question lies over everything. A click takes it away and reaches
+    // nothing that it covers.
+    if matches!(
+        model.quit_question,
+        QuitQuestion::Asked | QuitQuestion::Answering
+    ) {
+        model.mouse.drag = None;
+        model.mouse.last_click = None;
         return Vec::new();
     }
 
@@ -17333,6 +17395,17 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ) {
                 return Vec::new();
             }
+            // The palette stays open, so that choosing Quit again answers.
+            if chosen
+                .as_ref()
+                .is_some_and(|entry| entry.command == PaletteCommand::Run(Action::Quit))
+                && asked_before_quitting(model)
+            {
+                return Vec::new();
+            }
+            let Some(palette) = model.palette.as_ref() else {
+                return Vec::new();
+            };
             let reviewed_psql_target = palette.psql_scratch_target;
             let reviewed_open = match chosen.as_ref().map(|entry| &entry.command) {
                 Some(PaletteCommand::Open(name)) => palette
@@ -18338,20 +18411,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             .iter()
             .filter(|binding| binding.action == action)
             .collect();
-        let label = if action == Action::Complete {
-            "Show schema completion".to_owned()
-        } else if let Some(first) = bindings.first() {
-            first.description.clone()
-        } else {
+        if bindings.is_empty() && action != Action::Complete {
             continue;
-        };
+        }
+        let label = crate::ui::keymap::description_of(&action).to_owned();
         let mut keys: Vec<&str> = Vec::new();
         for binding in &bindings {
             if !keys.contains(&binding.key.as_str()) {
                 keys.push(binding.key.as_str());
             }
         }
-        let chord_key = if action == Action::Complete
+        let portable_chord = bindings.first().is_some_and(|binding| binding.after_chord);
+        let chord_key = if (portable_chord || action == Action::Complete)
             && let Some(prefix) = &snapshot.prefix
             && let Some(chord) = snapshot.chords.iter().find(|chord| chord.action == action)
         {
@@ -18360,7 +18431,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             None
         };
         if let Some(key) = chord_key.as_deref() {
-            if bindings.first().is_some_and(|binding| binding.after_chord) {
+            if portable_chord {
                 keys.insert(0, key);
             } else {
                 keys.push(key);

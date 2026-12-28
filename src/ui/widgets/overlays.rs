@@ -535,6 +535,62 @@ pub(crate) fn render_parameter_prompt(
     );
 }
 
+/// Says what still runs when the user quits, how to cancel it, and that
+/// quitting again leaves without waiting for the server.
+pub(crate) fn render_quit_question(
+    work: crate::app::model::UnfinishedWork,
+    keymap: &Keymap,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) {
+    use crate::app::model::CancelRoute;
+
+    let theme = &presentation.theme;
+    let key = |action| sanitize_for_display(&action_key_label(keymap, action));
+    let cancel = match work.cancel {
+        CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
+        CancelRoute::Requested => {
+            "Cancellation was requested, and the server has not confirmed it.".to_owned()
+        }
+        CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
+    };
+    let lines = vec![
+        Line::from(Span::styled(
+            format!("{} is still running.", work.subject),
+            theme.style(Token::Warning),
+        )),
+        Line::from(cancel),
+        Line::from(format!(
+            "To leave anyway, quit again with {}.",
+            key(&Action::Quit)
+        )),
+        Line::from(work.after),
+    ];
+    let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
+        let key = sanitize_for_display(&key);
+        format!(" Still running  {key} to stay ")
+    });
+    let title = stay.unwrap_or_else(|| " Still running ".to_owned());
+    let block = overlay_block(title, presentation);
+    let widest = prompt_box(area, presentation, (72, 5));
+    let rows = wrapped_line_count(&lines, block.inner(widest).width);
+    // It may use every row, so that the way out shows in the smallest terminal.
+    let height = rows.saturating_add(2).min(area.height);
+    let box_area = overlay_box(
+        area,
+        presentation,
+        (72, height),
+        height,
+        OverlayAnchor::Center,
+    );
+    ratatui::widgets::Clear.render(box_area, buf);
+    Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .block(block)
+        .render(box_area, buf);
+}
+
 /// Asks for a password the server has demanded.
 ///
 /// The field shows how many characters have been typed and nothing else: no
@@ -547,25 +603,28 @@ pub(crate) fn render_password_prompt(
     buf: &mut Buffer,
 ) {
     let theme = &presentation.theme;
-    let box_area = prompt_box(area, presentation, (72, 9));
-    ratatui::widgets::Clear.render(box_area, buf);
+    let usual = prompt_box(area, presentation, (72, 9));
     let full_title = format!(
         " {}Password  Enter to try again, Esc to cancel ",
         presentation.icon(Icon::Role)
     );
     let title_width = display_width(&full_title).saturating_sub(2)
         + usize::from(presentation.spacing().title_padding) * 2;
+    let title = if title_width > usize::from(usual.width.saturating_sub(2)) {
+        " Password Enter try, Esc cancel ".to_owned()
+    } else {
+        full_title
+    };
+    let block = overlay_block(title, presentation);
 
     let dot = if presentation.glyphs.is_ascii() {
         "*"
     } else {
         "\u{2022}"
     };
-    let lines = vec![
-        Line::from(Span::styled(
-            sanitize_for_display(&prompt.reason),
-            theme.style(Token::Danger),
-        )),
+    let reason = sanitize_for_display(&prompt.reason);
+    let mut lines = vec![
+        Line::from(Span::styled(reason.clone(), theme.style(Token::Danger))),
         Line::from(Span::styled(
             sanitize_for_display(&prompt.target),
             theme.style(Token::Muted),
@@ -584,16 +643,24 @@ pub(crate) fn render_password_prompt(
         )),
     ];
 
+    // A long reason from the server makes the box taller, so that it never
+    // pushes the end of the promise out of sight. One that is longer than the
+    // terminal is shortened: the error behind the box has all of it.
+    let width = block.inner(usual).width;
+    let most = area.height.saturating_sub(4);
+    let mut shown = usize::from(width) * usize::from(most);
+    while wrapped_line_count(&lines, width) > most && shown > usize::from(width) {
+        shown -= usize::from(width);
+        let unicode = !presentation.glyphs.is_ascii();
+        let short = crate::query::value::truncate_to_width(&reason, shown, unicode);
+        lines[0] = Line::from(Span::styled(short, theme.style(Token::Danger)));
+    }
+    let rows = wrapped_line_count(&lines, width).saturating_add(2);
+    let box_area = prompt_box(area, presentation, (72, rows.max(9)));
+    ratatui::widgets::Clear.render(box_area, buf);
     Paragraph::new(lines)
         .wrap(Wrap { trim: true })
-        .block(overlay_block(
-            if title_width > usize::from(box_area.width.saturating_sub(2)) {
-                " Password Enter try, Esc cancel ".to_owned()
-            } else {
-                full_title
-            },
-            presentation,
-        ))
+        .block(block)
         .render(box_area, buf);
 }
 
