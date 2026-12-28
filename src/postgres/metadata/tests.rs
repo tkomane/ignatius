@@ -126,7 +126,10 @@ fn pgbouncer_integer_decoder_accepts_int8_int4_int2_text_and_falls_back_cleanly(
     cells.insert("sv_idle", MockPgBouncerCell::Text(" 19 ".to_owned()));
     cells.insert("sv_used", MockPgBouncerCell::Text("-3".to_owned()));
     cells.insert("sv_tested", MockPgBouncerCell::Null);
-    cells.insert("sv_login", MockPgBouncerCell::Text("not-a-number".to_owned()));
+    cells.insert(
+        "sv_login",
+        MockPgBouncerCell::Text("not-a-number".to_owned()),
+    );
     cells.insert("maxwait", MockPgBouncerCell::Text("".to_owned()));
     let row = MockPgBouncerRow(cells);
 
@@ -139,4 +142,58 @@ fn pgbouncer_integer_decoder_accepts_int8_int4_int2_text_and_falls_back_cleanly(
     assert_eq!(decode_pgbouncer_i64(&row, "sv_login"), 0);
     assert_eq!(decode_pgbouncer_i64(&row, "maxwait"), 0);
     assert_eq!(decode_pgbouncer_i64(&row, "missing_col"), 0);
+}
+
+#[test]
+fn schema_filters_use_exact_case_sensitive_matching() {
+    for (label, sql) in [
+        (
+            "partition::PARENTS_SQL",
+            crate::postgres::partition::PARENTS_SQL,
+        ),
+        (
+            "partition::PARTITIONS_SQL",
+            crate::postgres::partition::PARTITIONS_SQL,
+        ),
+        (
+            "growth::RELATIONS_SQL",
+            crate::postgres::growth::RELATIONS_SQL,
+        ),
+        (
+            "growth::SEQUENCES_SQL",
+            crate::postgres::growth::SEQUENCES_SQL,
+        ),
+        ("DIAGRAM_COLUMNS_QUERY", DIAGRAM_COLUMNS_QUERY),
+        ("DIAGRAM_FK_QUERY", DIAGRAM_FK_QUERY),
+        ("AUDIT_TABLES_RLS_QUERY", AUDIT_TABLES_RLS_QUERY),
+        ("AUDIT_POLICIES_QUERY", AUDIT_POLICIES_QUERY),
+        ("AUDIT_GRANTS_QUERY", AUDIT_GRANTS_QUERY),
+    ] {
+        assert!(
+            !sql.to_ascii_lowercase().contains("lower("),
+            "{label} must not case-fold schema names: {sql}"
+        );
+    }
+    assert!(crate::postgres::partition::PARENTS_SQL.contains("n.nspname = $1"));
+    assert!(crate::postgres::partition::PARTITIONS_SQL.contains("n.nspname = $1"));
+    assert!(crate::postgres::growth::RELATIONS_SQL.contains("n.nspname = $1"));
+    assert!(crate::postgres::growth::SEQUENCES_SQL.contains("schemaname = $1"));
+    assert!(DIAGRAM_COLUMNS_QUERY.contains("n.nspname = $1"));
+    assert!(DIAGRAM_FK_QUERY.contains("src_ns.nspname = $1 OR tgt_ns.nspname = $1"));
+    assert!(AUDIT_TABLES_RLS_QUERY.contains("n.nspname = $1"));
+    assert!(AUDIT_POLICIES_QUERY.contains("n.nspname = $1"));
+    assert!(AUDIT_GRANTS_QUERY.contains("n.nspname = $1"));
+}
+
+#[test]
+fn diagram_unique_index_checks_exclude_partial_and_invalid_indexes() {
+    assert!(
+        DIAGRAM_FK_QUERY.contains("AND idx.indpred IS NULL")
+            && DIAGRAM_FK_QUERY.contains("AND idx.indisvalid"),
+        "is_one_to_one must ignore partial and invalid unique indexes: {DIAGRAM_FK_QUERY}"
+    );
+    assert!(
+        DIAGRAM_COLUMNS_QUERY.contains("AND i.indpred IS NULL AND i.indisvalid"),
+        "column is_unique must ignore partial and invalid unique indexes: {DIAGRAM_COLUMNS_QUERY}"
+    );
 }

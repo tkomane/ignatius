@@ -11,7 +11,7 @@ use crate::growth::{
 use crate::postgres::error::from_query_error;
 use tokio_postgres::Client;
 
-const RELATIONS_SQL: &str = r#"
+pub(crate) const RELATIONS_SQL: &str = r#"
 SELECT
     n.nspname::text AS schema,
     c.relname::text AS relation_name,
@@ -52,12 +52,12 @@ CROSS JOIN (
 ) db
 WHERE c.relkind IN ('r', 'p')
   AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-  AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text))
+  AND ($1::text IS NULL OR n.nspname = $1)
 ORDER BY total_bytes DESC NULLS LAST, n.nspname, c.relname
 LIMIT $2
 "#;
 
-const SEQUENCES_SQL: &str = r#"
+pub(crate) const SEQUENCES_SQL: &str = r#"
 SELECT
     schemaname::text AS schema,
     sequencename::text AS sequence_name,
@@ -69,7 +69,7 @@ SELECT
     cycle
 FROM pg_catalog.pg_sequences
 WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema'
-  AND ($1::text IS NULL OR lower(schemaname::text) = lower($1::text))
+  AND ($1::text IS NULL OR schemaname = $1)
 ORDER BY
     CASE
         WHEN cycle OR last_value IS NULL OR max_value <= min_value THEN 1

@@ -1282,69 +1282,8 @@ pub async fn schema_graph(
 ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
     use crate::diagram::{Cardinality, DiagramColumn, DiagramTable, ForeignKeyEdge, SchemaGraph};
 
-    const COLUMNS_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         a.attname::text AS column_name, \
-         pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
-         NOT a.attnotnull AS nullable, \
-         COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
-         COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary), false) AS is_unique \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         LEFT JOIN pg_catalog.pg_attribute a \
-           ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
-         LEFT JOIN pg_catalog.pg_index i \
-           ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
-         WHERE c.relkind IN ('r', 'p') \
-           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         GROUP BY n.nspname, c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull \
-         ORDER BY n.nspname, c.relname, a.attnum";
-
-    const FK_QUERY: &str = "SELECT \
-         con.conname::text AS constraint_name, \
-         src_ns.nspname::text AS source_schema, \
-         src_cls.relname::text AS source_table, \
-         ARRAY( \
-             SELECT att.attname::text \
-             FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) \
-             JOIN pg_catalog.pg_attribute att \
-               ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
-             ORDER BY k.ord \
-         ) AS source_columns, \
-         tgt_ns.nspname::text AS target_schema, \
-         tgt_cls.relname::text AS target_table, \
-         ARRAY( \
-             SELECT att.attname::text \
-             FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) \
-             JOIN pg_catalog.pg_attribute att \
-               ON att.attrelid = con.confrelid AND att.attnum = k.attnum \
-             ORDER BY k.ord \
-         ) AS target_columns, \
-         EXISTS( \
-             SELECT 1 FROM pg_catalog.pg_index idx \
-             WHERE idx.indrelid = con.conrelid \
-               AND idx.indisunique AND idx.indpred IS NULL \
-               AND idx.indkey::smallint[] @> con.conkey \
-               AND con.conkey @> idx.indkey::smallint[] \
-         ) AS is_one_to_one, \
-         EXISTS( \
-             SELECT 1 FROM unnest(con.conkey) AS k(attnum) \
-             JOIN pg_catalog.pg_attribute att \
-               ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
-             WHERE NOT att.attnotnull \
-         ) AS is_nullable \
-         FROM pg_catalog.pg_constraint con \
-         JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid \
-         JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace \
-         JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid \
-         JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace \
-         WHERE con.contype = 'f' \
-           AND src_ns.nspname !~ '^pg_' AND src_ns.nspname <> 'information_schema' \
-           AND tgt_ns.nspname !~ '^pg_' AND tgt_ns.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(src_ns.nspname::text) = lower($1::text) OR lower(tgt_ns.nspname::text) = lower($1::text)) \
-         ORDER BY src_ns.nspname, src_cls.relname, con.conname";
+    const COLUMNS_QUERY: &str = DIAGRAM_COLUMNS_QUERY;
+    const FK_QUERY: &str = DIAGRAM_FK_QUERY;
 
     let col_rows = client
         .query(COLUMNS_QUERY, &[&schema])
@@ -1624,74 +1563,9 @@ pub async fn security_audit(
          WHERE r.rolname !~ '^pg_' \
          ORDER BY r.rolname";
 
-    const TABLES_RLS_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         pg_catalog.pg_get_userbyid(c.relowner)::text AS owner, \
-         c.relrowsecurity AS rls_enabled, \
-         c.relforcerowsecurity AS rls_forced \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE c.relkind IN ('r', 'p') \
-           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         ORDER BY n.nspname, c.relname";
-
-    const POLICIES_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         p.polname::text AS policy_name, \
-         p.polpermissive AS permissive, \
-         CASE p.polcmd \
-             WHEN '*' THEN 'ALL' \
-             WHEN 'r' THEN 'SELECT' \
-             WHEN 'a' THEN 'INSERT' \
-             WHEN 'w' THEN 'UPDATE' \
-             WHEN 'd' THEN 'DELETE' \
-             ELSE p.polcmd::text \
-         END AS command, \
-         CASE \
-             WHEN p.polroles = ARRAY[0::oid] THEN ARRAY[]::text[] \
-             ELSE ARRAY( \
-                 SELECT r.rolname::text \
-                 FROM unnest(p.polroles) AS roid \
-                 JOIN pg_catalog.pg_roles r ON r.oid = roid \
-                 ORDER BY r.rolname \
-             ) \
-         END AS roles, \
-         pg_catalog.pg_get_expr(p.polqual, p.polrelid)::text AS using_expr, \
-         pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)::text AS with_check_expr \
-         FROM pg_catalog.pg_policy p \
-         JOIN pg_catalog.pg_class c ON c.oid = p.polrelid \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         ORDER BY n.nspname, c.relname, p.polname";
-
-    // What `information_schema.role_table_grants` shows a superuser. To any other
-    // role that view shows only the grants which the role gave or got.
-    const GRANTS_QUERY: &str = "SELECT \
-         n.nspname::text AS schema, \
-         c.relname::text AS table_name, \
-         COALESCE(r.rolname, 'PUBLIC')::text AS grantee, \
-         ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) AS privileges, \
-         COALESCE(ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) \
-             FILTER (WHERE a.is_grantable \
-                        OR pg_catalog.pg_has_role(a.grantee, c.relowner, 'USAGE')), \
-             ARRAY[]::text[]) AS grantable \
-         FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         CROSS JOIN LATERAL pg_catalog.aclexplode( \
-             COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a \
-         LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee \
-         WHERE c.relkind IN ('r', 'v', 'f', 'p') \
-           AND (a.grantee = 0 OR r.oid IS NOT NULL) \
-           AND a.privilege_type IN ('INSERT', 'SELECT', 'UPDATE', 'DELETE', 'TRUNCATE', \
-                                    'REFERENCES', 'TRIGGER') \
-           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-           AND ($1::text IS NULL OR lower(n.nspname::text) = lower($1::text)) \
-         GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
-         ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
+    const TABLES_RLS_QUERY: &str = AUDIT_TABLES_RLS_QUERY;
+    const POLICIES_QUERY: &str = AUDIT_POLICIES_QUERY;
+    const GRANTS_QUERY: &str = AUDIT_GRANTS_QUERY;
 
     let role_rows = client
         .query(ROLES_QUERY, &[])
@@ -3902,6 +3776,141 @@ pub async fn analyze_seed_plan(
 
     Ok(result)
 }
+
+pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     a.attname::text AS column_name, \
+     pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
+     NOT a.attnotnull AS nullable, \
+     COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
+     COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL AND i.indisvalid), false) AS is_unique \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     LEFT JOIN pg_catalog.pg_attribute a \
+       ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+     LEFT JOIN pg_catalog.pg_index i \
+       ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
+     WHERE c.relkind IN ('r', 'p') \
+       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     GROUP BY n.nspname, c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull \
+     ORDER BY n.nspname, c.relname, a.attnum";
+
+pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
+     con.conname::text AS constraint_name, \
+     src_ns.nspname::text AS source_schema, \
+     src_cls.relname::text AS source_table, \
+     ARRAY( \
+         SELECT att.attname::text \
+         FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord) \
+         JOIN pg_catalog.pg_attribute att \
+           ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
+         ORDER BY k.ord \
+     ) AS source_columns, \
+     tgt_ns.nspname::text AS target_schema, \
+     tgt_cls.relname::text AS target_table, \
+     ARRAY( \
+         SELECT att.attname::text \
+         FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord) \
+         JOIN pg_catalog.pg_attribute att \
+           ON att.attrelid = con.confrelid AND att.attnum = k.attnum \
+         ORDER BY k.ord \
+     ) AS target_columns, \
+     EXISTS( \
+         SELECT 1 FROM pg_catalog.pg_index idx \
+         WHERE idx.indrelid = con.conrelid \
+           AND idx.indisunique \
+           AND idx.indpred IS NULL \
+           AND idx.indisvalid \
+           AND idx.indkey::smallint[] @> con.conkey \
+           AND con.conkey @> idx.indkey::smallint[] \
+     ) AS is_one_to_one, \
+     EXISTS( \
+         SELECT 1 FROM unnest(con.conkey) AS k(attnum) \
+         JOIN pg_catalog.pg_attribute att \
+           ON att.attrelid = con.conrelid AND att.attnum = k.attnum \
+         WHERE NOT att.attnotnull \
+     ) AS is_nullable \
+     FROM pg_catalog.pg_constraint con \
+     JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid \
+     JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace \
+     JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid \
+     JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace \
+     WHERE con.contype = 'f' \
+       AND src_ns.nspname !~ '^pg_' AND src_ns.nspname <> 'information_schema' \
+       AND tgt_ns.nspname !~ '^pg_' AND tgt_ns.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR src_ns.nspname = $1 OR tgt_ns.nspname = $1) \
+     ORDER BY src_ns.nspname, src_cls.relname, con.conname";
+
+pub(crate) const AUDIT_TABLES_RLS_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     pg_catalog.pg_get_userbyid(c.relowner)::text AS owner, \
+     c.relrowsecurity AS rls_enabled, \
+     c.relforcerowsecurity AS rls_forced \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE c.relkind IN ('r', 'p') \
+       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     ORDER BY n.nspname, c.relname";
+
+pub(crate) const AUDIT_POLICIES_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     p.polname::text AS policy_name, \
+     p.polpermissive AS permissive, \
+     CASE p.polcmd \
+         WHEN '*' THEN 'ALL' \
+         WHEN 'r' THEN 'SELECT' \
+         WHEN 'a' THEN 'INSERT' \
+         WHEN 'w' THEN 'UPDATE' \
+         WHEN 'd' THEN 'DELETE' \
+         ELSE p.polcmd::text \
+     END AS command, \
+     CASE \
+         WHEN p.polroles = ARRAY[0::oid] THEN ARRAY[]::text[] \
+         ELSE ARRAY( \
+             SELECT r.rolname::text \
+             FROM unnest(p.polroles) AS roid \
+             JOIN pg_catalog.pg_roles r ON r.oid = roid \
+             ORDER BY r.rolname \
+         ) \
+     END AS roles, \
+     pg_catalog.pg_get_expr(p.polqual, p.polrelid)::text AS using_expr, \
+     pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)::text AS with_check_expr \
+     FROM pg_catalog.pg_policy p \
+     JOIN pg_catalog.pg_class c ON c.oid = p.polrelid \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     ORDER BY n.nspname, c.relname, p.polname";
+
+// What `information_schema.role_table_grants` shows a superuser. To any other
+// role that view shows only the grants which the role gave or got.
+pub(crate) const AUDIT_GRANTS_QUERY: &str = "SELECT \
+     n.nspname::text AS schema, \
+     c.relname::text AS table_name, \
+     COALESCE(r.rolname, 'PUBLIC')::text AS grantee, \
+     ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) AS privileges, \
+     COALESCE(ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) \
+         FILTER (WHERE a.is_grantable \
+                    OR pg_catalog.pg_has_role(a.grantee, c.relowner, 'USAGE')), \
+         ARRAY[]::text[]) AS grantable \
+     FROM pg_catalog.pg_class c \
+     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+     CROSS JOIN LATERAL pg_catalog.aclexplode( \
+         COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a \
+     LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee \
+     WHERE c.relkind IN ('r', 'v', 'f', 'p') \
+       AND (a.grantee = 0 OR r.oid IS NOT NULL) \
+       AND a.privilege_type IN ('INSERT', 'SELECT', 'UPDATE', 'DELETE', 'TRUNCATE', \
+                                'REFERENCES', 'TRIGGER') \
+       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+       AND ($1::text IS NULL OR n.nspname = $1) \
+     GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
+     ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
 
 /// Row accessor for integer metrics emitted by PgBouncer's `SHOW POOLS` console,
 /// which may type counters as `INT8`, `INT4`, `INT2`, or `TEXT` across versions.
