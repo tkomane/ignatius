@@ -8,6 +8,9 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved: Typing in a large SQL buffer is faster. With 512 KiB of SQL and 50 undo steps a key took about 15 ms, measured on an Apple silicon Mac.
+- Changed: Undo and redo keep up to 32 MiB of text each, and always the newest step. Before, only the number of steps was limited.
+
 ## [0.1.0-rc.3]
 
 28 December 2026. A test version that replaces 0.1.0-rc.2: read its [release notes](release-notes/0.1.0-rc.3.md) first. They begin with what changes for scripts.
