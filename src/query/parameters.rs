@@ -143,7 +143,8 @@ pub fn discover(sql: &str) -> Result<ParameterTemplate, ParameterError> {
                     end: piece.end,
                 });
             }
-            lexer::Kind::Number => after_value = true,
+            // `$1` is a value, so in `a[$1:n]` the colon belongs to the slice too.
+            lexer::Kind::Number | lexer::Kind::Parameter => after_value = true,
             lexer::Kind::Symbol => {
                 let text = &sql[piece.start..piece.end];
                 match text {

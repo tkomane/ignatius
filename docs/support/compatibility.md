@@ -1930,7 +1930,8 @@ writes no file and exits `9`. `analytics` reads one result set and refuses more.
 
 `--format insert` is deliberately explicit: it requires a non-empty
 `--insert-table TABLE` and rejects `--no-header`. `TABLE` is `name` or
-`schema.name`, and a name that holds a dot needs double quotes: `'"a.b"'`. Each part
+`schema.name`. The first dot ends the schema, so a table `a.b` without a schema needs
+double quotes: `'"a.b"'`. Each part
 and every result column are quoted as identifiers; NULL becomes SQL `NULL`; and every non-NULL
 cell is emitted as an escaped PostgreSQL text literal. The client does not infer
 source types. Duplicate column labels and NUL-containing text are refused

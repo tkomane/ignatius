@@ -7,10 +7,10 @@
 - **What changed**: `src/query/update.rs` refuses a quote, `$$` text or comment that does
   not close, and the server's own error is shown.
 - **Same cause elsewhere**: parameter discovery and the check of a `browse` filter each read
-  SQL in their own way. Both now use `query::lexer`, so a slice such as `a[1:E'2'::int]`
+  SQL in their own way. Both now use `query::lexer`, so a slice such as `a[x:E'2'::int]`
   holds no parameter, and `note = 'a;b'` is a valid filter.
 - **`--insert-table`**: `public.orders` was quoted as one name. It is now read as
   `schema.name`, as every other command reads a table.
-- **`plan-history capture`** applies the same check for a second statement as `query`.
+- **`plan-history capture`** applies the same check for a second statement as `bench` and `plan-diff`.
 - **Verification**: unit tests beside each module, and
   `tests/qa_query_safety_contract.rs`. Full suite and QA: recorded in the pull request.
