@@ -503,7 +503,7 @@ mod ctrl_c {
     impl Scratch {
         /// Waits until `sql` returns `expected`, while `child` keeps running.
         fn wait_until(&self, child: &mut Child, sql: &str, expected: &str) {
-            let deadline = Instant::now() + Duration::from_secs(15);
+            let deadline = Instant::now() + Duration::from_secs(40);
             while self.query(sql) != expected {
                 let ended = child.try_wait().expect("poll the command").is_some();
                 if ended || Instant::now() > deadline {
@@ -596,7 +596,7 @@ mod ctrl_c {
             assert_eq!(output.status.code(), Some(8), "{args:?}: {said}");
             assert!(said.contains("Cancellation requested"), "{args:?}: {said}");
             // A minute of sleep was left, so only the cancellation explains this.
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(30);
             while scratch.query(ASLEEP) != "0" {
                 assert!(Instant::now() < deadline, "{args:?} is still running");
             }

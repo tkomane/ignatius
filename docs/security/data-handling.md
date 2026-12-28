@@ -402,15 +402,16 @@ One implementation (`diagnostics::redaction`) processes every displayable string
 that may carry a credential: connection URIs, libpq keyword/value strings,
 environment and argument renderings, provider standard error, and complete log
 events. It recognises URI userinfo passwords, in a PostgreSQL URI also those that
-hold an unencoded `/`, `?` or `#`, the values of libpq secret
-keywords, inline `Authorization` and `Proxy-Authorization` header values
-including quoted and repr-style forms, and bare `Bearer` tokens of at least
-sixteen bytes. A known authorization scheme (`Bearer`, `Basic`, `Digest`,
+hold an unencoded `/`, `?` or `#`, the values of libpq secret keywords as libpq, a
+shell, an environment file or JSON quotes and escapes them, inline
+`Authorization` and `Proxy-Authorization` header values including quoted and
+repr-style forms, and bare `Bearer` tokens of at least sixteen bytes. A known authorization scheme (`Bearer`, `Basic`, `Digest`,
 `Negotiate`, `NTLM`) stays visible because it is not the secret.
 
-It cannot recognise a password that appears as bare prose, an unusual
-credential format, a credential folded onto a header continuation line, or a
-secret split across writes. A connection string that cannot be parsed is therefore
+It cannot recognise a password that appears as bare prose, the part behind a space
+in a password that is neither quoted nor escaped, an unusual credential format, a
+credential folded onto a header continuation line, or a secret split across
+writes. A connection string that cannot be parsed is therefore
 never repeated, not even redacted: the message says which part is wrong. Callers
 must never place a bare secret into a message and must not build a second redaction
 path; there is exactly one, and a divergence between two would be a leak.

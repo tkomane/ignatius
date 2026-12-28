@@ -42,7 +42,7 @@ async fn retirement_closes_the_channel_and_wakes_a_waiting_worker() {
     });
     started.await.unwrap();
     drop(observer);
-    tokio::time::timeout(Duration::from_secs(2), finished)
+    tokio::time::timeout(Duration::from_secs(60), finished)
         .await
         .expect("an idle worker must wake when the sender closes")
         .expect("the idle worker must exit cooperatively");

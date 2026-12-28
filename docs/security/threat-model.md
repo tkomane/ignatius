@@ -138,10 +138,18 @@ authorization and live publication evidence.
 Three workflows share the work. `release.yml` builds the archives and signs
 nothing. `release-sign.yml` signs them and attests their provenance.
 `release-publish.yml` checks both again and is the only one that can publish. The
-test version `0.1.0-rc.1` went through all three on 25 December 2026. What
-remains: whoever can merge a change to these workflows can publish, and the
-release files are not immutable on GitHub.
+test versions `0.1.0-rc.1` and `0.1.0-rc.2` went through all three, on 25 and
+27 December 2026. What remains: whoever can merge a change to these workflows can
+publish, and the release files are not immutable on GitHub.
 [Publishing workflow](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25)
+
+## The owner's Mac as a test machine
+
+`scripts/mac-check/` tests merged commits on a Mac that belongs to the owner. It adds one
+credential outside the product: a fine-grained GitHub token that can set commit statuses of
+this repository and nothing else. It is kept in the login keychain, used by `curl` through a
+pipe, and never enters the virtual machine that runs the tests.
+[What protects the Mac, and what remains](../operations/mac-check.md#what-protects-the-mac)
 
 ## Feature 001a addendum: native adapter and enterprise credentials
 

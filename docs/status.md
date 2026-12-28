@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-25.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-28.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -9,11 +9,11 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 ## In short
 
-- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.1`.
-- The owner approved `0.1.0-rc.1` as a public test version on
-  [25 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc1---2026-12-25),
-  and it was published that day as a pre-release:
-  [release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.1).
+- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.2`.
+- `0.1.0-rc.2` has been a public test version since 27 December 2026
+  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.2),
+  [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc2---2026-12-27)).
+  It replaces `0.1.0-rc.1` of 25 December, which has seven faults that are fixed since.
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -28,7 +28,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release path | On 25 December 2026 `v0.1.0-rc.1` was built, signed, checked again and published by the three release workflows. The public Linux archive passed 21 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-25-first-test-version.md) |
+| Release path | On 27 December 2026 `v0.1.0-rc.2` was built, signed, checked again and published by the three release workflows, as `v0.1.0-rc.1` was two days before. The public Linux archive passed 21 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-27-second-test-version.md) |
 
 ## Not done
 
@@ -60,29 +60,16 @@ that found it.
 
 **Commands**
 
-- `listen` shows nothing until the wait ends, and keeps only the newest 500
-  notifications without saying that it dropped older ones. A wrong `--output` path is
-  noticed only at the end, and what arrived is then lost.
-  [Entry](status/archive/2026-12.md#ignatius-listen-works---22-december-2026)
-- `export` to standard output holds the whole result in memory. With `--output` it does
-  not. [Entry](status/archive/2026-12.md#backup-restore-import-and-export-say-and-do-what-was-asked---24-december-2026)
-- `Ctrl+C` during `restore-drill` can leave the scratch database behind.
-  [Entry](status/archive/2026-12.md#the-connect-timeout-no-longer-limits-statements---22-december-2026)
 - A `CREATE RULE` with several actions in parentheses is split at their semicolons and
-  fails. Paging through an inheritance parent can miss a row that shares its key with
-  another. [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
-- An object dropped while a report runs can end the report with an error. Running it
-  again works.
-  [Entry](status/archive/2026-12.md#a-report-no-longer-fails-or-shows-zero-when-postgresql-has-no-answer---24-december-2026)
+  fails.
+  [Entry](status/archive/2026-12.md#commands-no-longer-claim-an-answer-that-is-wrong-or-cut---24-december-2026)
 - The detail and hint of a notice never reach the result of a routine.
   [Entry](status/archive/2026-12.md#the-routine-tables-escape-what-the-server-sends---22-december-2026)
 
 **Workbench**
 
-- `Ctrl+K d` with nothing selected does nothing and does not say why. The same was
-  found for `y`, `n` and `:`. At 80x24 the key guide does not say that it has more keys,
-  the tab names of three report screens are cut, and long maintenance notices do not
-  scroll.
+- At 80x24 the tab names of three report screens are cut, and long maintenance notices
+  do not scroll.
   [Entry](status/archive/2026-12.md#every-workbench-screen-shows-its-keys-at-80x24-and-a-sweep-of-the-client---24-december-2026)
 - Profiling a routine uses its defaults or `NULL`, not the values that were typed.
   [Entry](status/archive/2026-12.md#the-routine-runner-takes-argument-values---22-december-2026)
@@ -104,7 +91,7 @@ that found it.
 
 ## Waiting for the owner
 
-1. The approval of `0.1.0` itself. The one for `0.1.0-rc.1` does not cover it.
+1. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
 2. A trademark search, and whether to register a domain.
    [What was checked](product/landscape.md)
@@ -122,7 +109,7 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Use `0.1.0-rc.1` by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
+1. Use `0.1.0-rc.2` by hand in Warp, Windows Terminal and a Linux desktop, and plain mode
    with a screen reader. Record each in `docs/support/compatibility.md`.
 2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.

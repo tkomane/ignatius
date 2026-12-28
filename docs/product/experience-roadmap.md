@@ -85,7 +85,7 @@ remain separate. Focused automated evidence is recorded in `docs/status/archive/
 hand use in actual terminal, SSH, and multiplexer paths remains separate.
 
 As of 2026-09-04, Feature 019 makes the editor locally legible in one action.
-`Ctrl+Shift+F`, `Ctrl+K q`, the palette and plain `\format` share one bounded,
+`Ctrl+K q`, `Ctrl+Shift+F`, the palette and plain `\format` share one bounded,
 deterministic formatter. Major clauses, predicates and eligible lists gain
 readable layout while strings, quoted identifiers, dollar bodies and comments
 remain exact. A changed buffer is one undoable edit with logical cursor

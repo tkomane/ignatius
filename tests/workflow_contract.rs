@@ -644,6 +644,8 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             ],
             // Asks for another Mac when GitHub had none. It builds nothing.
             Some("macos-gate.yml") => &["actions: write", "checks: read", "contents: read"],
+            // Opens an issue when the owner's Mac reports a failure after a merge.
+            Some("apple-silicon.yml") => &["contents: read", "issues: write"],
             Some("release-publish.yml" | "windows-archive-runtime-diagnostic.yml") => {
                 &["actions: read", "contents: read"]
             }
@@ -722,7 +724,10 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
             .collect::<Vec<_>>()
     };
     assert_eq!(commands(&native), commands(&shared));
-    assert!(native.contains("runs-on: macos-latest"));
+    // Apple silicon is scarce at GitHub, so it is asked for by hand only.
+    assert!(native.contains(
+        "runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}"
+    ));
     assert!(native.contains("run: command -v script"));
     assert!(
         !shared.contains("macos"),
@@ -915,8 +920,9 @@ fn release_sign_workflow_is_non_publishing_and_pinned() {
         "id-token: write",
         "persist-credentials: false",
         "digest-mismatch: error",
-        "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4",
-        "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2",
+        // Dependabot moves these pins, and another test requires a full commit.
+        "sigstore/cosign-installer@",
+        "actions/attest-build-provenance@",
         "\"path\": (run.get(\"path\"), \".github/workflows/release.yml\")",
         "\"head_branch\": (run.get(\"head_branch\"), ref_name)",
         "cargo --locked xtask release manifest verify",
@@ -1220,7 +1226,7 @@ fn shared_ci_runs_the_complete_declared_coverage() {
     for expected in [
         "workflow_dispatch:",
         "schedule:",
-        "group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}",
+        "group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event.pull_request.number || github.sha }}",
         "cancel-in-progress: true",
         "cargo test --locked --workspace --all-targets --all-features",
         "cargo test --locked --workspace --doc --all-features",
@@ -1298,6 +1304,10 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "--test parameter_semantics_contract",
         "--test runtime_privacy_contract",
         "--test notice_retention_contract",
+        "--test sql_rewrite_server_contract",
+        "--test qa_editor_rewrites_contract",
+        "--test plain_ctrl_c_contract",
+        "--test qa_plain_ctrl_c_contract",
         "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
         "cargo test --locked --lib postgres::session",
         "sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt",

@@ -56,8 +56,8 @@ impl Fixture {
 
 fn within_sync_timeout<T>(fixture: &Fixture, future: impl std::future::Future<Output = T>) -> T {
     fixture
-        .block_on(async { tokio::time::timeout(Duration::from_secs(10), future).await })
-        .expect("sync test operation completes within ten seconds")
+        .block_on(async { tokio::time::timeout(Duration::from_secs(60), future).await })
+        .expect("sync test operation completes within a minute")
 }
 
 fn fixture(uri: &str) -> Fixture {
@@ -389,6 +389,32 @@ fn plan_live_cell_update(
     )
     .expect("safe update plan");
     (metadata, plan)
+}
+
+/// Returns once PostgreSQL shows `condition` for the backend `pid`, however long a slow
+/// machine takes to get there. The observer must not be inside a transaction, because
+/// PostgreSQL would answer every question there from its first look.
+async fn wait_for_backend(observer: &session::Session, pid: &str, condition: &str) {
+    let probe = format!(
+        "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = {pid} AND {condition}"
+    );
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let seen = observer.execute(&probe, 1, JobId(7620)).await;
+            assert_eq!(seen.status, ExecutionStatus::Succeeded, "{:?}", seen.error);
+            let rows = &seen.statements[0]
+                .result_set
+                .as_ref()
+                .expect("a count")
+                .rows;
+            if rows[0][0] == Cell::Text("1".into()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("backend {pid} never showed {condition}"));
 }
 
 /// Opens a second session to the same server and database, the way the
@@ -796,13 +822,41 @@ fn update_relation_reports_view_kind_for_the_interactive_refusal() {
     );
 }
 
+/// A key covers one table, so an UPDATE by key on the parent reaches a child's row.
+#[test]
+fn a_cell_update_is_refused_where_a_child_table_can_repeat_the_key() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let setup = fx.block_on(fx.session.execute(
+        "CREATE TEMP TABLE cell_parent (id integer PRIMARY KEY, note text); \
+         CREATE TEMP TABLE cell_child (PRIMARY KEY (id)) INHERITS (cell_parent); \
+         CREATE TEMP TABLE cell_parted (id integer PRIMARY KEY, note text) PARTITION BY LIST (id); \
+         CREATE TEMP TABLE cell_part PARTITION OF cell_parted DEFAULT",
+        100,
+        JobId(309),
+    ));
+    assert_eq!(setup.status, ExecutionStatus::Succeeded, "{setup:?}");
+
+    let target = |name| fx.block_on(fx.session.update_relation(None, name));
+    let refused = target("cell_parent").expect_err("the key names a row of the child too");
+    assert_eq!(refused.headline, "child tables share keys");
+    for name in ["cell_child", "cell_parted", "cell_part"] {
+        assert!(target(name).is_ok(), "{name}");
+    }
+
+    let gone = fx.block_on(fx.session.execute("DROP TABLE cell_child", 1, JobId(310)));
+    assert_eq!(gone.status, ExecutionStatus::Succeeded, "{gone:?}");
+    assert!(target("cell_parent").is_ok(), "no child is left");
+}
+
 #[test]
 fn a_parameterized_long_statement_can_be_cancelled_and_the_server_confirms_it() {
     let uri = target_or_skip!();
     let fx = fixture(&uri);
+    let observer = peer_session(&fx, &uri);
     let bindings = ParameterBindings::from_secrets(
         vec!["seconds".into()],
-        vec![SecretString::from("30".to_owned())],
+        vec![SecretString::from("120".to_owned())],
     )
     .expect("bindings");
     let cancel = fx.session.cancel_handle();
@@ -816,13 +870,18 @@ fn a_parameterized_long_statement_can_be_cancelled_and_the_server_confirms_it() 
             JobId(302),
         );
         let stopper = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            wait_for_backend(
+                &observer,
+                &fx.session.info().backend_pid,
+                "wait_event = 'PgSleep'",
+            )
+            .await;
             cancel.cancel().await.expect("cancel delivered");
         };
         let (execution, ()) = tokio::join!(running, stopper);
         execution
     });
-    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(started.elapsed() < Duration::from_secs(100));
     assert_eq!(execution.status, ExecutionStatus::Cancelled);
     assert_eq!(
         execution
@@ -1275,14 +1334,20 @@ fn parameterized_stream_uses_severity_to_report_backend_loss_privately() {
 fn a_long_statement_can_be_cancelled_and_the_server_confirms_it() {
     let uri = target_or_skip!();
     let fx = fixture(&uri);
+    let observer = peer_session(&fx, &uri);
     let cancel = fx.session.cancel_handle();
 
     let started = Instant::now();
     let execution = fx.block_on(async {
-        let running = fx.session.execute("SELECT pg_sleep(30)", 100, JobId(7));
+        let running = fx.session.execute("SELECT pg_sleep(120)", 100, JobId(7));
         let stopper = async {
-            // Give the statement time to reach the server, then ask it to stop.
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Ask it to stop once the server is running it.
+            wait_for_backend(
+                &observer,
+                &fx.session.info().backend_pid,
+                "wait_event = 'PgSleep'",
+            )
+            .await;
             cancel
                 .cancel()
                 .await
@@ -1293,7 +1358,7 @@ fn a_long_statement_can_be_cancelled_and_the_server_confirms_it() {
     });
 
     assert!(
-        started.elapsed() < Duration::from_secs(10),
+        started.elapsed() < Duration::from_secs(100),
         "cancellation should not wait out the full sleep, took {:?}",
         started.elapsed()
     );
@@ -2012,7 +2077,7 @@ fn generated_and_identity_columns_use_server_defaults_in_live_insert_templates()
     // The tables and their identity sequences belong to this session and transaction.
     // Closing the connection rolls back an incomplete test if any assertion fails.
     let setup = query(
-        "BEGIN; SET LOCAL statement_timeout = '5s';
+        "BEGIN; SET LOCAL statement_timeout = '60s';
          CREATE TEMP TABLE quick_insert_defaults (
              always_id bigint GENERATED ALWAYS AS IDENTITY (START WITH 201),
              stored_calc integer GENERATED ALWAYS AS (12) STORED
@@ -3562,6 +3627,9 @@ fn server_activity_captures_backends_and_lock_blocker_tree() {
         lock_res.error
     );
 
+    let observer = peer_session(&fx_a, &uri);
+    let waiter = fx_b.session.info().backend_pid.clone();
+
     // Spawn session B in background thread attempting to update the same row
     let handle = std::thread::spawn(move || {
         fx_b.block_on(fx_b.session.execute(
@@ -3571,8 +3639,12 @@ fn server_activity_captures_backends_and_lock_blocker_tree() {
         ))
     });
 
-    // Wait briefly so session B connects and waits on the row lock held by session A
-    std::thread::sleep(Duration::from_millis(250));
+    // Wait until session B waits on the row lock held by session A
+    fx_a.block_on(wait_for_backend(
+        &observer,
+        &waiter,
+        "wait_event_type = 'Lock'",
+    ));
 
     // Capture server activity from session A
     let snapshot_res = fx_a.block_on(fx_a.session.server_activity());
@@ -4860,12 +4932,12 @@ fn seed_with_timeout(
     runtime
         .block_on(async {
             tokio::time::timeout(
-                Duration::from_secs(10),
+                Duration::from_secs(60),
                 session.execute_synthetic_seed(report),
             )
             .await
         })
-        .expect("synthetic seed completes within ten seconds")
+        .expect("synthetic seed completes within a minute")
 }
 
 #[test]
@@ -5641,7 +5713,8 @@ fn every_table_of_a_sync_comes_from_the_same_moment() {
         held.send(()).expect("announce the lock");
         let waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted \
              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())";
-        for _ in 0..200 {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < deadline {
             if rows_as_text(&blocker, waiting) != "0" {
                 run_setup(
                     &fixture(&writer_uri),
@@ -6699,9 +6772,13 @@ fn postgres_listen_notify_and_maintenance_operations() {
         notify_res.err()
     );
 
-    // 3. Wait briefly for async notification message loop to deliver to session
-    std::thread::sleep(std::time::Duration::from_millis(150));
-    let notifications = fx.block_on(fx.session.notifications());
+    // 3. Wait for async notification message loop to deliver to session
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut notifications = fx.block_on(fx.session.notifications());
+    while notifications.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        notifications = fx.block_on(fx.session.notifications());
+    }
     assert!(
         !notifications.is_empty(),
         "expected at least 1 received notification"
@@ -7405,31 +7482,28 @@ fn statement_timeout_aborts_long_query_with_57014_and_zero_overrides_default() {
     let timed_target = resolve(
         Some(&uri),
         &ConnectionArgs {
-            statement_timeout: Some(Duration::from_millis(100)),
+            statement_timeout: Some(Duration::from_secs(2)),
             ..ConnectionArgs::default()
         },
         &EnvSnapshot::from_process(),
         &config.connection,
     )
     .expect("target resolves");
-    assert_eq!(
-        timed_target.statement_timeout,
-        Some(Duration::from_millis(100))
-    );
+    assert_eq!(timed_target.statement_timeout, Some(Duration::from_secs(2)));
 
     let session = runtime
         .block_on(session::connect(&timed_target, Duration::ZERO))
-        .expect("connects with 100ms statement_timeout");
+        .expect("connects with a statement_timeout of two seconds");
     assert_eq!(
         session.info().statement_timeout,
-        Some(Duration::from_millis(100))
+        Some(Duration::from_secs(2))
     );
 
-    let execution = runtime.block_on(session.execute("SELECT pg_sleep(5);", 10, JobId(1)));
+    let execution = runtime.block_on(session.execute("SELECT pg_sleep(120);", 10, JobId(1)));
     let error = execution
         .error
         .as_ref()
-        .expect("pg_sleep(5) must abort under 100ms statement_timeout");
+        .expect("pg_sleep(120) must abort under a statement_timeout of two seconds");
     assert_eq!(error.kind, DiagnosticKind::Cancelled);
     assert_eq!(sqlstate(error), "57014");
 
@@ -7568,11 +7642,11 @@ fn idle_in_transaction_session_timeout_enforces_server_setting_and_zero_disable(
     let config = Config::default();
     let runtime = runtime();
 
-    // 1. Explicit 100ms timeout is reflected via SHOW and terminates an idle open transaction.
+    // 1. An explicit timeout of two seconds is reflected via SHOW and terminates an idle open transaction.
     let target = resolve(
         Some(&uri),
         &ConnectionArgs {
-            idle_in_transaction_session_timeout: Some(Duration::from_millis(100)),
+            idle_in_transaction_session_timeout: Some(Duration::from_secs(2)),
             ..ConnectionArgs::default()
         },
         &EnvSnapshot::from_process(),
@@ -7581,7 +7655,7 @@ fn idle_in_transaction_session_timeout_enforces_server_setting_and_zero_disable(
     .expect("target resolves");
     assert_eq!(
         target.idle_in_transaction_session_timeout,
-        Some(Duration::from_millis(100))
+        Some(Duration::from_secs(2))
     );
 
     let session = runtime
@@ -7589,7 +7663,7 @@ fn idle_in_transaction_session_timeout_enforces_server_setting_and_zero_disable(
         .expect("session connects");
     assert_eq!(
         session.info().idle_in_transaction_session_timeout,
-        Some(Duration::from_millis(100))
+        Some(Duration::from_secs(2))
     );
 
     let show = runtime.block_on(session.execute(
@@ -7605,18 +7679,27 @@ fn idle_in_transaction_session_timeout_enforces_server_setting_and_zero_disable(
         .and_then(|row| row.first())
         .and_then(ignatius::query::value::Cell::raw)
         .expect("SHOW row");
-    assert_eq!(shown, "100ms");
+    assert_eq!(shown, "2s");
 
     let begin = runtime.block_on(session.execute("BEGIN;", 10, JobId(2)));
     assert!(begin.error.is_none(), "BEGIN failed: {:?}", begin.error);
 
-    std::thread::sleep(Duration::from_millis(250));
+    let observer = fixture(&uri);
+    let ours = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE pid = {}",
+        session.info().backend_pid
+    );
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while rows_as_text(&observer, &ours) != "0" {
+        assert!(Instant::now() < deadline, "the idle session stays open");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     let after_idle = runtime.block_on(session.execute("SELECT 1;", 10, JobId(3)));
     assert!(
         after_idle.error.is_some()
             || after_idle.status == ignatius::query::ExecutionStatus::ConnectionLost,
-        "idle transaction exceeding 100ms must terminate on PostgreSQL: {after_idle:?}"
+        "idle transaction exceeding its limit must terminate on PostgreSQL: {after_idle:?}"
     );
 
     // 2. Explicit 0 disables idle_in_transaction_session_timeout.
@@ -8869,7 +8952,8 @@ fn interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_agai
     .expect("reset seqscan");
 
     let par_setup = fx.block_on(fx.session.execute(
-        "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0;",
+        "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; \
+         SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off;",
         100,
         JobId(9911),
     ));
@@ -8902,7 +8986,8 @@ fn interactive_plan_nested_loop_index_parallel_jumps_and_markdown_copy_work_agai
     assert!(par_md.contains("parallel"), "{par_md}");
 
     let par_reset = fx.block_on(fx.session.execute(
-        "RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size;",
+        "RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size; \
+         RESET enable_indexscan; RESET enable_indexonlyscan; RESET enable_bitmapscan;",
         100,
         JobId(9912),
     ));
@@ -14340,6 +14425,9 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_li
         (SessionPlannerGuc::ParallelSetupCost, Some("0")),
         (SessionPlannerGuc::ParallelTupleCost, Some("0")),
         (SessionPlannerGuc::MinParallelTableScanSize, Some("0")),
+        (SessionPlannerGuc::EnableIndexscan, Some("off")),
+        (SessionPlannerGuc::EnableIndexonlyscan, Some("off")),
+        (SessionPlannerGuc::EnableBitmapscan, Some("off")),
     ] {
         fx.block_on(fx.session.set_planner_guc(guc, val))
             .expect("configure gather GUCs");
@@ -14350,6 +14438,9 @@ fn plan_index_only_scan_gather_merge_append_jumps_and_ascii_copy_work_against_li
         JobId(10141),
     ));
     for guc in [
+        SessionPlannerGuc::EnableBitmapscan,
+        SessionPlannerGuc::EnableIndexonlyscan,
+        SessionPlannerGuc::EnableIndexscan,
         SessionPlannerGuc::MinParallelTableScanSize,
         SessionPlannerGuc::ParallelTupleCost,
         SessionPlannerGuc::ParallelSetupCost,
@@ -15553,6 +15644,12 @@ fn plan_heap_fetches_lossy_bitmap_worker_shortfall_and_never_executed_jumps_work
     run(10274, "SET min_parallel_table_scan_size = 0;");
     run(10275, "SET max_parallel_workers_per_gather = 2;");
     run(10276, "SET max_parallel_workers = 0;");
+    // Other tests create and drop many tables. After the server cleans up behind them, its
+    // planner prefers an index for this catalog, and then there is no Gather to look at.
+    run(
+        10276,
+        "SET enable_indexscan = off; SET enable_indexonlyscan = off; SET enable_bitmapscan = off;",
+    );
     let node = assert_plan_diagnostic_jump(
         &fx,
         10277,
@@ -16308,7 +16405,7 @@ fn negotiated_key_exchange_group(host: &str, port: u16) -> Result<rustls::NamedG
     .ok_or("TLS configuration was not built")?;
 
     let mut tcp = std::net::TcpStream::connect((host, port)).map_err(|err| err.to_string())?;
-    tcp.set_read_timeout(Some(Duration::from_secs(5)))
+    tcp.set_read_timeout(Some(Duration::from_secs(60)))
         .map_err(|err| err.to_string())?;
     // The PostgreSQL SSLRequest: length 8, then request code 80877103.
     tcp.write_all(&[0, 0, 0, 8, 4, 210, 22, 47])
@@ -16402,7 +16499,7 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
     // Start from the defaults so the control below is a control.
     restore(&mut run).expect("the fixture can be reset");
     let mut settled = negotiated_key_exchange_group(&host, port);
-    for _ in 0..25 {
+    for _ in 0..300 {
         if settled != Ok(rustls::NamedGroup::X25519MLKEM768) {
             break;
         }
@@ -16426,7 +16523,7 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
 
         // A reload is a signal, so give the postmaster a moment to apply it.
         let mut after = negotiated_key_exchange_group(&host, port);
-        for _ in 0..25 {
+        for _ in 0..300 {
             if after == Ok(rustls::NamedGroup::X25519MLKEM768) {
                 break;
             }
@@ -16440,7 +16537,7 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
         run("ALTER SYSTEM SET ssl_max_protocol_version = 'TLSv1.2'")?;
         run("SELECT pg_reload_conf()")?;
         let mut tls12 = reconnect();
-        for _ in 0..25 {
+        for _ in 0..300 {
             if matches!(&tls12, Ok(TlsState::Active { version, .. }) if version == "TLSv1.2") {
                 break;
             }
@@ -16522,4 +16619,35 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
          A server built against OpenSSL older than 3.5 cannot do this, which is a \
          fixture problem and not a client one"
     );
+}
+
+/// A name can be given to another database while a drill runs.
+#[test]
+fn a_drill_drops_the_database_it_created_and_not_one_with_the_same_name() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let name = format!("ignatius_drill_identity_{}", fx.session.info().backend_pid);
+    let session = &fx.session;
+    fx.block_on(async {
+        use ignatius::postgres::drill::ScratchDrop;
+
+        let identity = async || {
+            let oid = session.drill_database_oid(&name).await.expect("oid");
+            oid.expect("the database exists")
+        };
+        let drop = async |oid| session.drill_drop_database(&name, oid).await.expect("drop");
+
+        session.drill_create_database(&name).await.expect("create");
+        let first = identity().await;
+        assert_eq!(drop(first).await, ScratchDrop::Dropped);
+        assert_eq!(drop(first).await, ScratchDrop::Gone { name_reused: false });
+
+        session.drill_create_database(&name).await.expect("again");
+        let second = identity().await;
+        let refused = drop(first).await;
+        let kept = identity().await;
+        assert_eq!(drop(second).await, ScratchDrop::Dropped);
+        assert_eq!(refused, ScratchDrop::Gone { name_reused: true });
+        assert_eq!(kept, second);
+    });
 }

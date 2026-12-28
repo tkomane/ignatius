@@ -2541,6 +2541,12 @@ impl DataBrowserState {
                     .to_owned(),
             );
         }
+        if page.key_reach != crate::crud::KeyReach::OneRow {
+            let op = if delete_row { "DELETE" } else { "UPDATE" };
+            return Err(format!(
+                "Cannot draft {op}: a child table can hold the same key; use ONLY in SQL."
+            ));
+        }
         // DELETE matches the key; UPDATE also writes the selected cell back.
         let selected =
             (!delete_row).then(|| self.selected_col.min(page.columns.len().saturating_sub(1)));
@@ -4475,7 +4481,7 @@ impl ClipboardNotice {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Unavailable => "Focus Results on a retained text cell to copy a value.".into(),
+            Self::Unavailable => "Copying needs Results in focus, on a retained text cell.".into(),
             Self::Disabled => {
                 "Copy is off; set `[clipboard] osc52 = true` if this terminal path may carry the value."
                     .into()
@@ -5057,6 +5063,44 @@ pub struct LastFindQuery {
     pub case_sensitive: bool,
 }
 
+/// The question asked when the user quits while their work still runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum QuitQuestion {
+    /// Nothing is asked.
+    #[default]
+    Unasked,
+    /// The question is on screen.
+    Asked,
+    /// The input being handled is the first one after the question. Quitting
+    /// now leaves at once; anything else takes the question away.
+    Answering,
+    /// The work ended before an answer, so nothing is on screen. Quitting next
+    /// still leaves at once, even if a watched query has started again.
+    Outrun,
+}
+
+/// What `Cancel` does for work that still runs on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CancelRoute {
+    /// It asks the server to cancel.
+    Available,
+    /// It was used, and the server has not confirmed.
+    Requested,
+    /// This work has no cancel.
+    None,
+}
+
+/// Work that the user started and the server may finish after the client left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnfinishedWork {
+    /// What runs, as the start of a sentence.
+    pub subject: &'static str,
+    /// Whether it can be cancelled.
+    pub cancel: CancelRoute,
+    /// What can happen to it after leaving, as a sentence.
+    pub after: &'static str,
+}
+
 /// The complete application state.
 #[derive(Debug, Clone, Default)]
 pub struct Model {
@@ -5149,6 +5193,8 @@ pub struct Model {
     pub result_grid: ResultGridState,
     /// Set when the application should exit.
     pub should_quit: bool,
+    /// Whether the client asked about work that still runs before it leaves.
+    pub(crate) quit_question: QuitQuestion,
     /// Counter used to hand out job identities.
     pub next_job: u64,
     /// Counter used to reject late update-metadata responses.
@@ -5170,6 +5216,8 @@ pub struct Model {
     pub palette: Option<crate::app::palette::Palette>,
     /// Whether a two-key chord is waiting for its second key.
     pub prefix_pending: bool,
+    /// How far the guide to that second key is scrolled.
+    pub prefix_scroll: usize,
     /// A run held back until the user confirms it.
     pub pending_run: Option<PendingRun>,
     /// Named parameter values being collected for one pending run.
@@ -5438,8 +5486,6 @@ pub struct Model {
     pub schema_diagram: Option<SchemaDiagramState>,
     /// Request counter for in-flight schema diagram queries.
     pub schema_diagram_request: u64,
-    /// Feedback banner shown when diagram action is unavailable.
-    pub schema_diagram_notice: Option<String>,
     /// Interactive server activity and lock contention dashboard overlay state.
     pub server_activity: Option<ServerActivityState>,
     /// Request counter for in-flight server activity queries.
@@ -5768,6 +5814,76 @@ impl Model {
                 .maintenance_ops
                 .as_ref()
                 .is_some_and(|ops| ops.run.is_some())
+    }
+
+    /// The user's own work that the server may still be running.
+    ///
+    /// Leaving the client does not stop it. Reads that the client makes for
+    /// its own screens are not listed, and neither is a file export, which is
+    /// written before the next key is handled.
+    #[must_use]
+    pub(crate) fn unfinished_work(&self) -> Option<UnfinishedWork> {
+        let route = |requested| {
+            if requested {
+                CancelRoute::Requested
+            } else {
+                CancelRoute::Available
+            }
+        };
+        let work = |subject, cancel| {
+            Some(UnfinishedWork {
+                subject,
+                cancel,
+                after: "The server may still finish it.",
+            })
+        };
+        if self.phase.is_busy() {
+            let requested = matches!(self.phase, QueryPhase::CancellationRequested { .. });
+            return work("A statement", route(requested));
+        }
+        if let Some(bench) = self.query_bench.as_ref().filter(|bench| bench.loading) {
+            return Some(UnfinishedWork {
+                subject: "A benchmark",
+                cancel: route(bench.cancelling),
+                after: "That stops later runs, but the server may still finish the current one.",
+            });
+        }
+        if let Some(run) = self
+            .maintenance_ops
+            .as_ref()
+            .and_then(|ops| ops.run.as_ref())
+        {
+            return work("A maintenance command", route(run.cancelling));
+        }
+        if let Some(runner) = &self.routine_runner {
+            if runner.live_call {
+                return work("A routine", route(runner.cancelling));
+            }
+            if runner.executing && !runner.routines.is_empty() {
+                return work("The last routine request", CancelRoute::None);
+            }
+        }
+        if self.import_in_flight.is_some() {
+            return work("An import", CancelRoute::None);
+        }
+        if self.tx_control_in_flight.is_some() {
+            return work("A transaction command", CancelRoute::None);
+        }
+        if self
+            .plan_diff
+            .as_ref()
+            .is_some_and(|diff| diff.loading && diff.analyze_mode)
+        {
+            return work("An analyzed plan", CancelRoute::None);
+        }
+        if self
+            .data_browser
+            .as_ref()
+            .is_some_and(|browser| browser.loading)
+        {
+            return work("A data browser read", CancelRoute::None);
+        }
+        None
     }
 
     /// The environment classification of the current connection.

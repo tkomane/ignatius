@@ -351,14 +351,11 @@ fn banner_ramp_styling_across_color_depths() {
                     }
                 }
                 ColorDepth::Basic16 => {
-                    if let Some(Color::Indexed(idx)) = span.style.fg {
-                        assert!(idx <= 15);
-                    } else {
-                        panic!(
-                            "Expected Indexed color <= 15 for Basic16, got {:?}",
-                            span.style.fg
-                        );
-                    }
+                    assert!(
+                        matches!(span.style.fg, Some(Color::Reset | Color::Indexed(0..=15))),
+                        "Expected a basic colour for Basic16, got {:?}",
+                        span.style.fg
+                    );
                 }
                 ColorDepth::None => {
                     assert_eq!(span.style.fg, None);

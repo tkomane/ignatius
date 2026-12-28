@@ -128,6 +128,34 @@ impl Drop for Schema {
     }
 }
 
+/// A database that goes away with the test, for a report that reads every index or
+/// table: in the shared one another test may drop one at that moment.
+#[cfg(unix)]
+struct Database {
+    server: String,
+    uri: String,
+    name: String,
+}
+
+#[cfg(unix)]
+impl Database {
+    fn new(server: String) -> Self {
+        let name = unique("db");
+        sql(&server, &format!("CREATE DATABASE {name}"));
+        let (address, _) = server.rsplit_once('/').expect("a database in the URI");
+        let uri = format!("{address}/{name}");
+        Self { server, uri, name }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Database {
+    fn drop(&mut self) {
+        let drop = format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name);
+        run(&["query", &self.server, "-c", &drop]);
+    }
+}
+
 // ---------------------------------------------------------------- transactions
 
 /// Statements that each made a later question about types fail or lie.
@@ -374,10 +402,10 @@ fn a_forced_report_never_takes_the_place_of_a_link_or_a_device() {
     let _listener = std::os::unix::net::UnixListener::bind(at("socket")).expect("a socket");
     std::fs::create_dir(at("folder")).expect("a folder");
 
-    let uri = uri_or_skip();
+    let database = uri_or_skip().map(Database::new);
     let script = at("q.sql");
     let mut commands = vec![vec!["lint", script.to_str().expect("UTF-8")]];
-    if let Some(uri) = uri.as_deref() {
+    if let Some(uri) = database.as_ref().map(|database| database.uri.as_str()) {
         commands.extend([
             vec!["docs", uri],
             vec!["query", uri, "--format", "csv", "-c", "SELECT 1"],

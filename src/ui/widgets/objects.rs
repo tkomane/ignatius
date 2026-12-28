@@ -205,9 +205,8 @@ pub(crate) fn render_objects(
     let visible = body.height as usize;
     let offset = model
         .tree
-        .selected
-        .saturating_sub(visible.saturating_sub(1))
-        .min(rows.len().saturating_sub(1));
+        .window
+        .start(model.tree.selected, rows.len(), visible);
     let needs_scrollbar = rows.len() > visible && body.width > 1;
     let max_row_width = usize::from(body.width).saturating_sub(usize::from(needs_scrollbar));
     let filter_query = model.tree.filter.trim();

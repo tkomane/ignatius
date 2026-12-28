@@ -11,6 +11,7 @@
 //! overwriting a newer result. Without it, collapsing and re-expanding a node
 //! quickly would populate it with the wrong answer.
 
+use crate::app::list_window::ListWindow;
 use crate::diagnostics::Diagnostic;
 use crate::postgres::metadata::{ColumnInfo, ObjectKind, ObjectSummary, SchemaSummary};
 
@@ -271,6 +272,8 @@ pub struct ObjectTree {
     pub roots: Vec<Node>,
     /// Selected row in the flattened list.
     pub selected: usize,
+    /// Which rows are on screen.
+    pub(crate) window: ListWindow,
     /// Filter text. Only rows matching it, and their ancestors, are shown.
     pub filter: String,
     /// Whether the filter input has focus.

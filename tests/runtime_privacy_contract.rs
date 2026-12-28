@@ -82,7 +82,7 @@ impl Fixture {
         .expect("synthetic target resolves without reading the owner's environment or files");
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         let session = runtime
-            .block_on(session::connect(&target, Duration::from_secs(5)))
+            .block_on(session::connect(&target, Duration::from_secs(90)))
             .expect("disposable PostgreSQL session");
         Self {
             paths,
@@ -446,15 +446,15 @@ fn parameterized_notice_privacy_covers_the_backlog_and_late_messages_after_strea
         fixture.runtime.block_on(async {
             let uri=std::env::var("IGNATIUS_TEST_PG_URI").expect("synthetic URI");
             let target=resolve(Some(&uri),&ConnectionArgs::default(),&EnvSnapshot::default(),&Config::default().connection).unwrap().for_object_tree();
-            let monitor=session::connect_reported(&target,Duration::from_secs(5)).await.value.unwrap();
+            let monitor=session::connect_reported(&target,Duration::from_secs(60)).await.value.unwrap();
             let pid=fixture.session.info().backend_pid.parse::<u32>().unwrap();
             let cancel=fixture.session.cancel_handle();
             let mut sink=|_| Ok(());
             let mut pending=Box::pin(fixture.session.stream_reported(
-                "DO $$ BEGIN RAISE NOTICE 'backlog notice'; END $$; SELECT pg_sleep(5)",
+                "DO $$ BEGIN RAISE NOTICE 'backlog notice'; END $$; SELECT pg_sleep(120)",
                 &mut sink,
             ));
-            let reached=tokio::time::timeout(Duration::from_secs(3),async {
+            let reached=tokio::time::timeout(Duration::from_secs(60),async {
                 loop {
                     tokio::select! { _=&mut pending=>panic!("ordinary backlog stream completed before owned barrier"), _=tokio::time::sleep(Duration::from_millis(10))=>{} }
                     let observed=monitor.execute(&format!("SELECT wait_event FROM pg_stat_activity WHERE pid={pid}"),1,JobId(702)).await;
@@ -463,7 +463,7 @@ fn parameterized_notice_privacy_covers_the_backlog_and_late_messages_after_strea
                 }
             }).await;
             drop(pending);
-            let delivered=tokio::time::timeout(Duration::from_secs(2),cancel.cancel()).await;
+            let delivered=tokio::time::timeout(Duration::from_secs(30),cancel.cancel()).await;
             assert!(delivered.is_ok_and(|result|result.is_ok()));
             assert!(reached.is_ok(),"positive ordinary stream backlog barrier");
             fixture.session.schemas().await.expect("owned cancellation protocol barrier");

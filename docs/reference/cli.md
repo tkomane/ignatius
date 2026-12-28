@@ -86,7 +86,7 @@ Against a production-classified target, `ignatius query`, `export`, `analytics`,
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | A check found a policy threshold violation (`lint --fail-on`, `snapshot check --fail-on`, `growth --fail-on`, `bench`, or `fleet` drift) |
+| `1` | A check found a policy threshold violation (`lint --fail-on`, `snapshot check --fail-on`, `growth --fail-on`, `bench`, or `fleet` drift), or `snapshot check` could not compare everything because a snapshot reached its limit |
 | `2` | Usage error or guard refusal |
 | `3` | Configuration error |
 | `4` | Could not reach the server |
@@ -105,7 +105,11 @@ Descriptions match each command's `--help`.
 
 `sync` copies only between tables with the same columns and types, and `--table` stands for exactly one table, as `name` or `schema.name`. It refuses before it writes if a trigger on the destination would run, unless you pass `--allow-triggers`, or if row-level security would hide rows. [Compatibility](../support/compatibility.md#binary-sync-transactions-and-diagnostics) has the details.
 
-`listen` writes what arrived however it ends: exit `0` after the whole `--timeout`, `8` after `Ctrl+C`, and `4` if the connection was lost, when notifications may be missing.
+`Ctrl+C` during `restore-drill` drops the scratch database that the drill created, unless `--keep` was given, and exits `8`.
+
+`listen` writes each notification as it arrives: exit `0` after the whole `--timeout`, `8` after `Ctrl+C`, `4` if the connection was lost, when notifications may be missing, and `9` if some were dropped because the output was read too slowly.
+
+`export` prints as it receives. In a pipe, check its exit code: after a failure, what was printed is only a part.
 
 ```bash
 # Setup, configuration, history, snippets, saved queries, and offline result diffs

@@ -4,6 +4,10 @@ Operational guidance only. The rules live in `.specify/memory/constitution.md`
 and the current state lives in `docs/status.md`. Read both before changing
 anything.
 
+Ignatius is meant to be beautiful all the way down, from the screen to the build
+folder. [The fire](.specify/memory/constitution.md#the-fire) says why, in eight lines
+written to you. Read it first.
+
 ## Orient first
 
 ```bash
@@ -47,6 +51,10 @@ cargo xtask verify     # every gate, collecting failures, with a summary
 `verify` runs formatting, lints, unit tests, the CLI contract and the integration
 tests, continuing past a failure so one run shows every problem. It exits
 non-zero if any gate failed.
+
+When a change alters what the terminal shows or does, also follow
+`.claude/skills/verify/SKILL.md`. It opens the real workbench without a screen, presses
+keys and saves what was shown.
 
 Without a running database the integration tests skip and both xtask and the
 tests say so. A skip is not a pass: report it as a skip.

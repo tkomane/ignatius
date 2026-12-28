@@ -460,8 +460,9 @@ fn script_available() -> bool {
         || Command::new("script").arg("-h").output().is_ok()
 }
 
+/// Only a step that never comes reaches this. A slow machine can take many seconds.
 #[cfg(unix)]
-const PTY_STEP_LIMIT: Duration = Duration::from_secs(10);
+const PTY_STEP_LIMIT: Duration = Duration::from_secs(60);
 
 /// A script process and the real client it launched in a separate PTY group.
 #[cfg(unix)]

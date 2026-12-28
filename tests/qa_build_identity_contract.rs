@@ -92,6 +92,9 @@ impl Bench {
             .alone(&cargo, directory)
             .args(["run", "--locked", "--offline", "--verbose"])
             .env("CARGO_TARGET_DIR", self.path(directory).join("target"))
+            // The machine may keep every build folder in one place. There the two crates
+            // would share one, or stay behind when this folder is gone.
+            .env("CARGO_BUILD_BUILD_DIR", self.path(directory).join("target"))
             .env("CARGO_TERM_COLOR", "never")
             .output()
             .expect("run cargo");

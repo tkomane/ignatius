@@ -646,6 +646,7 @@ fn data_browser_overlay_renders_capsules_null_empty_and_ascii_cleanly() {
         has_prev: false,
         next_cursor: None,
         prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
     });
     state.selected_col = 1;
 
@@ -2205,6 +2206,7 @@ fn unified_modal_chrome_styles_titles_tables_chords_bench_deltas_and_review_rail
     render_chords(
         &crate::ui::keymap::Keymap::new(),
         &pres,
+        0,
         chord_area,
         &mut chord_buf,
     );

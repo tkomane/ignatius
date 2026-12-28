@@ -2,8 +2,8 @@
 //! while it was read, a session or statement that belongs to another role, a
 //! counter that this server version does not have.
 //!
-//! PostgreSQL answers NULL in these cases. No report may fail on it or show it as
-//! zero. Set `IGNATIUS_TEST_PG_URI` to run these. Without it they skip.
+//! PostgreSQL answers NULL in these cases, or raises an error about an object that it
+//! listed itself. No report may fail on it or show it as zero. Set `IGNATIUS_TEST_PG_URI` to run these. Without it they skip.
 
 #![allow(clippy::print_stderr)]
 
@@ -258,34 +258,29 @@ fn growth_says_when_the_toast_size_is_unknown() {
     admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
 }
 
+/// In a database of its own, because this report reads every index. Another test may
+/// drop one, or take the report that waits here for its own.
 #[test]
 fn index_advisor_leaves_out_an_index_dropped_during_the_report() {
     let Some(uri) = uri_or_skip() else { return };
-    let admin = Client::connect(&uri);
-    let schema = unique("i");
-    // More than five pages, so that the bloat query reads these as well.
-    admin.run(&format!(
-        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (a int, b int); \
-         INSERT INTO {schema}.t SELECT g, g FROM generate_series(1, 5000) g; \
-         CREATE INDEX stays ON {schema}.t (a); CREATE INDEX goes ON {schema}.t (b); \
-         ANALYZE {schema}.t;"
-    ));
-
-    let report = json(&report_during(
-        &admin,
-        &format!("DROP INDEX {schema}.goes"),
-        &["index-advisor", &uri, "--format", "json"],
-    ));
-    let here: Vec<_> = report["redundant_indexes"]
-        .as_array()
-        .expect("redundant_indexes")
-        .iter()
-        .filter(|index| index["schema"] == schema.as_str())
-        .filter_map(|index| index["index_name"].as_str())
-        .collect();
-    assert_eq!(here, ["stays"], "never scanned, so listed as unused");
-
-    admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
+    in_scratch_database(&uri, |client, scratch| {
+        // More than five pages, so that the bloat query reads these as well.
+        client.run(
+            "CREATE TABLE t (a int, b int); \
+             INSERT INTO t SELECT g, g FROM generate_series(1, 5000) g; \
+             CREATE INDEX stays ON t (a); CREATE INDEX goes ON t (b); ANALYZE t;",
+        );
+        let report = json(&report_during(
+            client,
+            "DROP INDEX goes",
+            &["index-advisor", scratch, "--format", "json"],
+        ));
+        assert_eq!(
+            names(&report, "redundant_indexes", "index_name"),
+            ["stays"],
+            "never scanned, so listed as unused"
+        );
+    });
 }
 
 /// Runs `test` on a session that lists the catalogue as it was before the objects
@@ -774,5 +769,113 @@ fn a_hypothetical_index_is_measured_by_its_own_name() {
         // This plan reads an index too, but not the proposed one.
         let other = test("SELECT * FROM t WHERE id = 1");
         assert!(!other.used_in_plan, "{other:?}");
+    });
+}
+
+/// Runs `arguments` on a schema while `gone` is dropped from it, once for each kind
+/// of object, and returns the reports. PostgreSQL raises an error for these instead
+/// of answering NULL.
+fn reports_during_drops(arguments: &[&str], drops: &[&str]) -> Vec<String> {
+    let Some(uri) = uri_or_skip() else {
+        return Vec::new();
+    };
+    let admin = Client::connect(&uri);
+    drops
+        .iter()
+        .map(|drop| {
+            let schema = unique("r");
+            admin.run(&format!(
+                "CREATE SCHEMA {schema}; CREATE TABLE {schema}.kept (a int PRIMARY KEY); \
+                 CREATE TABLE {schema}.gone (id int PRIMARY KEY, note text CHECK (note <> '')); \
+                 CREATE INDEX gone_index ON {schema}.gone (lower(note)) WHERE id > 5; \
+                 CREATE POLICY gone_policy ON {schema}.gone USING (id > 0); \
+                 CREATE VIEW {schema}.gone_view AS SELECT note FROM {schema}.gone; \
+                 CREATE TABLE {schema}.gone_parent (d int) PARTITION BY RANGE (d); \
+                 CREATE TABLE {schema}.gone_part PARTITION OF {schema}.gone_parent \
+                     FOR VALUES FROM (0) TO (10); \
+                 CREATE TABLE {schema}.kept_parent (d int) PARTITION BY RANGE (d);"
+            ));
+            let mut command = vec![arguments[0]];
+            if arguments[0] == "partition" || arguments[0] == "snapshot" {
+                command.push(arguments[1]);
+            }
+            command.push(&uri);
+            let rest = &arguments[command.len() - 1..];
+            command.extend(rest.iter().map(|word| {
+                if *word == "SCHEMA" {
+                    schema.as_str()
+                } else {
+                    *word
+                }
+            }));
+            let report = report_during(&admin, &drop.replace("SCHEMA", &schema), &command);
+            admin.run(&format!("DROP SCHEMA {schema} CASCADE"));
+            report
+        })
+        .collect()
+}
+
+const DROP_TABLE: &str = "DROP TABLE SCHEMA.gone CASCADE";
+const DROP_VIEW: &str = "DROP VIEW SCHEMA.gone_view";
+const DROP_PARENT: &str = "DROP TABLE SCHEMA.gone_parent";
+
+#[test]
+fn the_ddl_script_survives_a_drop_that_postgresql_raises_an_error_for() {
+    let drops = [DROP_TABLE, DROP_VIEW, DROP_PARENT];
+    let gone = ["gone_index", "gone_view", "gone_parent"];
+    let reports = reports_during_drops(&["ddl", "--schema", "SCHEMA"], &drops);
+    for (report, gone) in reports.iter().zip(gone) {
+        assert!(report.contains("kept"), "{report}");
+        assert!(!report.contains(gone), "{gone}: {report}");
+    }
+}
+
+#[test]
+fn the_other_reports_survive_a_drop_that_postgresql_raises_an_error_for() {
+    for (arguments, drop) in [
+        (&["docs", "--schema", "SCHEMA"][..], DROP_TABLE),
+        (&["snapshot", "capture", "--schema", "SCHEMA"], DROP_TABLE),
+        (&["snapshot", "capture", "--schema", "SCHEMA"], DROP_VIEW),
+        (&["partition", "status", "--schema", "SCHEMA"], DROP_PARENT),
+        (
+            &[
+                "diff",
+                "--source-schema",
+                "public",
+                "--target-schema",
+                "SCHEMA",
+            ],
+            DROP_TABLE,
+        ),
+    ] {
+        let gone = match drop {
+            DROP_TABLE => "gone_index",
+            DROP_VIEW => "gone_view",
+            _ => "gone_parent",
+        };
+        for report in reports_during_drops(arguments, &[drop]) {
+            assert!(report.contains("kept"), "{arguments:?}: {report}");
+            assert!(!report.contains(gone), "{arguments:?}: {report}");
+        }
+    }
+}
+
+#[test]
+fn damage_to_the_catalogue_is_reported_and_not_read_past() {
+    let Some(uri) = uri_or_skip() else { return };
+    in_scratch_database(&uri, |client, scratch| {
+        client.run(
+            "CREATE TABLE lost (a int); CREATE VIEW broken AS SELECT a FROM lost; \
+             SET allow_system_table_mods = on; DELETE FROM pg_class WHERE relname = 'lost'",
+        );
+        let output = start(&["ddl", scratch, "--schema", "public"])
+            .wait_with_output()
+            .expect("ignatius ends");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(7), "{error}");
+        assert!(
+            error.contains("could not open relation with OID"),
+            "{error}"
+        );
     });
 }

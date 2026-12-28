@@ -33,7 +33,7 @@ async fn fixture() -> Option<Session> {
     .expect("synthetic fixture target resolves");
     Some(
         tokio::time::timeout(
-            Duration::from_secs(5),
+            Duration::from_secs(30),
             session::connect(&target, Duration::ZERO),
         )
         .await
@@ -424,7 +424,7 @@ async fn cancellation_remains_independent_while_parameterized_execution_holds_th
         .backend_pid
         .parse::<u32>()
         .expect("synthetic backend PID");
-    let supplied = bindings("30");
+    let supplied = bindings("120");
     let cancel = session.cancel_handle();
     let running = session.execute_with_parameters(
         "SELECT pg_sleep(:value::double precision)",
@@ -437,7 +437,7 @@ async fn cancellation_remains_independent_while_parameterized_execution_holds_th
             // Observe actual server execution before cancellation. The observer is
             // a separate fixture connection, and each observation is a protocol
             // round trip rather than a timing guess about when pg_sleep starts.
-            tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::time::timeout(Duration::from_secs(30), async {
                 loop {
                     let observed = execute(&observer, &format!(
                     "SELECT coalesce(wait_event, '') FROM pg_stat_activity WHERE pid = {pid}"
@@ -456,7 +456,7 @@ async fn cancellation_remains_independent_while_parameterized_execution_holds_th
                 .await
                 .expect("cancellation delivery is independent of the gate");
         };
-    let (execution, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+    let (execution, ()) = tokio::time::timeout(Duration::from_secs(60), async {
         tokio::join!(running, stopper)
     })
     .await

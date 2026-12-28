@@ -452,35 +452,44 @@ fn every_pointer_to_the_rule_arrives() {
         "docs/operations/verification.md",
         "docs/product/feature-train.md",
     ] {
-        let text = read(file);
-        let mut arrived = 0;
-        for link in text
-            .split("](")
-            .skip(1)
-            .filter_map(|rest| rest.split(')').next())
-        {
-            let Some((path, wanted)) = link.split_once('#') else {
-                continue;
-            };
-            if !wanted.starts_with("quality-assurance") {
-                continue;
-            }
-            let target = if path.is_empty() {
-                PathBuf::from(file)
-            } else {
-                Path::new(file).parent().expect("a directory").join(path)
-            };
-            let page = read(&target);
-            assert!(
-                headings(&page)
-                    .iter()
-                    .any(|heading| anchor(heading) == wanted),
-                "{file} points to {link}"
-            );
-            arrived += 1;
-        }
-        assert!(arrived > 0, "{file} does not lead to the rule");
+        assert!(
+            leads_to(file, "quality-assurance"),
+            "{file} does not lead to the rule"
+        );
     }
+}
+
+/// Whether a file has a link to a heading that starts like this. Each such link has to
+/// arrive: the page is there and has the heading.
+fn leads_to(file: &str, section: &str) -> bool {
+    let text = read(file);
+    let mut arrived = false;
+    for link in text
+        .split("](")
+        .skip(1)
+        .filter_map(|rest| rest.split(')').next())
+    {
+        let Some((path, wanted)) = link.split_once('#') else {
+            continue;
+        };
+        if !wanted.starts_with(section) {
+            continue;
+        }
+        let target = if path.is_empty() {
+            PathBuf::from(file)
+        } else {
+            Path::new(file).parent().expect("a directory").join(path)
+        };
+        let page = read(&target);
+        assert!(
+            headings(&page)
+                .iter()
+                .any(|heading| anchor(heading) == wanted),
+            "{file} points to {link}"
+        );
+        arrived = true;
+    }
+    arrived
 }
 
 /// An amendment names the documents that were brought in line with it. The version
@@ -518,12 +527,31 @@ fn the_constitution_and_the_documents_it_names_agree() {
             .join(" ");
         rule.iter().any(|words| text.contains(words))
     };
-    // 1.5.0: where a dated entry goes.
+    // 1.6.0: The fire, and the way to it.
     for file in files.into_iter().filter(|file| !file.is_empty()) {
+        if file.starts_with("tests/") {
+            assert!(root().join(file).is_file(), "{file} is not there");
+        } else {
+            assert!(leads_to(file, "the-fire"), "{file} does not lead to it");
+        }
+    }
+    // 1.5.0: where a dated entry goes. The documents that its report named keep that.
+    for file in [
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CONTRIBUTING.md",
+        ".github/pull_request_template.md",
+        "docs/status.md",
+        PLAYBOOK,
+        "docs/operations/agent-orchestration.md",
+        VERIFICATION,
+        "docs/product/feature-train.md",
+        "docs/product/acceptance.md",
+        "docs/product/agent-delivery-plan.md",
+    ] {
         assert!(
-            file.starts_with("tests/")
-                || carries(file, &["docs/status/entries/", "#where-a-new-entry-goes"]),
-            "{file} does not carry the amended rule"
+            carries(file, &["docs/status/entries/", "#where-a-new-entry-goes"]),
+            "{file} no longer says where an entry goes"
         );
     }
     // 1.4.0: the documents that its report named keep that rule.

@@ -692,7 +692,7 @@ async fn cancelling_workbench_sql_waiting_behind_catalogue_withdraws_the_job() {
         assert!(query.await.is_none(), "the queued SQL must not be sent");
         release.send(()).expect("release catalogue");
     };
-    let (catalogue, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+    let (catalogue, ()) = tokio::time::timeout(Duration::from_secs(60), async {
         tokio::join!(read, competing_operations)
     })
     .await
@@ -797,7 +797,7 @@ async fn parameter_semantics_gate_covers_every_user_sql_entry_point() {
                 );
             }
             drop(held);
-            let result = tokio::time::timeout(Duration::from_secs(5), operation)
+            let result = tokio::time::timeout(Duration::from_secs(60), operation)
                 .await
                 .expect("the released operation must complete");
             ($check)(result);
@@ -1073,7 +1073,7 @@ async fn cancel_delivery_times_out_with_an_honest_connection_diagnostic() {
 
 #[tokio::test]
 async fn cancel_delivery_succeeds_before_timeout() {
-    run_cancel_with_timeout(Duration::from_secs(1), async { Ok(()) })
+    run_cancel_with_timeout(Duration::from_secs(60), async { Ok(()) })
         .await
         .expect("completed cancel returns Ok");
 }

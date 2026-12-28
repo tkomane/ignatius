@@ -6,6 +6,7 @@ use std::future::Future;
 use tokio_postgres::{Client, Row};
 
 use crate::fleet::{Health, Issue, MAX_EXTENSIONS, Observation, SETTINGS, Setting, TlsObservation};
+use crate::postgres::dropped::{MAX_READS, is_missing_object};
 use crate::postgres::error::from_query_error;
 use crate::postgres::session::SessionInfo;
 use crate::postgres::tls::TlsState;
@@ -53,11 +54,34 @@ pub(super) async fn inspect(
     if !info.read_only {
         return Err(Issue::ReadOnlyUnconfirmed);
     }
+    // One section can fail while the others stand, so this does by hand what
+    // `read_past_drops` does for a report that fails as a whole.
+    let mut last = None;
+    for _ in 1..MAX_READS {
+        let mut missing = None;
+        let observation = inspect_once(client, info, sslmode, schema, &mut missing).await;
+        if missing.is_none() || missing == last {
+            return observation;
+        }
+        last = missing;
+    }
+    inspect_once(client, info, sslmode, schema, &mut None).await
+}
+
+/// Inspects in one transaction. `missing` receives the error of an object that was
+/// dropped meanwhile.
+async fn inspect_once(
+    client: &Client,
+    info: &SessionInfo,
+    sslmode: &'static str,
+    schema: Option<&str>,
+    missing: &mut Option<String>,
+) -> Result<Observation, Issue> {
     client
         .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .await
         .map_err(issue)?;
-    let result = inspect_transaction(client, &info.tls, sslmode, schema).await;
+    let result = inspect_transaction(client, &info.tls, sslmode, schema, missing).await;
     let rollback = client.batch_execute("ROLLBACK").await.map_err(issue);
     result.and_then(|observation| rollback.map(|()| observation))
 }
@@ -67,6 +91,7 @@ async fn inspect_transaction(
     tls: &TlsState,
     sslmode: &'static str,
     schema: Option<&str>,
+    missing: &mut Option<String>,
 ) -> Result<Observation, Issue> {
     let row = client.query_one(HEALTH_SQL, &[]).await.map_err(issue)?;
     let health = Health {
@@ -95,7 +120,7 @@ async fn inspect_transaction(
 
     Ok(Observation {
         health,
-        schema: section(client, capture_schema(client, schema)).await,
+        schema: section(client, capture_schema(client, schema, missing)).await,
         extensions: section(client, capture_extensions(client)).await,
         settings: section(client, capture_settings(client)).await,
     })
@@ -119,7 +144,11 @@ async fn section<T>(
     result.and_then(|value| cleanup.map(|()| value))
 }
 
-async fn capture_schema(client: &Client, schema: Option<&str>) -> Result<SchemaSnapshot, Issue> {
+async fn capture_schema(
+    client: &Client,
+    schema: Option<&str>,
+    missing: &mut Option<String>,
+) -> Result<SchemaSnapshot, Issue> {
     if let Some(name) = schema {
         let row = client
             .query_one(SCHEMA_EXISTS_SQL, &[&name])
@@ -131,7 +160,12 @@ async fn capture_schema(client: &Client, schema: Option<&str>) -> Result<SchemaS
     }
     crate::postgres::snapshot::capture_bounded_schema_snapshot(client, schema)
         .await
-        .map_err(|error| Issue::from_diagnostic(&error))
+        .map_err(|error| {
+            if is_missing_object(&error) {
+                *missing = Some(error.headline.clone());
+            }
+            Issue::from_diagnostic(&error)
+        })
 }
 
 async fn capture_extensions(client: &Client) -> Result<BTreeMap<String, String>, Issue> {

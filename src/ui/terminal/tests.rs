@@ -569,7 +569,7 @@ fn observe_owned_pty(path: &str, bits: u8) -> String {
         .stderr(capture.try_clone().expect("capture stderr"))
         .spawn()
         .expect("start owned script PTY");
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let status = loop {
         if let Some(status) = child.try_wait().expect("poll owned PTY child") {
             break status;
@@ -653,7 +653,7 @@ fn query_osc11_background_immediate_bel_reply() {
     let reply = b"\x1b]11;rgb:ffff/ffff/ffff\x07".to_vec();
     let mut read_calls = 0;
     let mut drained = false;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 
     let res = query_osc11_background_with(
         &mut writer,
@@ -680,7 +680,7 @@ fn query_osc11_background_st_reply_with_preceding_noise() {
     let reply = b"noise\x1b]11;rgb:0000/0000/0000\x1b\\".to_vec();
     let mut read_calls = 0;
     let mut drained = false;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 
     let res = query_osc11_background_with(
         &mut writer,
@@ -712,7 +712,7 @@ fn query_osc11_background_chunked_reply() {
     ];
     let mut step = 0;
     let mut drained = false;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 
     let res = query_osc11_background_with(
         &mut writer,

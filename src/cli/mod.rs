@@ -2564,6 +2564,7 @@ fn diagram_command(
 ) -> Result<ExitCode, Diagnostic> {
     use crate::diagram::{DiagramFormat, DiagramHopDepth};
 
+    ensure_output_writable(args.output.as_deref(), args.force)?;
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
@@ -2672,6 +2673,7 @@ fn ddl_command(
         ),
     };
 
+    ensure_output_writable(args.output.as_deref(), args.force)?;
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(target_raw, &args.connection, &loaded.config)?;
@@ -2731,6 +2733,7 @@ fn run_activity(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
+    ensure_output_writable(args.output.as_deref(), args.force)?;
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
@@ -2794,6 +2797,7 @@ fn run_audit(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
+    ensure_output_writable(args.output.as_deref(), args.force)?;
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
@@ -2855,6 +2859,7 @@ fn run_diff(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
+    ensure_output_writable(args.output.as_deref(), args.force)?;
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
@@ -3454,7 +3459,7 @@ fn run_export(
     let target = authenticate_target(target, &loaded.config)?;
 
     if let Some(destination) = &args.output {
-        Export::check_destination(destination, args.force)?;
+        Export::check_writable(destination, args.force)?;
     }
 
     let delimiter = delimiter.unwrap_or(match format {
@@ -3497,7 +3502,8 @@ fn run_export(
                     .write_all(chunk)
                     .map_err(|error| active.write_failure(&error))
             });
-            copy_until_answered(&session, err, read_only, copy).await
+            let cancellation = crate::postgres::session::StatementCancellation::new();
+            copy_until_answered(&session, err, read_only, &cancellation, copy).await
         });
         let bytes = match copied {
             Ok(bytes) => bytes,
@@ -3533,9 +3539,11 @@ fn run_export(
     } else {
         runtime()?.block_on(async {
             let session = connect.await.value?;
-            let copy = session.execute_export(&options);
-            let bytes = copy_until_answered(&session, err, read_only, copy).await?;
-            print_until_ctrl_c(out, &bytes).await
+            let cancellation = crate::postgres::session::StatementCancellation::new();
+            let mut printed = PrintedExport::new(out, &cancellation);
+            let copy = session.execute_export_to(&options, |chunk| printed.take(chunk));
+            let copied = copy_until_answered(&session, err, read_only, &cancellation, copy).await;
+            printed.finish(copied.map(drop))
         })?;
     }
 
@@ -3991,141 +3999,42 @@ fn run_restore_drill(
         return Ok(ExitCode::Success);
     }
 
-    let started = std::time::Instant::now();
-    let runtime = runtime()?;
     // The scratch database is the user's own work: creating and dropping it can
     // wait for a checkpoint, and measuring it takes longer the larger it is.
     let timeout = configured_statement_timeout(&loaded.config);
-    let (source_relations, server, endpoint) = runtime.block_on(async {
-        let session = crate::postgres::session::connect_reported(&target, timeout)
-            .await
-            .value?;
-        if session.drill_database_exists(&scratch).await? {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!("scratch database {scratch} already exists"),
-                "preparing the restore drill",
-            )
-            .likely_cause("a previous drill used the same name, or the name was chosen explicitly")
-            .next_action("pass --scratch-database with a new name or drop the existing database"));
-        }
-        if !session.drill_can_create_database().await? {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!("role {} cannot create a database", target.user),
-                "preparing the restore drill",
-            )
-            .likely_cause("restore drills create and drop a scratch database on the source server")
-            .next_action("grant CREATEDB to this role or run the drill as a role that has it"));
-        }
-        let count = session.drill_user_relation_count().await?;
-        session.drill_create_database(&scratch).await?;
-        Ok((
-            count,
-            crate::transfer::client_tool::major_version(&session.info().server_version),
-            session.connected_endpoint().clone(),
-        ))
-    })?;
-    // Of several hosts, only the one that was just used has the scratch database.
-    let target = target.for_endpoint(&endpoint);
-    let unknown_setting = server
-        .is_some_and(|server| crate::transfer::client_tool::sends_unknown_setting(tool, server));
-    let command = crate::transfer::build_pg_restore_command(
-        &crate::transfer::RestoreOptions {
-            database: scratch.clone(),
-            connection: crate::transfer::ToolConnection::for_target(&target)?,
-            input_path: args.backup.display().to_string(),
-            // It would stop at the setting. Then the count of errors decides.
-            exit_on_error: !unknown_setting,
-            ..crate::transfer::RestoreOptions::default()
-        },
-        crate::transfer::client_tool::tool_password(&target),
-        false,
-    );
-
-    let mut report = crate::drill::DrillReport {
-        source_database: target.database.clone(),
-        scratch_database: scratch.clone(),
-        archive: request.archive_path.clone(),
-        archive_format: format.label().to_owned(),
+    let drill = Drill {
+        args,
+        target,
+        timeout,
+        tool,
+        request,
         toc_entries: summary.entries,
-        outcome: crate::drill::DrillOutcome::Passed,
-        duration_ms: 0,
-        source_relations: Some(source_relations),
-        restored_relations: None,
-        restored_bytes: None,
-        scratch_kept: true,
-        failure: None,
     };
-
-    let restore_failure = run_drill_restore(&command, unknown_setting);
-    if let Some(reason) = restore_failure {
-        report.outcome = crate::drill::DrillOutcome::Failed;
-        report.failure = Some(reason);
-    } else {
-        let scratch_target = target.for_database(&scratch);
-        let verified = runtime.block_on(async {
-            let session = crate::postgres::session::connect_reported(&scratch_target, timeout)
-                .await
-                .value?;
-            let count = session.drill_user_relation_count().await?;
-            let bytes = session.drill_database_size().await?;
-            Ok::<(u64, u64), Diagnostic>((count, bytes))
-        });
-        match verified {
-            Ok((restored, bytes)) => {
-                report.restored_relations = Some(restored);
-                report.restored_bytes = Some(bytes);
-                if restored != source_relations {
-                    report.outcome = crate::drill::DrillOutcome::Failed;
-                    report.failure = Some(format!(
-                        "relation count mismatch: {source_relations} in the source, {restored} restored"
-                    ));
+    let (report, export) = runtime()?.block_on(async {
+        // From here on, Ctrl+C must not leave the scratch database behind.
+        let mut stop = interrupts()?;
+        // Reserved first, so that a bad path is not found after a long restore.
+        let export = args
+            .output
+            .as_deref()
+            .map(|destination| crate::query::export::Export::create(destination, args.force))
+            .transpose()?;
+        match drill.run(&mut stop, err).await {
+            Ok(report) => Ok((report, export)),
+            Err(diagnostic) => {
+                if let Some(export) = export {
+                    let _ = export.discard_empty();
                 }
-            }
-            Err(error) => {
-                report.outcome = crate::drill::DrillOutcome::Failed;
-                report.failure = Some(crate::drill::bounded(
-                    &error.to_string(),
-                    crate::drill::MAX_FAILURE_CHARS,
-                ));
+                Err(diagnostic)
             }
         }
-    }
-
-    if crate::drill::should_drop(report.outcome, args.keep, args.drop_on_failure) {
-        let drop_result = runtime.block_on(async {
-            let session = crate::postgres::session::connect_reported(&target, timeout)
-                .await
-                .value?;
-            session.drill_drop_database(&scratch).await
-        });
-        match drop_result {
-            Ok(()) => report.scratch_kept = false,
-            Err(error) => {
-                report.outcome = crate::drill::DrillOutcome::Failed;
-                report.scratch_kept = true;
-                let reason = crate::drill::bounded(
-                    &format!("{error}; the scratch database was left in place"),
-                    crate::drill::MAX_FAILURE_CHARS,
-                );
-                report.failure = Some(match report.failure.take() {
-                    Some(existing) => format!("{existing}; {reason}"),
-                    None => reason,
-                });
-            }
-        }
-    } else {
-        report.scratch_kept = true;
-    }
-    report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    })?;
 
     let rendered = match args.format {
         CliActivityFormat::Json => report.render_json(),
         CliActivityFormat::Table => report.render_table(),
     };
-    if let Some(destination) = &args.output {
-        let mut export = crate::query::export::Export::create(destination, args.force)?;
+    if let Some(mut export) = export {
         export
             .writer()
             .write_all(rendered.as_bytes())
@@ -4161,10 +4070,378 @@ fn run_restore_drill(
     })
 }
 
-/// Runs `pg_restore` with bounded, redacted diagnostics.
+/// One restore drill whose inputs were checked.
+struct Drill<'a> {
+    args: &'a RestoreDrillArgs,
+    target: crate::connection::ConnectionTarget,
+    timeout: std::time::Duration,
+    /// The major version of `pg_restore`.
+    tool: u32,
+    request: crate::drill::DrillRequest,
+    toc_entries: usize,
+}
+
+/// The database that this drill created, on the server that it created it on.
+struct ScratchDatabase {
+    target: crate::connection::ConnectionTarget,
+    name: String,
+    /// The name alone does not prove that a database is this one.
+    oid: u32,
+}
+
+impl Drill<'_> {
+    /// Creates the scratch database, restores into it, compares and cleans up.
+    ///
+    /// A `stop` at any point ends the drill. The scratch database is then dropped
+    /// too, unless `--keep` was given.
+    async fn run(
+        &self,
+        stop: &mut Interrupts,
+        err: &mut impl Write,
+    ) -> Result<crate::drill::DrillReport, Diagnostic> {
+        let started = std::time::Instant::now();
+        let (session, source_relations) = tokio::select! {
+            biased;
+            _ = stop.recv() => {
+                return Err(drill_stopped("the restore drill was stopped before it changed anything"));
+            }
+            prepared = self.prepare() => prepared?,
+        };
+        let scratch = self.create(&session, err).await?;
+        let unknown_setting =
+            crate::transfer::client_tool::major_version(&session.info().server_version)
+                .is_some_and(|server| {
+                    crate::transfer::client_tool::sends_unknown_setting(self.tool, server)
+                });
+        drop(session);
+
+        let work = async {
+            let report = self
+                .restore_and_compare(&scratch, source_relations, unknown_setting)
+                .await;
+            if !report.passed() {
+                // Ctrl+C on a terminal also reaches pg_restore, whose end can be
+                // seen here first.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            report
+        };
+        // Dropping the work ends pg_restore, and the drop below ends its session.
+        let finished = tokio::select! {
+            biased;
+            _ = stop.recv() => None,
+            report = work => Some(report),
+        };
+        let Some(mut report) = finished else {
+            return Err(self.clean_up_after_stop(&scratch, err).await);
+        };
+
+        if crate::drill::should_drop(report.outcome, self.args.keep, self.args.drop_on_failure) {
+            use crate::postgres::drill::ScratchDrop;
+
+            let name = &scratch.name;
+            let trouble = match self.drop_scratch(&scratch, false, err).await {
+                Ok(ScratchDrop::Dropped | ScratchDrop::Gone { name_reused: false }) => {
+                    report.scratch_kept = false;
+                    None
+                }
+                Ok(ScratchDrop::Gone { name_reused: true }) => {
+                    report.scratch_kept = false;
+                    Some(format!(
+                        "another session dropped the scratch database, and another database has \
+                         the name {name} now, which was left alone"
+                    ))
+                }
+                Ok(ScratchDrop::Renamed(to)) => Some(format!(
+                    "another session renamed the scratch database to {to}, so it was not dropped"
+                )),
+                Err(error) => Some(format!("{error}; the scratch database was left in place")),
+            };
+            if let Some(trouble) = trouble {
+                report.outcome = crate::drill::DrillOutcome::Failed;
+                let reason = crate::drill::bounded(&trouble, crate::drill::MAX_FAILURE_CHARS);
+                report.failure = Some(match report.failure.take() {
+                    Some(existing) => format!("{existing}; {reason}"),
+                    None => reason,
+                });
+            }
+        }
+        report.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        Ok(report)
+    }
+
+    async fn connect(
+        &self,
+        target: &crate::connection::ConnectionTarget,
+    ) -> Result<crate::postgres::Session, Diagnostic> {
+        crate::postgres::session::connect_reported(target, self.timeout)
+            .await
+            .value
+    }
+
+    /// Checks that the drill can run, and counts what the source holds.
+    async fn prepare(&self) -> Result<(crate::postgres::Session, u64), Diagnostic> {
+        let scratch = &self.request.scratch_database;
+        let session = self.connect(&self.target).await?;
+        if session.drill_database_exists(scratch).await? {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("scratch database {scratch} already exists"),
+                "preparing the restore drill",
+            )
+            .likely_cause("a previous drill used the same name, or the name was chosen explicitly")
+            .next_action("pass --scratch-database with a new name or drop the existing database"));
+        }
+        if !session.drill_can_create_database().await? {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("role {} cannot create a database", self.target.user),
+                "preparing the restore drill",
+            )
+            .likely_cause("restore drills create and drop a scratch database on the source server")
+            .next_action("grant CREATEDB to this role or run the drill as a role that has it"));
+        }
+        let count = session.drill_user_relation_count().await?;
+        Ok((session, count))
+    }
+
+    /// Creates the scratch database. Only a creation that PostgreSQL confirmed
+    /// gives this drill the right to drop it.
+    async fn create(
+        &self,
+        session: &crate::postgres::Session,
+        err: &mut impl Write,
+    ) -> Result<ScratchDatabase, Diagnostic> {
+        let name = &self.request.scratch_database;
+        let cancellation = crate::postgres::session::StatementCancellation::new();
+        let create = session.run_cancellable(&cancellation, session.drill_create_database(name));
+        cancel_on_ctrl_c(err, &cancellation, "the server", create)
+            .await
+            .map_err(|error| match error.kind {
+                DiagnosticKind::Cancelled if cancellation.is_cancelled() => drill_stopped(
+                    "the restore drill was stopped before its scratch database existed",
+                ),
+                DiagnosticKind::Connection => error.next_action(format!(
+                    "PostgreSQL did not confirm that it created the scratch database, so look for \
+                     {} and drop it if it is there",
+                    crate::query::identifiers::quote_identifier(name)
+                )),
+                _ => error,
+            })?;
+        let left = |cause: String| {
+            Diagnostic::new(
+                DiagnosticKind::Connection,
+                format!("the scratch database {name} was created, but could not be used"),
+                "running the restore drill",
+            )
+            .likely_cause(cause)
+            .next_action(drop_by_hand(name))
+        };
+        let oid = session
+            .drill_database_oid(name)
+            .await
+            .map_err(|error| left(error.headline))?
+            .ok_or_else(|| left("another session dropped or renamed it".to_owned()))?;
+        Ok(ScratchDatabase {
+            // Of several hosts, only the one that was just used has it.
+            target: self.target.for_endpoint(session.connected_endpoint()),
+            name: name.clone(),
+            oid,
+        })
+    }
+
+    async fn restore_and_compare(
+        &self,
+        scratch: &ScratchDatabase,
+        source_relations: u64,
+        unknown_setting: bool,
+    ) -> crate::drill::DrillReport {
+        let mut report = crate::drill::DrillReport {
+            source_database: self.target.database.clone(),
+            scratch_database: scratch.name.clone(),
+            archive: self.request.archive_path.clone(),
+            archive_format: self.request.format.label().to_owned(),
+            toc_entries: self.toc_entries,
+            outcome: crate::drill::DrillOutcome::Failed,
+            duration_ms: 0,
+            source_relations: Some(source_relations),
+            restored_relations: None,
+            restored_bytes: None,
+            scratch_kept: true,
+            failure: None,
+        };
+        report.failure = self.restore(scratch, unknown_setting).await;
+        if report.failure.is_some() {
+            return report;
+        }
+        let measured = async {
+            let session = self
+                .connect(&scratch.target.for_database(&scratch.name))
+                .await?;
+            let count = session.drill_user_relation_count().await?;
+            let bytes = session.drill_database_size().await?;
+            Ok::<(u64, u64), Diagnostic>((count, bytes))
+        };
+        match measured.await {
+            Ok((restored, bytes)) => {
+                report.restored_relations = Some(restored);
+                report.restored_bytes = Some(bytes);
+                if restored == source_relations {
+                    report.outcome = crate::drill::DrillOutcome::Passed;
+                } else {
+                    report.failure = Some(format!(
+                        "relation count mismatch: {source_relations} in the source, {restored} restored"
+                    ));
+                }
+            }
+            Err(error) => {
+                report.failure = Some(crate::drill::bounded(
+                    &error.to_string(),
+                    crate::drill::MAX_FAILURE_CHARS,
+                ));
+            }
+        }
+        report
+    }
+
+    /// Runs `pg_restore` into the scratch database. Returns why it failed.
+    async fn restore(&self, scratch: &ScratchDatabase, unknown_setting: bool) -> Option<String> {
+        let connection = match crate::transfer::ToolConnection::for_target(&scratch.target) {
+            Ok(connection) => connection,
+            Err(error) => {
+                return Some(crate::drill::bounded(
+                    &error.to_string(),
+                    crate::drill::MAX_FAILURE_CHARS,
+                ));
+            }
+        };
+        let command = crate::transfer::build_pg_restore_command(
+            &crate::transfer::RestoreOptions {
+                database: scratch.name.clone(),
+                connection,
+                input_path: self.request.archive_path.clone(),
+                // It would stop at the setting. Then the count of errors decides.
+                exit_on_error: !unknown_setting,
+                ..crate::transfer::RestoreOptions::default()
+            },
+            crate::transfer::client_tool::tool_password(&scratch.target),
+            false,
+        );
+        run_drill_restore(&command, unknown_setting).await
+    }
+
+    /// Drops the scratch database. Ctrl+C can end the wait for that, but one that
+    /// was pressed when the drill was not `stopped` yet first says so.
+    async fn drop_scratch(
+        &self,
+        scratch: &ScratchDatabase,
+        stopped: bool,
+        err: &mut impl Write,
+    ) -> Result<crate::postgres::drill::ScratchDrop, Diagnostic> {
+        let mut again = interrupts()?;
+        let mut announced = stopped;
+        let mut dropping = std::pin::pin!(async {
+            let session = self.connect(&scratch.target).await?;
+            session
+                .drill_drop_database(&scratch.name, scratch.oid)
+                .await
+        });
+        loop {
+            tokio::select! {
+                biased;
+                dropped = &mut dropping => return dropped,
+                _ = again.recv() => {
+                    if announced {
+                        return Err(Diagnostic::new(
+                            DiagnosticKind::Connection,
+                            "PostgreSQL did not confirm that it dropped the scratch database",
+                            "dropping the restore drill scratch database",
+                        ));
+                    }
+                    announced = true;
+                    say_dropping(&scratch.name, err);
+                }
+            }
+        }
+    }
+
+    /// Cleans up after Ctrl+C, and says what is left on the server.
+    async fn clean_up_after_stop(
+        &self,
+        scratch: &ScratchDatabase,
+        err: &mut impl Write,
+    ) -> Diagnostic {
+        use crate::postgres::drill::ScratchDrop;
+
+        let name = &scratch.name;
+        if self.args.keep {
+            return drill_stopped(format!(
+                "the restore drill was stopped. With --keep it did not drop its scratch database \
+                 {name}, which may hold only a part of the archive"
+            ))
+            .next_action(format!(
+                "look at the database first, and {}",
+                drop_by_hand(name)
+            ));
+        }
+        say_dropping(name, err);
+        match self.drop_scratch(scratch, true, err).await {
+            Ok(ScratchDrop::Dropped) => drill_stopped(format!(
+                "the restore drill was stopped, and its scratch database {name} was dropped"
+            )),
+            Ok(ScratchDrop::Gone { name_reused: false }) => drill_stopped(format!(
+                "the restore drill was stopped, and another session had removed its scratch \
+                 database {name} already"
+            )),
+            Ok(ScratchDrop::Gone { name_reused: true }) => drill_stopped(format!(
+                "the restore drill was stopped. Another session had removed its scratch database, \
+                 and another database has the name {name} now, which was left alone"
+            )),
+            Ok(ScratchDrop::Renamed(to)) => drill_stopped(format!(
+                "the restore drill was stopped, but another session renamed its scratch database \
+                 {name} to {to}, so it is still there"
+            ))
+            .next_action(drop_by_hand(&to)),
+            Err(error) => Diagnostic::new(
+                error.kind,
+                format!(
+                    "the restore drill was stopped, but its scratch database {name} may still be there"
+                ),
+                "dropping the restore drill scratch database",
+            )
+            .likely_cause(error.headline)
+            .next_action(drop_by_hand(name)),
+        }
+    }
+}
+
+fn drill_stopped(headline: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticKind::Cancelled,
+        headline,
+        "running the restore drill",
+    )
+    .likely_cause("Ctrl+C was pressed")
+}
+
+fn say_dropping(name: &str, err: &mut impl Write) {
+    let _ = writeln!(
+        err,
+        "Dropping the scratch database {name}. Press Ctrl+C again to stop waiting for PostgreSQL."
+    );
+}
+
+fn drop_by_hand(name: &str) -> String {
+    format!(
+        "drop it with DROP DATABASE {} when you no longer need it",
+        crate::query::identifiers::quote_identifier(name)
+    )
+}
+
+/// Runs `pg_restore` with bounded, redacted diagnostics. It ends with this future.
 ///
 /// `unknown_setting` says that one statement of it is known to fail on this server.
-fn run_drill_restore(
+async fn run_drill_restore(
     (cmd, cmd_args, env): &client_tools::ToolCommand,
     unknown_setting: bool,
 ) -> Option<String> {
@@ -4173,7 +4450,11 @@ fn run_drill_restore(
     let mut process = std::process::Command::new(cmd);
     process.args(cmd_args).stdin(std::process::Stdio::null());
     client_tools::set_environment(&mut process, env);
-    let output = match process.output() {
+    let output = tokio::process::Command::from(process)
+        .kill_on_drop(true)
+        .output()
+        .await;
+    let output = match output {
         Ok(output) => output,
         Err(error) => {
             return Some(crate::drill::bounded(
@@ -4380,12 +4661,12 @@ async fn copy_until_answered<T>(
     session: &crate::postgres::Session,
     err: &mut impl Write,
     read_only: bool,
+    cancellation: &crate::postgres::session::StatementCancellation,
     copy: impl Future<Output = Result<T, Diagnostic>>,
 ) -> Result<T, Diagnostic> {
-    let cancellation = crate::postgres::session::StatementCancellation::new();
-    cancel_on_ctrl_c(err, &cancellation, "the server", async {
+    cancel_on_ctrl_c(err, cancellation, "the server", async {
         let in_transaction = session
-            .run_cancellable(&cancellation, session.begin_statement(read_only))
+            .run_cancellable(cancellation, session.begin_statement(read_only))
             .await?;
         let copy = async {
             let copied = copy.await?;
@@ -4394,38 +4675,109 @@ async fn copy_until_answered<T>(
             }
             Ok(copied)
         };
-        session.run_cancellable(&cancellation, copy).await
+        session.run_cancellable(cancellation, copy).await
     })
     .await
 }
 
-/// Writes a result of any size to standard output, which Ctrl+C can end.
+/// How much of an export is held back before it is printed.
+const PRINTED_AT_ONCE: usize = 64 * 1024;
+
+/// An export on its way to standard output, printed as it arrives.
 ///
-/// Once a command has listened for Ctrl+C, the key no longer ends the client by
-/// itself, and printing an export can take longer than the query did.
-async fn print_until_ctrl_c(out: &mut impl Write, bytes: &[u8]) -> Result<(), Diagnostic> {
-    let mut stop = interrupts()?;
-    for chunk in bytes.chunks(64 * 1024) {
-        let stopped = tokio::select! {
-            biased;
-            _ = stop.recv() => true,
-            () = std::future::ready(()) => false,
-        };
-        if stopped {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Cancelled,
-                "only part of the result was written to standard output",
-                "writing output",
-            )
-            .next_action("use --output to keep a result of this size in a file"));
-        }
-        match out.write_all(chunk) {
-            // The reader, such as `head`, has all it wanted.
-            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => return Ok(()),
-            written => written.map_err(io_diagnostic)?,
+/// The end of it is held back until PostgreSQL has confirmed the whole, so a
+/// result that is smaller than [`PRINTED_AT_ONCE`] is printed whole or not at all.
+struct PrintedExport<'a, W> {
+    out: &'a mut W,
+    cancellation: &'a crate::postgres::session::StatementCancellation,
+    held: Vec<u8>,
+    /// Whether some of it is on standard output already.
+    begun: bool,
+    /// Whether something was left out because of Ctrl+C.
+    cut: bool,
+    /// Whether the reader, such as `head`, has all it wanted.
+    reader_left: bool,
+}
+
+impl<'a, W: Write> PrintedExport<'a, W> {
+    const fn new(
+        out: &'a mut W,
+        cancellation: &'a crate::postgres::session::StatementCancellation,
+    ) -> Self {
+        Self {
+            out,
+            cancellation,
+            held: Vec::new(),
+            begun: false,
+            cut: false,
+            reader_left: false,
         }
     }
-    Ok(())
+
+    fn take(&mut self, chunk: &[u8]) -> Result<(), Diagnostic> {
+        // The rest is still read: a query that also changes data must not be
+        // undone because `head` closed the pipe.
+        if self.reader_left {
+            return Ok(());
+        }
+        // What was on its way when Ctrl+C was pressed is no longer wanted.
+        if self.cancellation.is_cancelled() {
+            self.cut = true;
+            return Ok(());
+        }
+        self.held.extend_from_slice(chunk);
+        if self.held.len() >= PRINTED_AT_ONCE {
+            self.print()?;
+        }
+        Ok(())
+    }
+
+    fn print(&mut self) -> Result<(), Diagnostic> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        self.begun = true;
+        let written = self
+            .out
+            .write_all(&self.held)
+            .and_then(|()| self.out.flush());
+        self.held.clear();
+        match written {
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                self.reader_left = true;
+                Ok(())
+            }
+            written => written.map_err(io_diagnostic),
+        }
+    }
+
+    /// Prints the end of a confirmed export, or says what a failed one left.
+    fn finish(mut self, copied: Result<(), Diagnostic>) -> Result<(), Diagnostic> {
+        const PART: &str = "only part of the result was written to standard output";
+        match copied {
+            Ok(()) if self.cut => Err(Diagnostic::new(
+                DiagnosticKind::Cancelled,
+                if self.begun {
+                    PART
+                } else {
+                    "nothing was written to standard output"
+                },
+                "writing output",
+            )
+            .likely_cause("Ctrl+C was pressed after PostgreSQL had finished the statement")
+            .next_action("use --output to keep a result of this size in a file")),
+            Ok(()) => self.print(),
+            Err(mut diagnostic) => {
+                if self.begun {
+                    let next = diagnostic.next_action.take();
+                    let next = next.map_or_else(String::new, |next| format!(". {next}"));
+                    diagnostic =
+                        diagnostic.next_action(format!("do not use the output: {PART}{next}"));
+                }
+                Err(diagnostic)
+            }
+        }
+    }
 }
 
 /// The cloud identity providers this run understands, from configuration.
@@ -4848,6 +5200,10 @@ fn profile_routine_command(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(
+        args.output.as_deref(),
+        "profiling routine with ignatius profile-routine",
+    )?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -5021,6 +5377,125 @@ pub struct MaintainArgs {
     pub connection: ConnectionOptions,
 }
 
+/// How many notifications `listen` holds for a reader that is slower than the
+/// sender. A payload is under 8000 bytes, so this is at most 80 MB.
+const LISTEN_BACKLOG: usize = 10_000;
+
+/// Where `listen` writes each notification as it arrives.
+struct NotificationSink<'a> {
+    format: CliStreamFormat,
+    file: Option<(&'a Path, std::fs::File)>,
+    written: u64,
+    dropped: u64,
+}
+
+impl<'a> NotificationSink<'a> {
+    fn open(args: &'a ListenArgs) -> Result<Self, Diagnostic> {
+        let file = args.output.as_deref().map(|path| {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true);
+            if args.force {
+                options.create(true).truncate(true);
+            } else {
+                options.create_new(true);
+            }
+            let file = options.open(path).map_err(|error| {
+                Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    format!("could not open {}: {error}", path.display()),
+                    "capturing notification stream with ignatius listen",
+                )
+                .next_action("choose a path in an existing folder that you can write to")
+            })?;
+            Ok::<_, Diagnostic>((path, file))
+        });
+        Ok(Self {
+            format: args.format,
+            file: file.transpose()?,
+            written: 0,
+            dropped: 0,
+        })
+    }
+
+    /// Writes what was taken and shows it at once. `false` means that the reader,
+    /// such as `head`, has all it wanted.
+    fn write(
+        &mut self,
+        taken: crate::ops::TakenNotifications,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> Result<bool, Diagnostic> {
+        if taken.dropped > 0 {
+            self.dropped = self.dropped.saturating_add(taken.dropped);
+            let _ = writeln!(
+                err,
+                "Warning: {} notification(s) were dropped after the first {}, because they \
+                 arrived faster than they were written.",
+                taken.dropped, self.written
+            );
+        }
+        if taken.events.is_empty() {
+            return Ok(true);
+        }
+        let rendered = match self.format {
+            CliStreamFormat::Table if self.written == 0 => {
+                crate::ops::render_notifications_table(&taken.events)
+            }
+            CliStreamFormat::Table => crate::ops::render_notification_rows(&taken.events),
+            CliStreamFormat::Jsonl => crate::ops::render_notifications_jsonl(&taken.events),
+            CliStreamFormat::Plain => {
+                let mut lines = String::new();
+                for event in &taken.events {
+                    lines.push_str(&event.payload);
+                    lines.push('\n');
+                }
+                lines
+            }
+        };
+        let open = self.put(&rendered, out)?;
+        self.written += taken.events.len() as u64;
+        Ok(open)
+    }
+
+    fn put(&mut self, text: &str, out: &mut impl Write) -> Result<bool, Diagnostic> {
+        if let Some((path, file)) = &mut self.file {
+            file.write_all(text.as_bytes()).map_err(|error| {
+                Diagnostic::new(
+                    DiagnosticKind::ExportInterrupted,
+                    format!("could not write to {}: {error}", path.display()),
+                    "capturing notification stream with ignatius listen",
+                )
+                .next_action(format!(
+                    "the file holds the first {} notification(s); what came after them is lost",
+                    self.written
+                ))
+            })?;
+            return Ok(true);
+        }
+        match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
+            written => written.map(|()| true).map_err(io_diagnostic),
+        }
+    }
+
+    /// Says that nothing came, and for a file how much it holds.
+    fn finish(&mut self, out: &mut impl Write, err: &mut impl Write) -> Result<(), Diagnostic> {
+        if self.written == 0 && matches!(self.format, CliStreamFormat::Table) {
+            self.put(crate::ops::NO_NOTIFICATIONS, out)?;
+        }
+        if let Some((path, _)) = &self.file {
+            writeln!(
+                err,
+                "Captured {} notifications to {}",
+                self.written,
+                path.display()
+            )
+            .map_err(io_diagnostic)?;
+        }
+        Ok(())
+    }
+}
+
 fn run_listen(
     args: &ListenArgs,
     paths: &Paths,
@@ -5058,6 +5533,10 @@ fn run_listen(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(
+        args.output.as_deref(),
+        "capturing notification stream with ignatius listen",
+    )?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -5070,10 +5549,14 @@ fn run_listen(
     )?;
     let target = authenticate_target(target, &loaded.config)?;
 
-    let (events, interrupted, answered) = runtime()?.block_on(async {
+    let (mut sink, interrupted, answered) = runtime()?.block_on(async {
         let session =
             crate::postgres::session::connect(&target, std::time::Duration::from_secs(30)).await?;
+        session.keep_notifications(LISTEN_BACKLOG);
         session.listen_channel(channel).await?;
+        // Only now, so that a refused login leaves an earlier file as it was. A
+        // pipe without a reader waits here, where Ctrl+C still ends the client.
+        let mut sink = NotificationSink::open(args)?;
         // From here on, Ctrl+C must not throw away what has arrived.
         let mut ctrl_c = interrupts()?;
         writeln!(
@@ -5083,15 +5566,23 @@ fn run_listen(
         )
         .map_err(io_diagnostic)?;
 
-        let closed = async {
-            while !session.is_closed() {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let mut timeout = std::pin::pin!(tokio::time::sleep(std::time::Duration::from_secs(
+            args.timeout
+        )));
+        let interrupted = loop {
+            if !sink.write(session.take_notifications(), out, err)? {
+                return Ok((sink, false, true));
             }
-        };
-        let interrupted = tokio::select! {
-            () = tokio::time::sleep(std::time::Duration::from_secs(args.timeout)) => false,
-            () = closed => false,
-            _ = ctrl_c.recv() => true,
+            if session.is_closed() {
+                break false;
+            }
+            tokio::select! {
+                // First, so that a busy channel cannot outlast them.
+                biased;
+                _ = ctrl_c.recv() => break true,
+                () = &mut timeout => break false,
+                () = session.notification_arrived() => {}
+            }
         };
 
         // Listening again changes nothing on the server. PostgreSQL sends what
@@ -5104,34 +5595,10 @@ fn run_listen(
             }
             _ = ctrl_c.recv() => false,
         };
-        Ok::<_, Diagnostic>((session.notifications().await, interrupted, answered))
+        sink.write(session.take_notifications(), out, err)?;
+        Ok::<_, Diagnostic>((sink, interrupted, answered))
     })?;
-
-    let rendered = match args.format {
-        CliStreamFormat::Table => crate::ops::render_notifications_table(&events),
-        CliStreamFormat::Jsonl => crate::ops::render_notifications_jsonl(&events),
-        CliStreamFormat::Plain => {
-            let mut buf = String::new();
-            for ev in &events {
-                buf.push_str(&ev.payload);
-                buf.push('\n');
-            }
-            buf
-        }
-    };
-
-    if let Some(ref dest) = args.output {
-        std::fs::write(dest, &rendered).map_err(io_diagnostic)?;
-        writeln!(
-            err,
-            "Captured {} notifications to {}",
-            events.len(),
-            dest.display()
-        )
-        .map_err(io_diagnostic)?;
-    } else {
-        write!(out, "{rendered}").map_err(io_diagnostic)?;
-    }
+    sink.finish(out, err)?;
 
     if !answered {
         return Err(Diagnostic::new(
@@ -5143,6 +5610,18 @@ fn run_listen(
         .next_action(
             "run it again to go on listening; PostgreSQL does not repeat what was sent meanwhile",
         ));
+    }
+    if sink.dropped > 0 {
+        return Err(Diagnostic::new(
+            DiagnosticKind::ExportInterrupted,
+            format!(
+                "{} notification(s) are missing, because they arrived faster than they were written",
+                sink.dropped
+            ),
+            format!("listening on channel \"{channel}\""),
+        )
+        .likely_cause("the program that reads the output is slow, or stopped reading for a while")
+        .next_action("write to a file with --output, and read that"));
     }
     if interrupted {
         writeln!(err, "Stopped by Ctrl+C before the timeout.").map_err(io_diagnostic)?;
@@ -5291,6 +5770,7 @@ fn run_maintain(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(args.output.as_deref(), "executing maintenance command")?;
 
     let relation = match &args.action {
         MaintainAction::Vacuum { table, .. } | MaintainAction::Analyze { table, .. } => {
@@ -5635,6 +6115,7 @@ fn run_profile_queries(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(args.output.as_deref(), "executing profile-queries command")?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -5798,6 +6279,7 @@ fn run_index_advisor(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(args.output.as_deref(), "executing index-advisor command")?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -5927,6 +6409,7 @@ fn run_wal_stats(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(args.output.as_deref(), "executing wal-stats command")?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -6041,6 +6524,7 @@ fn run_pool_stats(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(args.output.as_deref(), "executing pool-stats command")?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -6142,6 +6626,7 @@ fn run_mask_rules(
         .likely_cause("the target output file already exists")
         .next_action("pass --force to overwrite the file"));
     }
+    require_writable_report(args.output.as_deref(), "executing mask-rules command")?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -6844,6 +7329,25 @@ fn run_docs(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
+    if let Some(destination) = args.output.as_deref()
+        && destination.exists()
+        && !args.force
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing to overwrite existing file {}",
+                destination.display()
+            ),
+            "writing schema documentation",
+        )
+        .likely_cause("the output file already exists")
+        .next_action("pass --force to replace it"));
+    }
+    if let Some(destination) = args.output.as_deref() {
+        crate::query::export::check_replaceable(destination)?;
+    }
+    require_writable_report(args.output.as_deref(), "writing schema documentation")?;
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
         resolve_target_and_profile(args.target.as_deref(), &args.connection, &loaded.config)?;
@@ -6877,18 +7381,6 @@ fn run_docs(
         })?,
     };
     if let Some(destination) = args.output.as_ref() {
-        if destination.exists() && !args.force {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "refusing to overwrite existing file {}",
-                    destination.display()
-                ),
-                "writing schema documentation",
-            )
-            .likely_cause("the output file already exists")
-            .next_action("pass --force to replace it"));
-        }
         write_report_atomic(destination, &rendered)?;
         writeln!(
             err,
@@ -8170,7 +8662,9 @@ fn ensure_output_writable(output: Option<&Path>, force: bool) -> Result<(), Diag
         .likely_cause("an export never replaces a file that is already there")
         .next_action("choose another path, or pass --force to replace it"));
     }
-    Ok(())
+    output.map_or(Ok(()), |destination| {
+        crate::query::export::Export::check_writable(destination, force)
+    })
 }
 
 /// How a production refusal goes on after naming `--allow-write`.
@@ -8510,6 +9004,9 @@ pub struct BrowseArgs {
     #[arg(long)]
     pub desc: bool,
     /// Keyset cursor primary-key value(s) to continue from (repeatable or comma-separated).
+    ///
+    /// Of a table with inheritance children, whose rows can share a key, pass every
+    /// value of the printed cursor: the key, tableoid and ctid.
     #[arg(long, value_name = "VALUE", value_delimiter = ',')]
     pub after: Vec<String>,
     /// Step backward from the keyset cursor (`PageDirection::Prev`).
@@ -8588,6 +9085,29 @@ fn parse_browse_table_name(raw: &str) -> Result<(String, String), Diagnostic> {
     }
 }
 
+/// The cursor that `--after` names: a key, or a key with the address of its row.
+fn browse_cursor(mut pk_columns: Vec<String>, after: &[String]) -> crate::crud::KeysetCursor {
+    let mut values = after.to_vec();
+    // A ctid such as `(0,1)` holds the comma that separates values.
+    if values.len() == pk_columns.len() + 3
+        && let [.., block, item] = values.as_slice()
+        && block.starts_with('(')
+        && item.ends_with(')')
+    {
+        let ctid = format!("{block},{item}");
+        values.truncate(values.len() - 2);
+        values.push(ctid);
+    }
+    if values.len() == pk_columns.len() + crate::crud::ROW_ADDRESS.len() {
+        pk_columns.extend(crate::crud::ROW_ADDRESS.map(str::to_owned));
+    }
+    crate::crud::KeysetCursor {
+        pk_columns,
+        pk_values: values.into_iter().map(Some).collect(),
+        sort: None,
+    }
+}
+
 fn run_browse(
     args: &BrowseArgs,
     paths: &Paths,
@@ -8632,11 +9152,7 @@ fn run_browse(
                         .await?;
                     req.columns = probe_res.page.columns;
                     req.pk_columns = probe_res.page.pk_columns.clone();
-                    req.cursor = Some(crate::crud::KeysetCursor {
-                        pk_columns: probe_res.page.pk_columns,
-                        pk_values: args.after.iter().cloned().map(Some).collect(),
-                        sort: None,
-                    });
+                    req.cursor = Some(browse_cursor(probe_res.page.pk_columns, &args.after));
                 }
 
                 session
@@ -8796,7 +9312,11 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
     use std::fmt::Write as _;
 
     let mut out = String::new();
-    let _ = writeln!(out, "EXTENDED EXPLAIN SNAPSHOT: {}", snapshot.label);
+    let _ = writeln!(
+        out,
+        "EXTENDED EXPLAIN SNAPSHOT: {}",
+        crate::query::sanitize_for_display(&snapshot.label)
+    );
     let _ = writeln!(
         out,
         "Mode: {}",
@@ -8896,7 +9416,12 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
     if !snapshot.settings.is_empty() {
         out.push_str("\nNON-DEFAULT PLANNER SETTINGS\n");
         for (k, v) in &snapshot.settings {
-            let _ = writeln!(out, "  {k} = {v}");
+            let _ = writeln!(
+                out,
+                "  {} = {}",
+                crate::query::sanitize_for_display(k),
+                crate::query::sanitize_for_display(v)
+            );
         }
     }
 
@@ -8921,8 +9446,8 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
                 out,
                 "{:<8}  {:<24}  {:<18}  {:>10.2}  {:>10}  {:>10}  {:>10}",
                 node.path,
-                node.node_type,
-                target,
+                crate::query::sanitize_for_display(&node.node_type),
+                crate::query::sanitize_for_display(target),
                 node.total_cost,
                 rows,
                 format_opt_ms(node.actual_total_time_ms),
@@ -8938,7 +9463,11 @@ fn render_plan_snapshot_plain(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
     use std::fmt::Write as _;
 
     let mut out = String::new();
-    let _ = writeln!(out, "label={}", snapshot.label);
+    let _ = writeln!(
+        out,
+        "label={}",
+        crate::query::sanitize_for_display(&snapshot.label)
+    );
     let _ = writeln!(out, "analyzed={}", snapshot.analyzed);
     let _ = writeln!(
         out,
@@ -8979,7 +9508,12 @@ fn render_plan_snapshot_plain(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
         snapshot.wal_records, snapshot.wal_fpi, snapshot.wal_bytes
     );
     for (k, v) in &snapshot.settings {
-        let _ = writeln!(out, "setting: {k}={v}");
+        let _ = writeln!(
+            out,
+            "setting: {}={}",
+            crate::query::sanitize_for_display(k),
+            crate::query::sanitize_for_display(v)
+        );
     }
     for node in &snapshot.nodes {
         let target = node
@@ -8991,8 +9525,8 @@ fn render_plan_snapshot_plain(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
             out,
             "node[{}]: type={} target={} cost={:.2} plan_rows={} actual_rows={} time_ms={} shared_hit={} shared_read={} temp_written={} wal_bytes={}",
             node.path,
-            node.node_type,
-            target,
+            crate::query::sanitize_for_display(&node.node_type),
+            crate::query::sanitize_for_display(target),
             node.total_cost,
             node.plan_rows,
             node.actual_rows
@@ -9066,9 +9600,7 @@ fn run_plan_diff(
         PlanDiffOutput::Single(snapshot) => match args.format {
             CliTelemetryFormat::Table => render_plan_snapshot_table(&snapshot),
             CliTelemetryFormat::Plain => render_plan_snapshot_plain(&snapshot),
-            CliTelemetryFormat::Json => {
-                serde_json::to_string_pretty(&snapshot).unwrap_or_else(|_| "{}".to_owned())
-            }
+            CliTelemetryFormat::Json => snapshot.render_json(),
         },
     };
 
@@ -9590,7 +10122,7 @@ pub struct SnapshotCheckArgs {
     /// Restrict the live capture to a single schema (defaults to baseline filter or all user schemas).
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
-    /// Exit 1 when drift findings reach this severity threshold.
+    /// Exit 1 when drift findings reach this severity threshold, or when a limit left part of a schema out.
     #[arg(long = "fail-on", value_enum, default_value_t = CliDriftFailOn::Breaking)]
     pub fail_on: CliDriftFailOn,
     /// Output representation format: table (default), plain, or json.
@@ -9891,6 +10423,14 @@ fn run_snapshot_check(
         err,
     )?;
 
+    if report.incomplete {
+        writeln!(
+            err,
+            "Schema drift check is incomplete: {}. To compare everything, make a baseline for one schema with `snapshot capture --schema` and check against that.",
+            crate::snapshot::INCOMPLETE_NOTE
+        )
+        .map_err(io_diagnostic)?;
+    }
     let threshold = args.fail_on.into_domain();
     if report.exceeds_threshold(threshold) {
         writeln!(
@@ -9902,6 +10442,10 @@ fn run_snapshot_check(
             threshold.label(),
         )
         .map_err(io_diagnostic)?;
+        return Ok(ExitCode::Findings);
+    }
+    // A guard that did not see everything must not pass.
+    if report.incomplete && !matches!(threshold, crate::snapshot::DriftFailThreshold::Never) {
         return Ok(ExitCode::Findings);
     }
 

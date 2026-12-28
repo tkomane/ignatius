@@ -387,3 +387,85 @@ fn dry_run_changes_nothing_and_invalid_inputs_are_refused() {
     drop_database(&root, &uri, &source);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A source whose restore waits for a minute, in every database but itself.
+#[cfg(unix)]
+fn slow_archive(root: &Path, uri: &str, source: &str) -> (String, PathBuf) {
+    let source_uri = with_database(uri, source);
+    create_database(root, uri, source);
+    let sql = format!(
+        "CREATE FUNCTION public.slow() RETURNS boolean LANGUAGE plpgsql AS
+         $$ BEGIN IF current_database() <> '{source}' THEN PERFORM pg_sleep(60); END IF;
+         RETURN true; END $$;
+         CREATE TABLE public.waits (id int CHECK (public.slow()));
+         INSERT INTO public.waits VALUES (1);"
+    );
+    let output = query(root, &source_uri, &sql);
+    assert_eq!(code(&output), 0, "seed: {}", stderr(&output));
+    let archive = root.join("slow.dump");
+    backup(root, &source_uri, &archive, None);
+    (source_uri, archive)
+}
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_drops_the_scratch_database_and_no_other() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let root = root();
+    let source = unique_name("stop");
+    let (source_uri, archive) = slow_archive(&root, &uri, &source);
+    let bystander = unique_name("bystander");
+    create_database(&root, &uri, &bystander);
+
+    for keep in [false, true] {
+        let scratch = unique_name("stopped");
+        let report = root.join("report");
+        let mut command = binary(&root);
+        command
+            .args(["restore-drill", &source_uri, "--backup"])
+            .arg(&archive)
+            .args(["--scratch-database", &scratch, "--output"])
+            .arg(&report)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if keep {
+            command.arg("--keep");
+        }
+        let child = command.spawn().expect("start the drill");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let sleeping = format!(
+            "SELECT count(*) AS n FROM pg_stat_activity
+             WHERE datname = '{scratch}' AND wait_event = 'PgSleep'"
+        );
+        while query_json(&root, &uri, &sleeping)[0]["rows"][0]["n"].as_str() != Some("1") {
+            assert!(std::time::Instant::now() < deadline, "no restore began");
+        }
+        let stopped = std::process::Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .expect("send SIGINT");
+        assert!(stopped.success());
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 8, "{}", stderr(&output));
+        assert_eq!(stdout(&output), "");
+        assert!(stderr(&output).contains(&scratch), "{}", stderr(&output));
+        assert_eq!(database_exists(&root, &uri, &scratch), keep);
+        assert!(database_exists(&root, &uri, &bystander));
+        assert!(database_exists(&root, &uri, &source));
+        let left = std::fs::read_dir(&root).expect("list");
+        for entry in left {
+            let name = entry.expect("entry").file_name();
+            assert!(!name.to_string_lossy().starts_with("report"), "{name:?}");
+        }
+        if keep {
+            drop_database(&root, &uri, &scratch);
+        }
+    }
+    drop_database(&root, &uri, &bystander);
+    drop_database(&root, &uri, &source);
+    let _ = std::fs::remove_dir_all(&root);
+}
