@@ -1896,7 +1896,7 @@ fn build_column_range_clause(
 
 /// Builds a `WHERE "col" BETWEEN '<min>' AND '<max>'` predicate from up to
 /// `max_values` distinct non-NULL column values (numeric ordering when every
-/// scanned non-NULL value parses as finite `f64`, otherwise lexicographical),
+/// scanned non-NULL value is a number, `Infinity` and `NaN` included, otherwise lexicographical),
 /// bounded by [`MAX_COPY_SQL_BYTES`].
 pub fn build_column_between_clause(
     column: &str,
@@ -1908,8 +1908,8 @@ pub fn build_column_between_clause(
 
 /// Builds a negated `WHERE "col" NOT BETWEEN '<min>' AND '<max>'` predicate from
 /// up to `max_values` distinct non-NULL column values (numeric ordering when
-/// every scanned non-NULL value parses as finite `f64`, otherwise
-/// lexicographical), bounded by [`MAX_COPY_SQL_BYTES`].
+/// every scanned non-NULL value is a number, `Infinity` and `NaN` included,
+/// otherwise lexicographical), bounded by [`MAX_COPY_SQL_BYTES`].
 pub fn build_column_not_between_clause(
     column: &str,
     cells: &[&Cell],

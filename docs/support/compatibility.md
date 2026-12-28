@@ -2285,7 +2285,8 @@ ASCII separators when colour or Unicode styling is unavailable.
   `--status`, and `--since`. Credential-mentioning statements
   (`mentions_a_credential`) are omitted and targets/SQL pass through
   `redact_text` defense-in-depth. The `sql` format ends each statement with its `;`,
-  and writes one that never closes a quote or a comment as a comment.
+  and writes one that would take in the next as a comment: an open quote, comment or
+  parenthesis, a backslash command, or `COPY ... FROM STDIN`.
   Writing via `--output` refuses symlinks and
   non-regular files, refuses overwriting existing files without `--force`, and
   publishes atomically (`jsonl`, `csv`, or `sql`).

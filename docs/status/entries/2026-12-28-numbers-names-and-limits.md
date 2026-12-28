@@ -29,6 +29,8 @@
     close and open it, it does not list a channel that is still listened to.
   - The mean and the percentiles in analytics leave out `NaN` and `Infinity`, where `avg`
     in PostgreSQL gives `NaN` or `Infinity`.
+  - Values of `money` and `interval` are ordered as text by the sort, the analytics and
+    `BETWEEN`: `$10.00` stands before `$2.00`.
   - Asked by a role that is no superuser, the grants in `ignatius audit` hold only what
     that role gave or got, and the report does not say so.
 - **Verification**: recorded in the pull request.
