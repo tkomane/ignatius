@@ -3794,6 +3794,7 @@ fn a_long_list_shows_its_selected_row_at_80x24() {
                 key: key.clone(),
                 columns: Vec::new(),
                 has_identity: false,
+                composite_foreign_keys: Vec::new(),
             })
             .collect(),
         ..Default::default()
