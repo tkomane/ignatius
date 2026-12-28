@@ -385,7 +385,7 @@ fn complete_from_snapshot(
     prefix_override: Option<&str>,
     namespace: Option<&EffectiveNamespace>,
 ) -> CompletionResult {
-    let context = context(sql, cursor);
+    let (context, lexemes) = analyze_context(sql, cursor);
     if context.in_literal_or_comment {
         return CompletionResult {
             replacement: context.replacement,
@@ -397,7 +397,6 @@ fn complete_from_snapshot(
         };
     }
 
-    let lexemes = lexemes(sql);
     let before_end = lexemes.partition_point(|lexeme| lexeme.end <= context.replacement.start);
     let statement_start = lexemes[..before_end]
         .iter()
@@ -430,10 +429,10 @@ fn complete_from_snapshot(
     });
 
     let display_prefix = prefix_override.map_or_else(|| context.prefix.clone(), ToOwned::to_owned);
-    let prefix = display_prefix.to_ascii_lowercase();
     let total_count = candidates.len();
-    candidates.retain(|candidate| candidate.label.to_ascii_lowercase().starts_with(&prefix));
-    candidates.sort_by(|left, right| compare_candidates(left, right, &prefix));
+    candidates
+        .retain(|candidate| starts_with_ascii_case_insensitive(&candidate.label, &display_prefix));
+    candidates.sort_by(|left, right| compare_candidates(left, right, &display_prefix));
     let matching_count = candidates.len();
     candidates.truncate(MAX_VISIBLE_CANDIDATES);
 
@@ -481,6 +480,10 @@ pub struct CompletionContext {
 /// Finds the current replacement range and rejects strings/comments.
 #[must_use]
 pub fn context(sql: &str, cursor: usize) -> CompletionContext {
+    analyze_context(sql, cursor).0
+}
+
+fn analyze_context(sql: &str, cursor: usize) -> (CompletionContext, Vec<Lexeme<'_>>) {
     let cursor = clamp_cursor(sql, cursor);
     let syntax = highlight::tokens(sql);
     let protected = syntax.iter().any(|token| {
@@ -507,12 +510,15 @@ pub fn context(sql: &str, cursor: usize) -> CompletionContext {
         None => (cursor..cursor, String::new()),
     };
 
-    CompletionContext {
-        cursor,
-        replacement,
-        prefix,
-        in_literal_or_comment: protected,
-    }
+    (
+        CompletionContext {
+            cursor,
+            replacement,
+            prefix,
+            in_literal_or_comment: protected,
+        },
+        lexemes,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -527,12 +533,12 @@ enum LexemeKind {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Lexeme {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Lexeme<'a> {
     start: usize,
     end: usize,
     kind: LexemeKind,
-    text: String,
+    text: &'a str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -577,12 +583,7 @@ impl ColumnQualifier {
     }
 }
 
-fn lexemes(sql: &str) -> Vec<Lexeme> {
-    let syntax = highlight::tokens(sql);
-    lexemes_from_tokens(sql, &syntax)
-}
-
-fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
+fn lexemes_from_tokens<'a>(sql: &'a str, syntax: &[highlight::Token]) -> Vec<Lexeme<'a>> {
     let bytes = sql.as_bytes();
     let mut result = Vec::new();
     let mut token_index = 0usize;
@@ -610,7 +611,7 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
                 start: token.start,
                 end: token.end,
                 kind,
-                text: sql[token.start..token.end].to_owned(),
+                text: &sql[token.start..token.end],
             });
             i = token.end.max(i + 1);
             continue;
@@ -625,7 +626,7 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
                 start: i,
                 end,
                 kind: LexemeKind::Word,
-                text: sql[i..end].to_owned(),
+                text: &sql[i..end],
             });
             i = end;
         } else if byte.is_ascii_punctuation() || byte == b'\x7f' {
@@ -633,7 +634,7 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
                 start: i,
                 end: i + 1,
                 kind: LexemeKind::Symbol,
-                text: sql[i..i + 1].to_owned(),
+                text: &sql[i..i + 1],
             });
             i += 1;
         } else {
@@ -645,7 +646,7 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
                 start: i,
                 end,
                 kind: LexemeKind::Other,
-                text: sql[i..end].to_owned(),
+                text: &sql[i..end],
             });
             i = end;
         }
@@ -653,7 +654,7 @@ fn lexemes_from_tokens(sql: &str, syntax: &[highlight::Token]) -> Vec<Lexeme> {
     result
 }
 
-fn relation_refs(lexemes: &[&Lexeme]) -> Vec<RelationRef> {
+fn relation_refs(lexemes: &[&Lexeme<'_>]) -> Vec<RelationRef> {
     let mut refs = Vec::new();
     let mut resume_at = 0;
     for (index, lexeme) in lexemes.iter().enumerate() {
@@ -663,25 +664,13 @@ fn relation_refs(lexemes: &[&Lexeme]) -> Vec<RelationRef> {
         // A completed subquery's internal names are no longer in scope. The
         // enclosing FROM or JOIN can still bind its alias independently.
         if symbol_at(lexemes, index) == Some("(")
-            && word_at(lexemes, index + 1).is_some_and(|word| {
-                matches!(
-                    word.to_ascii_lowercase().as_str(),
-                    "select" | "with" | "values" | "table"
-                )
-            })
+            && word_at(lexemes, index + 1).is_some_and(is_query_start_keyword)
             && let Some(close) = matching_paren(lexemes, index)
         {
             resume_at = close + 1;
             continue;
         }
-        if lexeme.kind != LexemeKind::Word {
-            continue;
-        }
-        let keyword = lexeme_text(lexeme).to_ascii_lowercase();
-        if !matches!(
-            keyword.as_str(),
-            "from" | "join" | "update" | "into" | "references"
-        ) {
+        if lexeme.kind != LexemeKind::Word || !is_relation_keyword(lexeme.text) {
             continue;
         }
         let mut cursor = index + 1;
@@ -723,7 +712,7 @@ fn relation_refs(lexemes: &[&Lexeme]) -> Vec<RelationRef> {
     refs
 }
 
-fn alias_after(lexemes: &[&Lexeme], mut index: usize) -> Option<SqlIdentifier> {
+fn alias_after(lexemes: &[&Lexeme<'_>], mut index: usize) -> Option<SqlIdentifier> {
     if word_at(lexemes, index).is_some_and(|word| word.eq_ignore_ascii_case("as")) {
         index += 1;
     }
@@ -735,7 +724,7 @@ fn alias_after(lexemes: &[&Lexeme], mut index: usize) -> Option<SqlIdentifier> {
     })
 }
 
-fn cte_names(lexemes: &[&Lexeme]) -> Vec<SqlIdentifier> {
+fn cte_names(lexemes: &[&Lexeme<'_>]) -> Vec<SqlIdentifier> {
     let Some(with) = first_active_with(lexemes) else {
         return Vec::new();
     };
@@ -777,11 +766,11 @@ fn cte_names(lexemes: &[&Lexeme]) -> Vec<SqlIdentifier> {
     names
 }
 
-fn first_active_with(lexemes: &[&Lexeme]) -> Option<usize> {
+fn first_active_with(lexemes: &[&Lexeme<'_>]) -> Option<usize> {
     let mut with = None;
     let mut outer = Vec::new();
     for (index, lexeme) in lexemes.iter().enumerate() {
-        match (lexeme.kind, lexeme.text.as_str()) {
+        match (lexeme.kind, lexeme.text) {
             (LexemeKind::Symbol, "(") => outer.push(with),
             (LexemeKind::Symbol, ")") => {
                 if let Some(previous) = outer.pop() {
@@ -798,7 +787,7 @@ fn first_active_with(lexemes: &[&Lexeme]) -> Option<usize> {
 }
 
 fn candidates_for_context(
-    before: &[&Lexeme],
+    before: &[&Lexeme<'_>],
     refs: &[RelationRef],
     ctes: &[SqlIdentifier],
     catalog: Option<&CompletionCatalog>,
@@ -816,12 +805,7 @@ fn candidates_for_context(
         );
     }
 
-    let relation_position = last_context_keyword(before).is_some_and(|keyword| {
-        matches!(
-            keyword.as_str(),
-            "from" | "join" | "update" | "into" | "references"
-        )
-    });
+    let relation_position = last_context_keyword(before).is_some_and(is_relation_keyword);
 
     if relation_position {
         let mut candidates = catalog.map_or_else(Vec::new, relation_objects);
@@ -915,7 +899,7 @@ fn candidates_for_qualifier(
     (scope, Vec::new())
 }
 
-fn qualifier_before(before: &[&Lexeme]) -> Option<ColumnQualifier> {
+fn qualifier_before(before: &[&Lexeme<'_>]) -> Option<ColumnQualifier> {
     let (name, index) = identifier_before_dot(before)?;
     let (schema, start) = match identifier_before_dot(&before[..index]) {
         Some((schema, start)) => (Some(schema), start),
@@ -928,7 +912,7 @@ fn qualifier_before(before: &[&Lexeme]) -> Option<ColumnQualifier> {
     })
 }
 
-fn identifier_before_dot(lexemes: &[&Lexeme]) -> Option<(SqlIdentifier, usize)> {
+fn identifier_before_dot(lexemes: &[&Lexeme<'_>]) -> Option<(SqlIdentifier, usize)> {
     let dot = lexemes.len().checked_sub(1)?;
     if symbol_at(lexemes, dot) != Some(".") {
         return None;
@@ -937,7 +921,7 @@ fn identifier_before_dot(lexemes: &[&Lexeme]) -> Option<(SqlIdentifier, usize)> 
     identifier_at(lexemes, index).map(|name| (name, index))
 }
 
-fn qualifier_in_relation_position(before: &[&Lexeme]) -> bool {
+fn qualifier_in_relation_position(before: &[&Lexeme<'_>]) -> bool {
     let mut preceding = before.iter().enumerate().rev();
     let position = match preceding.next() {
         Some((_, lexeme))
@@ -959,10 +943,7 @@ fn qualifier_in_relation_position(before: &[&Lexeme]) -> bool {
     };
 
     position.is_some_and(|(index, lexeme)| match lexeme.kind {
-        LexemeKind::Word => matches!(
-            lexeme.text.to_ascii_lowercase().as_str(),
-            "from" | "join" | "update" | "into" | "references"
-        ),
+        LexemeKind::Word => is_relation_keyword(lexeme.text),
         LexemeKind::Symbol if lexeme.text == "," => comma_in_from_list(&before[..index]),
         _ => false,
     })
@@ -970,20 +951,19 @@ fn qualifier_in_relation_position(before: &[&Lexeme]) -> bool {
 
 /// A comma separates relation names only in a FROM list at its own nesting
 /// level. Expression commas inside function calls or brackets stay local.
-fn comma_in_from_list(before: &[&Lexeme]) -> bool {
+fn comma_in_from_list(before: &[&Lexeme<'_>]) -> bool {
     let mut nested = 0;
     for lexeme in before.iter().rev() {
-        match (lexeme.kind, lexeme.text.as_str()) {
+        match (lexeme.kind, lexeme.text) {
             (LexemeKind::Symbol, ")" | "]") => nested += 1,
             (LexemeKind::Symbol, "(" | "[") if nested == 0 => return false,
             (LexemeKind::Symbol, "(" | "[") => nested -= 1,
-            (LexemeKind::Word, _) if nested == 0 => {
-                match lexeme.text.to_ascii_lowercase().as_str() {
-                    "from" => return true,
-                    "select" | "where" | "group" | "having" | "window" | "order" | "limit"
-                    | "offset" | "fetch" | "for" | "union" | "intersect" | "except" | "set"
-                    | "values" | "returning" => return false,
-                    _ => {}
+            (LexemeKind::Word, word) if nested == 0 => {
+                if word.eq_ignore_ascii_case("from") {
+                    return true;
+                }
+                if is_from_list_terminator(word) {
+                    return false;
                 }
             }
             _ => {}
@@ -1202,31 +1182,20 @@ fn compare_candidates(left: &Candidate, right: &Candidate, prefix: &str) -> Orde
     left_exact
         .cmp(&right_exact)
         .then_with(|| left.kind.rank().cmp(&right.kind.rank()))
-        .then_with(|| {
-            left.label
-                .to_ascii_lowercase()
-                .cmp(&right.label.to_ascii_lowercase())
-        })
+        .then_with(|| cmp_ascii_case_insensitive(&left.label, &right.label))
         .then_with(|| left.schema.cmp(&right.schema))
         .then_with(|| left.source.cmp(&right.source))
 }
 
-fn last_context_keyword(before: &[&Lexeme]) -> Option<String> {
+fn last_context_keyword<'a>(before: &[&Lexeme<'a>]) -> Option<&'a str> {
     before.iter().rev().find_map(|lexeme| {
-        if lexeme.kind != LexemeKind::Word {
-            return None;
-        }
-        let text = lexeme_text(lexeme).to_ascii_lowercase();
-        (highlight::is_keyword(&text)
-            || matches!(
-                text.as_str(),
-                "from" | "join" | "update" | "into" | "references"
-            ))
-        .then_some(text)
+        (lexeme.kind == LexemeKind::Word
+            && (highlight::is_keyword(lexeme.text) || is_relation_keyword(lexeme.text)))
+        .then_some(lexeme.text)
     })
 }
 
-fn matching_paren(lexemes: &[&Lexeme], open: usize) -> Option<usize> {
+fn matching_paren(lexemes: &[&Lexeme<'_>], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     for index in open..lexemes.len() {
         match symbol_at(lexemes, index) {
@@ -1243,31 +1212,76 @@ fn matching_paren(lexemes: &[&Lexeme], open: usize) -> Option<usize> {
     None
 }
 
-fn identifier_at(lexemes: &[&Lexeme], index: usize) -> Option<SqlIdentifier> {
+fn identifier_at(lexemes: &[&Lexeme<'_>], index: usize) -> Option<SqlIdentifier> {
     let lexeme = *lexemes.get(index)?;
     matches!(lexeme.kind, LexemeKind::Word | LexemeKind::Quoted).then(|| SqlIdentifier {
-        text: unquote_identifier(&lexeme.text),
+        text: unquote_identifier(lexeme.text),
         quoted: lexeme.kind == LexemeKind::Quoted,
     })
 }
 
-fn is_comment(lexeme: &Lexeme) -> bool {
+fn is_comment(lexeme: &Lexeme<'_>) -> bool {
     lexeme.kind == LexemeKind::Protected
         && (lexeme.text.starts_with("--") || lexeme.text.starts_with("/*"))
 }
 
-fn word_at(lexemes: &[&Lexeme], index: usize) -> Option<String> {
+fn word_at<'a>(lexemes: &[&Lexeme<'a>], index: usize) -> Option<&'a str> {
     let lexeme = *lexemes.get(index)?;
-    (lexeme.kind == LexemeKind::Word).then(|| lexeme_text(lexeme))
+    (lexeme.kind == LexemeKind::Word).then_some(lexeme.text)
 }
 
-fn symbol_at<'a>(lexemes: &[&'a Lexeme], index: usize) -> Option<&'a str> {
+fn symbol_at<'a>(lexemes: &[&Lexeme<'a>], index: usize) -> Option<&'a str> {
     let lexeme = *lexemes.get(index)?;
-    (lexeme.kind == LexemeKind::Symbol).then_some(lexeme.text.as_str())
+    (lexeme.kind == LexemeKind::Symbol).then_some(lexeme.text)
 }
 
-fn lexeme_text(lexeme: &Lexeme) -> String {
-    lexeme.text.clone()
+fn is_relation_keyword(word: &str) -> bool {
+    word.eq_ignore_ascii_case("from")
+        || word.eq_ignore_ascii_case("join")
+        || word.eq_ignore_ascii_case("update")
+        || word.eq_ignore_ascii_case("into")
+        || word.eq_ignore_ascii_case("references")
+}
+
+fn is_query_start_keyword(word: &str) -> bool {
+    word.eq_ignore_ascii_case("select")
+        || word.eq_ignore_ascii_case("with")
+        || word.eq_ignore_ascii_case("values")
+        || word.eq_ignore_ascii_case("table")
+}
+
+fn is_from_list_terminator(word: &str) -> bool {
+    word.eq_ignore_ascii_case("select")
+        || word.eq_ignore_ascii_case("where")
+        || word.eq_ignore_ascii_case("group")
+        || word.eq_ignore_ascii_case("having")
+        || word.eq_ignore_ascii_case("window")
+        || word.eq_ignore_ascii_case("order")
+        || word.eq_ignore_ascii_case("limit")
+        || word.eq_ignore_ascii_case("offset")
+        || word.eq_ignore_ascii_case("fetch")
+        || word.eq_ignore_ascii_case("for")
+        || word.eq_ignore_ascii_case("union")
+        || word.eq_ignore_ascii_case("intersect")
+        || word.eq_ignore_ascii_case("except")
+        || word.eq_ignore_ascii_case("set")
+        || word.eq_ignore_ascii_case("values")
+        || word.eq_ignore_ascii_case("returning")
+}
+
+fn starts_with_ascii_case_insensitive(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text
+            .as_bytes()
+            .iter()
+            .zip(prefix.as_bytes())
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
+fn cmp_ascii_case_insensitive(left: &str, right: &str) -> Ordering {
+    left.bytes()
+        .map(|b| b.to_ascii_lowercase())
+        .cmp(right.bytes().map(|b| b.to_ascii_lowercase()))
 }
 
 fn unquote_identifier(value: &str) -> String {
