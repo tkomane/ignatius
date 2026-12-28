@@ -452,6 +452,282 @@ fn paging_a_sorted_table_visits_every_row_once() {
     });
 }
 
+/// Every row's `note` from the first page to the last, then back to the first.
+fn walk_notes(client: &Client, request: &BrowseRequest) -> (Vec<String>, Vec<String>) {
+    let notes = |page: &BrowsePageResult| -> Vec<String> {
+        let at = page.page.columns.iter().position(|name| name == "note");
+        let at = at.expect("note");
+        page.page
+            .rows
+            .iter()
+            .map(|row| {
+                assert_eq!(
+                    row.len(),
+                    page.page.columns.len(),
+                    "the address is not shown"
+                );
+                row[at].clone().expect("a note")
+            })
+            .collect()
+    };
+    let mut request = request.clone();
+    let mut page = client.browse(&request).expect("first page");
+    let mut forward = notes(&page);
+    while page.has_more {
+        assert!(forward.len() < 1_000, "paging does not end");
+        request.cursor = Some(page.next_cursor.expect("a cursor to the next page"));
+        page = client.browse(&request).expect("next page");
+        forward.extend(notes(&page));
+    }
+    let mut back = notes(&page);
+    request.direction = PageDirection::Prev;
+    while page.page.has_prev {
+        assert!(back.len() < 1_000, "paging back does not end");
+        request.cursor = Some(page.prev_cursor.expect("a cursor to the previous page"));
+        page = client.browse(&request).expect("previous page");
+        back.splice(0..0, notes(&page));
+    }
+    (forward, back)
+}
+
+/// A parent, a child with its own repeats of each key, and a grandchild.
+const FAMILY: &str = "CREATE TABLE parent (id int PRIMARY KEY, amount int, note text); \
+     CREATE TABLE child () INHERITS (parent); CREATE TABLE grandchild () INHERITS (child); \
+     INSERT INTO parent SELECT g, g % 3, 'p' || g FROM generate_series(1, 6) g; \
+     INSERT INTO child SELECT g % 4, nullif(g % 3, 0), 'c' || g FROM generate_series(1, 12) g; \
+     INSERT INTO grandchild SELECT g, g % 2, 'g' || g FROM generate_series(2, 9) g";
+
+fn visits_every_note_once(client: &Client, schema: &str) {
+    for sort in [None, Some("id"), Some("amount"), Some("note")] {
+        for (order, word) in [(SortOrder::Asc, "ASC"), (SortOrder::Desc, "DESC")] {
+            let expected: Vec<String> = client
+                .run(&format!(
+                    "SELECT note FROM parent ORDER BY {}id {word}, tableoid {word}, ctid {word}",
+                    sort.map_or_else(String::new, |sort| format!("{sort} {word}, "))
+                ))
+                .iter()
+                .map(|row| row[0].raw().expect("a note").to_owned())
+                .collect();
+            let mut request = BrowseRequest::new(schema, "parent");
+            request.sort_column = sort.map(str::to_owned);
+            request.sort_order = order;
+            for page_size in [1, 2, 5] {
+                request.page_size = page_size;
+                let (forward, back) = walk_notes(client, &request);
+                assert_eq!(forward, expected, "{sort:?} {word}, {page_size} rows");
+                assert_eq!(back, expected, "back: {sort:?} {word}, {page_size} rows");
+            }
+        }
+    }
+}
+
+#[test]
+fn paging_an_inheritance_parent_visits_rows_that_share_a_key_once() {
+    let Some(uri) = uri_or_skip() else { return };
+    in_schema(&uri, FAMILY, |client, schema| {
+        visits_every_note_once(client, schema);
+    });
+}
+
+#[test]
+fn paging_an_inheritance_parent_visits_a_child_row_without_a_key() {
+    let Some(uri) = uri_or_skip() else { return };
+    in_schema(&uri, FAMILY, |client, schema| {
+        // Since PostgreSQL 18 a child cannot drop the NOT NULL of the parent's key.
+        if client
+            .text("SELECT current_setting('server_version_num')")
+            .as_str()
+            >= "180000"
+        {
+            eprintln!("skipping: PostgreSQL 18 keeps the key of a child NOT NULL");
+            return;
+        }
+        client.run(
+            "ALTER TABLE child ALTER id DROP NOT NULL; \
+             INSERT INTO child VALUES (NULL, 1, 'n1'), (NULL, NULL, 'n2'), (NULL, 1, 'n3')",
+        );
+        visits_every_note_once(client, schema);
+    });
+}
+
+#[test]
+fn browse_after_a_shared_key_needs_the_address_of_the_row() {
+    let Some(uri) = uri_or_skip() else { return };
+    let setup = "CREATE TABLE parent (id int PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent VALUES (1, 'p1'), (2, 'p2'), (4, 'p4'); \
+         INSERT INTO child VALUES (2, 'c2'), (3, 'c3'); \
+         CREATE TABLE parted (id int PRIMARY KEY, note text) PARTITION BY RANGE (id); \
+         CREATE TABLE part PARTITION OF parted FOR VALUES FROM (0) TO (9); \
+         INSERT INTO parted VALUES (1, 'a'), (2, 'b'), (3, 'c')";
+    in_schema(&uri, setup, |_, schema| {
+        let run = |table: &str, more: &[&str]| {
+            let table = format!("{schema}.{table}");
+            let mut arguments = vec!["browse", &uri, "--table", &table, "--page-size", "2"];
+            arguments.extend(["--format", "json"]);
+            arguments.extend(more);
+            ignatius(&arguments)
+        };
+        let notes = |text: &str| -> Vec<String> {
+            json(text)["rows"]
+                .as_array()
+                .expect("rows")
+                .iter()
+                .map(|row| row[1].as_str().expect("a note").to_owned())
+                .collect()
+        };
+        let first = run("parent", &[]).stdout;
+        assert_eq!(notes(&first), ["p1", "p2"]);
+        let cursor: Vec<String> = json(&first)["next_cursor"]["pk_values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .map(|value| value.as_str().expect("text").to_owned())
+            .collect();
+        // In one argument, and in one for each value.
+        let joined = cursor.join(",");
+        let mut apart = Vec::new();
+        for value in &cursor {
+            apart.extend(["--after", value]);
+        }
+        for after in [vec!["--after", &joined], apart] {
+            assert_eq!(notes(&run("parent", &after).stdout), ["c2", "c3"]);
+        }
+
+        let ambiguous = run("parent", &["--after", "2"]);
+        assert_eq!(ambiguous.code, Some(2), "{}", ambiguous.stdout);
+        assert!(
+            ambiguous.stderr.contains("several rows"),
+            "{}",
+            ambiguous.stderr
+        );
+        // One row has key 1, and none has key 0.
+        assert_eq!(
+            notes(&run("parent", &["--after", "1"]).stdout),
+            ["p2", "c2"]
+        );
+        assert_eq!(
+            notes(&run("parent", &["--after", "0"]).stdout),
+            ["p1", "p2"]
+        );
+
+        // The key of a partitioned table spans its partitions.
+        let parted = json(&run("parted", &[]).stdout);
+        assert_eq!(
+            parted["next_cursor"]["pk_columns"],
+            serde_json::json!(["id"])
+        );
+    });
+}
+
+/// Such a role may read each column, but not `tableoid` and `ctid`.
+#[test]
+fn a_role_with_column_grants_pages_until_rows_that_it_cannot_tell_apart() {
+    let Some(uri) = uri_or_skip() else { return };
+    let setup = "CREATE TABLE parent (id int PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent SELECT g, 'p' || g FROM generate_series(1, 6) g; \
+         INSERT INTO child VALUES (4, 'c4')";
+    in_schema(&uri, setup, |client, schema| {
+        let role = unique("role");
+        client.run(&format!(
+            "CREATE ROLE {role} LOGIN PASSWORD '{role}'; GRANT USAGE ON SCHEMA {schema} TO {role}; \
+             GRANT SELECT (id, note) ON parent TO {role}"
+        ));
+        let limited = uri_as(&uri, Some(&role), None);
+        let table = format!("{schema}.parent");
+        let browse = |more: &[&str]| {
+            let mut arguments = vec!["browse", &limited, "--table", &table, "--page-size", "2"];
+            arguments.extend(more);
+            ignatius(&arguments)
+        };
+        let second = browse(&["--after", "1"]);
+        let third = browse(&["--after", "4"]);
+        let last = browse(&["--after", "5"]);
+        client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+
+        assert!(
+            second.stdout.contains("next_cursor: id=3\n"),
+            "{}",
+            second.stdout
+        );
+        assert_eq!(third.code, Some(2), "{}", third.stdout);
+        assert!(
+            third.stderr.contains("SELECT on the whole table"),
+            "{}",
+            third.stderr
+        );
+        assert!(last.stdout.contains("| p6 "), "{}", last.stdout);
+    });
+    in_schema(&uri, setup, |client, schema| {
+        let role = unique("role");
+        client.run(&format!(
+            "CREATE ROLE {role} LOGIN PASSWORD '{role}'; GRANT USAGE ON SCHEMA {schema} TO {role}; \
+             GRANT SELECT (id, note) ON parent TO {role}"
+        ));
+        let limited = uri_as(&uri, Some(&role), None);
+        let table = format!("{schema}.parent");
+        let page = ignatius(&["browse", &limited, "--table", &table, "--page-size", "4"]);
+        client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+        assert!(
+            page.stdout
+                .contains("next_cursor: none, because a key here is shared or NULL"),
+            "{}{}",
+            page.stdout,
+            page.stderr
+        );
+    });
+}
+
+/// `--after` can only spell a NULL key: as the table prints it, or as `jq` does.
+#[test]
+fn browse_continues_after_a_child_row_without_a_key() {
+    let Some(uri) = uri_or_skip() else { return };
+    let setup = "CREATE TABLE parent (id text PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent VALUES ('[null]', 'p1'), ('null', 'p2'), ('', 'p3')";
+    in_schema(&uri, setup, |client, schema| {
+        if client
+            .text("SELECT current_setting('server_version_num')")
+            .as_str()
+            >= "180000"
+        {
+            eprintln!("skipping: PostgreSQL 18 keeps the key of a child NOT NULL");
+            return;
+        }
+        client.run(
+            "ALTER TABLE child ALTER id DROP NOT NULL; \
+             INSERT INTO child VALUES (NULL, 'n1'), (NULL, 'n2'), (NULL, 'n3')",
+        );
+        let table = format!("{schema}.parent");
+        for spelling in ["[null]", "null", ""] {
+            let mut read = Vec::new();
+            let mut after: Option<String> = None;
+            loop {
+                let mut arguments = vec!["browse", &uri, "--table", &table, "--page-size", "1"];
+                arguments.extend(["--format", "json"]);
+                if let Some(after) = &after {
+                    arguments.extend(["--after", after]);
+                }
+                let page = json(&succeed(&arguments));
+                read.push(page["rows"][0][1].as_str().expect("a note").to_owned());
+                assert!(read.len() < 10, "paging does not end: {read:?}");
+                let Some(values) = page["next_cursor"]["pk_values"].as_array() else {
+                    break;
+                };
+                let values: Vec<&str> = values
+                    .iter()
+                    .map(|value| value.as_str().unwrap_or(spelling))
+                    .collect();
+                after = Some(values.join(","));
+            }
+            assert_eq!(read[3..], ["n1", "n2", "n3"], "{spelling:?}: {read:?}");
+            read.sort();
+            assert_eq!(read, ["n1", "n2", "n3", "p1", "p2", "p3"], "{spelling:?}");
+        }
+    });
+}
+
 #[test]
 fn paging_is_refused_when_the_session_rounds_the_sort_value() {
     let Some(uri) = uri_or_skip() else { return };
