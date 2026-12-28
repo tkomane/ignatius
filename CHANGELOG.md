@@ -11,6 +11,11 @@ source can generate user-facing notes.
 - Fixed: The maintenance runner says that the session is read-only and starts nothing there.
 - Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.
 - Improved: Saving the history, recovery copies, exports, saved queries and snippets no longer holds up typing. A quit waits until the files that you asked for are written, and up to two seconds for the history. When such a file fails after the quit, the message is on stderr.
+- Fixed: Running SQL with a double quote that is never closed, such as `SELECT "`, left the workbench at "Running" for good. PostgreSQL's error is now shown, as for any other mistake.
+- Fixed: `--insert-table public.orders` wrote `INSERT INTO "public.orders"`, a table that does not exist. It now writes `"public"."orders"`. **A table whose own name holds a dot** needs quotes: `--insert-table '"a.b"'`.
+- Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 
 ## [0.1.0-rc.3]
 
