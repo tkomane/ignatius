@@ -1121,8 +1121,7 @@ fn render_step_review(
             .render(*rect, buf);
         } else {
             let label = match (setup.first_run, body.width < 52) {
-                (true, true) => "Skip defaults",
-                (true, false) => "Skip & write defaults",
+                (true, _) => "Write defaults",
                 (false, true) => "Cancel",
                 (false, false) => "Cancel without saving",
             };
@@ -1294,10 +1293,10 @@ fn render_footer_rail(
                     hint(Some(&keys.steps), "Step", Token::Focus);
                     hint(Some("Up/Down"), "Select", Token::Focus);
                 } else {
-                    let dismiss = match (setup.first_run, area.width < 66) {
-                        (true, true) => "Skip defaults",
-                        (true, false) => "Skip & write defaults",
-                        (false, _) => "Cancel",
+                    let dismiss = if setup.first_run {
+                        "Write defaults"
+                    } else {
+                        "Cancel"
                     };
                     hint(keys.dismiss.as_deref(), dismiss, Token::Muted);
                     let activate = match step {

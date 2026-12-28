@@ -136,7 +136,7 @@ fn setup_uses_current_action_keys_and_keeps_literal_step_shortcuts() {
     let tuning = rendered_with_keys(&setup, &keys, &p, area);
     for hint in [
         "F12 Quit",
-        "F10 Skip & write defaults",
+        "F10 Write defaults",
         "Enter Next",
         "F8/1-4 Step",
     ] {
@@ -148,7 +148,7 @@ fn setup_uses_current_action_keys_and_keeps_literal_step_shortcuts() {
 
     setup.go_to_step(SetupStep::Review);
     let review = rendered_with_keys(&setup, &keys, &p, area);
-    assert!(review.contains("F10  Skip & write defaults"), "{review}");
+    assert!(review.contains("F10  Write defaults"), "{review}");
     assert!(review.contains("Enter  Save & launch"), "{review}");
     assert!(
         !review.contains("Save defaults"),

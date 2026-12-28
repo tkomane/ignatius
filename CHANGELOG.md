@@ -10,9 +10,9 @@ source can generate user-facing notes.
 
 - Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
 - Improved: Reviews break lines between words, and their keys look like the keys elsewhere.
-- Improved: First-run setup says the same about `Esc` everywhere, and no longer lists the keys of its last step twice.
+- Improved: First-run setup says everywhere that `Esc` writes the defaults, and no longer lists the keys of its last step twice.
 - Improved: The selected row of the object tree stays visible when another pane has the focus.
-- Improved: The error marker in the editor stands apart from the SQL, the buffer tabs are quieter, and the completion list gives the age of its names in fewer words.
+- Improved: The error marker in the editor stands apart from the SQL, the buffer tabs are quieter, and the completion list says in fewer words when its names were read.
 - Fixed: The summary line under a column cut numbers in the middle, such as `sum 5...`. It now leaves out whole values from the end.
 - Improved: Sorting and filtering a large result and scrolling a large object tree take less work.
 - Improved: Row numbers with several digits and error messages have space at the left.

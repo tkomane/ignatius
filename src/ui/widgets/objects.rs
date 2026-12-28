@@ -212,8 +212,7 @@ pub(crate) fn render_objects(
     let filter_query = model.tree.filter.trim();
     let mut selected_y = None;
     let mut resting_selected_y = None;
-    let has_distinct_stripe = theme.stripe().bg.is_some()
-        && theme.rgb(Token::SurfaceAlt) != theme.rgb(Token::SurfacePane);
+    let has_distinct_stripe = theme.stripe().bg.is_some() && theme.has_visible_stripe();
 
     for (screen_row, (index, row)) in rows
         .iter()

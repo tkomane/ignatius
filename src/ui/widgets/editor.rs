@@ -656,7 +656,7 @@ fn use_editorial_tab_pills(presentation: &Presentation) -> bool {
     !presentation.glyphs.is_ascii()
         && presentation.theme.color
         && presentation.theme.depth.paints_surfaces()
-        && presentation.theme.rgb(Token::SurfaceAlt) != presentation.theme.rgb(Token::SurfacePane)
+        && presentation.theme.has_visible_stripe()
 }
 
 fn tab_bar_buffers_badge(model: &Model, editorial: bool) -> String {

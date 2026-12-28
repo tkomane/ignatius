@@ -1390,7 +1390,6 @@ pub(crate) fn heartbeat_line(
     Line::from(spans)
 }
 
-/// Draws the result grid: row numbers, headers, striped rows, and a scroll bar.
 /// Width of the row-number gutter, keeping at least 1 cell of left breathing
 /// room for multi-digit row counts when the viewport can spare it.
 pub(crate) fn grid_gutter(set: &crate::query::result::ResultSet, grid_width: usize) -> usize {
@@ -1403,6 +1402,7 @@ pub(crate) fn grid_gutter(set: &crate::query::result::ResultSet, grid_width: usi
     }
 }
 
+/// Draws the result grid: row numbers, headers, striped rows, and a scroll bar.
 fn render_grid(
     model: &Model,
     set: &crate::query::result::ResultSet,
