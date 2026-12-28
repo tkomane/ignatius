@@ -46,6 +46,8 @@ source can generate user-facing notes.
 - Improved: The Pub/Sub screen (`Ctrl+K >`) says that it uses only the channel `events`, and names the command for another one.
 - Fixed: Sorting a result in the grid puts numbers where PostgreSQL puts them. 0.5 stood before 0, and `-Infinity` after -5. A column that mixes numbers and words has one order now: numbers first, then words. Before, its order changed with the order of the rows, and with many rows the sort could end the client.
 - Fixed: The smallest and largest value in result analytics (`ignatius analytics`), and the `BETWEEN` that `Ctrl+K g` drafts from a column, are right when the column holds `NaN` or `Infinity`, or whole numbers of 16 digits and more. For 2, 10 and Infinity they gave 10 as the smallest.
+- Improved: The README and the install guide say that another tool has the command `ignatius` too, and how to tell them apart.
+- Security: The files and the tag of every version after `0.1.0-rc.2` are locked on GitHub once published.
 - Improved: The release and compatibility pages name `0.1.0-rc.2` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.2/`, byte for byte as published.
 - Fixed: Every key after `Ctrl+K` now says why it did nothing. `Ctrl+K d` with no object selected, for example, says "Select an object in the tree first." Before, more than 40 of the 59 keys changed nothing on screen in some state, such as before connecting, with an empty editor or while a query ran. The keys that run SQL do the same.
 - Fixed: In a terminal too short for all its keys, the `Ctrl+K` guide says which rows it shows and scrolls to the rest. At 80x24 it showed 22 of 59 keys and did not say that there were more.
