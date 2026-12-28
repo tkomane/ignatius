@@ -1056,7 +1056,8 @@ that backend's physical temporary schema. PostgreSQL metadata supplies the
 relation kind, read and update privileges, columns and primary-key membership.
 Only ordinary and partitioned tables with all primary-key columns
 projected and non-NULL in the selected row are eligible; a primary-key cell is
-not an editable target.
+not an editable target. A table with inheritance children is refused, because a
+child can hold the same key; a partitioned table is not.
 
 Joins, subqueries, CTEs, expressions, set operations, views, missing keys,
 read-only sessions and production-classified connections are refused. The

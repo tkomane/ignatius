@@ -606,7 +606,8 @@ The scriptable `ignatius runbook` CLI subcommand provides non-interactive Markdo
 
 When Results has focus, `Ctrl+K u` starts the guarded cell-to-`UPDATE` flow. The
 first slice accepts only a direct single-table `SELECT` with a primary key in
-the projection. It resolves the relation in the session's search path, refuses
+the projection, and refuses a table with inheritance children, because a child
+can hold the same key: write `UPDATE ONLY` yourself, or query the child. It resolves the relation in the session's search path, refuses
 production-classified and server read-only sessions, asks for a literal
 replacement, then shows the exact bound statement. Enter on that review sends
 one parameterized update; Esc sends nothing, and the prior result is never
