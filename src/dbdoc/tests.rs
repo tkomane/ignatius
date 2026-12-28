@@ -274,3 +274,27 @@ fn names_that_need_care_keep_links_and_diagrams_working() {
     let diagram = render_mermaid(&document);
     assert!(diagram.contains(" _1st_note__é_"), "{diagram}");
 }
+
+#[test]
+fn qa_references_round_trip_commas_quotes_dots_spaces_and_legacy_forms() {
+    let mut column_refs = None;
+    append_reference(&mut column_refs, "my.s,1", "t\"2", " col 3 ");
+    append_reference(&mut column_refs, "my.s,1", "t\"2", " col 3 ");
+    append_reference(&mut column_refs, "plain", "é.t", "a,b\"c");
+
+    let raw = column_refs.expect("refs");
+    let parsed = parse_references(&raw, "fallback");
+    assert_eq!(
+        parsed,
+        vec![
+            ("my.s,1".to_owned(), "t\"2".to_owned(), " col 3 ".to_owned()),
+            ("plain".to_owned(), "é.t".to_owned(), "a,b\"c".to_owned()),
+        ]
+    );
+    assert_eq!(
+        parse_references("orders.id, ,", "public"),
+        vec![("public".to_owned(), "orders".to_owned(), "id".to_owned())]
+    );
+    assert_eq!(unquote_ref_segment("\""), "\"");
+    assert_eq!(unquote_ref_segment("\"é\""), "é");
+}

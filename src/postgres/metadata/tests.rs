@@ -233,3 +233,44 @@ fn completion_catalog_queries_are_explicitly_bounded_and_status_reports_truncati
         status.message()
     );
 }
+
+#[test]
+fn qa_pgbouncer_boundaries_and_deferred_truncated_completion_status() {
+    let mut cells = BTreeMap::new();
+    cells.insert("max_i64", MockPgBouncerCell::Text(i64::MAX.to_string()));
+    cells.insert("min_i64", MockPgBouncerCell::Text(i64::MIN.to_string()));
+    cells.insert("min_i32", MockPgBouncerCell::Int4(i32::MIN));
+    cells.insert("max_i16", MockPgBouncerCell::Int2(i16::MAX));
+    cells.insert(
+        "overflow",
+        MockPgBouncerCell::Text("99999999999999999999999".to_owned()),
+    );
+    cells.insert("float_text", MockPgBouncerCell::Text("3.5".to_owned()));
+    let row = MockPgBouncerRow(cells);
+
+    assert_eq!(decode_pgbouncer_i64(&row, "max_i64"), i64::MAX);
+    assert_eq!(decode_pgbouncer_i64(&row, "min_i64"), i64::MIN);
+    assert_eq!(decode_pgbouncer_i64(&row, "min_i32"), i64::from(i32::MIN));
+    assert_eq!(decode_pgbouncer_i64(&row, "max_i16"), i64::from(i16::MAX));
+    assert_eq!(decode_pgbouncer_i64(&row, "overflow"), 0);
+    assert_eq!(decode_pgbouncer_i64(&row, "float_text"), 0);
+
+    let mut completion = crate::app::completion::CompletionState::default();
+    completion.catalog = crate::app::completion::CatalogStatus::Ready {
+        catalog: crate::query::completion::CompletionCatalog {
+            truncated: true,
+            ..Default::default()
+        },
+        loaded_at: "11:45".to_owned(),
+    };
+    completion.defer(crate::postgres::session::CatalogueDeferral::Busy);
+    assert!(completion.catalog.is_truncated());
+    assert!(
+        completion
+            .catalog
+            .message()
+            .contains("Truncated snapshot from 11:45"),
+        "{}",
+        completion.catalog.message()
+    );
+}
