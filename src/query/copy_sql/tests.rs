@@ -1290,6 +1290,98 @@ fn cell_prefix_suffix_and_psql_expanded_render_align_and_enforce_bounds() {
 }
 
 #[test]
+fn ascii_and_psql_table_exports_align_wide_emoji_and_combining_characters() {
+    use crate::query::value::display_width;
+
+    let cols = vec!["名".to_owned(), "label".to_owned(), "note".to_owned()];
+    let r1 = vec![
+        Cell::Text("中文".to_owned()),
+        Cell::Text("e\u{0301}".to_owned()),
+        Cell::Text("🚀".to_owned()),
+    ];
+    let r2 = vec![
+        Cell::Text("ab".to_owned()),
+        Cell::Text("plain".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice()];
+
+    let (ascii_tbl, _, _) = build_table_ascii(&cols, &rows, 10).unwrap();
+    let ascii_widths: Vec<usize> = ascii_tbl.lines().map(display_width).collect();
+    assert!(
+        ascii_widths.iter().all(|&w| w == ascii_widths[0]),
+        "misaligned ASCII table widths {ascii_widths:?}:\n{ascii_tbl}"
+    );
+    let pipe_positions = |line: &str| {
+        line.char_indices()
+            .filter(|&(_, ch)| ch == '|')
+            .map(|(idx, _)| display_width(&line[..idx]))
+            .collect::<Vec<_>>()
+    };
+    let ascii_lines: Vec<&str> = ascii_tbl.lines().collect();
+    assert_eq!(
+        pipe_positions(ascii_lines[1]),
+        pipe_positions(ascii_lines[3])
+    );
+    assert_eq!(
+        pipe_positions(ascii_lines[1]),
+        pipe_positions(ascii_lines[4])
+    );
+
+    let row_ascii = build_row_ascii(&cols, &r1).unwrap();
+    let row_widths: Vec<usize> = row_ascii.lines().map(display_width).collect();
+    assert!(
+        row_widths.iter().all(|&w| w == row_widths[0]),
+        "misaligned row ASCII widths {row_widths:?}:\n{row_ascii}"
+    );
+    let row_lines: Vec<&str> = row_ascii.lines().collect();
+    for line in [row_lines[3], row_lines[4], row_lines[5]] {
+        assert_eq!(
+            pipe_positions(row_lines[1]),
+            pipe_positions(line),
+            "{row_ascii}"
+        );
+    }
+
+    let (psql_tbl, _, _) = build_table_psql(&cols, &rows, 10).unwrap();
+    let psql_lines: Vec<&str> = psql_tbl.lines().collect();
+    let plus_positions: Vec<usize> = psql_lines[1]
+        .char_indices()
+        .filter(|&(_, ch)| ch == '+')
+        .map(|(idx, _)| display_width(&psql_lines[1][..idx]))
+        .collect();
+    for line in [psql_lines[0], psql_lines[2], psql_lines[3]] {
+        assert_eq!(pipe_positions(line), plus_positions, "{psql_tbl}");
+    }
+
+    let expanded = build_table_psql_expanded(&cols, &rows, 10).unwrap().0;
+    let exp_lines: Vec<&str> = expanded.lines().collect();
+    let plus_pos = exp_lines[0]
+        .find('+')
+        .map(|idx| display_width(&exp_lines[0][..idx]))
+        .unwrap();
+    for idx in [1, 2, 3, 5, 6, 7] {
+        let pipe_pos = exp_lines[idx]
+            .find('|')
+            .map(|p| display_width(&exp_lines[idx][..p]))
+            .unwrap();
+        assert_eq!(pipe_pos, plus_pos, "{expanded}");
+    }
+    let wide_cols = vec!["长长长长长长长长".to_owned()];
+    let wide_exp = build_row_psql_expanded(&wide_cols, &[Cell::Text("中文".to_owned())]).unwrap();
+    let wide_lines: Vec<&str> = wide_exp.lines().collect();
+    let header_plus = wide_lines[0]
+        .find('+')
+        .map(|idx| display_width(&wide_lines[0][..idx]))
+        .unwrap();
+    let val_pipe = wide_lines[1]
+        .find('|')
+        .map(|idx| display_width(&wide_lines[1][..idx]))
+        .unwrap();
+    assert_eq!(val_pipe, header_plus, "{wide_exp}");
+}
+
+#[test]
 fn cell_iprefix_isuffix_and_copy_stdin_escape_nulls_and_enforce_bounds() {
     let cols = vec!["id".to_owned(), "customer".to_owned(), "note".to_owned()];
 
