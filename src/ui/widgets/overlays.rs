@@ -6079,7 +6079,7 @@ pub(crate) fn render_wal_observability(
                     Span::styled(format!("{:<26}", "Timed Ratio:"), theme.style(Token::Muted)),
                     Span::styled(
                         format!("{:.1}%", chk.timed_ratio()),
-                        theme.style(if chk.timed_ratio() >= 85.0 {
+                        theme.style(if chk.timed_ratio() >= 80.0 {
                             Token::Success
                         } else {
                             Token::Warning
@@ -6302,7 +6302,9 @@ pub(crate) fn render_wal_observability(
                 ]));
 
                 let db_cursor = state.selected_idx;
-                for (idx, db) in report.databases.iter().enumerate() {
+                let rows = usize::from(xact_area.height).saturating_sub(1);
+                let start = first_row_shown(db_cursor, report.databases.len(), rows);
+                for (idx, db) in report.databases.iter().enumerate().skip(start).take(rows) {
                     let is_sel = idx == db_cursor;
                     let rb_pct = db.rollback_ratio();
                     let rb_tok = if rb_pct > 10.0 {
@@ -6358,7 +6360,9 @@ pub(crate) fn render_wal_observability(
                     ),
                 ]));
 
-                for f in &report.xid_freeze {
+                let rows = usize::from(freeze_area.height).saturating_sub(1);
+                let start = first_row_shown(db_cursor, report.xid_freeze.len(), rows);
+                for f in report.xid_freeze.iter().skip(start).take(rows) {
                     let pct = f.wraparound_pct;
                     let bar_units = ((pct / 100.0) * 12.0).round() as usize;
                     let filled = "=".repeat(bar_units.min(12));
@@ -7153,9 +7157,14 @@ pub(crate) fn render_connection_pool(
                                 "Current Query:",
                                 theme.style(Token::Muted).add_modifier(Modifier::BOLD),
                             )),
-                            Line::from(Span::styled(&selected.query, theme.style(Token::Text))),
+                            Line::from(Span::styled(
+                                single_line_preview(&selected.query),
+                                theme.style(Token::Text),
+                            )),
                         ];
-                        Paragraph::new(det_lines).render(right_area, buf);
+                        Paragraph::new(det_lines)
+                            .wrap(Wrap { trim: false })
+                            .render(right_area, buf);
                     }
                 }
             }
@@ -8373,7 +8382,10 @@ pub(crate) fn render_snippet_library(
         ]));
         preview_lines.push(Line::from(vec![
             Span::styled("ABOUT: ", theme.style(Token::Muted)),
-            Span::styled(&snippet.description, theme.style(Token::Info)),
+            Span::styled(
+                sanitize_for_display(&redact_text(&snippet.description)),
+                theme.style(Token::Info),
+            ),
         ]));
         let divider =
             if unicode { "\u{2500}" } else { "-" }.repeat(usize::from(preview_area.width));
@@ -10422,7 +10434,7 @@ fn render_plan_diff_frame(
     };
 
     let report_opt = state.report.as_ref();
-    let single_opt = state.baseline.as_ref().or(state.candidate.as_ref());
+    let single_opt = state.single_plan();
 
     let mut capsules = vec![Span::raw(" ")];
     if let Some(report) = report_opt {
@@ -10854,7 +10866,9 @@ fn render_plan_diff_frame(
                         unicode,
                         theme,
                     ));
-                    for node in snap.nodes.iter().take(body_rows) {
+                    let start = first_row_shown(state.selected_idx, snap.nodes.len(), body_rows);
+                    for (idx, node) in snap.nodes.iter().enumerate().skip(start).take(body_rows) {
+                        let marker = if idx == state.selected_idx { '>' } else { ' ' };
                         let target = node
                             .relation_name
                             .as_deref()
@@ -10865,7 +10879,7 @@ fn render_plan_diff_frame(
                         lines.push(bounded_row(
                             vec![(
                                 format!(
-                                    "  {:<8} {} {} {:>10.2} {:>10} {:>11}",
+                                    "{marker} {:<8} {} {} {:>10.2} {:>10} {:>11}",
                                     fit_cell(&node.path, 8, unicode),
                                     fit_cell(&node.node_type, 20, unicode),
                                     fit_cell(target, 20, unicode),
