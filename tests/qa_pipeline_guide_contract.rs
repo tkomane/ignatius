@@ -776,6 +776,8 @@ fn python() -> Option<&'static str> {
             .is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"Python 3"))
     });
     if found.is_none() {
+        // Cargo hides what a passing test says, so on GitHub, which has Python, a skip fails.
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_none(), "no Python 3");
         eprintln!("skipping: Python 3 is needed to draw the pictures again");
     }
     found
