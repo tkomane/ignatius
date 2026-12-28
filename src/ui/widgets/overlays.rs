@@ -5079,7 +5079,7 @@ pub(crate) fn render_query_performance(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(7 + status_height + keys_height),
+        inner.height.saturating_sub(6 + status_height + keys_height),
         presentation,
     );
 
@@ -5474,7 +5474,7 @@ pub(crate) fn render_index_advisor(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(9 + keys_height),
+        inner.height.saturating_sub(8 + keys_height),
         presentation,
     );
 
@@ -5955,7 +5955,7 @@ pub(crate) fn render_wal_observability(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(9 + keys_height),
+        inner.height.saturating_sub(8 + keys_height),
         presentation,
     );
 
@@ -6736,7 +6736,7 @@ pub(crate) fn render_connection_pool(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(9 + keys_height),
+        inner.height.saturating_sub(8 + keys_height),
         presentation,
     );
 
@@ -7259,7 +7259,7 @@ pub(crate) fn render_data_masking(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(9 + keys_height),
+        inner.height.saturating_sub(8 + keys_height),
         presentation,
     );
 
@@ -7517,7 +7517,7 @@ pub(crate) fn render_data_sync(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(9 + keys_height),
+        inner.height.saturating_sub(8 + keys_height),
         presentation,
     );
 
@@ -7836,7 +7836,7 @@ pub(crate) fn render_synthetic_seed(
     );
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(9 + keys_height),
+        inner.height.saturating_sub(8 + keys_height),
         presentation,
     );
 
@@ -8234,13 +8234,13 @@ pub(crate) fn render_snippet_library(
 
     let capsule_rows = capsules.rows(
         inner.width,
-        inner.height.saturating_sub(6 + keys_height),
+        inner.height.saturating_sub(5 + keys_height),
         presentation,
     );
     // Keep one row for a storage outcome even in the smallest usable window.
     let [capsule_area, _, body_area, status_area, footer_area] = Layout::vertical([
         Constraint::Length(row_count(&capsule_rows)),
-        Constraint::Length(u16::from(!short)),
+        Constraint::Length(u16::from(!short && capsule_rows.len() == 1)),
         Constraint::Fill(1),
         Constraint::Length(u16::from(!short || state.status_message.is_some())),
         Constraint::Length(keys_height),
@@ -11617,6 +11617,8 @@ impl CapsuleBar {
         }
 
         let most = usize::from(most.max(1));
+        let unicode = !presentation.glyphs.is_ascii();
+        let whole = width.saturating_sub(self.indent.len());
         let mut shown: Vec<&Capsule> = self.capsules.iter().collect();
         loop {
             let left_out = self.capsules.len() - shown.len();
@@ -11626,12 +11628,17 @@ impl CapsuleBar {
                     presentation.theme.style(Token::Muted),
                 )
             });
-            let rows = self.wrap(
-                shown.iter().map(|capsule| &capsule.content).chain(&count),
-                width,
-                presentation,
-            );
-            if rows.len() <= most || shown.is_empty() {
+            // The last capsule makes room for the count beside it, so that a long
+            // name is shortened and not left out.
+            let room = match &count {
+                Some(count) if most == 1 && shown.len() == 1 => {
+                    whole.saturating_sub(count.width() + 1)
+                }
+                _ => whole,
+            };
+            let capsules = shown.iter().map(|capsule| capsule.shortened(room, unicode));
+            let rows = self.wrap(capsules.chain(count), width);
+            if rows.len() <= most || shown.len() <= 1 {
                 return rows;
             }
             let last = shown
@@ -11642,24 +11649,13 @@ impl CapsuleBar {
         }
     }
 
-    fn wrap<'a>(
+    fn wrap(
         &self,
-        capsules: impl Iterator<Item = &'a Line<'static>>,
+        capsules: impl Iterator<Item = Line<'static>>,
         width: usize,
-        presentation: &Presentation,
     ) -> Vec<Line<'static>> {
-        let unicode = !presentation.glyphs.is_ascii();
         let mut rows: Vec<Line<'static>> = Vec::new();
         for capsule in capsules {
-            let mut capsule = capsule.clone();
-            let over = (self.indent.len() + capsule.width()).saturating_sub(width);
-            // Only a name from the server is this long. Its end goes, not the bracket.
-            if over > 0
-                && let Some(value) = capsule.spans.get_mut(1)
-            {
-                let room = display_width(&value.content).saturating_sub(over);
-                value.content = truncate_to_width(&value.content, room, unicode).into();
-            }
             match rows.last_mut() {
                 Some(row) if row.width() + 1 + capsule.width() <= width => {
                     row.push_span(Span::raw(" "));
@@ -11673,6 +11669,21 @@ impl CapsuleBar {
             }
         }
         rows
+    }
+}
+
+impl Capsule {
+    /// The capsule in at most `width`. Its value loses its end, not its bracket.
+    fn shortened(&self, width: usize, unicode: bool) -> Line<'static> {
+        let mut content = self.content.clone();
+        let over = content.width().saturating_sub(width);
+        if over > 0
+            && let Some(value) = content.spans.get_mut(1)
+        {
+            let room = display_width(&value.content).saturating_sub(over);
+            value.content = truncate_to_width(&value.content, room, unicode).into();
+        }
+        content
     }
 }
 

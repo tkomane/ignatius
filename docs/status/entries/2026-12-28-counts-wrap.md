@@ -6,14 +6,14 @@
   performance (`SORT`), the index advisor (`UNINDEXED FK`, `HYPOPG`), WAL stats
   (`CHECKPOINTS` and two more), the connection pool (`ACTIVE` and three more), data masking,
   data sync and the test data generator. The snapshot,
-  the two diffs, the benchmark and the data browser are as long once they hold changes,
-  a failed gate or a long table name.
+  the two diffs and the data browser are as long once they hold changes or a long table
+  name.
 - **What changed**: `CapsuleBar` holds the capsules of such a row and wraps them between two
-  capsules, as `hint_rows` does for the keys. All 21 screens that draw the row use it, and
+  capsules, as `hint_rows` does for the keys. All 20 screens that draw the row use it, and
   the wide ones look as before.
-  - The seven screens with an empty row under the counts or tabs give that row to the
-    second row of counts, so their lists keep their height. The others show one line less.
+  - Eight screens had an empty row under the counts or tabs. The second row of counts takes
+    it, so their lists keep their height. The others show one line less.
   - A value longer than the screen, such as a table name, ends in an ellipsis inside its bracket.
   - In a window too small for all rows, the last one says `+2 more`. A safety state such as
-    `[GATE: FAILED]` or `[WRITES: ALLOWED]` is the last to go.
+    `[WRITES: ALLOWED]` or `[MODE: LIVE]` is the last to go.
 - **Verification**: recorded in the pull request.

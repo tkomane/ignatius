@@ -3816,6 +3816,15 @@ fn a_row_of_counts_wraps_and_never_loses_one_without_saying_so() {
     );
     // Too few rows: the safety state stays, and the others are counted.
     assert_eq!(rows(24, 1), [" [GATE: FAILED] +2 more"]);
+
+    // A long name beside the count is shortened too, not left out.
+    let mut bar = CapsuleBar::indented();
+    for (label, value) in [("TABLE: ", "public.a_long_table_name"), ("ROWS: ", "3")] {
+        push_kv_capsule(&mut bar, &presentation, label, value.into(), Token::Text);
+    }
+    let rows = bar.rows(30, 1, &presentation);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].to_string(), " [TABLE: public.a_...] +1 more");
 }
 
 #[test]
