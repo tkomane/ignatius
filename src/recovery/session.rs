@@ -11,6 +11,8 @@ use super::{
 use crate::buffer::BufferManager;
 use crate::diagnostics::Diagnostic;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Ordinary typing is checkpointed at most this often. Structural changes
@@ -28,13 +30,82 @@ pub enum RecoveryStartup {
     Ready(RecoverySession, Option<Box<RecoveryJournal>>),
 }
 
+/// Snapshot of a due recovery checkpoint ready to persist on a background thread.
+///
+/// Checkpoints share the session's exclusive writer lock and a monotonic sequence
+/// counter, so concurrent background writes are serialized and a superseded
+/// snapshot never overwrites a newer checkpoint or clean exit.
+#[derive(Debug)]
+pub struct PendingCheckpoint {
+    slot: Arc<Mutex<RecoverySlot>>,
+    latest_seq: Arc<AtomicU64>,
+    completed_seq: Arc<AtomicU64>,
+    has_journal_on_disk: Arc<AtomicBool>,
+    write_failed: Arc<AtomicBool>,
+    seq: u64,
+    journal: RecoveryJournal,
+    completed: bool,
+}
+
+impl PendingCheckpoint {
+    /// Writes this checkpoint atomically unless a newer checkpoint or clean exit
+    /// has already superseded it.
+    ///
+    /// Returns `Ok(true)` when bytes were published to disk, or `Ok(false)` when
+    /// skipped as stale.
+    pub fn write(mut self) -> Result<bool, Diagnostic> {
+        if self.latest_seq.load(Ordering::Acquire) != self.seq {
+            self.finish_tracking();
+            return Ok(false);
+        }
+        let result = {
+            let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.latest_seq.load(Ordering::Acquire) != self.seq {
+                None
+            } else {
+                let res = self.journal.save_owned(&slot);
+                if res.is_ok() {
+                    self.has_journal_on_disk.store(true, Ordering::Release);
+                } else {
+                    self.write_failed.store(true, Ordering::Release);
+                }
+                Some(res)
+            }
+        };
+        self.finish_tracking();
+        match result {
+            Some(res) => res.map(|_| true),
+            None => Ok(false),
+        }
+    }
+
+    fn finish_tracking(&mut self) {
+        if !self.completed {
+            self.completed = true;
+            self.completed_seq.fetch_max(self.seq, Ordering::AcqRel);
+        }
+    }
+}
+
+impl Drop for PendingCheckpoint {
+    fn drop(&mut self) {
+        self.finish_tracking();
+    }
+}
+
 /// Owns recovery persistence for one interactive session.
 #[derive(Debug)]
 pub struct RecoverySession {
-    slot: RecoverySlot,
+    dir: PathBuf,
+    slot: Arc<Mutex<RecoverySlot>>,
     session_id: String,
     started_at: String,
     pending: bool,
+    has_journal_on_disk: Arc<AtomicBool>,
+    /// A copy did not reach the disk, so its content is due again.
+    write_failed: Arc<AtomicBool>,
+    latest_seq: Arc<AtomicU64>,
+    completed_seq: Arc<AtomicU64>,
     last_write: Option<Instant>,
     last_structure: Option<u64>,
     last_content: Option<u64>,
@@ -62,11 +133,17 @@ impl RecoverySession {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
+        let has_journal = previous.is_some();
         let session = Self {
-            slot,
+            dir: slot.dir.clone(),
+            slot: Arc::new(Mutex::new(slot)),
             session_id: format!("{}-{nanos}", std::process::id()),
             started_at: now.to_rfc3339(),
-            pending: previous.is_some(),
+            pending: has_journal,
+            has_journal_on_disk: Arc::new(AtomicBool::new(has_journal)),
+            write_failed: Arc::new(AtomicBool::new(false)),
+            latest_seq: Arc::new(AtomicU64::new(0)),
+            completed_seq: Arc::new(AtomicU64::new(0)),
             last_write: None,
             last_structure: None,
             last_content: None,
@@ -77,7 +154,7 @@ impl RecoverySession {
     /// Recovery directory this session owns.
     #[must_use]
     pub fn dir(&self) -> &Path {
-        &self.slot.dir
+        &self.dir
     }
 
     /// Whether an undecided journal is being preserved.
@@ -97,26 +174,42 @@ impl RecoverySession {
     /// Removes the journal awaiting a decision. On failure it stays pending.
     pub fn discard_pending(&mut self) -> Result<(), Diagnostic> {
         if self.pending {
-            self.slot.discard()?;
+            let seq = self.latest_seq.fetch_add(1, Ordering::AcqRel) + 1;
+            let result = {
+                let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                slot.discard()
+            };
+            self.completed_seq.fetch_max(seq, Ordering::AcqRel);
+            result?;
+            self.has_journal_on_disk.store(false, Ordering::Release);
             self.decide();
         }
         Ok(())
     }
 
-    /// Writes a checkpoint when one is due.
+    /// Prepares a checkpoint snapshot when one is due, without performing disk I/O.
     ///
-    /// Returns `true` when bytes were written. Never writes while a recovery
-    /// decision is pending.
-    pub fn checkpoint(&mut self, buffers: &BufferManager, force: bool) -> Result<bool, Diagnostic> {
+    /// Returns `None` while a recovery decision is pending, when nothing needs
+    /// to be persisted, or when ordinary typing is still inside the throttle
+    /// interval. The returned [`PendingCheckpoint`] can be executed on a
+    /// blocking worker thread via [`PendingCheckpoint::write`].
+    #[must_use]
+    pub fn prepare_checkpoint(
+        &mut self,
+        buffers: &BufferManager,
+        force: bool,
+    ) -> Option<PendingCheckpoint> {
         if self.pending {
-            return Ok(false);
+            return None;
         }
-        let has_content = self.dir().join(super::RECOVERY_FILE_NAME).exists()
+        let journal_present_or_in_flight = self.has_journal_on_disk.load(Ordering::Acquire)
+            || self.latest_seq.load(Ordering::Acquire) > self.completed_seq.load(Ordering::Acquire);
+        let has_content = journal_present_or_in_flight
             || buffers.buffers.iter().any(|buffer| {
                 has_recovery_content(buffer.file_path.as_deref(), buffer.editor.text())
             });
         if !has_content {
-            return Ok(false);
+            return None;
         }
 
         let structure = structure_signature(buffers);
@@ -126,27 +219,60 @@ impl RecoverySession {
             .is_none_or(|at| at.elapsed() >= CHECKPOINT_INTERVAL);
 
         if !force && !structural_change && !due {
-            return Ok(false);
+            return None;
         }
 
         let content = content_signature(buffers);
-        if !force && !structural_change && self.last_content == Some(content) {
-            return Ok(false);
+        let retry = self.write_failed.load(Ordering::Acquire);
+        if !force && !structural_change && !retry && self.last_content == Some(content) {
+            return None;
         }
+        self.write_failed.store(false, Ordering::Release);
 
         let journal =
             RecoveryJournal::from_buffers_at(buffers, &self.session_id, &self.started_at, false);
-        // An oversized journal is refused with the actionable diagnostic in
-        // the writer, and the runtime surfaces it once rather than silently
-        // dropping crash protection.
-        journal.save_owned(&self.slot)?;
+        let seq = self.latest_seq.fetch_add(1, Ordering::AcqRel) + 1;
         self.last_write = Some(Instant::now());
         self.last_structure = Some(structure);
         self.last_content = Some(content);
-        Ok(true)
+        Some(PendingCheckpoint {
+            slot: Arc::clone(&self.slot),
+            latest_seq: Arc::clone(&self.latest_seq),
+            completed_seq: Arc::clone(&self.completed_seq),
+            has_journal_on_disk: Arc::clone(&self.has_journal_on_disk),
+            write_failed: Arc::clone(&self.write_failed),
+            seq,
+            journal,
+            completed: false,
+        })
     }
 
-    /// Marks the journal as a clean exit.
+    /// Writes a checkpoint synchronously when one is due.
+    ///
+    /// Returns `true` when bytes were written. Never writes while a recovery
+    /// decision is pending.
+    pub fn checkpoint(&mut self, buffers: &BufferManager, force: bool) -> Result<bool, Diagnostic> {
+        let prev_write = self.last_write;
+        let prev_structure = self.last_structure;
+        let prev_content = self.last_content;
+        let Some(pending) = self.prepare_checkpoint(buffers, force) else {
+            return Ok(false);
+        };
+        // An oversized journal is refused with the actionable diagnostic in
+        // the writer, and the runtime surfaces it once rather than silently
+        // dropping crash protection.
+        match pending.write() {
+            Ok(written) => Ok(written),
+            Err(error) => {
+                self.last_write = prev_write;
+                self.last_structure = prev_structure;
+                self.last_content = prev_content;
+                Err(error)
+            }
+        }
+    }
+
+    /// Marks the journal as a clean exit synchronously.
     ///
     /// This only writes when no recovery decision
     /// is outstanding: quitting without deciding must not replace the crashed
@@ -155,9 +281,17 @@ impl RecoverySession {
         if self.pending {
             return Ok(());
         }
+        // Supersede any queued background checkpoint before waiting on the
+        // writer lock so a stale draft cannot overwrite the clean-exit marker.
+        let seq = self.latest_seq.fetch_add(1, Ordering::AcqRel) + 1;
         let journal =
             RecoveryJournal::from_buffers_at(buffers, &self.session_id, &self.started_at, true);
-        journal.save_owned(&self.slot)?;
-        Ok(())
+        let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let result = journal.save_owned(&slot);
+        if result.is_ok() {
+            self.has_journal_on_disk.store(true, Ordering::Release);
+        }
+        self.completed_seq.fetch_max(seq, Ordering::AcqRel);
+        result.map(|_| ())
     }
 }
