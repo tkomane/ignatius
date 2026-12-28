@@ -16593,3 +16593,34 @@ fn a_server_that_offers_the_hybrid_group_negotiates_it() {
          fixture problem and not a client one"
     );
 }
+
+/// A name can be given to another database while a drill runs.
+#[test]
+fn a_drill_drops_the_database_it_created_and_not_one_with_the_same_name() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let name = format!("ignatius_drill_identity_{}", fx.session.info().backend_pid);
+    let session = &fx.session;
+    fx.block_on(async {
+        use ignatius::postgres::drill::ScratchDrop;
+
+        let identity = async || {
+            let oid = session.drill_database_oid(&name).await.expect("oid");
+            oid.expect("the database exists")
+        };
+        let drop = async |oid| session.drill_drop_database(&name, oid).await.expect("drop");
+
+        session.drill_create_database(&name).await.expect("create");
+        let first = identity().await;
+        assert_eq!(drop(first).await, ScratchDrop::Dropped);
+        assert_eq!(drop(first).await, ScratchDrop::Gone { name_reused: false });
+
+        session.drill_create_database(&name).await.expect("again");
+        let second = identity().await;
+        let refused = drop(first).await;
+        let kept = identity().await;
+        assert_eq!(drop(second).await, ScratchDrop::Dropped);
+        assert_eq!(refused, ScratchDrop::Gone { name_reused: true });
+        assert_eq!(kept, second);
+    });
+}

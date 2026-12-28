@@ -23,6 +23,71 @@ pub struct PubSubNotification {
     pub payload: String,
 }
 
+/// What arrived on a connection and was not taken yet, up to a limit.
+///
+/// Beyond the limit the oldest gives way to the newest. What gives way is
+/// counted, so that a reader can say that something is missing.
+#[derive(Debug)]
+pub struct NotificationQueue {
+    waiting: std::collections::VecDeque<PubSubNotification>,
+    limit: usize,
+    dropped: u64,
+}
+
+/// What [`NotificationQueue::take`] hands over.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TakenNotifications {
+    /// The notifications, oldest first.
+    pub events: Vec<PubSubNotification>,
+    /// How many arrived before these and were dropped since the last take.
+    pub dropped: u64,
+}
+
+impl NotificationQueue {
+    /// An empty queue that keeps the newest `limit` notifications.
+    #[must_use]
+    pub const fn new(limit: usize) -> Self {
+        Self {
+            waiting: std::collections::VecDeque::new(),
+            limit,
+            dropped: 0,
+        }
+    }
+
+    /// Changes how many are kept. What is over the new limit is dropped.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
+        self.drop_oldest();
+    }
+
+    /// Adds the newest notification.
+    pub fn push(&mut self, event: PubSubNotification) {
+        self.waiting.push_back(event);
+        self.drop_oldest();
+    }
+
+    fn drop_oldest(&mut self) {
+        while self.waiting.len() > self.limit {
+            self.waiting.pop_front();
+            self.dropped = self.dropped.saturating_add(1);
+        }
+    }
+
+    /// A copy of what is waiting, which stays in the queue.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<PubSubNotification> {
+        self.waiting.iter().cloned().collect()
+    }
+
+    /// Empties the queue and starts a new count of what was dropped.
+    pub fn take(&mut self) -> TakenNotifications {
+        TakenNotifications {
+            events: std::mem::take(&mut self.waiting).into(),
+            dropped: std::mem::take(&mut self.dropped),
+        }
+    }
+}
+
 /// A pub/sub channel being actively monitored or available for listening.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationChannel {
@@ -541,17 +606,28 @@ pub fn build_notify_sql(channel: &str, payload: Option<&str>) -> String {
     }
 }
 
+/// What the table says when nothing arrived.
+pub const NO_NOTIFICATIONS: &str = "No pub/sub notifications received.\n";
+
+/// The two heading lines of the notification table.
+pub const NOTIFICATION_HEADING: &str = "\
+TIME                     │ CHANNEL        │ PID    │ PAYLOAD
+─────────────────────────┼────────────────┼────────┼──────────────────────────────────
+";
+
 /// Formats received pub/sub notifications as an aligned plain-text table.
 #[must_use]
 pub fn render_notifications_table(events: &[PubSubNotification]) -> String {
     if events.is_empty() {
-        return "No pub/sub notifications received.\n".to_string();
+        return NO_NOTIFICATIONS.to_owned();
     }
+    format!("{NOTIFICATION_HEADING}{}", render_notification_rows(events))
+}
+
+/// The rows of the notification table, without its heading.
+#[must_use]
+pub fn render_notification_rows(events: &[PubSubNotification]) -> String {
     let mut out = ReportText::default();
-    out.push_str("TIME                     │ CHANNEL        │ PID    │ PAYLOAD\n");
-    out.push_str(
-        "─────────────────────────┼────────────────┼────────┼──────────────────────────────────\n",
-    );
     for ev in events {
         let _ = writeln!(
             out,

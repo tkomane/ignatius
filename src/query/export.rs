@@ -107,6 +107,42 @@ impl Export {
         )
     }
 
+    /// Tries whether the export could be written, before CLI work whose result a
+    /// bad path would lose.
+    ///
+    /// Folders that are missing stay missing, because another run may be about to
+    /// use them. The nearest one that exists is tried with a file of its own name.
+    pub(crate) fn check_writable(destination: &Path, force: bool) -> Result<(), Diagnostic> {
+        Self::check_destination(destination, force)?;
+        let mut folder = destination.parent().unwrap_or(Path::new(""));
+        let mut missing = vec![partial_path(destination)];
+        // A link that leads nowhere is an entry too, and no folder can replace it.
+        while !folder.as_os_str().is_empty() && folder.symlink_metadata().is_err() {
+            missing.push(folder.to_path_buf());
+            folder = folder.parent().unwrap_or(Path::new(""));
+        }
+        // Looking for a name refuses one that is too long, without making it.
+        for name in missing.iter().filter_map(|path| path.file_name()) {
+            entry_exists(&folder.join(name))?;
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let probe = folder.join(format!(".export-check-{}-{nonce}", std::process::id()));
+        crate::platform::create_private_file(&probe)
+            .map(drop)
+            .and_then(|()| fs::remove_file(&probe))
+            .map_err(|err| {
+                Diagnostic::new(
+                    DiagnosticKind::Usage,
+                    format!("could not create {}", destination.display()),
+                    "opening the export destination",
+                )
+                .likely_cause(err.to_string())
+                .next_action("check the path, its permissions and the free space")
+            })
+    }
+
     /// Opens an export, saying what the reader can actually do about a refusal.
     pub fn create_with_advice(
         destination: &Path,
@@ -316,6 +352,18 @@ fn check_names(
     force: bool,
     advice: &str,
 ) -> Result<(), Diagnostic> {
+    let typed = destination.to_string_lossy();
+    if matches!(
+        typed.rsplit(std::path::is_separator).next(),
+        Some("" | "." | "..")
+    ) {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("{typed} names a folder, not a file"),
+            "opening the export destination",
+        )
+        .next_action("add a file name to the path"));
+    }
     if entry_exists(partial)? {
         return Err(occupied_partial(partial));
     }
