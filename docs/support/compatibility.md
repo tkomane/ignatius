@@ -1043,6 +1043,8 @@ clear automatically on connection target switches, profile switches, or quit.
 Row matching prefers a unique non-NULL shared key column (`Keyed`) and falls
 back explicitly to `Positional { reason }` alignment when no unique non-NULL key
 is available, reporting `SchemaDelta`, `[+]`/`[-]`/`[~]`/`[=]` badges, and
+The result compared with it gets the same bounds. A longer cell is shown by its
+start, its length and a digest of all of it, so a change further on still counts.
 truncation flags truthfully. Offline CLI parity via
 `ignatius result-diff <BASELINE> <CURRENT> [--key <COLUMN>] [--format text|json|markdown] [--output <PATH>] [--force]`
 parses local JSON or NDJSON exports up to 16 MiB (JSON nesting depth 64),
