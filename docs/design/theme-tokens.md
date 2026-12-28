@@ -249,7 +249,11 @@ The interface supports a 4-tier colour depth model:
   greyscale ramp (indices 232-255). The quantizer never emits indices 0-15,
   preserving user-configured ANSI palette colours.
 - **Basic16**: The 16 basic ANSI colours, chosen as the portable fallback or by
-  configuration. Token colours map through a fixed 16-colour lookup table.
+  configuration. One table serves every theme, because the background is the
+  terminal's own and can be black or white. Text, borders and hints take the
+  terminal's default foreground. Danger and production are bright red (9), and
+  focus, key names and SQL keywords are bright blue (12). Everything else is told
+  apart by bold, dim, reverse and words: a warning, for example, is bold.
 - **None**: No colour sequences emitted; tokens resolve to font styling modifiers
   (bold, dim, reversed) and text words. Selected when `NO_COLOR`, `TERM=dumb`,
   `--plain`, or `ui.color = "never"` is active.
@@ -257,6 +261,13 @@ The interface supports a 4-tier colour depth model:
 Contrast thresholds (4.5:1 across all non-border tokens in the seven built-in
 themes, 4.5:1 for readable text and 3:1 for semantic overrides in custom
 palettes, and 7:1 for the high-contrast theme) are mathematically verified in
-the test suite against WCAG relative luminance at `TrueColor`. At reduced depths
-(`Indexed256` and `Basic16`), quantized approximations maintain readability,
-while `None` conveys all meaning through text labels and styling modifiers.
+the test suite against WCAG relative luminance at `TrueColor`. At `Indexed256`,
+quantized approximations maintain readability. At `Basic16` the suite computes
+the contrast of every token, and of every cell of a drawn workbench, against both
+black and white: at least 4.5:1 for text in the terminal's own foreground, and at
+least 3:1 for the red and the blue. With xterm's palette these two reach 4.0:1 and
+4.4:1. The same floors hold with the default palettes of GNOME Terminal and of the
+Windows console since Windows 10. Konsole's default, Breeze, draws the red at 2.8:1 on
+its dark grey. It announces 256 colours, so this happens only when you ask for 16. A
+palette that you changed yourself is not covered. `None` conveys
+all meaning through text labels and styling modifiers.

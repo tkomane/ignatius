@@ -70,12 +70,14 @@ Emission rules:
 - `TrueColor`: emit `Color::Rgb` exactly as today.
 - `Indexed256`: emit `Color::Indexed`, chosen by the quantizer below.
   Surfaces are painted.
-- `Basic16`: emit `Color::Indexed(0..=15)` for foregrounds by the table
-  below. Surfaces are NOT painted; elevation follows the colour-off rules.
+- `Basic16`: emit the terminal's default foreground, `Color::Indexed(9)` or
+  `Color::Indexed(12)` by the table below. Surfaces are NOT painted; elevation
+  follows the colour-off rules.
 - `None`: no colour of any kind; the existing modifier-only rules apply.
 
-Contrast tests run on the truecolor palette only. Reduced depths are
-documented approximations and never carry meaning alone.
+Contrast tests run on the truecolor palette, and at `Basic16` on every token and
+on drawn frames against both black and white. Reduced depths never carry meaning
+alone.
 
 ## Quantizer
 
@@ -88,22 +90,20 @@ A pure function `fn quantize_256(rgb: Rgb) -> u8` in `src/ui/theme.rs`:
   ties resolve to the lower index. Indices 0-15 are never produced (they
   are terminal-redefinable and unpredictable).
 
-`fn basic_16(token, theme) -> u8` is a fixed lookup, not a computation:
+`fn basic_16(token) -> Color` is a fixed lookup, the same in every theme:
 
-| Family | Normal | Bright |
-| --- | --- | --- |
-| red | 1 | 9 |
-| green | 2 | 10 |
-| yellow | 3 | 11 |
-| blue/mauve | 4 | 12 |
-| magenta/pink | 5 | 13 |
-| cyan/sky/teal | 6 | 14 |
-| text/grey | 7 | 15 |
-| muted | 8 | - |
+| Tokens | Foreground |
+| --- | --- |
+| Danger, EnvironmentProduction, TransactionFailed | 9, bright red |
+| Focus, Selection, SyntaxKeyword | 12, bright blue |
+| all others | the terminal's default foreground |
 
-Bright is used when the token's truecolor relative luminance is 0.5 or
-greater. The complete 24-token-per-theme table is written in the
-implementation beside its test; families come from the accent table above.
+Modifiers follow the colour-off rules, and Warning and TransactionActive are bold.
+
+Amended on 2026-12-28. The first table gave each token a family of its own, and
+the theme decided between its normal and bright member. Because the background is
+not painted, white, grey, green, yellow and cyan text disappeared on a light
+terminal, and dark blue on a dark one.
 
 ## Density
 
