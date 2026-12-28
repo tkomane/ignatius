@@ -1,9 +1,9 @@
 //! Statement boundaries.
 //!
 //! SQL is never split by searching for semicolons: a semicolon inside a string,
-//! an identifier, a comment, a dollar-quoted function body or a `BEGIN ATOMIC`
-//! one is not a boundary, and treating it as one silently sends the server half
-//! a statement.
+//! an identifier, a comment, a dollar-quoted function body, a `BEGIN ATOMIC` one
+//! or the actions of a `CREATE RULE` is not a boundary, and treating it as one
+//! silently sends the server half a statement.
 //!
 //! This is a lexer over PostgreSQL's own quoting rules, not a parser. It knows
 //! exactly enough to find boundaries and to keep byte offsets accurate so the
@@ -84,7 +84,7 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
     let bytes = sql.as_bytes();
     let mut start = 0usize;
     let mut i = 0usize;
-    let mut routine = Routine::Start;
+    let mut nesting = Nesting::Start;
     // Where a construct ends, noting one that never does.
     let mut end_of = |end: Option<usize>| {
         closed &= end.is_some();
@@ -119,17 +119,17 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
                 i = end_of(closed_block_comment(sql, i));
                 continue;
             }
-            b';' if !routine.in_body() => {
+            b';' if !nesting.holds_statements() => {
                 push_statement(&mut statements, sql, start, i, true);
                 i += 1;
                 start = i;
-                routine = Routine::Start;
+                nesting = Nesting::Start;
                 continue;
             }
             byte if is_identifier_start(byte) => i = unquoted_identifier_end(bytes, i),
             _ => i += 1,
         }
-        routine = routine.after(&bytes[token..i]);
+        nesting = nesting.after(&bytes[token..i]);
     }
     push_statement(&mut statements, sql, start, bytes.len(), false);
     Scan {
@@ -139,14 +139,15 @@ pub(crate) fn scan(sql: &str, strings: Strings) -> Scan {
     }
 }
 
-/// How far a statement has got towards a routine body written as
-/// `BEGIN ATOMIC ... END`, which holds statements of its own.
+/// How far a statement has got towards a part that holds statements of its own.
+/// PostgreSQL's grammar has two, and neither opens inside a parenthesis:
 ///
-/// Only `CREATE [OR REPLACE] {FUNCTION | PROCEDURE}` has one, outside every
-/// parenthesis. Its `END` stands where a statement would begin, which tells it
-/// from the `END` of a `CASE` and from a column of that name.
+/// - the body of `CREATE [OR REPLACE] {FUNCTION | PROCEDURE}` written as
+///   `BEGIN ATOMIC ... END`. Its `END` stands where a statement would begin,
+///   which tells it from the `END` of a `CASE` and from a column of that name;
+/// - the actions of `CREATE [OR REPLACE] RULE ... DO (...; ...)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Routine {
+enum Nesting {
     /// Before the first token of a statement.
     Start,
     Create,
@@ -154,50 +155,65 @@ enum Routine {
     CreateOrReplace,
     /// After `FUNCTION` or `PROCEDURE`, with the open parentheses and whether
     /// the last token was `BEGIN`.
-    Header {
+    Routine {
         parentheses: usize,
         begin: bool,
     },
-    Body {
+    RoutineBody {
         /// Whether the next token begins a statement.
         fresh: bool,
     },
-    /// No routine, or past its body.
+    /// After `RULE`, with the open parentheses. A semicolon in any of them can
+    /// only separate actions, so where they open does not matter.
+    Rule {
+        parentheses: usize,
+    },
+    /// Neither, or past the routine body.
     Other,
 }
 
-impl Routine {
-    const fn in_body(self) -> bool {
-        matches!(self, Self::Body { .. })
+impl Nesting {
+    /// Whether a semicolon here belongs to the statement.
+    const fn holds_statements(self) -> bool {
+        matches!(
+            self,
+            Self::RoutineBody { .. } | Self::Rule { parentheses: 1.. }
+        )
     }
 
     /// The state after one more token, which is no space and no comment.
     fn after(self, token: &[u8]) -> Self {
         let is = |word: &str| token.eq_ignore_ascii_case(word.as_bytes());
-        let header = Self::Header {
-            parentheses: 0,
-            begin: false,
+        let nested = |parentheses: usize| match token {
+            b"(" => parentheses + 1,
+            b")" => parentheses.saturating_sub(1),
+            _ => parentheses,
         };
         match self {
             Self::Start if is("create") => Self::Create,
             Self::Create if is("or") => Self::CreateOr,
             Self::CreateOr if is("replace") => Self::CreateOrReplace,
-            Self::Create | Self::CreateOrReplace if is("function") || is("procedure") => header,
-            Self::Header {
+            Self::Create | Self::CreateOrReplace if is("function") || is("procedure") => {
+                Self::Routine {
+                    parentheses: 0,
+                    begin: false,
+                }
+            }
+            Self::Create | Self::CreateOrReplace if is("rule") => Self::Rule { parentheses: 0 },
+            Self::Routine {
                 parentheses: 0,
                 begin: true,
-            } if is("atomic") => Self::Body { fresh: true },
-            Self::Header { parentheses, .. } => Self::Header {
-                parentheses: match token {
-                    b"(" => parentheses + 1,
-                    b")" => parentheses.saturating_sub(1),
-                    _ => parentheses,
-                },
+            } if is("atomic") => Self::RoutineBody { fresh: true },
+            Self::Routine { parentheses, .. } => Self::Routine {
+                parentheses: nested(parentheses),
                 begin: is("begin"),
             },
-            Self::Body { fresh: true } if is("end") => Self::Other,
-            Self::Body { .. } => Self::Body {
+            Self::RoutineBody { fresh: true } if is("end") => Self::Other,
+            Self::RoutineBody { .. } => Self::RoutineBody {
                 fresh: token == b";",
+            },
+            Self::Rule { parentheses } => Self::Rule {
+                parentheses: nested(parentheses),
             },
             _ => Self::Other,
         }
