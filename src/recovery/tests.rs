@@ -982,3 +982,45 @@ fn concurrent_background_checkpoints_serialize_cleanly_without_leaving_temp_file
         "serialized atomic writes must leave no temporary siblings"
     );
 }
+
+#[test]
+fn discarding_a_pending_journal_on_an_empty_workspace_does_not_recreate_it() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let recovery_dir = temp_dir.path().join("recovery");
+
+    let mut crashed = BufferManager::new();
+    crashed
+        .active_buffer_mut()
+        .editor
+        .set_text("SELECT 'crashed';");
+    crashed.active_buffer_mut().editor.insert(' ');
+    let path = RecoveryJournal::from_buffers(&crashed, "crashed", false)
+        .save_to_disk(&recovery_dir)
+        .expect("seed journal");
+
+    let (mut session, previous) = start_session(&recovery_dir);
+    assert!(previous.is_some());
+
+    // First verify an error path in discard_pending does not advance latest_seq
+    // past completed_seq.
+    let saved = recovery_dir.join("held");
+    std::fs::rename(&path, &saved).expect("retain original");
+    std::fs::create_dir(&path).expect("induce remove error");
+    assert!(session.discard_pending().is_err());
+    std::fs::remove_dir(&path).expect("remove obstruction");
+    std::fs::rename(&saved, &path).expect("restore original");
+
+    session.discard_pending().expect("discard pending");
+    assert!(!path.exists());
+
+    let empty = BufferManager::new();
+    assert!(
+        session.prepare_checkpoint(&empty, false).is_none(),
+        "discard_pending must not leave latest_seq > completed_seq and recreate an empty journal"
+    );
+    assert!(
+        !session.checkpoint(&empty, false).expect("checkpoint"),
+        "synchronous checkpoint on empty workspace after discard must write nothing"
+    );
+    assert!(!path.exists());
+}

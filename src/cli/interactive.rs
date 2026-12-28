@@ -852,7 +852,7 @@ async fn event_loop(
     // Reading and writing history is disk I/O, so a dedicated FIFO worker runs
     // every history read/write on `spawn_blocking` off the UI thread while
     // preserving exact ordering between startup load, recordings, and reloads.
-    let history_tx = spawn_history_worker(tx.clone());
+    let (history_tx, history_worker) = spawn_history_worker(tx.clone());
     let _ = history_tx.send(HistoryWork::Load(history.clone()));
 
     let (recovery_error_tx, mut recovery_error_rx) = mpsc::unbounded_channel::<Diagnostic>();
@@ -2036,6 +2036,11 @@ async fn event_loop(
     Ok(ExitCode::Success)
     }.await;
 
+    // Close the history channel and give any queued write a brief window to
+    // flush cleanly before tearing down the runtime.
+    drop(history_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(2), history_worker).await;
+
     // A terminal that is gone, as after a hangup, can fail the next frame before
     // the signal is read. The drafts are kept all the same.
     if result.is_err()
@@ -2112,9 +2117,14 @@ enum HistoryWork {
 }
 
 /// Runs history loads and recordings in FIFO order on blocking worker threads.
-fn spawn_history_worker(tx: mpsc::UnboundedSender<Message>) -> mpsc::UnboundedSender<HistoryWork> {
+fn spawn_history_worker(
+    tx: mpsc::UnboundedSender<Message>,
+) -> (
+    mpsc::UnboundedSender<HistoryWork>,
+    tokio::task::JoinHandle<()>,
+) {
     let (work_tx, mut work_rx) = mpsc::unbounded_channel::<HistoryWork>();
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         while let Some(work) = work_rx.recv().await {
             match work {
                 HistoryWork::Load(history) => {
@@ -2140,7 +2150,7 @@ fn spawn_history_worker(tx: mpsc::UnboundedSender<Message>) -> mpsc::UnboundedSe
             }
         }
     });
-    work_tx
+    (work_tx, handle)
 }
 
 /// Schedules a due crash-recovery checkpoint on a blocking thread so `fsync`

@@ -168,10 +168,13 @@ impl RecoverySession {
     /// Removes the journal awaiting a decision. On failure it stays pending.
     pub fn discard_pending(&mut self) -> Result<(), Diagnostic> {
         if self.pending {
-            self.latest_seq.fetch_add(1, Ordering::AcqRel);
-            let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
-            slot.discard()?;
-            drop(slot);
+            let seq = self.latest_seq.fetch_add(1, Ordering::AcqRel) + 1;
+            let result = {
+                let slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                slot.discard()
+            };
+            self.completed_seq.fetch_max(seq, Ordering::AcqRel);
+            result?;
             self.has_journal_on_disk.store(false, Ordering::Release);
             self.decide();
         }
