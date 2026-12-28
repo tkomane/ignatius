@@ -2588,6 +2588,63 @@ fn dependencies_are_read_in_both_directions_and_say_what_they_cannot_see() {
     assert!(found.is_empty());
 }
 
+/// The tree lists each overload under the same name, so no single one can be shown
+/// as the one that was chosen.
+#[test]
+fn a_definition_shows_every_overload_of_a_function() {
+    use ignatius::postgres::ObjectKind;
+    use ignatius::postgres::metadata::ObjectSummary;
+
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("overloads_{}", std::process::id());
+    let run = |sql: &str| {
+        let execution = fx.block_on(fx.session.execute(sql, 10, JobId(1)));
+        assert_eq!(
+            execution.status,
+            ExecutionStatus::Succeeded,
+            "{execution:?}"
+        );
+    };
+    run(&format!(
+        "CREATE SCHEMA {schema};
+         CREATE FUNCTION {schema}.f(a int) RETURNS int LANGUAGE sql AS 'SELECT 1';
+         CREATE FUNCTION {schema}.f(a text) RETURNS text LANGUAGE sql AS 'SELECT a';
+         CREATE PROCEDURE {schema}.f(a int, b int) LANGUAGE sql AS 'SELECT 3';
+         CREATE AGGREGATE {schema}.f(numeric) (SFUNC = numeric_add, STYPE = numeric);
+         CREATE FUNCTION {schema}.alone() RETURNS int LANGUAGE sql AS 'SELECT 4'"
+    ));
+    let definition = |name: &str| {
+        fx.block_on(fx.session.definition(&ObjectSummary {
+            kind: ObjectKind::Function,
+            schema: schema.clone(),
+            name: name.to_owned(),
+            readable: true,
+            detail: None,
+        }))
+        .expect("definition")
+        .text
+    };
+    let (several, alone) = (definition("f"), definition("alone"));
+    // What is shown can be edited and run, so it must still be SQL.
+    run(&several);
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+
+    assert!(
+        several.starts_with("-- 4 routines have this name.\n"),
+        "{several}"
+    );
+    for part in [
+        "SELECT 1",
+        "SELECT a",
+        "SELECT 3",
+        "aggregate takes (numeric)",
+    ] {
+        assert!(several.contains(part), "{part}: {several}");
+    }
+    assert!(alone.starts_with("CREATE OR REPLACE FUNCTION"), "{alone}");
+}
+
 #[test]
 fn an_object_named_to_break_a_client_can_still_be_described() {
     use ignatius::postgres::ObjectKind;
