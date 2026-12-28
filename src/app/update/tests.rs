@@ -16656,6 +16656,133 @@ fn routine_notice_scroll_resets_and_keeps_argument_selection_unaffected() {
 }
 
 #[test]
+fn qa_routine_notice_scroll_handles_tiny_viewports_hostile_text_wrapping_and_value_edits() {
+    // 1. 40x8 and 60x20 viewports never panic; End at 40x8 clamps cleanly when resized up.
+    let mut tiny = routine_with_notices("note text, n int DEFAULT 1", 256);
+    show_ascii_without_colour(&mut tiny, (40, 8));
+    let tiny_frame = split_frame(&tiny);
+    assert!(!tiny_frame.is_empty());
+    press_quietly(&mut tiny, [Action::MoveLineEnd]);
+    update(&mut tiny, Message::Resized(80, 24));
+    let grown = split_frame(&tiny);
+    assert!(grown.contains("256 of 256"), "{grown}");
+    assert!(grown.contains("detail 256"), "{grown}");
+
+    let mut medium = routine_with_notices("note text, n int DEFAULT 1", 256);
+    show_ascii_without_colour(&mut medium, (60, 20));
+    let medium_top = split_frame(&medium);
+    assert!(medium_top.contains(" Rows 1-"), "{medium_top}");
+    assert!(medium_top.contains("PgUp/PgDn Home/End"), "{medium_top}");
+    press_quietly(&mut medium, [Action::MoveLineEnd]);
+    let medium_end = split_frame(&medium);
+    assert!(medium_end.contains("256 of 256"), "{medium_end}");
+    assert!(medium_end.contains("detail 256"), "{medium_end}");
+
+    // 2. Hostile ANSI/CSI/OSC/C0/C1 control chars, wide CJK, combining marks, and wrapped rows.
+    let mut hostile = routine_arguments_model(Environment::Local, true, "note text");
+    let mut res = routine_result(true);
+    res.rows = vec![vec![crate::query::value::Cell::Text(
+        "long-row-".repeat(20),
+    )]];
+    res.notices = (1..=20)
+        .map(|n| crate::routine::RoutineNotice {
+            severity: if n == 1 {
+                "NOTICE_\x1b[31mRED\x1b[0m".repeat(6)
+            } else {
+                "NOTICE".to_owned()
+            },
+            message: format!(
+                "\x1b]52;c;YWJj\x07\u{009b}2J中文 e\u{0301} line {n}\r\n{}",
+                "w".repeat(120)
+            ),
+            detail: (n == 20).then(|| format!("final-detail-{n} \x1b[1mbold\x1b[0m")),
+            hint: (n == 20).then(|| format!("final-hint-{n}")),
+            context: None,
+        })
+        .collect();
+    hostile.routine_runner.as_mut().unwrap().last_result = Some(res);
+    show_without_colour(&mut hostile, crate::ui::GlyphTier::Unicode, (80, 24));
+    let top_frame = split_frame(&hostile);
+    for forbidden in ['\x1b', '\u{009b}', '\r', '\x07'] {
+        assert!(
+            !top_frame.contains(forbidden),
+            "raw control char {forbidden:?} leaked into frame:\n{top_frame}"
+        );
+    }
+    assert!(top_frame.contains(" Rows 1-"), "{top_frame}");
+    press_quietly(&mut hostile, [Action::MoveLineEnd]);
+    let end_frame = split_frame(&hostile);
+    for forbidden in ['\x1b', '\u{009b}', '\r', '\x07'] {
+        assert!(
+            !end_frame.contains(forbidden),
+            "raw control char {forbidden:?} leaked into end frame:\n{end_frame}"
+        );
+    }
+    assert!(end_frame.contains("20 of 20"), "{end_frame}");
+    assert!(end_frame.contains("final-detail-20"), "{end_frame}");
+    assert!(end_frame.contains("final-hint-20"), "{end_frame}");
+
+    // 3. Value edit discard/unset no-op/tab switch preserve scroll; accepted edit and unset reset it.
+    let mut model = routine_with_notices("note text, n int DEFAULT 1", 80);
+    show_ascii_without_colour(&mut model, (80, 24));
+    press_quietly(&mut model, [Action::MoveLineEnd]);
+    let scrolled = model.routine_runner.as_ref().unwrap().outcome_scroll;
+    assert!(scrolled > 0);
+
+    // Tabbing away to Profile and back preserves scroll.
+    press_quietly(&mut model, [Action::Insert('3'), Action::Insert('2')]);
+    assert_eq!(
+        model.routine_runner.as_ref().unwrap().outcome_scroll,
+        scrolled
+    );
+
+    // Unsetting an already-unset argument is a no-op and keeps scroll + result.
+    press_quietly(&mut model, [Action::Insert('u')]);
+    assert_eq!(
+        model.routine_runner.as_ref().unwrap().outcome_scroll,
+        scrolled
+    );
+    assert!(model.routine_runner.as_ref().unwrap().last_result.is_some());
+
+    // Discarding an argument value edit (v -> x -> Esc) keeps scroll + result.
+    press_quietly(
+        &mut model,
+        [Action::Insert('v'), Action::Insert('x'), Action::Dismiss],
+    );
+    assert_eq!(
+        model.routine_runner.as_ref().unwrap().outcome_scroll,
+        scrolled
+    );
+    assert!(model.routine_runner.as_ref().unwrap().last_result.is_some());
+
+    // Accepting a new value (v -> a -> Enter) resets scroll and clears stale result.
+    press_quietly(
+        &mut model,
+        [Action::Insert('v'), Action::Insert('a'), Action::Activate],
+    );
+    assert_eq!(model.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+    assert!(model.routine_runner.as_ref().unwrap().last_result.is_none());
+
+    // Re-attach notices, scroll, and confirm unsetting a SET argument resets scroll.
+    let mut res = routine_result(true);
+    res.notices = (1..=80)
+        .map(|n| crate::routine::RoutineNotice {
+            severity: "NOTICE".to_owned(),
+            message: format!("notice line {n}"),
+            detail: None,
+            hint: None,
+            context: None,
+        })
+        .collect();
+    model.routine_runner.as_mut().unwrap().last_result = Some(res);
+    show_ascii_without_colour(&mut model, (80, 24));
+    press_quietly(&mut model, [Action::MoveLineEnd]);
+    assert!(model.routine_runner.as_ref().unwrap().outcome_scroll > 0);
+    press_quietly(&mut model, [Action::Insert('u')]);
+    assert_eq!(model.routine_runner.as_ref().unwrap().outcome_scroll, 0);
+}
+
+#[test]
 fn the_routine_runner_shows_its_keys_when_no_routine_is_selected() {
     let mut model = routine_list_model(0);
     show_ascii_without_colour(&mut model, (80, 24));
