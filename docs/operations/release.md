@@ -1402,10 +1402,15 @@ ensure compromised identities cannot publish or validate releases:
 2. Update the version in `Cargo.toml` and commit the lockfile change. Run
    `python3 scripts/third-party-licenses.py`: updates of dependencies since the last
    release leave the licence texts behind, and from this commit on a test says so.
-3. Confirm every gate in `docs/operations/verification.md` passes on all three
-   platforms, and that this commit passed on Apple silicon: either the status `Tests on
-   Apple silicon` from the [owner's Mac](mac-check.md) is green on it, or a run of
-   `macos.yml` started by hand on it passed. If GitHub has no such Mac, start it again.
+   Look at the table "PostgreSQL fixture review" in the summary of the newest weekly CI
+   run. For each major that it calls moved, review the new image and update
+   `docker/postgres-images.env`, because the run stays green for these.
+3. Confirm that the `CI`, `macOS` and `CodeQL` runs of this commit on `main` are green. A
+   version tag does not start them again, and the release repeats only the Linux gate, not
+   the tests on Windows and macOS. If the commit has no such runs, do not tag it. Confirm
+   too that this commit passed on Apple silicon: either the status `Tests on Apple silicon`
+   from the [owner's Mac](mac-check.md) is green on it, or a run of `macos.yml` started by
+   hand on it passed. If GitHub has no such Mac, start it again.
 4. Confirm `docs/support/compatibility.md` matches reality, especially the tested
    server versions and the unsupported parameter list.
 5. Rehearse both release workflows on that commit of `main`, then tag it. One
