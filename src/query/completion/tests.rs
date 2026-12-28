@@ -1015,3 +1015,89 @@ fn namespace_binding_does_not_make_unselectable_join_columns_unique() {
     );
     assert!(inserted_columns(&result).is_empty(), "{result:?}");
 }
+
+#[test]
+fn large_512kib_buffer_with_unicode_quotes_comments_and_dollar_quotes_completes_accurately() {
+    let filler_stmt = concat!(
+        "-- café header comment\n",
+        "SELECT $tag$SELECT FROM not_a_table; 'inner'$tag$, \"MixedCaseCol\", 123\n",
+        "FROM \"public\".\"archive_items\"\n",
+        "WHERE note = 'it''s fine' /* block comment with ; and FROM */;\n",
+    );
+    let target_bytes = 512 * 1024;
+    let mut sql = String::with_capacity(target_bytes + 512);
+    while sql.len() < target_bytes {
+        sql.push_str(filler_stmt);
+    }
+    let tail = "SELECT o. FROM \"public\".\"Orders\" AS o JOIN \"public\".\"Users\" AS u ON o.user_id = u.id;";
+    let cursor = sql.len() + "SELECT o.".len();
+    sql.push_str(tail);
+
+    let catalog = CompletionCatalog {
+        relations: vec![
+            CatalogRelation {
+                schema: "public".into(),
+                name: "Orders".into(),
+                columns: vec![
+                    CatalogColumn {
+                        name: "user_id".into(),
+                        data_type: "bigint".into(),
+                    },
+                    CatalogColumn {
+                        name: "total_cents".into(),
+                        data_type: "bigint".into(),
+                    },
+                    CatalogColumn {
+                        name: "CaféNote".into(),
+                        data_type: "text".into(),
+                    },
+                ],
+            },
+            CatalogRelation {
+                schema: "public".into(),
+                name: "Users".into(),
+                columns: vec![CatalogColumn {
+                    name: "id".into(),
+                    data_type: "bigint".into(),
+                }],
+            },
+        ],
+        ..CompletionCatalog::default()
+    };
+
+    let started = std::time::Instant::now();
+    let result = complete(&sql, cursor, Some(&catalog));
+    let elapsed = started.elapsed();
+
+    assert_eq!(result.scope, CompletionScope::QualifiedColumns("o".into()));
+    assert_eq!(
+        inserted_columns(&result),
+        ["\"CaféNote\"", "\"total_cents\"", "\"user_id\""]
+    );
+    assert!(
+        !result.candidates.iter().any(|c| c.label == "id"),
+        "columns from joined table u must not leak into o."
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "512 KiB completion took too long: {elapsed:?}"
+    );
+}
+
+#[test]
+fn ascii_case_insensitive_helpers_match_lowercase_prefix_and_sort_order() {
+    assert!(starts_with_ascii_case_insensitive("SELECT", "sel"));
+    assert!(starts_with_ascii_case_insensitive("CaféNote", "café"));
+    assert!(!starts_with_ascii_case_insensitive("ab", "abc"));
+    assert_eq!(
+        cmp_ascii_case_insensitive("Alpha", "alpha"),
+        Ordering::Equal
+    );
+    assert_eq!(
+        cmp_ascii_case_insensitive("Beta", "alpha"),
+        Ordering::Greater
+    );
+    assert_eq!(cmp_ascii_case_insensitive("CaféA", "caféb"), Ordering::Less);
+    assert!(is_relation_keyword("FROM") && is_relation_keyword("jOiN"));
+    assert!(!is_relation_keyword("SELECT"));
+}
