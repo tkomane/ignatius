@@ -159,6 +159,7 @@ pub(super) fn finish_save(
                 .to_owned(),
                 message,
                 code: None,
+                ..Notice::default()
             });
             if model.allows_motion() {
                 model.motion.begin_notice_settle();

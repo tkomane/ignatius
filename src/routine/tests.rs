@@ -616,8 +616,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
         notices: vec![RoutineNotice {
             severity: hostile("severity"),
             message: hostile("message"),
-            detail: None,
-            hint: None,
+            detail: Some(hostile("notice detail")),
+            hint: Some(hostile("notice hint")),
             context: None,
         }],
         elapsed_ms: None,
@@ -659,6 +659,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
             "trigger",
             "severity",
             "message",
+            "notice detail",
+            "notice hint",
         ],
     );
     // The SQL keeps its lines, indented so that none can pass for a heading.
@@ -668,8 +670,8 @@ fn the_profile_table_escapes_every_server_text_and_the_json_keeps_it() {
         ),
         "{table:?}"
     );
-    // Heading (3), check, skipped call, failed call, blank, invocation (4), blank, findings (6), blank, notices (2).
-    assert_eq!(table.lines().count(), 21, "{table}");
+    // Heading (3), check, skipped call, failed call, blank, invocation (4), blank, findings (6), blank, notices (4).
+    assert_eq!(table.lines().count(), 23, "{table}");
 
     let read: RoutineProfileReport =
         serde_json::from_str(&render_routine_profile_json(&report)).expect("reads back");

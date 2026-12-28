@@ -1296,7 +1296,7 @@ impl RoutineRunnerState {
 
     /// Sets the selected argument, or returns it to its default with `None`.
     ///
-    /// The last result and status came from other values, so they go.
+    /// The last result, profile and status came from other values, so they go.
     pub(crate) fn set_selected_argument(&mut self, value: Option<crate::routine::RoutineArgument>) {
         if !self.has_selected_argument() {
             return;
@@ -1308,6 +1308,8 @@ impl RoutineRunnerState {
         };
         if previous != value {
             self.last_result = None;
+            self.last_profile = None;
+            self.profile_scroll = 0;
             self.status_message = None;
         }
     }

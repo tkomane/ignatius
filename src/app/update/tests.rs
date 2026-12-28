@@ -17828,7 +17828,12 @@ fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
     runner.routines.push(overload.clone());
     update(&mut model, Message::Action(Action::Move(Direction::Down)));
     let effects = update(&mut model, Message::Action(Action::Insert('p')));
-    let [Effect::ProfileRoutine { request, routine }] = effects.as_slice() else {
+    let [
+        Effect::ProfileRoutine {
+            request, routine, ..
+        },
+    ] = effects.as_slice()
+    else {
         panic!("one profile, got {effects:?}")
     };
     assert_eq!(**routine, overload);
@@ -17852,6 +17857,58 @@ fn the_routine_that_is_profiled_is_the_overload_that_was_shown() {
         "{frame}"
     );
     assert!(!frame.contains("detected in routine"), "{frame}");
+}
+
+#[test]
+fn a_profile_uses_the_values_that_are_set_and_goes_when_one_changes() {
+    use crate::routine::RoutineArgument;
+
+    let mut model =
+        routine_arguments_model(Environment::Local, true, "n int, note text DEFAULT 'd'");
+    set_routine_value(&mut model, "5");
+    let effects = update(&mut model, Message::Action(Action::Insert('p')));
+    let [
+        Effect::ProfileRoutine {
+            request,
+            routine,
+            args,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("one profile, got {effects:?}")
+    };
+    let typed = RoutineArgument::Text("5".to_owned());
+    assert_eq!(args.values().collect::<Vec<_>>(), [&typed]);
+
+    let mut report = routine_profile((**routine).clone(), None);
+    report.invocation_sql = Some("SELECT 1;".to_owned());
+    let result = Box::new(Ok(report));
+    let request = *request;
+    update(&mut model, Message::RoutineProfiled { request, result });
+    let frame = split_frame(&model);
+    assert!(frame.contains("Sample call: "), "{frame}");
+    assert!(frame.contains("'5'::int"), "{frame}");
+
+    // The same value again changes nothing. Another one is not what was profiled.
+    update(&mut model, Message::Action(Action::Insert('2')));
+    set_routine_value(&mut model, "");
+    assert!(
+        model
+            .routine_runner
+            .as_ref()
+            .unwrap()
+            .last_profile
+            .is_some()
+    );
+    press_quietly(&mut model, [Action::Insert('n')]);
+    assert!(
+        model
+            .routine_runner
+            .as_ref()
+            .unwrap()
+            .last_profile
+            .is_none()
+    );
 }
 
 /// A profile without findings, whose sample call failed if `error` is given.

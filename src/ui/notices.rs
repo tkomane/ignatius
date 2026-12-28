@@ -3,7 +3,8 @@
 use crate::app::message::{Action, Direction};
 use crate::app::model::{Model, NoticeDetails, NoticeSource, Presentation};
 use crate::query::result::{
-    MAX_NOTICE_COUNT, MAX_NOTICE_MESSAGE_BYTES, MAX_NOTICE_TEXT_BYTES, NoticeCount,
+    MAX_NOTICE_COUNT, MAX_NOTICE_MESSAGE_BYTES, MAX_NOTICE_REMARK_BYTES, MAX_NOTICE_TEXT_BYTES,
+    NoticeCount,
 };
 use crate::query::value::{display_width, sanitize_for_display, wrap_to_width};
 use crate::ui::layout::{OverlayAnchor, overlay_box};
@@ -111,9 +112,9 @@ fn content(details: &NoticeDetails) -> Vec<String> {
         }
     }
     rows.extend([
-        format!("Limits per window: {MAX_NOTICE_COUNT} entries; {MAX_NOTICE_TEXT_BYTES} retained UTF-8 field bytes; {MAX_NOTICE_MESSAGE_BYTES} bytes per message."),
+        format!("Limits per window: {MAX_NOTICE_COUNT} entries; {MAX_NOTICE_TEXT_BYTES} retained UTF-8 field bytes, and {MAX_NOTICE_REMARK_BYTES} for details, hints and contexts; {MAX_NOTICE_MESSAGE_BYTES} bytes per message."),
         "Omitted: rejected after the client retention allowance was exhausted.".into(),
-        "Shortened: an admitted message was shortened by the per-message rule.".into(),
+        "Shortened: a message, detail or hint of an admitted notice was shortened, or a detail or hint left out.".into(),
         "Abandoned: retained prefix notices were not returned when an operation future was dropped.".into(),
         "Counts describe observed messages, not missing rows, complete warning delivery or a process-memory ceiling.".into(),
         "Acknowledgement applies only to this captured snapshot. New loss remains pending; it is not proof of reading.".into(),

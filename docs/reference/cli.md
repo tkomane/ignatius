@@ -45,11 +45,13 @@ A signature chooses the routine, but PostgreSQL still picks what the SQL runs. I
 
 The tables of `run-routine` and `profile-routine` escape control characters in what the server sends, on the terminal and in an `--output` file alike: a line break in a value shows as `\n`. Use `--format json` for the exact values.
 
+A notice has its `Detail:` and `Hint:` on the lines under it. The JSON also has its `context`, which is where the routine raised it.
+
 `ddl`, `diff`, `mask-rules`, `partition plan` and `seed` write SQL that has to stay exact, so they cannot escape a name. When their output holds hidden control or bidirectional characters, in any format, they refuse to show it on a terminal and stop with exit code `2`. Send it to a file or a pipe to get it exactly.
 
 In the rows it returns, `NULL` is `[null]` in the table and `null` in JSON. An empty text is empty in the table and `""` in JSON. A text that is itself `[null]` looks like `NULL` in the table, so use JSON when a script must tell them apart.
 
-`profile-routine` also calls the routine once, rolled back, with each parameter's default or NULL. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
+`profile-routine` also calls the routine once, rolled back. It takes values for that call with `-a`, as `run-routine` does, and uses the default or NULL for each parameter without one. An argument that the routine does not take ends the command with exit `2`. The report shows the call with its values. A function that returns `trigger` or `event_trigger` is not called, because PostgreSQL only runs one from a trigger. The report says what became of the call. In JSON, exactly one of three fields is not `null`:
 
 | Sample call | Table | JSON |
 | --- | --- | --- |
@@ -157,7 +159,7 @@ ignatius diff "$DATABASE_URL" --source-schema public --target-schema reporting
 ignatius activity "$DATABASE_URL" --locks
 ignatius audit "$DATABASE_URL" --section rls --schema public
 ignatius run-routine "$DATABASE_URL" process_order -a 42 --rollback true
-ignatius profile-routine "$DATABASE_URL" calculate_tax --format json
+ignatius profile-routine "$DATABASE_URL" calculate_tax -a amount=100 --format json
 ignatius listen "$DATABASE_URL" order_events --timeout 30 --format jsonl
 ignatius notify "$DATABASE_URL" order_events "order 1042 placed"
 ignatius maintain "$DATABASE_URL" vacuum orders --analyze

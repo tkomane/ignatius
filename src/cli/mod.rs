@@ -2063,7 +2063,7 @@ fn observed_notices<'a>(
     let connection: Vec<_> = report
         .unattributed
         .iter()
-        .filter(|notice| !notices.contains(notice))
+        .filter(|notice| !notices.iter().any(|said| said.says_the_same_as(notice)))
         .collect();
     notices.extend(connection);
     notices
@@ -2077,6 +2077,9 @@ fn notices_json(notices: &[&crate::query::Notice]) -> serde_json::Value {
                 "severity": notice.severity,
                 "message": notice.message,
                 "code": notice.code,
+                "detail": notice.detail,
+                "hint": notice.hint,
+                "context": notice.context,
             })
         })
         .collect()
@@ -2094,6 +2097,19 @@ fn write_server_notices<'a>(
             crate::query::sanitize_for_display(&notice.severity),
             crate::query::value::sanitize_lines_for_display(&notice.message, "  | ")
         )?;
+        write_notice_remarks(err, notice)?;
+    }
+    Ok(())
+}
+
+/// Writes the detail and hint of a notice under it, where the server gave them.
+pub(crate) fn write_notice_remarks(
+    err: &mut impl Write,
+    notice: &crate::query::Notice,
+) -> std::io::Result<()> {
+    for (label, text) in notice.remarks() {
+        let text = crate::query::value::sanitize_lines_for_display(text, "    | ");
+        writeln!(err, "  {label}: {text}")?;
     }
     Ok(())
 }
@@ -4896,6 +4912,9 @@ pub struct ProfileRoutineArgs {
     /// Routine name or qualified name (e.g. public.calculate_tax). Add the
     /// argument types to pick an overload (e.g. 'public.calculate_tax(numeric)').
     pub routine: Option<String>,
+    /// Argument values for the sample call, in key=value or positional format.
+    #[arg(short = 'a', long = "param", value_name = "KEY=VALUE")]
+    pub params: Vec<String>,
     /// Output representation format: table (default) or json.
     #[arg(short = 'f', long, value_enum, default_value_t = CliRoutineFormat::Table)]
     pub format: CliRoutineFormat,
@@ -4951,6 +4970,7 @@ fn parse_typed_routine(
 /// could reach the routine.
 fn parse_cli_routine_args(
     param_entries: &[String],
+    operation: &'static str,
 ) -> Result<std::collections::BTreeMap<String, crate::routine::RoutineArgument>, Diagnostic> {
     let mut args = std::collections::BTreeMap::new();
     for (idx, entry) in param_entries.iter().enumerate() {
@@ -4963,7 +4983,7 @@ fn parse_cli_routine_args(
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 format!("the routine was not called: {shown} is given twice"),
-                "reading the arguments of ignatius run-routine",
+                operation,
             )
             .next_action("give each parameter one value"));
         }
@@ -5112,7 +5132,10 @@ fn run_routine_command(
         .next_action("pass --confirm-production or keep rollback enabled"));
     }
 
-    let parsed_args = parse_cli_routine_args(&args.params)?;
+    let parsed_args = parse_cli_routine_args(
+        &args.params,
+        "reading the arguments of ignatius run-routine",
+    )?;
     require_writable_report(
         args.output.as_deref(),
         "executing routine with ignatius run-routine",
@@ -5133,12 +5156,20 @@ fn run_routine_command(
         },
     };
     let cancellation = crate::postgres::session::StatementCancellation::new();
-    let result = rt.block_on(cancel_on_ctrl_c(
+    let called = rt.block_on(cancel_on_ctrl_c(
         err,
         &cancellation,
         "the server",
         session.call_routine(&call, &cancellation),
-    ))?;
+    ));
+    let result = match called {
+        Ok(result) => result,
+        Err(failed) => {
+            // The error is the outcome, whether or not this can be written.
+            let _ = write_missing_notices(err, &session);
+            return Err(failed);
+        }
+    };
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_result_table(&result),
@@ -5152,6 +5183,7 @@ fn run_routine_command(
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;
     }
+    write_missing_notices(err, &session)?;
 
     if presentation.verbose {
         writeln!(
@@ -5191,6 +5223,10 @@ fn profile_routine_command(
     let readings = parse_typed_routine(
         routine_raw,
         "profiling routine with ignatius profile-routine",
+    )?;
+    let sample_args = parse_cli_routine_args(
+        &args.params,
+        "reading the arguments of ignatius profile-routine",
     )?;
 
     if args
@@ -5234,7 +5270,7 @@ fn profile_routine_command(
     ))?;
 
     let routine = rt.block_on(session.find_routine(&readings))?;
-    let report = rt.block_on(session.profile_routine(&routine))?;
+    let report = rt.block_on(session.profile_routine(&routine, &sample_args))?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_profile_table(&report),
@@ -5247,6 +5283,7 @@ fn profile_routine_command(
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;
     }
+    write_missing_notices(err, &session)?;
 
     if presentation.verbose {
         let sample = match (&report.sample_call_skipped, report.elapsed_ms) {
@@ -5692,7 +5729,24 @@ async fn maintain_until_answered(
 ) -> Result<crate::ops::MaintenanceResult, Diagnostic> {
     let cancellation = crate::postgres::session::StatementCancellation::new();
     let work = session.execute_maintenance_cancellable(options, &cancellation);
-    cancel_on_ctrl_c(err, &cancellation, "the server", work).await
+    let result = cancel_on_ctrl_c(err, &cancellation, "the server", work).await?;
+    write_missing_notices(err, session)?;
+    Ok(result)
+}
+
+/// Shows the notices of the call that just ended which its result does not hold,
+/// as after an error, and says how many the client did not keep.
+fn write_missing_notices(
+    err: &mut impl Write,
+    session: &crate::postgres::Session,
+) -> Result<(), Diagnostic> {
+    match session.take_connection_notice_report() {
+        Some(report) => {
+            write_server_notices(err, &report.unattributed).map_err(io_diagnostic)?;
+            write_notice_counts(err, report.counts).map_err(io_diagnostic)
+        }
+        None => Ok(()),
+    }
 }
 
 /// Refuses to show generated SQL that would control the terminal.

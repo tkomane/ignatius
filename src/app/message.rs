@@ -2572,6 +2572,8 @@ pub enum Effect {
         request: u64,
         /// The routine as it was shown.
         routine: Box<crate::routine::RoutineSignature>,
+        /// The values set for its sample call.
+        args: std::collections::BTreeMap<String, crate::routine::RoutineArgument>,
     },
     /// Load maintenance live progress from pg_stat_progress_*.
     LoadMaintenanceProgress {

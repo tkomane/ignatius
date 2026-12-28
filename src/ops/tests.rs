@@ -307,6 +307,7 @@ fn a_warning_never_reads_as_completed() {
         severity: severity.to_owned(),
         message: message.to_owned(),
         code: Some(code.to_owned()),
+        ..crate::query::Notice::default()
     };
     let options = |target: Option<&str>| MaintenanceOptions {
         kind: MaintenanceKind::Analyze { verbose: true },

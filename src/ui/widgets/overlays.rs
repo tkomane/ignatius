@@ -3688,6 +3688,46 @@ fn routine_result_row(
     Line::from(spans)
 }
 
+/// A notice of a routine, with its detail and hint under it. Each part takes at
+/// most `width` cells, and an ellipsis marks one that is longer.
+fn routine_notice_lines(
+    notice: &crate::routine::RoutineNotice,
+    label: String,
+    width: usize,
+    presentation: &Presentation,
+) -> Vec<Line<'static>> {
+    let theme = &presentation.theme;
+    let shown = |text: &str, before: usize| {
+        let room = width.saturating_sub(before);
+        let unicode = !presentation.glyphs.is_ascii();
+        // Escaping all of a long text on every frame is slow. An accent can be a
+        // character without a width, so what is taken can fit and still be cut.
+        let mut rest = text.chars();
+        let start: String = rest.by_ref().take(room * 4 + 1).collect();
+        let mut start = sanitize_for_display(&start);
+        if rest.next().is_some() {
+            start.push_str(if unicode { "\u{2026}" } else { "..." });
+        }
+        truncate_to_width(&start, room, unicode)
+    };
+    let message = shown(&notice.message, display_width(&label));
+    let mut lines = vec![Line::from(vec![
+        Span::styled(label, theme.style(Token::Warning)),
+        Span::styled(message, theme.style(Token::Text)),
+    ])];
+    for (name, text) in
+        crate::query::result::notice_remarks(notice.detail.as_deref(), notice.hint.as_deref())
+    {
+        let name = format!("     {name}: ");
+        let text = shown(text, name.len());
+        lines.push(Line::from(Span::styled(
+            format!("{name}{text}"),
+            theme.style(Token::Muted),
+        )));
+    }
+    lines
+}
+
 /// What the routine runner shows for one argument, in at most `room` cells.
 ///
 /// Set text is quoted, so it cannot be mistaken for `NULL`, for a default or
@@ -4104,8 +4144,13 @@ pub(crate) fn render_routine_runner(
                 // be typed unseen. The SQL and the outcome keep their rows.
                 let outcome_rows = if state.executing {
                     1
-                } else if state.last_result.is_some() {
-                    3
+                } else if let Some(res) = &state.last_result {
+                    // Room for a returned row, a notice and the count of the rest.
+                    let notices = res.notices.iter().map(|notice| {
+                        1 + usize::from(notice.detail.is_some())
+                            + usize::from(notice.hint.is_some())
+                    });
+                    2 + (res.rows.len() + notices.sum::<usize>()).clamp(1, 3)
                 } else {
                     0
                 };
@@ -4181,26 +4226,7 @@ pub(crate) fn render_routine_runner(
                         theme.style(Token::Muted),
                     ),
                 ]));
-                let total = res.notices.len();
-                for (number, notice) in (1..).zip(&res.notices) {
-                    // Those past the last row are cut, so the number says that
-                    // there are more.
-                    let place = if total == 1 {
-                        String::new()
-                    } else {
-                        format!(" {number} of {total}")
-                    };
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            format!("  [{}{place}] ", sanitize_for_display(&notice.severity)),
-                            theme.style(Token::Warning),
-                        ),
-                        Span::styled(
-                            sanitize_for_display(&notice.message),
-                            theme.style(Token::Text),
-                        ),
-                    ]));
-                }
+                let outcome_ends = lines.len();
                 let joiner = format!(" {vbar} ");
                 for row in res.rows.iter().take(5) {
                     lines.push(routine_result_row(row, &joiner, presentation));
@@ -4208,6 +4234,28 @@ pub(crate) fn render_routine_runner(
                 if res.rows.len() > 5 {
                     lines.push(Line::from(Span::styled(
                         format!("  ... and {} more rows", res.rows.len() - 5),
+                        theme.style(Token::Muted),
+                    )));
+                }
+                let total = res.notices.len();
+                for (number, notice) in (1..).zip(&res.notices) {
+                    let place = if total == 1 {
+                        String::new()
+                    } else {
+                        format!(" {number} of {total}")
+                    };
+                    let width = usize::from(body_area.width);
+                    let label = format!("  [{}{place}] ", sanitize_for_display(&notice.severity));
+                    lines.extend(routine_notice_lines(notice, label, width, presentation));
+                }
+                // What does not fit is counted, where the screen has a row for it.
+                if let Some(cut @ 1..) = lines.len().checked_sub(visible_rows) {
+                    lines.truncate(outcome_ends.max(visible_rows.saturating_sub(1)));
+                    lines.push(Line::from(Span::styled(
+                        format!(
+                            "  ... {} more lines. See them with ignatius run-routine.",
+                            cut + 1
+                        ),
                         theme.style(Token::Muted),
                     )));
                 }
@@ -4259,6 +4307,19 @@ pub(crate) fn render_routine_runner(
                         Token::Muted
                     };
                     lines.push(Line::from(Span::styled(note, theme.style(token))));
+                }
+                // The values it was made with are still set: changing one clears
+                // the profile. The report's own SQL has the rollback around it.
+                if prof.invocation_sql.is_some() {
+                    let call_sql = crate::routine::build_routine_call_sql(r, &state.args);
+                    let room = (usize::from(body_area.width) * 4).saturating_sub(13);
+                    lines.push(Line::from(vec![
+                        Span::styled("Sample call: ", theme.style(Token::Muted)),
+                        Span::styled(
+                            truncate_to_width(&sanitize_for_display(&call_sql), room, unicode),
+                            theme.style(Token::Text),
+                        ),
+                    ]));
                 }
                 if let Some(error) = &prof.sample_call_error {
                     lines.push(Line::from(Span::styled(
@@ -4340,6 +4401,12 @@ pub(crate) fn render_routine_runner(
                             )));
                         }
                     }
+                }
+                for notice in &prof.notices {
+                    // Wrapped below, but only so far: a notice can be 64 KiB.
+                    let width = usize::from(body_area.width) * 4;
+                    let label = format!("[{}] ", sanitize_for_display(&notice.severity));
+                    lines.extend(routine_notice_lines(notice, label, width, presentation));
                 }
                 if !prof.routine.source.is_empty() {
                     let dash = hairline_rule(presentation);

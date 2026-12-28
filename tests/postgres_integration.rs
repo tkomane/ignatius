@@ -6026,7 +6026,7 @@ fn plpgsql_routine_runner_and_profiler_integration() {
     );
 
     // 4. Profile routine using plpgsql_check or static inspector
-    let prof_res = fx.block_on(fx.session.profile_routine(routine));
+    let prof_res = fx.block_on(fx.session.profile_routine(routine, &Default::default()));
     assert!(
         prof_res.is_ok(),
         "profile_routine failed: {:?}",
@@ -6772,7 +6772,7 @@ fn a_call_that_would_run_another_routine_is_refused_and_runs_neither() {
     // A profile makes its sample call the same way, and says why it could not.
     let poly = listed("pick(anycompatible)");
     let report = fx
-        .block_on(fx.session.profile_routine(&poly))
+        .block_on(fx.session.profile_routine(&poly, &Default::default()))
         .expect("the rest of the report stands");
     let error = report
         .sample_call_error
