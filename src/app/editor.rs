@@ -82,6 +82,10 @@ pub struct Editor {
     /// Whether the last character typed was whitespace, which is where one undo
     /// step ends and the next begins.
     last_insert_was_space: bool,
+    /// Which lines are on screen.
+    pub(crate) window: crate::app::list_window::ListWindow,
+    /// The first visible display cell that a click left in place.
+    pub(crate) held_column: Option<usize>,
 }
 
 impl Default for Editor {
@@ -99,6 +103,8 @@ impl Default for Editor {
             future: VecDeque::new(),
             last_edit: None,
             last_insert_was_space: false,
+            window: crate::app::list_window::ListWindow::default(),
+            held_column: None,
         }
     }
 }
@@ -138,6 +144,13 @@ impl Editor {
     pub(crate) fn caret_line(&self) -> (&str, usize) {
         let start = self.line_start();
         (&self.text[start..self.line_end()], self.cursor - start)
+    }
+
+    /// The zero-based first visible line in a pane `height` rows tall.
+    pub(crate) fn scroll_row(&self, line_count: usize, height: usize) -> usize {
+        let (cursor_line, _) = self.position();
+        self.window
+            .start(cursor_line.saturating_sub(1), line_count, height)
     }
 
     /// Cursor position as a byte offset, always on a character boundary.
@@ -319,6 +332,8 @@ impl Editor {
         // Loading is not editing: the buffer matches what it was loaded from.
         self.modified = false;
         self.revision = self.revision.wrapping_add(1);
+        self.window = crate::app::list_window::ListWindow::default();
+        self.held_column = None;
     }
 
     /// Replaces one UTF-8-safe range, for example the word accepted from a

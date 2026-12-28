@@ -1,4 +1,4 @@
-pub(super) mod view;
+pub(crate) mod view;
 
 use super::{
     Region, action_key_label, bound_key, focus_accent_style, hairline_rule, inset_empty_area,
@@ -103,7 +103,9 @@ fn completion_layout(
         return None;
     }
     let view = view::viewport(&model.editor, capacity);
-    let offset = (line.saturating_sub(1)).saturating_sub((inner.height as usize).saturating_sub(1));
+    let offset = model
+        .editor
+        .scroll_row(model.editor.line_count(), inner.height as usize);
     let cursor_y = inner
         .y
         .saturating_add(u16::try_from(line.saturating_sub(1).saturating_sub(offset)).unwrap_or(0))
@@ -1166,13 +1168,11 @@ fn render_editor_buffer_pane(
     let gutter = lines.len().to_string().len().max(2);
     let (cursor_line, _) = editor.position();
     let capacity = usize::from(content_area.width).saturating_sub(gutter + 2);
-    let (caret_line, cursor) = editor.caret_line();
-    let viewport = view::Viewport::for_source(caret_line, cursor, capacity);
+    let cursor = editor.caret_line().1;
+    let viewport = view::viewport(editor, capacity);
 
     let height = content_area.height as usize;
-    let offset = cursor_line
-        .saturating_sub(1)
-        .saturating_sub(height.saturating_sub(1));
+    let offset = editor.scroll_row(lines.len(), height);
 
     let syntax = crate::query::highlight::tokens(text);
     let delimiter_pair = if focused {

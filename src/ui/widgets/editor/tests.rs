@@ -2082,3 +2082,512 @@ fn the_completion_list_says_that_its_snapshot_was_cut() {
         assert!(cut.contains("partial snapshot"), "{width}\n{cut}");
     }
 }
+
+fn editor_click_model(text: &str, size: (u16, u16)) -> Model {
+    let mut model = Model::new(100);
+    model.size = size;
+    model.focus = crate::app::model::Focus::Editor;
+    model.sidebar_visible = false;
+    model.editor.set_text(text);
+    model.sync_active_buffer_from_editor();
+    model
+}
+
+fn editor_mouse(model: &mut Model, kind: crate::app::message::MouseKind, x: u16, y: u16) {
+    crate::app::update(
+        model,
+        crate::app::Message::Mouse {
+            kind,
+            column: x,
+            row: y,
+            modifiers: crate::app::message::MouseModifiers::default(),
+            observed_at: None,
+        },
+    );
+}
+
+fn editor_click(model: &mut Model, x: u16, y: u16) {
+    editor_mouse(
+        model,
+        crate::app::message::MouseKind::Down(crate::app::message::MouseButton::Left),
+        x,
+        y,
+    );
+    editor_mouse(
+        model,
+        crate::app::message::MouseKind::Up(crate::app::message::MouseButton::Left),
+        x,
+        y,
+    );
+}
+
+fn editor_screen_lines(model: &Model) -> Vec<String> {
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    let mut buf = Buffer::empty(area);
+    crate::ui::layout::render(model, &Keymap::new(), area, &mut buf);
+    rendered_rows(&buf, area)
+}
+
+fn editor_text_rect(model: &Model) -> Rect {
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    let pane = crate::ui::layout::pane_geometry(model, area)
+        .editor
+        .expect("editor pane");
+    super::primary_text_area(model, pane)
+}
+
+fn editor_visible_row_range(model: &Model) -> std::ops::Range<usize> {
+    let rect = editor_text_rect(model);
+    let height = usize::from(rect.height);
+    let offset = model.editor.scroll_row(model.editor.line_count(), height);
+    offset..offset + height.min(model.editor.line_count().saturating_sub(offset))
+}
+
+fn editor_col_offset(model: &Model) -> usize {
+    let rect = editor_text_rect(model);
+    let gutter = model.editor.line_count().to_string().len().max(2);
+    let capacity = usize::from(rect.width).saturating_sub(gutter + 2);
+    super::view::viewport(&model.editor, capacity).offset
+}
+
+#[test]
+fn clicking_every_visible_row_and_column_in_scrolled_editor_keeps_viewport_still() {
+    let lines: Vec<String> = (1..=45)
+        .map(|n| {
+            format!(
+                "SELECT 'row_{n:02}' AS col_a, 'abcdefghijklmnopqrstuvwxyz_0123456789_{n:02}' AS col_b, 'tail_{n:02}';"
+            )
+        })
+        .collect();
+    let mut model = editor_click_model(&lines.join("\n"), (80, 26));
+    // Scroll down to line 35 and right near the end of that wide line.
+    model.editor.set_position(35, lines[34].len() + 1);
+    let area = Rect::new(0, 0, model.size.0, model.size.1);
+    let rect = editor_text_rect(&model);
+    let gutter = model.editor.line_count().to_string().len().max(2);
+    let text_x = rect.x + u16::try_from(gutter + 2).unwrap();
+    let before_rows = editor_visible_row_range(&model);
+    let before_col = editor_col_offset(&model);
+    let before_screen = editor_screen_lines(&model);
+    assert!(before_rows.start > 0, "editor must be scrolled down");
+    assert!(before_col > 0, "editor must be scrolled right");
+
+    let text_cols = (text_x..rect.right()).step_by(5).collect::<Vec<_>>();
+    assert!(text_cols.len() > 5);
+    for y in rect.y..rect.bottom() {
+        for &x in &text_cols {
+            let expected = crate::ui::widgets::region_at(&model, area, x, y);
+            let Some(crate::ui::widgets::Region::EditorText {
+                line: exp_line,
+                column: exp_col,
+            }) = expected
+            else {
+                panic!("expected EditorText at ({x}, {y}), got {expected:?}");
+            };
+            let mut clicked = model.clone();
+            editor_click(&mut clicked, x, y);
+            assert_eq!(
+                clicked.editor.position(),
+                (exp_line, exp_col),
+                "caret missed ({x}, {y})"
+            );
+            assert_eq!(
+                editor_visible_row_range(&clicked),
+                before_rows,
+                "click at ({x}, {y}) moved vertical scroll"
+            );
+            assert_eq!(
+                editor_col_offset(&clicked),
+                before_col,
+                "click at ({x}, {y}) moved horizontal scroll"
+            );
+            // Only the caret highlight, statement marker and title coordinates may change;
+            // every line number and visible SQL slice stays at the exact same coordinates.
+            let after_screen = editor_screen_lines(&clicked);
+            let num_end = usize::from(rect.x) + gutter + 1;
+            let text_start = usize::from(text_x);
+            let text_end = usize::from(rect.right());
+            for row in rect.y..rect.bottom() {
+                let row_idx = usize::from(row);
+                let before_chars: Vec<char> = before_screen[row_idx].chars().collect();
+                let after_chars: Vec<char> = after_screen[row_idx].chars().collect();
+                assert_eq!(
+                    &after_chars[usize::from(rect.x)..num_end],
+                    &before_chars[usize::from(rect.x)..num_end],
+                    "click at ({x}, {y}) changed line number on screen row {row}"
+                );
+                assert_eq!(
+                    &after_chars[text_start..text_end],
+                    &before_chars[text_start..text_end],
+                    "click at ({x}, {y}) changed visible SQL on screen row {row}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clicking_outside_text_below_last_line_and_past_eol_behaves_sensibly() {
+    // Part A: below last line focuses editor without moving caret or scrolling.
+    let short_buf = "SELECT 1;\nSELECT 2;\nSELECT 3;";
+    let mut model = editor_click_model(short_buf, (80, 26));
+    model.editor.set_position(2, 5);
+    model.focus = crate::app::model::Focus::Results;
+    let rect = editor_text_rect(&model);
+    let below_y = rect.y + 4;
+    assert!(below_y < rect.bottom());
+    editor_click(&mut model, rect.x + 6, below_y);
+    assert_eq!(model.focus, crate::app::model::Focus::Editor);
+    assert_eq!(model.editor.position(), (2, 5));
+    assert_eq!(editor_visible_row_range(&model).start, 0);
+
+    // Part B: past EOL on a shorter line whose end IS visible keeps both scrolls still.
+    let mut lines: Vec<String> = (1..=30)
+        .map(|n| format!("SELECT 'line_{n:02}_{}';", "x".repeat(80)))
+        .collect();
+    let target_line = 25;
+    // With capacity ~50..60 on an 80-col pane, line 30 (~99 chars) scrolls right to ~40.
+    // Give line 25 a length strictly past the left edge (~70 chars) yet shorter than line 30.
+    lines[target_line - 1] = format!("SELECT '{}';", "m".repeat(60));
+    lines[target_line - 2] = "SELECT 1;".to_owned();
+    let mut model = editor_click_model(&lines.join("\n"), (80, 26));
+    model.editor.set_position(30, lines[29].len() + 1);
+    let rect = editor_text_rect(&model);
+    let before_rows = editor_visible_row_range(&model);
+    let before_col = editor_col_offset(&model);
+    assert!(before_col > 20 && before_col < lines[target_line - 1].len());
+
+    let y_medium = rect.y + u16::try_from(target_line - 1 - before_rows.start).unwrap();
+    let past_eol_x = rect.right() - 2;
+    editor_click(&mut model, past_eol_x, y_medium);
+    assert_eq!(
+        model.editor.position(),
+        (target_line, lines[target_line - 1].len() + 1)
+    );
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), before_col);
+
+    // Part C: past EOL on a short line whose end is strictly left of offset releases
+    // horizontal hold so the line is readable, while keeping vertical scroll still.
+    let short_line = target_line - 1;
+    let y_short = rect.y + u16::try_from(short_line - 1 - before_rows.start).unwrap();
+    editor_click(&mut model, past_eol_x, y_short);
+    assert_eq!(
+        model.editor.position(),
+        (short_line, lines[short_line - 1].len() + 1)
+    );
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), 0);
+}
+
+#[test]
+fn tab_switch_and_set_text_keep_or_reset_editor_viewport_holds() {
+    let long_lines: Vec<String> = (1..=40)
+        .map(|n| format!("SELECT {n:02}, '{}';", "a".repeat(90)))
+        .collect();
+    let mut model = editor_click_model(&long_lines.join("\n"), (80, 26));
+    model.editor.set_position(38, long_lines[37].len() + 1);
+    let rect = editor_text_rect(&model);
+    let gutter = model.editor.line_count().to_string().len().max(2);
+    let before_rows = editor_visible_row_range(&model);
+    let before_col = editor_col_offset(&model);
+    let click_x = rect.x + u16::try_from(gutter + 4).unwrap();
+    let click_y = rect.y + 2;
+    editor_click(&mut model, click_x, click_y);
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), before_col);
+
+    // Switch to a second tab and back: Tab 1 keeps its pinned viewport.
+    model.sync_active_buffer_from_editor();
+    model
+        .buffers
+        .new_buffer(Some("two.sql".into()), Some("SELECT 2;".into()));
+    model.sync_editor_from_active_buffer();
+    assert_eq!(editor_visible_row_range(&model).start, 0);
+    assert_eq!(editor_col_offset(&model), 0);
+
+    model.buffers.switch_to(0);
+    model.sync_editor_from_active_buffer();
+    let tab_rows = editor_visible_row_range(&model);
+    assert_eq!(editor_col_offset(&model), before_col);
+    assert_ne!(tab_rows.start, 0);
+
+    // Replacing text resets both holds.
+    model.editor.set_text("SELECT 1;");
+    assert_eq!(
+        model.editor.window,
+        crate::app::list_window::ListWindow::default()
+    );
+    assert_eq!(model.editor.held_column, None);
+}
+
+#[test]
+fn mixed_editor_clicks_keys_wheel_and_resizes_keep_caret_visible() {
+    use crate::app::{Action, Direction, Message, update};
+    let count = 50usize;
+    let lines: Vec<String> = (1..=count)
+        .map(|n| format!("SELECT {n:02}, '{}';", "w".repeat(40 + (n % 5) * 18)))
+        .collect();
+    let mut model = editor_click_model(&lines.join("\n"), (80, 26));
+    let mut seed = 19_u64;
+    let mut random = |below: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 33) as usize % below
+    };
+
+    for step in 0..400 {
+        let before_rows = editor_visible_row_range(&model);
+        let before_col = editor_col_offset(&model);
+        let before_line = model.editor.position().0;
+        let rect = editor_text_rect(&model);
+        let gutter = model.editor.line_count().to_string().len().max(2);
+        let text_x = rect.x + u16::try_from(gutter + 2).unwrap();
+        let (is_horiz_arrow, allowed_row, allowed_col) = match random(14) {
+            0..=2 => {
+                let x = text_x + u16::try_from(random(usize::from(rect.right() - text_x))).unwrap();
+                let y = rect.y + u16::try_from(random(usize::from(rect.height))).unwrap();
+                let old_line = model.editor.position().0;
+                editor_click(&mut model, x, y);
+                let line_len = model.editor.line_text(model.editor.position().0).len();
+                let col_limit = if line_len < before_col && model.editor.position().0 != old_line {
+                    usize::MAX
+                } else {
+                    0
+                };
+                (false, 0, col_limit)
+            }
+            3 => {
+                update(&mut model, Message::Action(Action::Move(Direction::Down)));
+                (false, 1, usize::MAX)
+            }
+            4 => {
+                update(&mut model, Message::Action(Action::Move(Direction::Up)));
+                (false, 1, usize::MAX)
+            }
+            5 => {
+                update(&mut model, Message::Action(Action::Move(Direction::Left)));
+                (true, 1, 1)
+            }
+            6 => {
+                update(&mut model, Message::Action(Action::Move(Direction::Right)));
+                (true, 1, 1)
+            }
+            7 => {
+                editor_mouse(
+                    &mut model,
+                    crate::app::message::MouseKind::ScrollDown,
+                    text_x,
+                    rect.y,
+                );
+                (false, 3, usize::MAX)
+            }
+            8 => {
+                editor_mouse(
+                    &mut model,
+                    crate::app::message::MouseKind::ScrollUp,
+                    text_x,
+                    rect.y,
+                );
+                (false, 3, usize::MAX)
+            }
+            9 => {
+                let dir = [Direction::Up, Direction::Down][random(2)];
+                update(&mut model, Message::Action(Action::MovePage(dir)));
+                (false, usize::from(rect.height), usize::MAX)
+            }
+            10 => {
+                let act = [Action::MoveBufferStart, Action::MoveBufferEnd][random(2)].clone();
+                update(&mut model, Message::Action(act));
+                (false, count, usize::MAX)
+            }
+            11 => {
+                let act = [Action::MoveLineStart, Action::MoveLineEnd][random(2)].clone();
+                update(&mut model, Message::Action(act));
+                (false, 0, usize::MAX)
+            }
+            12 => {
+                let target = 1 + random(count);
+                model.editor.jump_to_line(target);
+                (false, count, usize::MAX)
+            }
+            _ => {
+                let width = 60 + u16::try_from(random(50)).unwrap();
+                let height = 18 + u16::try_from(random(18)).unwrap();
+                update(&mut model, Message::Resized(width, height));
+                (false, count, usize::MAX)
+            }
+        };
+
+        let after_rows = editor_visible_row_range(&model);
+        let after_col = editor_col_offset(&model);
+        let after_rect = editor_text_rect(&model);
+        let capacity = usize::from(after_rect.width).saturating_sub(gutter + 2);
+        let (caret_line, _) = model.editor.position();
+        let allowed_col = if is_horiz_arrow && caret_line != before_line {
+            usize::MAX
+        } else {
+            allowed_col
+        };
+        let allowed_row = if is_horiz_arrow && caret_line == before_line {
+            0
+        } else {
+            allowed_row
+        };
+        assert!(
+            after_rows.contains(&(caret_line - 1)),
+            "step {step}: line {caret_line} not in {after_rows:?}"
+        );
+        let vp = super::view::viewport(&model.editor, capacity);
+        assert!(
+            vp.caret_cell < capacity,
+            "step {step}: caret_cell {} >= capacity {capacity}",
+            vp.caret_cell
+        );
+        assert!(
+            after_rows.start.abs_diff(before_rows.start) <= allowed_row,
+            "step {step}: rows jumped from {before_rows:?} to {after_rows:?} (allowed {allowed_row})"
+        );
+        assert!(
+            after_col.abs_diff(before_col) <= allowed_col,
+            "step {step}: col jumped from {before_col} to {after_col} (allowed {allowed_col})"
+        );
+        assert!(
+            after_rows.start == 0 || after_rows.len() == usize::from(after_rect.height).min(count),
+            "step {step}: trailing blank rows in {after_rows:?}"
+        );
+    }
+}
+
+#[test]
+fn typing_enter_and_arrows_after_click_scroll_normally_when_reaching_edge() {
+    let lines: Vec<String> = (1..=30)
+        .map(|n| format!("SELECT {n:02}, '{}';", "z".repeat(80)))
+        .collect();
+    let mut model = editor_click_model(&lines.join("\n"), (80, 22));
+    model.editor.set_position(25, lines[24].len() + 1);
+    let rect = editor_text_rect(&model);
+    let gutter = model.editor.line_count().to_string().len().max(2);
+    let before_rows = editor_visible_row_range(&model);
+    let before_col = editor_col_offset(&model);
+    assert!(before_rows.start > 0 && before_col > 0);
+
+    // Click inside the visible middle (row 2 from top, cell 4 from left).
+    editor_click(
+        &mut model,
+        rect.x + u16::try_from(gutter + 6).unwrap(),
+        rect.y + 2,
+    );
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), before_col);
+
+    // Typing a character inserts without shifting the viewport.
+    let before_pos = model.editor.position();
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Insert('Q')),
+    );
+    assert_eq!(model.editor.position(), (before_pos.0, before_pos.1 + 1));
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), before_col);
+
+    // Enter splits the line without jumping vertically.
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Activate),
+    );
+    assert_eq!(model.editor.position().0, before_pos.0 + 1);
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+
+    // Pressing Up past the top edge scrolls up to reveal the caret.
+    for _ in 0..usize::from(rect.height) {
+        crate::app::update(
+            &mut model,
+            crate::app::Message::Action(crate::app::Action::Move(crate::app::Direction::Up)),
+        );
+    }
+    let after_up = editor_visible_row_range(&model);
+    assert!(after_up.start < before_rows.start);
+    assert!(after_up.contains(&(model.editor.position().0 - 1)));
+}
+
+#[test]
+fn qa_crlf_undo_redo_and_split_drag_keep_editor_viewport_valid() {
+    let text = (1..=40)
+        .map(|i| format!("SELECT {i}, '{}';\r\n", "x".repeat(90)))
+        .collect::<String>();
+    let mut model = editor_click_model(&text, (80, 24));
+    // Scroll down and right to the last line end.
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::MoveBufferEnd),
+    );
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Move(crate::app::Direction::Up)),
+    );
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::MoveLineEnd),
+    );
+    let rect = editor_text_rect(&model);
+    let before_rows = editor_visible_row_range(&model);
+    let before_col = editor_col_offset(&model);
+    assert!(before_rows.start > 0);
+    assert!(before_col > 0);
+
+    // Click inside visible CRLF text keeps viewport still.
+    editor_click(&mut model, rect.x + 2, rect.y + 1);
+    assert_eq!(editor_visible_row_range(&model), before_rows);
+    assert_eq!(editor_col_offset(&model), before_col);
+
+    // Edit, undo, redo all keep the caret inside the visible window.
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Insert('Z')),
+    );
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Undo),
+    );
+    let undo_rows = editor_visible_row_range(&model);
+    assert!(undo_rows.contains(&(model.editor.position().0 - 1)));
+    crate::app::update(
+        &mut model,
+        crate::app::Message::Action(crate::app::Action::Redo),
+    );
+    let redo_rows = editor_visible_row_range(&model);
+    assert!(redo_rows.contains(&(model.editor.position().0 - 1)));
+
+    // Shrinking the editor via vertical resize clears horizontal hold and keeps caret visible.
+    crate::app::update(&mut model, crate::app::Message::Resized(60, 20));
+    assert_eq!(model.editor.held_column, None);
+    let resized_rows = editor_visible_row_range(&model);
+    assert!(resized_rows.contains(&(model.editor.position().0 - 1)));
+
+    // Horizontal split drag that shortens editor height still keeps caret visible.
+    let geom = crate::ui::layout::pane_geometry(&model, Rect::new(0, 0, 60, 20));
+    if let Some(editor_pane) = geom.editor {
+        let border_y = editor_pane.bottom().saturating_sub(1);
+        let border_x = editor_pane.x + 2;
+        editor_mouse(
+            &mut model,
+            crate::app::message::MouseKind::Down(crate::app::message::MouseButton::Left),
+            border_x,
+            border_y,
+        );
+        editor_mouse(
+            &mut model,
+            crate::app::message::MouseKind::Drag(crate::app::message::MouseButton::Left),
+            border_x,
+            border_y.saturating_sub(3),
+        );
+        editor_mouse(
+            &mut model,
+            crate::app::message::MouseKind::Up(crate::app::message::MouseButton::Left),
+            border_x,
+            border_y.saturating_sub(3),
+        );
+        let dragged_rows = editor_visible_row_range(&model);
+        assert!(dragged_rows.contains(&(model.editor.position().0 - 1)));
+    }
+}
