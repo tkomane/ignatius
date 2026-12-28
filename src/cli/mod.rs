@@ -9004,6 +9004,9 @@ pub struct BrowseArgs {
     #[arg(long)]
     pub desc: bool,
     /// Keyset cursor primary-key value(s) to continue from (repeatable or comma-separated).
+    ///
+    /// Of a table with inheritance children, whose rows can share a key, pass every
+    /// value of the printed cursor: the key, tableoid and ctid.
     #[arg(long, value_name = "VALUE", value_delimiter = ',')]
     pub after: Vec<String>,
     /// Step backward from the keyset cursor (`PageDirection::Prev`).
@@ -9082,6 +9085,29 @@ fn parse_browse_table_name(raw: &str) -> Result<(String, String), Diagnostic> {
     }
 }
 
+/// The cursor that `--after` names: a key, or a key with the address of its row.
+fn browse_cursor(mut pk_columns: Vec<String>, after: &[String]) -> crate::crud::KeysetCursor {
+    let mut values = after.to_vec();
+    // A ctid such as `(0,1)` holds the comma that separates values.
+    if values.len() == pk_columns.len() + 3
+        && let [.., block, item] = values.as_slice()
+        && block.starts_with('(')
+        && item.ends_with(')')
+    {
+        let ctid = format!("{block},{item}");
+        values.truncate(values.len() - 2);
+        values.push(ctid);
+    }
+    if values.len() == pk_columns.len() + crate::crud::ROW_ADDRESS.len() {
+        pk_columns.extend(crate::crud::ROW_ADDRESS.map(str::to_owned));
+    }
+    crate::crud::KeysetCursor {
+        pk_columns,
+        pk_values: values.into_iter().map(Some).collect(),
+        sort: None,
+    }
+}
+
 fn run_browse(
     args: &BrowseArgs,
     paths: &Paths,
@@ -9126,11 +9152,7 @@ fn run_browse(
                         .await?;
                     req.columns = probe_res.page.columns;
                     req.pk_columns = probe_res.page.pk_columns.clone();
-                    req.cursor = Some(crate::crud::KeysetCursor {
-                        pk_columns: probe_res.page.pk_columns,
-                        pk_values: args.after.iter().cloned().map(Some).collect(),
-                        sort: None,
-                    });
+                    req.cursor = Some(browse_cursor(probe_res.page.pk_columns, &args.after));
                 }
 
                 session
