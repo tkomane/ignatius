@@ -418,12 +418,12 @@ pub async fn update_relation(
     schema: Option<&str>,
     relation: &str,
 ) -> Result<UpdateRelation, Diagnostic> {
-    const RELATION: &str = "SELECT n.nspname::text AS schema, \
+    let relation_query = format!(
+        "SELECT n.nspname::text AS schema, \
          c.relname::text AS relation, c.relkind::text AS relkind, \
          COALESCE(has_table_privilege(c.oid, 'SELECT'), false) AS readable, \
          COALESCE(has_table_privilege(c.oid, 'UPDATE'), false) AS writable, \
-         c.relkind <> 'p' AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i \
-           WHERE i.inhparent = c.oid) AS shares_keys \
+         NOT {} AS shares_keys \
          FROM pg_catalog.pg_class c \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
          WHERE c.relname = $1 \
@@ -435,11 +435,13 @@ pub async fn update_relation(
          ORDER BY CASE WHEN $2::text IS NULL THEN \
                       COALESCE(pg_catalog.array_position(pg_catalog.current_schemas(false), n.nspname), 0) \
                       ELSE 0 END, n.nspname \
-         LIMIT 1";
+         LIMIT 1",
+        crate::query::update::NO_INHERITANCE_CHILDREN_SQL,
+    );
 
     let schema_value = schema.map(str::to_owned);
     let row = client
-        .query_opt(RELATION, &[&relation, &schema_value])
+        .query_opt(&relation_query, &[&relation, &schema_value])
         .await
         .map_err(|err| from_query_error(&err, 0))?
         .ok_or_else(|| {

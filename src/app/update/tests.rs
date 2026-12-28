@@ -828,6 +828,7 @@ fn review_privacy_exact_update_keeps_intentionally_reviewed_literal_values() {
             ),
             secrecy::SecretString::from("7".to_owned()),
             secrecy::SecretString::from("old".to_owned()),
+            secrecy::SecretString::from("\"public\".\"orders\"".to_owned()),
         ],
     )
     .unwrap();
@@ -10004,6 +10005,8 @@ fn cell_update_reads_metadata_then_reviews_and_sends_one_parameterized_effect() 
     let reviewed = pending.plan.bound_sql().expect("review statement");
     assert!(reviewed.contains("new note"));
 
+    assert!(update(&mut model, Message::Action(Action::Activate)).is_empty());
+    assert!(update(&mut model, Message::Action(Action::MoveBufferEnd)).is_empty());
     let effects = update(&mut model, Message::Action(Action::Activate));
     let [
         Effect::ExecuteParameterized {
@@ -10022,7 +10025,8 @@ fn cell_update_reads_metadata_then_reviews_and_sends_one_parameterized_effect() 
         &[
             "__ignatius_new_value",
             "__ignatius_key_0",
-            "__ignatius_old_value"
+            "__ignatius_old_value",
+            "__ignatius_relation",
         ]
     );
     let independently_bound = crate::query::discover_parameters(sql)
@@ -10038,7 +10042,10 @@ fn cell_update_reads_metadata_then_reviews_and_sends_one_parameterized_effect() 
 }
 
 fn pending_template() -> String {
-    "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NOT NULL AND pg_catalog.format('%s', \"note\") COLLATE pg_catalog.\"C\" OPERATOR(pg_catalog.=) :__ignatius_old_value".into()
+    format!(
+        "UPDATE \"public\".\"orders\" SET \"note\" = :__ignatius_new_value WHERE \"order_id\" = :__ignatius_key_0 AND \"note\" IS NOT NULL AND pg_catalog.format('%s', \"note\") COLLATE pg_catalog.\"C\" OPERATOR(pg_catalog.=) :__ignatius_old_value AND EXISTS (SELECT 1 FROM pg_catalog.pg_class AS c WHERE c.oid = pg_catalog.to_regclass(:__ignatius_relation)::pg_catalog.oid AND {})",
+        crate::query::update::NO_INHERITANCE_CHILDREN_SQL
+    )
 }
 
 #[test]
@@ -10236,6 +10243,7 @@ fn a_generated_update_completion_keeps_the_snapshot_and_never_reruns_the_select(
         },
     );
     update(&mut model, Message::Action(Action::Activate));
+    update(&mut model, Message::Action(Action::MoveBufferEnd));
     let effects = update(&mut model, Message::Action(Action::Activate));
     let job = match effects.as_slice() {
         [Effect::ExecuteParameterized { job, .. }] => *job,
@@ -10254,7 +10262,7 @@ fn a_generated_update_completion_keeps_the_snapshot_and_never_reruns_the_select(
     assert_eq!(
         model.cell_update_notice.as_deref(),
         Some(
-            "UPDATE matched 0 rows: the row was deleted or the observed cell value changed concurrently. Nothing was retried; refresh (F6) to read current data."
+            "UPDATE matched 0 rows: the row was deleted, the observed cell value changed, or a child table was attached concurrently. Nothing was retried; refresh (F6) to read current data."
         )
     );
 }
@@ -10302,6 +10310,7 @@ fn cell_update_zero_rows_and_positive_rows_report_distinct_truthful_notices() {
         review_text.contains("Nothing has been sent yet."),
         "{review_text}"
     );
+    update(&mut conflict_model, Message::Action(Action::MoveBufferEnd));
     let effects = update(&mut conflict_model, Message::Action(Action::Activate));
     let [Effect::ExecuteParameterized { job, .. }] = effects.as_slice() else {
         panic!("expected generated update, got {effects:?}");
@@ -10315,7 +10324,7 @@ fn cell_update_zero_rows_and_positive_rows_report_distinct_truthful_notices() {
     assert_eq!(
         conflict_model.cell_update_notice.as_deref(),
         Some(
-            "UPDATE matched 0 rows: the row was deleted or the observed cell value changed concurrently. Nothing was retried; refresh (F6) to read current data."
+            "UPDATE matched 0 rows: the row was deleted, the observed cell value changed, or a child table was attached concurrently. Nothing was retried; refresh (F6) to read current data."
         )
     );
 
@@ -10336,6 +10345,7 @@ fn cell_update_zero_rows_and_positive_rows_report_distinct_truthful_notices() {
         },
     );
     update(&mut applied_model, Message::Action(Action::Activate));
+    update(&mut applied_model, Message::Action(Action::MoveBufferEnd));
     let effects = update(&mut applied_model, Message::Action(Action::Activate));
     let [Effect::ExecuteParameterized { job, .. }] = effects.as_slice() else {
         panic!("expected generated update, got {effects:?}");
