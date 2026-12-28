@@ -49,8 +49,8 @@ than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 ## Known faults of 0.1.0-rc.4
 
 The [release notes](../../release-notes/0.1.0-rc.4.md#known-limitations) list the faults that
-can mislead you or stop a common task. These are all the others that we know of. None is known
-to change data in your database by itself.
+can mislead you or stop a common task. These are the others that we know of and that you can
+meet in use. None is known to change data in your database by itself.
 
 **Connecting**
 
@@ -72,6 +72,9 @@ to change data in your database by itself.
 - `a[low:high]` asks for a parameter `:high`. Write `a[low : high]`.
 - Format writes `- a` for `-a`. The meaning stays.
 - In plain mode on production, a mistyped word such as `SELEC` is called a write.
+- After a fault in the part that reads its input, plain mode says so and ends with exit code
+  `0`.
+- "Strip comments" keeps a comment that stands inside a text continued over several lines.
 
 **Reports and commands**
 
@@ -79,6 +82,10 @@ to change data in your database by itself.
   `--schema information_schema` and `pg_catalog`.
 - `seed --insert` fails, and rolls back, for a foreign key of several columns, a `CHECK`
   constraint, and a unique column that is no integer key.
+- `diagram` marks a column that a unique index only includes, or one of several columns that are
+  unique together, with `UQ`.
+- `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
+  someone drops a table or an index at the same moment.
 - `docs` in Mermaid draws a foreign key with a unique index as "many".
 - `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
@@ -95,11 +102,11 @@ to change data in your database by itself.
 
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
-- When the part that reads the keys fails, only closing the window or a signal ends the
-  client. The text is kept then.
 - An import cannot be cancelled on the import screen while it runs.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
 - In the data browser, `s` keeps the first column that you sorted by until you close it.
+- A statement that you draft from a result row is written at the cursor, also behind other text
+  on the same line.
 - The Pub/Sub screen uses only the channel `events`.
 - The object tree lists procedures and aggregates under functions.
 - The routine runner does not scroll to all notices of a call. It counts the others.
@@ -114,6 +121,7 @@ to change data in your database by itself.
   characters, such as Japanese.
 - A tab in pasted SQL is shown as `\t`, and a tab as delimiter as nothing in the import screen.
 - In a window of about 42 columns, the keys at the bottom are cut off.
+- In a terminal that does not draw dim text, `NULL` and the text `[null]` look the same.
 - An unknown `theme` in the configuration gets a message that names only four of the nine.
 - Box drawing is used when any of `LC_ALL`, `LC_CTYPE` and `LANG` says UTF-8, also when the
   first one that counts does not.

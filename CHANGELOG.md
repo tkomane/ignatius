@@ -48,7 +48,7 @@ source can generate user-facing notes.
 - Changed: Undo keeps up to 32 MiB of text besides its 200 steps, and always the newest step. **A large buffer has fewer steps than before**: about 63 at 512 KiB and 32 at 1 MiB.
 - Improved: The program contains 12 fewer third-party packages, because unused parts of two libraries are left out.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
-- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or `/*` inside a text or a quoted name, such as `note = 'a;b'`, and a parenthesis inside a `$$` text. Such a parenthesis no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
 - Fixed: The footer showed `Ready` and `Autocommit` while there was no connection. It now says `Connecting`, `Disconnected` or `Connection failed`.
 - Improved: Reviews break lines between words, and their keys look like the keys elsewhere.

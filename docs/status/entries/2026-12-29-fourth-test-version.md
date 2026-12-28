@@ -17,11 +17,12 @@
 - **For scripts**: each line of that part of the notes was tried with the published
   `0.1.0-rc.3` and this version, side by side on PostgreSQL 18.7. Only the cut of the pools,
   waiting clients and foreign servers was not: there the new fields were seen, and `false`.
-- **Known faults**: the notes list the 20 that can mislead someone about data or safety, or stop
+- **Known faults**: the notes list the 22 that can mislead someone about data or safety, or stop
   a common task. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc4). Each was looked for in
   this version first, except these, which come from the documents or the code: the Azure and
   Google Cloud command-line tools on Windows, the console of PgBouncer, wide characters in
-  copies, a killed export and a fault in the part that reads the keys.
+  copies, a killed export, a table dropped while a report runs, a comment inside a continued
+  text, dim text, and a fault in the part of plain mode that reads its input.
 - **Next**: tests on Apple silicon and a rehearsal of both release workflows on this commit. The
   signing rehearsal and the tag each need the owner's yes.
