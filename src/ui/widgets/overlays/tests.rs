@@ -646,6 +646,7 @@ fn data_browser_overlay_renders_capsules_null_empty_and_ascii_cleanly() {
         has_prev: false,
         next_cursor: None,
         prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
     });
     state.selected_col = 1;
 
