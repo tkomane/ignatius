@@ -437,6 +437,49 @@ fn an_empty_page_does_not_blame_shared_keys_or_missing_grants() {
         assert!(ran.stdout.contains("(0 rows)"), "{}", ran.stdout);
         assert!(!ran.stdout.contains("shared or NULL"), "{}", ran.stdout);
         assert!(!ran.stdout.contains("table SELECT"), "{}", ran.stdout);
+        let reason = "prev_cursor: none, because this page has no rows";
+        assert!(ran.stdout.contains(reason), "{}", ran.stdout);
+    });
+}
+
+/// One row without a key and no shared key at all. Texts that look like NULL are keys
+/// as good as any other, so only the page that ends in the real NULL has no cursor, and
+/// it says why in both directions.
+#[test]
+fn a_page_that_ends_in_a_row_without_a_key_says_why_it_has_no_cursor() {
+    let setup = "CREATE TABLE parent (id text COLLATE \"C\" PRIMARY KEY, note text); \
+         CREATE TABLE child () INHERITS (parent); \
+         INSERT INTO parent VALUES ('', 'p1'), ('[null]', 'p2'), ('null', 'p3');";
+    in_schema(setup, |uri, admin, schema| {
+        if !admin.is_before_18() {
+            eprintln!("skipping: PostgreSQL 18 keeps the key of a child NOT NULL");
+            return;
+        }
+        admin.run("ALTER TABLE child ALTER id DROP NOT NULL; INSERT INTO child VALUES (NULL, 'n')");
+        let (role, limited) = limited_role(uri, admin, schema, "id, note");
+        let table = format!("{schema}.parent");
+        let outcome = std::panic::catch_unwind(|| {
+            let more = ["--table", &table, "--page-size", "1"];
+            let pages = follow(&limited, &more, "next_cursor", None);
+            let read: Vec<String> = pages.iter().flat_map(notes).collect();
+            assert_eq!(read, ["p1", "p2", "p3", "n"]);
+
+            let why = "none, because a key here is shared or NULL";
+            for (extra, side) in [("--desc", "next_cursor"), ("--after=null", "prev_cursor")] {
+                let mut arguments = vec!["browse", limited.as_str()];
+                arguments.extend(more);
+                arguments.push(extra);
+                let ran = ignatius(&arguments);
+                assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+                assert!(ran.stdout.contains("| n "), "{}", ran.stdout);
+                let line = format!("{side}: {why}");
+                assert!(ran.stdout.contains(&line), "{line}: {}", ran.stdout);
+            }
+        });
+        admin.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
     });
 }
 
