@@ -29,6 +29,7 @@ source can generate user-facing notes.
 - Fixed: The definition of an overloaded function shows every overload. It showed the oldest one, whichever you had chosen.
 - Fixed: Copying a row or table as HTML or XML keeps line breaks and tabs. They became the letters `\n` and `\t`.
 - Fixed: Comparing with a pinned result no longer calls an unchanged cell over 64 KiB, or columns past the 512th, a difference. A change after the first 64 KiB, which `result-diff` missed, now counts.
+- Fixed: `ignatius runbook` refuses a file with more than 200 SQL cells. It ran the first 200, left out the rest without a word and exited `0`.
 - Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Fixed: The status bar, the command palette and help show `Ctrl+K q` first for formatting. They led with `Ctrl+Shift+F`, which GNOME Terminal, Xfce Terminal and Konsole keep for their own search and others send as `Ctrl+F`. It still works where the terminal sends it. Help says the same of `Ctrl+Shift+D`, which duplicates a line.
 - Fixed: `Ctrl+/` toggles the line comment in terminals without the Kitty keyboard protocol too. They send it as another byte, and it did nothing.
