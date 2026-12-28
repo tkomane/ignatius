@@ -13,7 +13,7 @@ Part of the [README](../../README.md). The complete keymap with every binding is
 | `Ctrl+P` | Open the command palette |
 | `Ctrl+K` | Start a two-key chord and display every follow-up key |
 | `Ctrl+K`, then `Space` | Show schema completion (`Ctrl+Space` also works when forwarded by the terminal) |
-| `Ctrl+Shift+F` | Format the SQL buffer locally |
+| `Ctrl+K`, then `q` | Format the SQL buffer locally (`Ctrl+Shift+F` also works when the terminal sends it) |
 | `F1` | Show or hide help (`Ctrl+G` where `F1` is unavailable) |
 | `Ctrl+Q` | Quit. While your statement still runs, it asks first, and pressing it again leaves |
 

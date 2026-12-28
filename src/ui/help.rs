@@ -1,6 +1,6 @@
 //! Derived help content and geometry shared by drawing and local navigation.
 
-use crate::app::discovery::KeymapSnapshot;
+use crate::app::discovery::{KeyBindingSnapshot, KeyChordSnapshot, KeymapSnapshot};
 use crate::app::message::{Action, Direction};
 use crate::app::model::{Model, PasteNotice, Presentation};
 use crate::query::value::{display_width, sanitize_for_display, wrap_to_width};
@@ -100,23 +100,32 @@ pub(crate) fn build(model: &Model, presentation: &Presentation, area: Rect) -> V
         rows.push(Line::styled(text, theme.style(Token::Muted)));
     }
     let prefix = snapshot.prefix.as_deref().map(sanitize_for_display);
-    let entries: Vec<(String, String)> = snapshot
-        .bindings
-        .iter()
-        .map(|binding| {
-            (
-                sanitize_for_display(&binding.key),
-                sanitize_for_display(&binding.description),
-            )
-        })
-        .chain(snapshot.chords.iter().filter_map(|chord| {
-            let prefix = prefix.as_deref()?;
-            Some((
-                format!("{prefix} {}", crate::ui::keymap::chord_key_label(chord.key)),
-                sanitize_for_display(&chord.description),
-            ))
-        }))
-        .collect();
+    let chord_row = |chord: &KeyChordSnapshot| {
+        let prefix = prefix.as_deref()?;
+        Some((
+            format!("{prefix} {}", crate::ui::keymap::chord_key_label(chord.key)),
+            sanitize_for_display(&chord.description),
+        ))
+    };
+    // A chord that works in every terminal stands above the direct key that
+    // does not.
+    let leads = |chord: &KeyChordSnapshot| {
+        let alias = |key: &KeyBindingSnapshot| key.after_chord && key.action == chord.action;
+        snapshot.bindings.iter().any(alias)
+    };
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for binding in &snapshot.bindings {
+        if binding.after_chord {
+            let same = |chord: &&KeyChordSnapshot| chord.action == binding.action;
+            entries.extend(snapshot.chords.iter().find(same).and_then(chord_row));
+        }
+        entries.push((
+            sanitize_for_display(&binding.key),
+            sanitize_for_display(&binding.description),
+        ));
+    }
+    let others = snapshot.chords.iter().filter(|chord| !leads(chord));
+    entries.extend(others.filter_map(chord_row));
     let key_width = entries
         .iter()
         .map(|(label, _)| display_width(label))

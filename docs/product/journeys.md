@@ -64,8 +64,8 @@ states that prerequisite instead of silently doing nothing.
 
 ## When SQL is hard to read
 
-1. In the editor, press `Ctrl+Shift+F`, choose Format SQL from the palette, or
-   press `Ctrl+K q`. The same local operation is available as `\format` in plain
+1. In the editor, press `Ctrl+K q`, choose Format SQL from the palette, or press
+   `Ctrl+Shift+F` where the terminal sends it. The same local operation is available as `\format` in plain
    mode.
 2. Clauses, predicates and eligible lists become readable while strings,
    quoted identifiers, dollar bodies and comments stay byte-for-byte exact.

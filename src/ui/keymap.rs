@@ -1033,13 +1033,19 @@ impl Keymap {
                 "Run the statement at the cursor (if your system has not claimed F9)",
                 false,
             ),
-            binding(
-                K::Char('f'),
-                ctrl | KeyModifiers::SHIFT,
-                Action::FormatBuffer,
-                "Format the SQL buffer",
-                false,
-            ),
+            // Many terminals keep Ctrl+Shift+F for their own search, and the
+            // rest send it as Ctrl+F unless they speak the Kitty keyboard
+            // protocol. The chord works everywhere, so it is shown first.
+            Binding {
+                after_chord: true,
+                ..binding(
+                    K::Char('f'),
+                    ctrl | KeyModifiers::SHIFT,
+                    Action::FormatBuffer,
+                    "Format the SQL buffer (enhanced terminal modifiers)",
+                    false,
+                )
+            },
             binding(
                 K::Char('c'),
                 ctrl,
@@ -1301,7 +1307,7 @@ impl Keymap {
                 K::Char('d'),
                 ctrl | KeyModifiers::SHIFT,
                 Action::DuplicateLine,
-                "Duplicate the current line",
+                "Duplicate the current line (enhanced terminal modifiers)",
                 false,
             ),
             binding(
@@ -1892,8 +1898,14 @@ pub fn recovery_chord_action(key: char) -> Option<Action> {
 }
 
 /// The built-in description of an action, so a configured binding still reads
-/// correctly in help.
-fn description_of(action: &Action) -> &'static str {
+/// correctly in help. A condition of the default key is not part of it.
+pub(crate) fn description_of(action: &Action) -> &'static str {
+    if matches!(action, Action::FormatBuffer) {
+        return "Format the SQL buffer";
+    }
+    if matches!(action, Action::DuplicateLine) {
+        return "Duplicate the current line";
+    }
     if matches!(action, Action::SwitchTheme) {
         return "Switch theme";
     }

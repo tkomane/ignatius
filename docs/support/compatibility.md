@@ -689,8 +689,12 @@ Deliberate differences:
 
 ## SQL buffer formatting
 
-The full-screen editor exposes local formatting through `Ctrl+Shift+F`,
-`Ctrl+K q`, and the command palette. Plain mode exposes the same operation as
+The full-screen editor exposes local formatting through `Ctrl+K q`, the command
+palette, and `Ctrl+Shift+F` where the terminal sends it. GNOME Terminal, Xfce
+Terminal and Konsole keep that key for their own search, and a terminal without the
+Kitty keyboard protocol sends it as `Ctrl+F`, which opens Find. `Ctrl+Shift+D` for
+Duplicate line also needs that protocol; without it use the command palette or bind
+`duplicate-line` to another key. Plain mode exposes the same operation as
 `\format` before the pending statement is terminated. The formatter is
 PostgreSQL-aware but intentionally lexical and conservative: major clauses,
 boolean predicates and eligible top-level lists receive deterministic,
@@ -2252,8 +2256,8 @@ ASCII separators when colour or Unicode styling is unavailable.
 
 ## SQL buffer formatting
 
-The interactive editor supports local formatting through `Ctrl+Shift+F`,
-`Ctrl+K q`, and the command palette. Plain mode exposes the same operation as
+The interactive editor supports local formatting through `Ctrl+K q`,
+`Ctrl+Shift+F`, and the command palette. Plain mode exposes the same operation as
 `\\format` while a statement is pending. The formatter is lexical and
 conservative: it lays out major clauses, predicates, joins, and eligible lists,
 but never changes keyword case, literal bytes, quoted identifiers, dollar-body

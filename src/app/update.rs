@@ -18394,20 +18394,18 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             .iter()
             .filter(|binding| binding.action == action)
             .collect();
-        let label = if action == Action::Complete {
-            "Show schema completion".to_owned()
-        } else if let Some(first) = bindings.first() {
-            first.description.clone()
-        } else {
+        if bindings.is_empty() && action != Action::Complete {
             continue;
-        };
+        }
+        let label = crate::ui::keymap::description_of(&action).to_owned();
         let mut keys: Vec<&str> = Vec::new();
         for binding in &bindings {
             if !keys.contains(&binding.key.as_str()) {
                 keys.push(binding.key.as_str());
             }
         }
-        let chord_key = if action == Action::Complete
+        let portable_chord = bindings.first().is_some_and(|binding| binding.after_chord);
+        let chord_key = if (portable_chord || action == Action::Complete)
             && let Some(prefix) = &snapshot.prefix
             && let Some(chord) = snapshot.chords.iter().find(|chord| chord.action == action)
         {
@@ -18416,7 +18414,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
             None
         };
         if let Some(key) = chord_key.as_deref() {
-            if bindings.first().is_some_and(|binding| binding.after_chord) {
+            if portable_chord {
                 keys.insert(0, key);
             } else {
                 keys.push(key);

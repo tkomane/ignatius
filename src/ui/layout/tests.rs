@@ -6193,6 +6193,46 @@ fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
     assert_eq!(activity.buffer_notice, None, "its own key still closes it");
 }
 
+#[test]
+fn the_status_bar_and_the_palette_lead_with_the_format_key_that_works_everywhere() {
+    use crate::app::{Message, update};
+
+    let mut model = connected_model(Environment::Local);
+    model.focus = Focus::Editor;
+    model.editor.set_text("select 1;");
+    let frame =
+        |model: &Model| render_to_string(model, &Keymap::new(), &model.presentation, 120, 36);
+
+    let text = frame(&model);
+    let rail = text.lines().last().expect("a status bar");
+    assert!(rail.contains("Ctrl+K q Format"), "{rail}");
+    assert!(!text.contains("Ctrl+Shift+F"), "{text}");
+
+    model.keymap_snapshot = Keymap::new().snapshot();
+    for (search, label, keys) in [
+        (
+            "format the sql",
+            "Format the SQL buffer",
+            "Ctrl+K q / Ctrl+Shift+F",
+        ),
+        (
+            "duplicate the cur",
+            "Duplicate the current line",
+            "Ctrl+Shift+D",
+        ),
+    ] {
+        let mut model = model.clone();
+        update(&mut model, Message::Action(Action::OpenPalette));
+        for ch in search.chars() {
+            update(&mut model, Message::Action(Action::Insert(ch)));
+        }
+        let text = frame(&model);
+        assert!(text.contains(label), "{text}");
+        assert!(text.contains(keys), "{text}");
+        assert!(!text.contains("enhanced terminal"), "{text}");
+    }
+}
+
 /// The words inside the bordered box with this title, joined across its rows.
 pub(crate) fn boxed_words(frame: &str, title: &str) -> String {
     let rows: Vec<Vec<char>> = frame.lines().map(|row| row.chars().collect()).collect();
