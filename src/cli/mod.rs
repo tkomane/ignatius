@@ -7296,19 +7296,20 @@ fn run_docs(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
-    if let Some(destination) = args.output.as_deref() {
-        if destination.exists() && !args.force {
-            return Err(Diagnostic::new(
-                DiagnosticKind::Usage,
-                format!(
-                    "refusing to overwrite existing file {}",
-                    destination.display()
-                ),
-                "writing schema documentation",
-            )
-            .likely_cause("the output file already exists")
-            .next_action("pass --force to replace it"));
-        }
+    if let Some(destination) = args.output.as_deref()
+        && destination.exists()
+        && !args.force
+    {
+        return Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!(
+                "refusing to overwrite existing file {}",
+                destination.display()
+            ),
+            "writing schema documentation",
+        )
+        .likely_cause("the output file already exists")
+        .next_action("pass --force to replace it"));
     }
     require_writable_report(args.output.as_deref(), "writing schema documentation")?;
     let loaded = config::load(paths)?;
