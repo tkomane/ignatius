@@ -68,6 +68,14 @@ fn not_runnable(tool: &str, error: &std::io::Error) -> Diagnostic {
     ))
 }
 
+/// Whether Ctrl+C was pressed since the last look. The wait is short but needed: a
+/// signal shows only once the runtime has waited for something.
+async fn was_pressed(stop: &mut super::Interrupts) -> bool {
+    tokio::time::timeout(Duration::from_millis(1), stop.recv())
+        .await
+        .is_ok()
+}
+
 /// Runs a tool to its end, passing on each message as it is printed.
 ///
 /// Ctrl+C reaches the tool too, which then cancels its own statement. Waiting for
@@ -84,9 +92,7 @@ pub(super) fn run_tool(
     runtime()?.block_on(async {
         let mut stop = interrupts()?;
         let (tool, args, environment) = prepare()?;
-        // A signal shows only once the runtime has waited for something.
-        let pressed = tokio::time::timeout(Duration::from_millis(1), stop.recv()).await;
-        if pressed.is_ok() {
+        if was_pressed(&mut stop).await {
             return Err(Diagnostic::new(
                 DiagnosticKind::Cancelled,
                 format!("cancelled before {tool} started"),
@@ -129,6 +135,8 @@ pub(super) fn run_tool(
             }
         }
         let status = child.wait().await.map_err(io_diagnostic)?;
+        // The terminal tells both, and the tool can be gone before the client looks.
+        let interrupted = interrupted || was_pressed(&mut stop).await;
         Ok(Ended {
             success: status.success(),
             interrupted,

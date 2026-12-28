@@ -5006,7 +5006,10 @@ pub(crate) async fn execute_until_interrupted(
     .await
 }
 
-/// Waits for `running`. Once `interrupted` is ready, it calls `cancel` and waits on.
+/// How long the server has to stop a statement before it is asked again.
+const ASK_AGAIN: Duration = Duration::from_secs(1);
+
+/// Waits for `running`. Once `interrupted` is ready, it calls `cancel` until that ends.
 ///
 /// `interrupted` gets the first look. That look is what starts the listening for
 /// Ctrl+C, and a statement that is done at its own first look would otherwise leave
@@ -5014,16 +5017,31 @@ pub(crate) async fn execute_until_interrupted(
 async fn run_until_interrupted<T>(
     running: impl Future<Output = T>,
     interrupted: impl Future<Output = ()>,
-    cancel: impl AsyncFnOnce(),
+    cancel: impl AsyncFn(),
 ) -> T {
     tokio::pin!(running);
     tokio::select! {
         biased;
         () = interrupted => {
-            // The statement goes out first. When Ctrl+C was already waiting, the
-            // server would else be asked while it runs nothing, and the statement
-            // would run to its end with nobody listening.
-            tokio::join!(biased; running, cancel()).0
+            let ended = tokio::sync::Notify::new();
+            let running = async {
+                let answer = running.await;
+                ended.notify_one();
+                answer
+            };
+            // A request that arrives while the server runs nothing stops nothing. That
+            // happens before the statement has arrived, and between two that are sent
+            // for one. So the server is asked again until there is an answer. A request
+            // on its way is waited for, so that none can stop what comes next.
+            let asking = async {
+                loop {
+                    cancel().await;
+                    if tokio::time::timeout(ASK_AGAIN, ended.notified()).await.is_ok() {
+                        break;
+                    }
+                }
+            };
+            tokio::join!(biased; running, asking).0
         }
         result = &mut running => result,
     }

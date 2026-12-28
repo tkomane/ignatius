@@ -1311,6 +1311,25 @@ async fn ctrl_c_that_was_already_waiting_asks_after_the_statement_is_sent() {
     assert_eq!(events.into_inner(), ["sent", "asked"]);
 }
 
+/// The server can hear a request between two statements that are sent for one. It then
+/// stops nothing, and one press must still be enough.
+#[tokio::test]
+async fn a_request_that_stopped_nothing_is_made_again() {
+    let asked = std::cell::Cell::new(0);
+    let statement = async {
+        while asked.get() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        "cancelled by the server"
+    };
+    let result = run_until_interrupted(statement, std::future::ready(()), async || {
+        asked.set(asked.get() + 1);
+    })
+    .await;
+    assert_eq!(result, "cancelled by the server");
+    assert_eq!(asked.get(), 2);
+}
+
 #[tokio::test]
 async fn without_ctrl_c_nothing_asks_the_server_to_cancel() {
     for looks in 0..8 {
