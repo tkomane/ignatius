@@ -146,3 +146,98 @@ fn logging_is_disabled_when_the_variable_is_absent_or_empty() {
         assert!(!dir.path().join("ignatius.log").exists());
     }
 }
+
+#[test]
+fn qa_internal_filter_enforces_exact_target_boundaries_and_no_ansi_output() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("ignatius.log");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .expect("open log");
+    let subscriber = tracing_subscriber::registry().with(
+        tracing_subscriber::fmt::layer()
+            .event_format(RedactingFormatter)
+            .with_writer(file)
+            .with_ansi(false)
+            .with_filter(filter_fn(internal_filter(LevelFilter::TRACE))),
+    );
+
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::error!(target: "ignatius", "admit-exact-root");
+        tracing::trace!(target: "ignatius::nested::mod", "admit-nested-trace");
+        tracing::error!(target: "ignatius_other", "deny-underscore");
+        tracing::error!(target: "ignatius2", "deny-digit");
+        tracing::error!(target: "ignatius:", "deny-single-colon");
+        tracing::error!(target: "other::ignatius", "deny-suffix");
+        tracing::error!(target: "other::ignatius::sub", "deny-infix");
+        tracing::error!(target: "", "deny-empty");
+    });
+
+    let log = fs::read_to_string(&path).expect("read log");
+    assert!(log.contains("admit-exact-root"), "{log}");
+    assert!(log.contains("admit-nested-trace"), "{log}");
+    for denied in [
+        "deny-underscore",
+        "deny-digit",
+        "deny-single-colon",
+        "deny-suffix",
+        "deny-infix",
+        "deny-empty",
+    ] {
+        assert!(!log.contains(denied), "unexpected {denied} in {log}");
+    }
+    assert!(
+        !log.contains('\x1b'),
+        "log output must never contain ANSI escape sequences: {log:?}"
+    );
+}
+
+#[test]
+fn qa_internal_filter_matches_every_level_cutoff_matrix() {
+    let capture = |level: LevelFilter| {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("ignatius.log");
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .expect("open log");
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .event_format(RedactingFormatter)
+                .with_writer(file)
+                .with_ansi(false)
+                .with_filter(filter_fn(internal_filter(level))),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!(target: "ignatius", "m-error");
+            tracing::warn!(target: "ignatius", "m-warn");
+            tracing::info!(target: "ignatius", "m-info");
+            tracing::debug!(target: "ignatius", "m-debug");
+            tracing::trace!(target: "ignatius", "m-trace");
+        });
+        fs::read_to_string(path).expect("read log")
+    };
+
+    let levels = [
+        (LevelFilter::OFF, 0),
+        (LevelFilter::ERROR, 1),
+        (LevelFilter::WARN, 2),
+        (LevelFilter::INFO, 3),
+        (LevelFilter::DEBUG, 4),
+        (LevelFilter::TRACE, 5),
+    ];
+    let markers = ["m-error", "m-warn", "m-info", "m-debug", "m-trace"];
+    for (filter, expected_count) in levels {
+        let log = capture(filter);
+        for (idx, marker) in markers.iter().enumerate() {
+            assert_eq!(
+                log.contains(marker),
+                idx < expected_count,
+                "filter={filter:?} marker={marker} log={log}"
+            );
+        }
+    }
+}
