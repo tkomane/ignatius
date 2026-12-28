@@ -199,6 +199,13 @@ port = 1
 dbname = "destination"
 user = "sync"
 environment = "development"
+
+[profiles.guarded]
+host = "127.0.0.1"
+port = 1
+dbname = "destination"
+user = "sync"
+read-only = true
 "#,
     )
     .expect("write sync profiles");
@@ -214,6 +221,26 @@ fn assert_production_refusal(output: &Output) {
     );
     assert!(message.contains("--confirm-production"), "{message}");
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn sync_pipeline_refuses_a_read_only_destination_before_it_connects() {
+    let root = destination_profiles();
+    let run = |extra: &[&str]| {
+        binary_in(root.path())
+            .args(["sync", "--source", UNREACHABLE_SOURCE])
+            .args(["--target", "@guarded"])
+            .args(extra)
+            .output()
+            .expect("run sync into a read-only profile")
+    };
+    let refused = run(&[]);
+    let message = stderr(&refused);
+    assert_eq!(code(&refused), 2, "{message}");
+    assert!(message.contains("read-only destination"), "{message}");
+    // A dry run writes nothing, so it goes on to the source, which is not there.
+    let dry = run(&["--dry-run"]);
+    assert!(!stderr(&dry).contains("read-only destination"));
 }
 
 #[test]

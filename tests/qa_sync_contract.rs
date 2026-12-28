@@ -370,3 +370,28 @@ fn a_report_reaches_the_reader_of_a_named_pipe() {
     assert_eq!(done.status.code(), Some(0), "{}", stderr(&done));
     assert!(report.contains("COMPLETED"), "{report:?}");
 }
+
+/// A database or a role can make every session read-only. Sync once asked for a
+/// transaction that writes, and got it.
+#[test]
+fn a_destination_that_opens_read_only_is_not_written_to() {
+    let Some(pair) = Pair::new("ro") else { return };
+    let table = "CREATE TABLE t (id int PRIMARY KEY)";
+    pair.sql(&pair.source, &format!("{table}; INSERT INTO t VALUES (1)"));
+    pair.sql(&pair.destination, table);
+    pair.sql(
+        &pair.admin,
+        &format!(
+            "ALTER DATABASE {} SET default_transaction_read_only = on",
+            pair.names[1]
+        ),
+    );
+    let output = pair.sync(&["--table", "t"]).output().expect("run sync");
+    assert_ne!(code(&output), 0, "{}", stdout(&output));
+    assert_eq!(
+        pair.rows(&pair.destination, "SELECT count(*) FROM t"),
+        "0",
+        "nothing is written: {}",
+        stderr(&output)
+    );
+}

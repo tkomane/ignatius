@@ -2283,10 +2283,13 @@ impl Session {
             )
             .await?;
         let destination_handle = destination.cancel_handle().on("the destination");
-        let transaction = destination
-            .client
-            .build_transaction()
-            .read_only(options.dry_run)
+        // Only a dry run states the access mode. READ WRITE would undo a session
+        // that was opened read-only.
+        let mut transaction = destination.client.build_transaction();
+        if options.dry_run {
+            transaction = transaction.read_only(true);
+        }
+        let transaction = transaction
             .start()
             .await
             .map_err(|e| TransferOperation::Sync.error(&e, "destination begin"))?;

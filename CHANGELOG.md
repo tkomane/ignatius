@@ -27,6 +27,7 @@ source can generate user-facing notes.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
 - Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
+- Security: `ignatius sync` wrote into a destination that opens its sessions read-only, such as a profile with `read-only = true`. Such a profile is now refused before it connects, and any other read-only destination by the server. **A script that relies on this** needs a destination that may write. `--dry-run` works as before.
 - Fixed: Copying the statement at the cursor ended the client when the statement had no semicolon and ended in a letter such as `é`.
 
 ## [0.1.0-rc.3]
