@@ -99,6 +99,39 @@ fn with_rows() -> Model {
     model
 }
 
+/// An `UPDATE`, a `CREATE` or a `SET`: it worked, and it returned no rows.
+fn with_a_command_that_returned_no_rows() -> Model {
+    let mut model = connected("UPDATE t SET a = 1;");
+    let effects = update(&mut model, Message::Action(Action::RunStatement));
+    let [Effect::Execute { job, .. }] = &effects[..] else {
+        panic!("expected the statement to run: {effects:?}");
+    };
+    let statement = StatementResult {
+        result_set: None,
+        rows_affected: Some(3),
+        elapsed: Duration::ZERO,
+        notices: Vec::new(),
+    };
+    let execution = Execution {
+        job: *job,
+        statements: vec![statement],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::ZERO,
+        error: None,
+        transaction: TransactionState::Autocommit,
+        notice_report: NoticeReport::default(),
+    };
+    update(&mut model, Message::ExecutionFinished(Box::new(execution)));
+    model
+}
+
+fn with_expanded_rows() -> Model {
+    let mut model = with_rows();
+    update(&mut model, Message::Action(Action::ToggleExpandedRow));
+    assert!(model.expanded_row);
+    model
+}
+
 fn with_plan() -> Model {
     let mut model = with_rows();
     update(&mut model, Message::Action(Action::ExplainPlan));
@@ -149,6 +182,11 @@ fn states() -> Vec<(&'static str, Model)> {
         ("disconnected", disconnected),
         ("empty editor", connected("")),
         ("rows", with_rows()),
+        ("expanded rows", with_expanded_rows()),
+        (
+            "a command without rows",
+            with_a_command_that_returned_no_rows(),
+        ),
         ("a query plan", with_plan()),
         ("a plan is loading", plan_loading),
         ("a failed query", failed_query),
@@ -470,9 +508,20 @@ fn an_expanded_directive_says_what_it_did_when_nothing_moves() {
 #[test]
 fn a_reason_is_drawn_whatever_the_key_before_it_left_behind() {
     let mut hidden = Vec::new();
-    for (first, first_action, _) in CHORDS {
-        let mut open = with_rows();
-        open.focus = Focus::Results;
+    let mut error_over_rows = with_rows();
+    error_over_rows.editor.set_text(r"\watch 0");
+    press(&mut error_over_rows, Action::RunBuffer);
+    let starts = [
+        ("rows", Focus::Results, with_rows()),
+        ("rows", Focus::Editor, with_rows()),
+        ("an error over rows", Focus::Results, error_over_rows),
+    ];
+    for ((name, focus, start), (first, first_action, _)) in starts
+        .iter()
+        .flat_map(|start| CHORDS.iter().map(move |chord| (start, chord)))
+    {
+        let mut open = start.clone();
+        open.focus = *focus;
         chord(&mut open, *first);
         let before = screen(&open);
         for (key, action, _) in CHORDS {
@@ -489,7 +538,7 @@ fn a_reason_is_drawn_whatever_the_key_before_it_left_behind() {
                 model.buffer_notice.is_some() && model.buffer_notice == open.buffer_notice;
             if sent.is_empty() && screen(&model) == before && !same_words {
                 hidden.push(format!(
-                    "Ctrl+K {first} ({first_action:?}), Ctrl+K {key} ({action:?})"
+                    "{name}, {focus:?}: Ctrl+K {first} ({first_action:?}), Ctrl+K {key} ({action:?})"
                 ));
             }
         }
@@ -597,5 +646,87 @@ fn a_refused_grid_key_does_not_change_the_grid_unseen() {
             );
             assert!(model.buffer_notice.is_some(), "{name}: {action:?}");
         }
+    }
+}
+
+/// Only the switch stands in the way when the notice says so: with copying on, the same
+/// key in the same place opens the question.
+#[test]
+fn a_copy_names_the_switch_only_when_the_switch_is_the_reason() {
+    for (name, state) in states() {
+        for focus in FOCUSES {
+            let mut off = state.clone();
+            off.focus = focus;
+            let mut on = off.clone();
+            on.clipboard_osc52 = true;
+            chord(&mut off, 'c');
+            chord(&mut on, 'c');
+            let shown = screen(&off);
+            assert_eq!(
+                shown.contains("Copy is off"),
+                on.pending_copy.is_some(),
+                "{name}, {focus:?}\n{shown}"
+            );
+        }
+    }
+}
+
+/// The keys that ask for the table first really have nothing to show beside expanded
+/// rows, and leave the table as it was.
+#[test]
+fn a_key_that_asks_for_the_table_could_not_be_seen_beside_expanded_rows() {
+    let reason = "Show the rows as a table first.";
+    for action in [
+        Action::NarrowColumn,
+        Action::WidenColumn,
+        Action::ToggleFreezeFirstColumn,
+        Action::ToggleColumnStats,
+    ] {
+        // The same change made while the table was there, and then expanded.
+        let mut changed = with_rows();
+        press(&mut changed, action.clone());
+        assert_ne!(
+            format!("{:?}", changed.result_grid),
+            format!("{:?}", with_rows().result_grid),
+            "{action:?} changes a table"
+        );
+        press(&mut changed, Action::ToggleExpandedRow);
+        let expanded = with_expanded_rows();
+        assert_eq!(screen(&changed), screen(&expanded), "{action:?}");
+
+        let mut refused = expanded.clone();
+        press(&mut refused, action.clone());
+        assert!(screen(&refused).contains(reason), "{action:?}");
+        assert_eq!(
+            format!("{:?}", refused.result_grid),
+            format!("{:?}", expanded.result_grid),
+            "{action:?}"
+        );
+    }
+    for action in [Action::SortResultColumn, Action::HideResultColumn] {
+        let mut model = with_expanded_rows();
+        model.focus = Focus::Results;
+        press(&mut model, action.clone());
+        assert!(!screen(&model).contains(reason), "{action:?}");
+    }
+}
+
+/// A refused paste means that text the user believes is in the editor is not there. It
+/// replaces an older reason, and only a newer answer to the user takes its place.
+#[test]
+fn a_refused_paste_is_said_and_stays_until_there_is_a_newer_answer() {
+    let refusal = "Paste refused";
+    for earlier in ['d', 'q'] {
+        let mut model = connected("SELECT 1;");
+        chord(&mut model, earlier);
+        update(&mut model, Message::Pasted("x".repeat((1 << 20) + 1)));
+        assert!(screen(&model).contains(refusal), "after Ctrl+K {earlier}");
+        // A key that says nothing does not take the words away.
+        press(&mut model, Action::FocusNext);
+        assert!(screen(&model).contains(refusal), "after Ctrl+K {earlier}");
+        chord(&mut model, 'd');
+        let shown = screen(&model);
+        assert!(shown.contains("Select an object"), "{shown}");
+        assert!(!shown.contains(refusal), "{shown}");
     }
 }
