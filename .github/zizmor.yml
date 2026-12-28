@@ -6,10 +6,6 @@
 rules:
   cache-poisoning:
     ignore:
-      # ci.yml runs on version tags only to produce verification evidence. It
-      # uploads no artifact and holds no write permission, so a restored cache
-      # cannot reach anything distributed. The contract test keeps that true.
-      - ci.yml
       # release.yml restores Swatinem/rust-cache state in its preflight,
       # archive, aggregate and reproducibility jobs. Removing those restores
       # changes how candidate archives are built, and ADR-0008 reserves release
