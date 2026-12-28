@@ -162,3 +162,82 @@ fn real_controls_del_and_literal_escapes_preserve_sanitizer_boundaries() {
         literal
     );
 }
+
+#[test]
+fn for_source_held_clamps_offset_to_keep_caret_visible() {
+    let text = "x".repeat(100);
+    // Caret at cell 55, capacity 30 => follow = 26, valid held range = 26..=55.
+    assert_eq!(
+        Viewport::for_source_held(&text, 55, 30, Some(50)).offset,
+        50
+    );
+    assert_eq!(
+        Viewport::for_source_held(&text, 55, 30, Some(20)).offset,
+        26
+    );
+    assert_eq!(
+        Viewport::for_source_held(&text, 55, 30, Some(70)).offset,
+        55
+    );
+    assert_eq!(Viewport::for_source_held(&text, 55, 30, None).offset, 26);
+    // Zero capacity always ignores the hold and reports follow.
+    assert_eq!(Viewport::for_source_held(&text, 55, 0, Some(50)).offset, 56);
+    // End-of-line blank caret stays visible inside held offset.
+    assert_eq!(
+        Viewport::for_source_held(&text, 100, 30, Some(75)).offset,
+        75
+    );
+    assert_eq!(
+        Viewport::for_source_held(&text, 100, 30, Some(120)).offset,
+        100
+    );
+}
+
+#[test]
+fn hold_after_click_keeps_visible_offset_and_releases_offscreen_short_line() {
+    let wide = "x".repeat(100);
+    // Visible window is cells 50..80.
+    assert_eq!(Viewport::hold_after_click(&wide, 50, 30, 50), Some(50));
+    assert_eq!(Viewport::hold_after_click(&wide, 55, 30, 50), Some(50));
+    assert_eq!(Viewport::hold_after_click(&wide, 78, 30, 50), Some(50));
+    // Rightmost visible cell already equals follow (50), so no hold is needed.
+    assert_eq!(Viewport::hold_after_click(&wide, 79, 30, 50), None);
+    // Clicking past EOL on a 65-char line whose end (65) is inside 50..80 stays still.
+    let medium = "m".repeat(65);
+    assert_eq!(Viewport::hold_after_click(&medium, 65, 30, 50), Some(50));
+    // Clicking past EOL on a 10-char line ended strictly left of 50 releases the hold.
+    let short = "s".repeat(10);
+    assert_eq!(Viewport::hold_after_click(&short, 10, 30, 50), None);
+    // Clicking the visible right half of a wide char at cell 49 shifts only 1 cell.
+    let with_wide = format!("{}界{}", "a".repeat(49), "b".repeat(40));
+    assert_eq!(Viewport::hold_after_click(&with_wide, 49, 30, 50), Some(49));
+    // Clicking the visible tail of a 4-cell escaped control at cell 47 shifts only 3 cells.
+    let with_esc = format!("{}\x1b{}", "a".repeat(47), "b".repeat(40));
+    assert_eq!(Viewport::hold_after_click(&with_esc, 47, 30, 50), Some(47));
+    // Zero capacity never holds.
+    assert_eq!(Viewport::hold_after_click(&wide, 55, 0, 50), None);
+}
+
+#[test]
+fn qa_hold_after_click_handles_empty_line_and_wide_unit_at_right_edge_and_crlf() {
+    // Empty line while scrolled right releases the hold immediately.
+    assert_eq!(Viewport::hold_after_click("", 0, 30, 50), None);
+    // Single-column capacity never holds an offset past the caret.
+    assert_eq!(Viewport::hold_after_click("abcdef", 2, 1, 4), None);
+    // A line whose end lands exactly at old_offset (cell 50 == old_offset 50) keeps the hold.
+    let exact_edge = "e".repeat(50);
+    assert_eq!(
+        Viewport::hold_after_click(&exact_edge, 50, 30, 50),
+        Some(50)
+    );
+    // A 2-cell CJK character straddling the right edge (cells 79..81 in 50..80) advances follow to 51.
+    let right_wide = format!("{}界b", "a".repeat(79));
+    assert_eq!(Viewport::hold_after_click(&right_wide, 79, 30, 50), None);
+    assert_eq!(
+        Viewport::for_source_held(&right_wide, 79, 30, Some(50)).offset,
+        51
+    );
+    // Control byte inside line uses sanitized width consistently without panic.
+    let with_ctrl = format!("{}x\u{0007}yz", "a".repeat(52));
+    assert_eq!(Viewport::hold_after_click(&with_ctrl, 54, 30, 50), Some(50));
+}

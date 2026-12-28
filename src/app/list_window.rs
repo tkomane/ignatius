@@ -8,7 +8,8 @@
 //! rules give the same rows.
 
 use crate::app::model::Model;
-use crate::ui::widgets::{objects_viewport, results_viewport};
+use crate::ui::widgets::editor::view as editor_view;
+use crate::ui::widgets::{editor_viewport, objects_viewport, results_viewport};
 use ratatui::layout::Rect;
 
 /// The scroll position of one list.
@@ -86,7 +87,34 @@ pub(crate) fn select_result_cell(model: &mut Model, area: Rect, row: usize, colu
     }
 }
 
-/// Brings both lists up to date before an input moves a selection.
+/// Moves the editor caret to one-based `(line, column)` without moving the
+/// visible text when the target fits in the current window.
+pub(crate) fn select_editor_position(model: &mut Model, area: Rect, line: usize, column: usize) {
+    let viewport = editor_viewport(model, area);
+    let line_count = model.editor.line_count();
+    let old_row = viewport
+        .as_ref()
+        .map(|vp| model.editor.scroll_row(line_count, vp.rows));
+    let old_col = viewport
+        .as_ref()
+        .filter(|vp| vp.columns > 0)
+        .map(|vp| editor_view::viewport(&model.editor, vp.columns).offset);
+    model.editor.set_position(line, column);
+    if let (Some(vp), Some(row)) = (viewport.as_ref(), old_row) {
+        let (selected, _) = model.editor.position();
+        model
+            .editor
+            .window
+            .hold(row, selected.saturating_sub(1), line_count, vp.rows);
+    }
+    if let (Some(vp), Some(old_offset)) = (viewport.as_ref(), old_col) {
+        let (source, cursor) = model.editor.caret_line();
+        model.editor.held_column =
+            editor_view::Viewport::hold_after_click(source, cursor, vp.columns, old_offset);
+    }
+}
+
+/// Brings lists and the editor up to date before an input moves a selection.
 ///
 /// A selection can also move because the rows changed, for example with a new
 /// result or a filter. What is on screen then is where the next step starts
@@ -112,6 +140,28 @@ pub(crate) fn settle(model: &mut Model) {
             .result_grid
             .window
             .hold(start, selected, count, viewport.rows);
+    }
+    if (model.editor.window.held.is_some() || model.editor.held_column.is_some())
+        && let Some(viewport) = editor_viewport(model, area)
+    {
+        if model.editor.window.held.is_some() {
+            let (selected, _) = model.editor.position();
+            let count = model.editor.line_count();
+            let selected = selected.saturating_sub(1);
+            let start = model.editor.window.start(selected, count, viewport.rows);
+            model
+                .editor
+                .window
+                .hold(start, selected, count, viewport.rows);
+        }
+        if model.editor.held_column.is_some() {
+            if viewport.columns == 0 {
+                model.editor.held_column = None;
+            } else {
+                let view = editor_view::viewport(&model.editor, viewport.columns);
+                model.editor.held_column = (view.offset != view.follow).then_some(view.offset);
+            }
+        }
     }
 }
 

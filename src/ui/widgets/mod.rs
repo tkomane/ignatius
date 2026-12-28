@@ -848,9 +848,7 @@ fn editor_region(model: &Model, editor: Rect, column: u16, row: u16) -> Option<R
         .saturating_add(u16::try_from(gutter.saturating_add(2)).unwrap_or(u16::MAX));
     let (cursor_line, _) = model.editor.position();
     let height = text_inner.height as usize;
-    let offset = cursor_line
-        .saturating_sub(1)
-        .saturating_sub(height.saturating_sub(1));
+    let offset = model.editor.scroll_row(line_count, height);
     let line = offset
         .saturating_add(usize::from(row.saturating_sub(text_inner.y)))
         .saturating_add(1);
@@ -878,6 +876,29 @@ fn editor_region(model: &Model, editor: Rect, column: u16, row: u16) -> Option<R
             .column_at(viewport.offset.saturating_add(cell))
     };
     Some(Region::EditorText { line, column })
+}
+
+/// The editor's drawable line and text-column capacity.
+pub(crate) struct EditorViewport {
+    /// How many lines fit.
+    pub(crate) rows: usize,
+    /// How many display cells fit for line text (excluding gutter and marker).
+    pub(crate) columns: usize,
+}
+
+/// What the primary editor pane shows, or `None` when it has no drawable text area.
+pub(crate) fn editor_viewport(model: &Model, area: Rect) -> Option<EditorViewport> {
+    let pane = pane_geometry(model, area).editor?;
+    let text_inner = editor::primary_text_area(model, pane);
+    if text_inner.width == 0 || text_inner.height == 0 {
+        return None;
+    }
+    let gutter = model.editor.line_count().to_string().len().max(2);
+    let columns = usize::from(text_inner.width).saturating_sub(gutter + 2);
+    Some(EditorViewport {
+        rows: usize::from(text_inner.height),
+        columns,
+    })
 }
 
 /// The rows that fit in the object tree, or `None` when it draws none.
