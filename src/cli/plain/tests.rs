@@ -437,3 +437,62 @@ fn the_confirmation_says_when_only_the_string_setting_makes_it_destructive() {
         "{question}"
     );
 }
+
+#[test]
+fn plain_prompt_confirmation_and_summary_escape_untrusted_server_text() {
+    let hostile = "app\x1b[31m\x1b]52;c;ZGF0YQ==\x07\u{202E}db";
+    let assert_clean = |text: &str| {
+        assert!(
+            text.chars().all(|c| c == '\n' || !c.is_control()),
+            "raw control leaked: {text:?}"
+        );
+        assert!(
+            !text.contains('\u{202E}'),
+            "raw BiDi override leaked: {text:?}"
+        );
+    };
+
+    let line = prompt(
+        hostile,
+        &Environment::Production,
+        TransactionState::Autocommit,
+        false,
+    );
+    assert_clean(&line);
+    assert!(line.contains("[PROD]"), "{line}");
+    assert!(line.contains("\\x1B[31m"), "{line}");
+    assert!(line.contains("\\u{202E}"), "{line}");
+
+    let pending = PendingRun {
+        sql: "DROP TABLE orders".into(),
+        impact: crate::query::Impact::Destructive,
+        typed: String::new(),
+        required: hostile.into(),
+        source: None,
+    };
+    let question = confirmation_question(&pending);
+    assert_clean(&question);
+    assert!(question.contains("\\x1B[31m"), "{question}");
+    assert!(question.contains("\\u{202E}"), "{question}");
+
+    let info = crate::postgres::SessionInfo {
+        target: "postgres://user@localhost/app".into(),
+        database: hostile.into(),
+        user: format!("role\x1b[32m\u{202E}"),
+        server_version: format!("18.7\x1b]52;c;ZGF0YQ==\x07\u{202E}"),
+        backend_pid: "1".into(),
+        search_path: "public".into(),
+        read_only: true,
+        tls: crate::postgres::tls::TlsState::Disabled,
+        environment: Environment::Production,
+        statement_timeout: None,
+        lock_timeout: None,
+        idle_in_transaction_session_timeout: None,
+    };
+    let summary = connection_summary(&info);
+    assert_clean(&summary);
+    assert!(summary.contains("[PROD]"), "{summary}");
+    assert!(summary.contains("\\x1B[31m"), "{summary}");
+    assert!(summary.contains("\\x1B[32m"), "{summary}");
+    assert!(summary.contains("\\u{202E}"), "{summary}");
+}

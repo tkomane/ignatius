@@ -3002,6 +3002,65 @@ fn profile_routine_production_guard_refuses_unconfirmed_production_targets() {
 }
 
 #[test]
+fn migrate_apply_and_ledger_output_escape_terminal_controls_and_bidi() {
+    let hostile = "ok\x1b[31mred\x1b]52;c;ZGF0YQ==\x07\u{202E}txt";
+    let assert_clean = |text: &str| {
+        assert!(
+            text.chars().all(|c| c == '\n' || !c.is_control()),
+            "raw control leaked: {text:?}"
+        );
+        assert!(
+            !text.contains('\u{202E}'),
+            "raw BiDi override leaked: {text:?}"
+        );
+    };
+
+    let mut apply_out = Vec::new();
+    write_migrate_apply_table(
+        &mut apply_out,
+        &[crate::migrate::AppliedMigration {
+            version: hostile.into(),
+            name: hostile.into(),
+            checksum: "abc".into(),
+            execution_ms: 5,
+        }],
+    )
+    .expect("render apply table");
+    let apply_text = String::from_utf8(apply_out).expect("UTF-8");
+    assert_clean(&apply_text);
+    assert!(apply_text.contains("\\x1B[31m"), "{apply_text}");
+    assert!(apply_text.contains("\\u{202E}"), "{apply_text}");
+
+    let plan = crate::migrate::MigrationPlan::new(
+        Vec::new(),
+        vec![crate::migrate::MigrationRecord {
+            version: "001".into(),
+            name: hostile.into(),
+            checksum: "deadbeef".into(),
+            applied_at: "2026-12-28T00:00:00Z".into(),
+            execution_ms: 1,
+        }],
+    )
+    .expect("plan");
+    let mut verify_err = Vec::new();
+    for entry in plan.missing() {
+        name_mismatch(&mut verify_err, "missing", entry).expect("render verify finding");
+    }
+    let verify_text = String::from_utf8(verify_err).expect("UTF-8");
+    assert_clean(&verify_text);
+    assert!(verify_text.contains("missing:"), "{verify_text}");
+    assert!(verify_text.contains("\\u{202E}"), "{verify_text}");
+
+    let mismatch = migrate_ledger_mismatch(&[hostile]);
+    assert_clean(&mismatch.headline);
+    assert!(
+        mismatch.headline.contains("\\x1B[31m"),
+        "{}",
+        mismatch.headline
+    );
+}
+
+#[test]
 fn one_captured_plan_shows_the_names_in_it_escaped() {
     let plan = r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"orders",
         "Index Name":"i\u001b]0;pwned\u0007\u009b","Startup Cost":0.0,"Total Cost":1.0,"Plan Rows":1},

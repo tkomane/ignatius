@@ -5682,7 +5682,8 @@ fn run_listen(
         writeln!(
             err,
             "Listening on channel \"{}\" (timeout: {}s)...",
-            channel, args.timeout
+            crate::query::sanitize_for_display(channel),
+            args.timeout
         )
         .map_err(io_diagnostic)?;
 
@@ -5789,7 +5790,12 @@ fn run_notify(
     ))?;
 
     rt.block_on(session.notify_channel(channel, args.payload.as_deref()))?;
-    writeln!(out, "Dispatched notification to channel \"{}\"", channel).map_err(io_diagnostic)?;
+    writeln!(
+        out,
+        "Dispatched notification to channel \"{}\"",
+        crate::query::sanitize_for_display(channel)
+    )
+    .map_err(io_diagnostic)?;
 
     Ok(ExitCode::Success)
 }
@@ -8117,6 +8123,10 @@ fn name_ignored_migrations(directory: &Path, err: &mut impl Write) -> Result<(),
 }
 
 fn migrate_ledger_mismatch(versions: &[&str]) -> Diagnostic {
+    let versions: Vec<String> = versions
+        .iter()
+        .map(|version| crate::query::sanitize_for_display(version))
+        .collect();
     Diagnostic::new(
         DiagnosticKind::Usage,
         format!(
@@ -8127,6 +8137,29 @@ fn migrate_ledger_mismatch(versions: &[&str]) -> Diagnostic {
     )
     .likely_cause("an applied migration was edited, or its file was removed")
     .next_action("restore the exact applied bytes before applying anything")
+}
+
+fn write_migrate_apply_table(
+    out: &mut impl Write,
+    applied: &[crate::migrate::AppliedMigration],
+) -> Result<(), Diagnostic> {
+    if applied.is_empty() {
+        writeln!(out, "No pending migrations were applied.").map_err(io_diagnostic)?;
+    } else {
+        writeln!(out, "APPLIED  VERSION  NAME  MS").map_err(io_diagnostic)?;
+        for entry in applied {
+            writeln!(
+                out,
+                "{:<7} {:<8} {:<20} {}",
+                "yes",
+                crate::query::sanitize_for_display(&entry.version),
+                crate::query::sanitize_for_display(&entry.name),
+                entry.execution_ms
+            )
+            .map_err(io_diagnostic)?;
+        }
+    }
+    Ok(())
 }
 
 fn run_migrate(
@@ -8242,21 +8275,7 @@ fn run_migrate(
             ))?;
             match format {
                 CliMigrateApplyFormat::Table => {
-                    if report.applied.is_empty() {
-                        writeln!(out, "No pending migrations were applied.")
-                            .map_err(io_diagnostic)?;
-                    } else {
-                        writeln!(out, "APPLIED  VERSION  NAME  MS").map_err(io_diagnostic)?;
-                        for applied in &report.applied {
-                            let name = crate::query::sanitize_for_display(&applied.name);
-                            writeln!(
-                                out,
-                                "{:<7} {:<8} {name:<20} {}",
-                                "yes", applied.version, applied.execution_ms
-                            )
-                            .map_err(io_diagnostic)?;
-                        }
-                    }
+                    write_migrate_apply_table(out, &report.applied)?;
                     if report.skipped > 0 {
                         writeln!(
                             err,
