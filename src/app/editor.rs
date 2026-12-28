@@ -21,7 +21,7 @@ use std::sync::Arc;
 /// history cannot outgrow the buffer by an unlimited factor.
 const HISTORY_LIMIT: usize = 200;
 
-/// Maximum total bytes of snapshot text kept per undo or redo stack.
+/// Maximum total bytes of snapshot text that a new change leaves in the undo stack.
 ///
 /// At least the most recent snapshot is always retained so undo still works
 /// on buffers larger than this cap, while preventing unbounded RAM growth
@@ -78,7 +78,6 @@ pub struct Editor {
     past: VecDeque<Snapshot>,
     past_bytes: usize,
     future: VecDeque<Snapshot>,
-    future_bytes: usize,
     last_edit: Option<EditKind>,
     /// Whether the last character typed was whitespace, which is where one undo
     /// step ends and the next begins.
@@ -98,7 +97,6 @@ impl Default for Editor {
             past: VecDeque::new(),
             past_bytes: 0,
             future: VecDeque::new(),
-            future_bytes: 0,
             last_edit: None,
             last_insert_was_space: false,
         }
@@ -698,8 +696,9 @@ impl Editor {
             return;
         };
         self.past_bytes -= previous.text.len();
-        let current = self.snapshot();
-        push_history(&mut self.future, &mut self.future_bytes, current);
+        // A step only changes sides here. Dropping one could lose the newest text,
+        // which is nowhere else, so that only a new change makes room.
+        self.future.push_back(self.snapshot());
         self.restore_snapshot(previous);
     }
 
@@ -708,9 +707,9 @@ impl Editor {
         let Some(next) = self.future.pop_back() else {
             return;
         };
-        self.future_bytes -= next.text.len();
         let current = self.snapshot();
-        push_history(&mut self.past, &mut self.past_bytes, current);
+        self.past_bytes += current.text.len();
+        self.past.push_back(current);
         self.restore_snapshot(next);
     }
 
@@ -859,7 +858,6 @@ impl Editor {
         }
         // A new change makes the redo path unreachable, as it does everywhere.
         self.future.clear();
-        self.future_bytes = 0;
         self.last_edit = Some(kind);
     }
 

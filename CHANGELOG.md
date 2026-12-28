@@ -8,8 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Improved: Typing in a large SQL buffer is faster. With 512 KiB of SQL and 50 undo steps a key took about 15 ms, measured on an Apple silicon Mac.
-- Changed: Undo and redo keep up to 32 MiB of text each, and always the newest step. Before, only the number of steps was limited.
+- Improved: Typing in a large SQL buffer takes less time for each key, because the undo steps are no longer copied and the lines no longer counted again.
+- Changed: Undo keeps up to 32 MiB of text besides its 200 steps, and always the newest step. **A large buffer has fewer steps than before**: about 63 at 512 KiB and 32 at 1 MiB.
 - Improved: The program contains 12 fewer third-party packages, because unused parts of two libraries are left out.
 
 ## [0.1.0-rc.3]
