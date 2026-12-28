@@ -766,8 +766,8 @@ fn no_interpreter(provider: &Provider, program: &str, root: &Path) -> Box<Diagno
              does not name a python.exe",
         )
         .next_action(
-            "set CLOUDSDK_PYTHON to the full path of a python.exe that Google supports, or \
-             install the Google Cloud CLI with its bundled Python",
+            "install the Google Cloud CLI with its bundled Python and leave CLOUDSDK_PYTHON \
+             unset, or set it to the full path of a python.exe that Google supports",
         )
         .technical("Provider", provider.name.clone())
         .technical("Google Cloud CLI", root.display().to_string()),

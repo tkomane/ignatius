@@ -1,8 +1,9 @@
 //! Shell-free entry point of Google's Cloud CLI on Windows.
 //!
 //! The package has no `gcloud.exe`. Its `gcloud.cmd` finds a Python interpreter,
-//! sets a few variables and starts `lib/gcloud.py`. This module does the same
-//! without the batch file, so that no shell reads the command line.
+//! sets a few variables and starts `lib/gcloud.py`. This module starts that script
+//! without the batch file, so that no shell reads the command line. It does not
+//! read `CLOUDSDK_PYTHON_ARGS` or `CLOUDSDK_ENCODING`, which the batch file does.
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -29,8 +30,7 @@ pub(crate) fn find(variable: impl Fn(&str) -> Option<OsString>) -> Option<Google
         .filter_map(|bin| bin.parent().map(Path::to_path_buf))
         .find(|root| script(root).is_file())?;
     let python = match variable("CLOUDSDK_PYTHON").filter(|value| !value.is_empty()) {
-        // Windows would start a batch file through a shell.
-        Some(chosen) => Some(PathBuf::from(chosen)).filter(|path| !is_batch_file(path)),
+        Some(chosen) => native_program(&chosen),
         None => Some(
             root.join("platform")
                 .join("bundledpython")
@@ -42,7 +42,7 @@ pub(crate) fn find(variable: impl Fn(&str) -> Option<OsString>) -> Option<Google
 }
 
 impl GoogleCloudCli {
-    /// Starts `gcloud` the way that `gcloud.cmd` does.
+    /// Builds the command that starts `lib/gcloud.py` with `python`.
     ///
     /// # Errors
     ///
@@ -83,10 +83,16 @@ fn script(root: &Path) -> PathBuf {
     root.join("lib").join("gcloud.py")
 }
 
-fn is_batch_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|end| end.eq_ignore_ascii_case("cmd") || end.eq_ignore_ascii_case("bat"))
+/// The program that `value` names, unless Windows could take it for a batch file.
+///
+/// Windows starts a batch file through a shell, and it ignores dots and spaces at
+/// the end of a name. So this accepts what cannot be one instead of looking for `.bat`:
+/// a name that ends in `.exe` or has no dot. `set NAME=value && ...` leaves a space
+/// after the value, which is no part of the name.
+fn native_program(value: &OsStr) -> Option<PathBuf> {
+    let path = Path::new(value.to_str()?.trim_end_matches(' '));
+    let name = path.file_name()?.to_str()?;
+    (!name.contains('.') || name.to_ascii_lowercase().ends_with(".exe")).then(|| path.to_path_buf())
 }
 
 #[cfg(test)]

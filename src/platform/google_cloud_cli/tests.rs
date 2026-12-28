@@ -75,8 +75,16 @@ fn the_users_interpreter_wins_and_a_batch_file_is_no_interpreter() {
     let mut environment = search(&[&root.join("bin")]);
     for (value, expected) in [
         ("my-python.exe", Some("my-python.exe")),
+        ("tools/Python.EXE ", Some("tools/Python.EXE")),
+        ("python3", Some("python3")),
         ("shims/python.BAT", None),
         ("shims/python.cmd", None),
+        ("shims/python.bat ", None),
+        ("shims/python.bat.", None),
+        ("shims/python.cmd. .", None),
+        ("shims/python.bat/", None),
+        ("shims/python.bat/x/..", None),
+        ("shims/.bat", None),
     ] {
         environment.insert("CLOUDSDK_PYTHON", value.into());
         let found = find(reader(&environment)).expect("package");

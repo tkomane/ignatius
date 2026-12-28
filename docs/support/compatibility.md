@@ -195,7 +195,9 @@ directory on PATH that holds `gcloud.cmd` and has `lib/gcloud.py` next to it, as
 Google's `bin` folder does. It starts that script directly, with the interpreter in `CLOUDSDK_PYTHON` or else
 the one that the package brings, and keeps the same timeout and TLS requirement.
 A `gcloud.cmd` on its own, such as a package manager's shim, is passed over. The
-client does not search for another Python, as `gcloud.cmd` does.
+client does not search for another Python, as `gcloud.cmd` does, and does not use
+`CLOUDSDK_PYTHON_ARGS` or `CLOUDSDK_ENCODING`. `CLOUDSDK_PYTHON` must name a
+`python.exe`: a batch file is refused.
 
 On Windows Server 2025 x64 image `20261213.340.1`, with Google's bundled-Python
 archive `594.0.1` on PATH, the plain launch still reported a missing program and

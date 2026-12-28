@@ -198,9 +198,12 @@ sentences, each naming what to do.
   `gcloud` command first. Only a missing program at process start may select
   Google's package: the first absolute PATH entry that holds `gcloud.cmd`, with
   `lib/gcloud.py` under the same root. Start that script directly with
-  `CLOUDSDK_PYTHON` or the bundled interpreter, the environment that
-  `gcloud.cmd` sets and the original argument elements. No shell and no batch
-  file takes part. A package without an interpreter gets its own message. A
+  `CLOUDSDK_PYTHON` or the bundled interpreter and the original argument
+  elements. As `gcloud.cmd` does, set `CLOUDSDK_ROOT_DIR`, put the package's
+  `bin/sdk` first on PATH, remove `PYTHONHOME`, and pass `-S` unless
+  `CLOUDSDK_PYTHON_SITEPACKAGES` or `VIRTUAL_ENV` is set. `CLOUDSDK_PYTHON_ARGS`
+  and `CLOUDSDK_ENCODING` have no effect. No shell and no batch file takes part:
+  `CLOUDSDK_PYTHON` must name an `.exe` or have no dot in its file name. A package without an interpreter gets its own message. A
   configured provider always uses its configured program.
 
 ### Security
