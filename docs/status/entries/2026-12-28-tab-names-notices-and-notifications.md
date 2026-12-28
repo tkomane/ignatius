@@ -1,7 +1,7 @@
 # Tab names, maintenance notices and notifications are shown whole - 28 December 2026
 
 - **What was wrong**, each seen on `main` at `bf3f9b8` in tmux at 80x24, against PostgreSQL 18.7:
-  - The index advisor, WAL stats and connection pool cut the name of the third tab, or did not show it. The plan diff cut its mode, `[MODE: ESTIMATE]`. At 60x24 nine of the twelve screens cut a name or a badge.
+  - The index advisor, WAL stats and connection pool cut the name of the third tab, or did not show it. The plan diff cut its mode, `[MODE: ESTIMATE]`. At 60x24 ten of the twelve screens cut a name or a badge.
   - The maintenance runner showed two of 216 notices of `ANALYZE VERBOSE`. No key showed the others.
   - Each `r` on the Pub/Sub screen added all that the session held to what was already shown. It did not say that the session keeps only the newest 500. After `c`, the next `r` brought the cleared ones back.
 - **What changed**:
