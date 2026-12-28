@@ -71,10 +71,8 @@ that found it.
 
 **Workbench**
 
-- `Ctrl+K d` with nothing selected does nothing and does not say why. The same was
-  found for `y`, `n` and `:`. At 80x24 the key guide does not say that it has more keys,
-  the tab names of three report screens are cut, and long maintenance notices do not
-  scroll.
+- At 80x24 the tab names of three report screens are cut, and long maintenance notices
+  do not scroll.
   [Entry](status/archive/2026-12.md#every-workbench-screen-shows-its-keys-at-80x24-and-a-sweep-of-the-client---24-december-2026)
 - Profiling a routine uses its defaults or `NULL`, not the values that were typed.
   [Entry](status/archive/2026-12.md#the-routine-runner-takes-argument-values---22-december-2026)
