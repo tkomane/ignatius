@@ -2596,20 +2596,20 @@ impl Session {
 
         for msg in query_messages {
             match msg {
+                // Arrives also when no row follows.
+                tokio_postgres::SimpleQueryMessage::RowDescription(described) => {
+                    columns = described
+                        .iter()
+                        .map(|column| column.name().to_owned())
+                        .collect();
+                }
                 tokio_postgres::SimpleQueryMessage::Row(row) => {
-                    if columns.is_empty() {
-                        let len = row.columns().len();
-                        for i in 0..len {
-                            columns.push(row.columns()[i].name().to_string());
-                        }
-                    }
                     rows.push(
                         (0..row.len())
                             .map(|i| Cell::from_option(row.get(i)))
                             .collect(),
                     );
                 }
-                tokio_postgres::SimpleQueryMessage::CommandComplete(_) => {}
                 _ => {}
             }
         }

@@ -61,6 +61,7 @@ source can generate user-facing notes.
 - Fixed: `ignatius partition plan` reads the partitions of the one table. In a schema with more than 5000 it could leave out an expiry without a word. A table with more than 5000 is refused.
 - Fixed: The `DROP` that `d` adds to the definition of a routine names its arguments, with one statement for each overload. PostgreSQL refused it for an overloaded function and skipped it for a procedure.
 - Fixed: The built-in check of a routine reads a statement to its end. It said that an `UPDATE` or `DELETE` with its `WHERE` on a later line changes every row. It no longer calls a parameter unused that the body uses as `$1` or in other case.
+- Fixed: `ignatius run-routine` keeps the column names when a call returns no rows.
 - Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Fixed: The status bar, the command palette and help show `Ctrl+K q` first for formatting. They led with `Ctrl+Shift+F`, which GNOME Terminal, Xfce Terminal and Konsole keep for their own search and others send as `Ctrl+F`. It still works where the terminal sends it. Help says the same of `Ctrl+Shift+D`, which duplicates a line.
 - Fixed: `Ctrl+/` toggles the line comment in terminals without the Kitty keyboard protocol too. They send it as another byte, and it did nothing.
