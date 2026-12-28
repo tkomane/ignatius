@@ -266,7 +266,8 @@ quantized approximations maintain readability. At `Basic16` the suite computes
 the contrast of every token, and of every cell of a drawn workbench, against both
 black and white: at least 4.5:1 for text in the terminal's own foreground, and at
 least 3:1 for the red and the blue. With xterm's palette these two reach 4.0:1 and
-4.4:1. The same floors hold with the default palettes of GNOME Terminal and the
-Windows console; a palette that you changed yourself is not covered. `None` conveys
+4.4:1. The same floors hold with the default palettes of GNOME Terminal and of the
+Windows console since Windows 10. Konsole's default, Breeze, draws the red at 2.8:1 on
+its dark grey. It announces 256 colours, so this happens only when you ask for 16. A
+palette that you changed yourself is not covered. `None` conveys
 all meaning through text labels and styling modifiers.
-
