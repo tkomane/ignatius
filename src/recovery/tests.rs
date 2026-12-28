@@ -850,3 +850,135 @@ fn an_invalid_lock_entry_retains_the_journal_and_never_grants_ownership() {
         b"old checkpoint"
     );
 }
+
+#[test]
+fn superseded_background_checkpoint_cannot_overwrite_newer_draft_or_clean_exit() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let recovery_dir = temp_dir.path().join("recovery");
+    let (mut session, _) = start_session(&recovery_dir);
+    let mut manager = BufferManager::new();
+
+    // Prepare first checkpoint without writing it yet.
+    manager.active_buffer_mut().editor.set_text("SELECT 'old';");
+    let older = session
+        .prepare_checkpoint(&manager, true)
+        .expect("first checkpoint due");
+
+    // A newer checkpoint supersedes the queued older one.
+    manager.active_buffer_mut().editor.set_text("SELECT 'new';");
+    let newer = session
+        .prepare_checkpoint(&manager, true)
+        .expect("second checkpoint due");
+    assert!(newer.write().expect("write newer"));
+    assert!(
+        !older.write().expect("skip stale"),
+        "superseded checkpoint must be skipped instead of overwriting newer state"
+    );
+
+    let on_disk = RecoveryJournal::load_from_disk(&recovery_dir)
+        .expect("load")
+        .expect("journal");
+    assert_eq!(on_disk.buffers[0].sql, "SELECT 'new';");
+
+    // Prepare another background checkpoint, then finish cleanly before it runs.
+    manager
+        .active_buffer_mut()
+        .editor
+        .set_text("SELECT 'late';");
+    let late = session
+        .prepare_checkpoint(&manager, true)
+        .expect("third checkpoint due");
+    session.finish(&manager).expect("clean exit");
+    assert!(
+        !late.write().expect("skip after finish"),
+        "a late background checkpoint must never overwrite clean_exit"
+    );
+
+    let clean = RecoveryJournal::load_from_disk(&recovery_dir)
+        .expect("load")
+        .expect("journal");
+    assert!(clean.clean_exit);
+    assert!(!clean.has_recoverable_content());
+}
+
+#[test]
+fn cached_journal_presence_still_checkpoints_when_buffer_is_cleared_back_to_empty() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let recovery_dir = temp_dir.path().join("recovery");
+    let (mut session, _) = start_session(&recovery_dir);
+    let mut manager = BufferManager::new();
+
+    // Empty workspace with no journal on disk produces nothing.
+    assert!(session.prepare_checkpoint(&manager, false).is_none());
+
+    // Write non-empty content via background checkpoint path.
+    manager
+        .active_buffer_mut()
+        .editor
+        .set_text("SELECT 'draft';");
+    let first = session
+        .prepare_checkpoint(&manager, false)
+        .expect("first write");
+    assert!(first.write().expect("write"));
+
+    // Clearing the buffer back to empty must still checkpoint so the stale draft
+    // on disk is replaced.
+    manager.active_buffer_mut().editor.set_text("");
+    let cleared = session
+        .prepare_checkpoint(&manager, true)
+        .expect("cleared workspace must update existing journal");
+    assert!(cleared.write().expect("write cleared"));
+
+    let on_disk = RecoveryJournal::load_from_disk(&recovery_dir)
+        .expect("load")
+        .expect("journal");
+    assert_eq!(on_disk.buffers[0].sql, "");
+    assert!(!on_disk.has_recoverable_content());
+}
+
+#[test]
+fn concurrent_background_checkpoints_serialize_cleanly_without_leaving_temp_files() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let recovery_dir = temp_dir.path().join("recovery");
+    let (mut session, _) = start_session(&recovery_dir);
+    let mut manager = BufferManager::new();
+
+    let mut pending = Vec::new();
+    for i in 0..8 {
+        manager
+            .active_buffer_mut()
+            .editor
+            .set_text(format!("SELECT {i};"));
+        pending.push(
+            session
+                .prepare_checkpoint(&manager, true)
+                .expect("forced checkpoint"),
+        );
+    }
+
+    let barrier = std::sync::Barrier::new(pending.len());
+    std::thread::scope(|scope| {
+        for checkpoint in pending {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                checkpoint.write().expect("serialized write")
+            });
+        }
+    });
+
+    let loaded = RecoveryJournal::load_from_disk(&recovery_dir)
+        .expect("load")
+        .expect("journal");
+    assert_eq!(loaded.buffers[0].sql, "SELECT 7;");
+    assert_eq!(
+        std::fs::read_dir(&recovery_dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .filter(|name| name != LOCK_FILE_NAME && name != RECOVERY_FILE_NAME)
+            .count(),
+        0,
+        "serialized atomic writes must leave no temporary siblings"
+    );
+}

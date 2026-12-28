@@ -849,13 +849,13 @@ async fn event_loop(
         );
     }
 
-    // Reading the history is a file read, not a query, so it happens once here
-    // and the interface never waits on it.
-    let _ = tx.send(Message::HistoryLoaded(
-        history
-            .recent(crate::history::IN_MEMORY_LIMIT)
-            .unwrap_or_default(),
-    ));
+    // Reading and writing history is disk I/O, so a dedicated FIFO worker runs
+    // every history read/write on `spawn_blocking` off the UI thread while
+    // preserving exact ordering between startup load, recordings, and reloads.
+    let history_tx = spawn_history_worker(tx.clone());
+    let _ = history_tx.send(HistoryWork::Load(history.clone()));
+
+    let (recovery_error_tx, mut recovery_error_rx) = mpsc::unbounded_channel::<Diagnostic>();
 
     let result=async {
     draw(&mut terminal, &mut model, &keymap)?;
@@ -905,6 +905,16 @@ async fn event_loop(
                 }
                 continue;
             },
+            Some(error) = recovery_error_rx.recv() => {
+                if !recovery_error_reported {
+                    recovery_error_reported = true;
+                    if model.error.is_none() {
+                        model.error = Some(error);
+                        draw(&mut terminal, &mut model, &keymap)?;
+                    }
+                }
+                continue;
+            },
             _=notice_tick.tick()=> {
                 let notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
                 refresh_idle_frame(&mut terminal,&mut model,&keymap,&rx,notices_changed)?;
@@ -912,13 +922,8 @@ async fn event_loop(
                 // checkpoint; this tick is the only wakeup guaranteed to run.
                 if model.recovery_banner.is_none()
                     && let Some(recovery) = recovery.as_mut()
-                    && let Err(error) = recovery.checkpoint(&model.buffers, false)
-                    && !recovery_error_reported
                 {
-                    recovery_error_reported = true;
-                    if model.error.is_none() {
-                        model.error = Some(error);
-                    }
+                    schedule_recovery_checkpoint(recovery, &model.buffers, &recovery_error_tx);
                 }
                 continue;
             },
@@ -964,13 +969,8 @@ async fn event_loop(
         }
         if model.recovery_banner.is_none()
             && let Some(recovery) = recovery.as_mut()
-            && let Err(error) = recovery.checkpoint(&model.buffers, false)
-            && !recovery_error_reported
         {
-            recovery_error_reported = true;
-            if model.error.is_none() {
-                model.error = Some(error);
-            }
+            schedule_recovery_checkpoint(recovery, &model.buffers, &recovery_error_tx);
         }
         for effect in effects {
             match effect {
@@ -1767,38 +1767,154 @@ async fn event_loop(
                     );
                 }
                 Effect::ExportRows { path, format } => {
-                    let _ = tx.send(Message::RowsExported(Box::new(export_visible_rows(
-                        &model, &path, format,
-                    ))));
+                    match prepare_visible_rows_export(&model, format) {
+                        Ok(visible) => {
+                            let export = tokio::task::spawn_blocking(move || {
+                                write_visible_rows_export(visible, &path, format)
+                            });
+                            let tx = tx.clone();
+                            tokio::spawn(async move {
+                                let result = export.await.unwrap_or_else(|error| {
+                                    Err(Diagnostic::new(
+                                        DiagnosticKind::Internal,
+                                        "Could not finish writing the exported rows.",
+                                        "writing the rows on screen",
+                                    )
+                                    .likely_cause(error.to_string()))
+                                });
+                                let _ = tx.send(Message::RowsExported(Box::new(result)));
+                            });
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Message::RowsExported(Box::new(Err(error))));
+                        }
+                    }
                 }
                 Effect::ListQueries(request) => {
-                    let _ = tx.send(Message::QueriesListed {
-                        request,
-                        result: Box::new(library.list()),
+                    let library = library.clone();
+                    let listing = tokio::task::spawn_blocking(move || library.list());
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = listing.await.unwrap_or_else(|error| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "Could not list saved queries.",
+                                "listing saved queries",
+                            )
+                            .likely_cause(error.to_string()))
+                        });
+                        let _ = tx.send(Message::QueriesListed {
+                            request,
+                            result: Box::new(result),
+                        });
                     });
                 }
                 Effect::SaveQuery { name, sql, source, request, intent } => {
-                    let result = Box::new(library.save_with_intent(&name, &sql, &intent));
-                    let _ = tx.send(Message::QuerySaved { name, source, request, result });
+                    let library = library.clone();
+                    let save_name = name.clone();
+                    let saving = tokio::task::spawn_blocking(move || {
+                        library.save_with_intent(&save_name, &sql, &intent)
+                    });
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = saving.await.unwrap_or_else(|error| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "Could not save the query.",
+                                "saving a query",
+                            )
+                            .likely_cause(error.to_string()))
+                        });
+                        let _ = tx.send(Message::QuerySaved {
+                            name,
+                            source,
+                            request,
+                            result: Box::new(result),
+                        });
+                    });
                 }
                 Effect::LoadQuery { name, path, version, source } => {
-                    let result = Box::new(library.load_reviewed(&name, &path, version));
-                    let revision = crate::queries::SavedQueryRevision { path, version };
-                    let _ = tx.send(Message::QueryLoaded { name, source, revision, result });
+                    let library = library.clone();
+                    let load_name = name.clone();
+                    let load_path = path.clone();
+                    let loading = tokio::task::spawn_blocking(move || {
+                        library.load_reviewed(&load_name, &load_path, version)
+                    });
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = loading.await.unwrap_or_else(|error| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "Could not load the saved query.",
+                                "opening a saved query",
+                            )
+                            .likely_cause(error.to_string()))
+                        });
+                        let revision = crate::queries::SavedQueryRevision { path, version };
+                        let _ = tx.send(Message::QueryLoaded {
+                            name,
+                            source,
+                            revision,
+                            result: Box::new(result),
+                        });
+                    });
                 }
                 Effect::RemoveSavedQuery { name, path, version } => {
-                    let _ = tx.send(Message::QueryRemoved(Box::new(
-                        library.remove_reviewed(&name, &path, version),
-                    )));
+                    let library = library.clone();
+                    let removing = tokio::task::spawn_blocking(move || {
+                        library.remove_reviewed(&name, &path, version)
+                    });
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = removing.await.unwrap_or_else(|error| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "Could not remove the saved query.",
+                                "removing a saved query",
+                            )
+                            .likely_cause(error.to_string()))
+                        });
+                        let _ = tx.send(Message::QueryRemoved(Box::new(result)));
+                    });
                 }
                 Effect::ListSnippets(request) => {
-                    let mut library = crate::snippet::SnippetLibrary::new();
-                    library.load_user_directory(&paths.config_dir.join("snippets"));
-                    let _ = tx.send(Message::SnippetsListed { request, library: Box::new(library) });
+                    let directory = paths.config_dir.join("snippets");
+                    let listing = tokio::task::spawn_blocking(move || {
+                        let mut library = crate::snippet::SnippetLibrary::new();
+                        library.load_user_directory(&directory);
+                        library
+                    });
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let library = listing
+                            .await
+                            .unwrap_or_else(|_| crate::snippet::SnippetLibrary::new());
+                        let _ = tx.send(Message::SnippetsListed {
+                            request,
+                            library: Box::new(library),
+                        });
+                    });
                 }
                 Effect::CaptureSnippet { request, sql } => {
-                    let result = crate::snippet::capture_editor(&paths.config_dir.join("snippets"), &sql);
-                    let _ = tx.send(Message::SnippetCaptured { request, result: Box::new(result) });
+                    let directory = paths.config_dir.join("snippets");
+                    let capturing = tokio::task::spawn_blocking(move || {
+                        crate::snippet::capture_editor(&directory, &sql)
+                    });
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let result = capturing.await.unwrap_or_else(|error| {
+                            Err(Diagnostic::new(
+                                DiagnosticKind::Internal,
+                                "Could not capture the snippet.",
+                                "capturing a snippet",
+                            )
+                            .likely_cause(error.to_string()))
+                        });
+                        let _ = tx.send(Message::SnippetCaptured {
+                            request,
+                            result: Box::new(result),
+                        });
+                    });
                 }
                 Effect::RemoveSnippet { request, id, path, version } => {
                     let directory = paths.config_dir.join("snippets");
@@ -1821,23 +1937,24 @@ async fn event_loop(
                     });
                 }
                 Effect::LoadHistory => {
-                    let _ = tx.send(Message::HistoryLoaded(
-                        history
-                            .recent(crate::history::IN_MEMORY_LIMIT)
-                            .unwrap_or_default(),
-                    ));
+                    let _ = history_tx.send(HistoryWork::Load(history.clone()));
                 }
                 Effect::RecordHistory {
                     sql,
                     outcome,
                     elapsed,
                 } => {
-                    let (entry, recorded) =
-                        record_history(&history, &model, &sql, outcome, elapsed);
-                    let _ = tx.send(Message::HistoryRecorded {
-                        entry: Box::new(entry),
-                        recorded,
-                    });
+                    if let Some(entry) = build_history_entry(&model, &sql, outcome, elapsed) {
+                        let _ = history_tx.send(HistoryWork::Record {
+                            history: history.clone(),
+                            entry,
+                        });
+                    } else {
+                        let _ = tx.send(Message::HistoryRecorded {
+                            entry: Box::new(None),
+                            recorded: crate::history::Recorded::Empty,
+                        });
+                    }
                 }
                 Effect::InstallNerdFontSymbols => {
                     let setup_tx = tx.clone();
@@ -1985,28 +2102,90 @@ fn copy_to_terminal<W: Write>(
     }
 }
 
-/// Offers a statement to the history and reports what was kept.
-///
-/// A history that cannot be written must not stop anyone working, so a failure
-/// here is swallowed after the fact is recorded: the statement already ran.
-fn record_history(
-    history: &crate::history::History,
+/// Serialized local history disk work dispatched off the interactive UI thread.
+enum HistoryWork {
+    Load(crate::history::History),
+    Record {
+        history: crate::history::History,
+        entry: crate::history::Entry,
+    },
+}
+
+/// Runs history loads and recordings in FIFO order on blocking worker threads.
+fn spawn_history_worker(tx: mpsc::UnboundedSender<Message>) -> mpsc::UnboundedSender<HistoryWork> {
+    let (work_tx, mut work_rx) = mpsc::unbounded_channel::<HistoryWork>();
+    tokio::spawn(async move {
+        while let Some(work) = work_rx.recv().await {
+            match work {
+                HistoryWork::Load(history) => {
+                    let entries = tokio::task::spawn_blocking(move || {
+                        history
+                            .recent(crate::history::IN_MEMORY_LIMIT)
+                            .unwrap_or_default()
+                    })
+                    .await
+                    .unwrap_or_default();
+                    let _ = tx.send(Message::HistoryLoaded(entries));
+                }
+                HistoryWork::Record { history, entry } => {
+                    let (entry, recorded) =
+                        tokio::task::spawn_blocking(move || record_history_entry(&history, entry))
+                            .await
+                            .unwrap_or((None, crate::history::Recorded::Empty));
+                    let _ = tx.send(Message::HistoryRecorded {
+                        entry: Box::new(entry),
+                        recorded,
+                    });
+                }
+            }
+        }
+    });
+    work_tx
+}
+
+/// Schedules a due crash-recovery checkpoint on a blocking thread so `fsync`
+/// and atomic rename never stall the interactive UI loop.
+fn schedule_recovery_checkpoint(
+    recovery: &mut RecoverySession,
+    buffers: &crate::buffer::BufferManager,
+    error_tx: &mpsc::UnboundedSender<Diagnostic>,
+) {
+    if let Some(pending) = recovery.prepare_checkpoint(buffers, false) {
+        let error_tx = error_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = pending.write() {
+                let _ = error_tx.send(error);
+            }
+        });
+    }
+}
+
+/// Builds a history entry from the current model connection context.
+fn build_history_entry(
     model: &Model,
     sql: &str,
     outcome: crate::history::Outcome,
     elapsed: Duration,
-) -> (Option<crate::history::Entry>, crate::history::Recorded) {
-    let Some(info) = model.connection.info() else {
-        return (None, crate::history::Recorded::Empty);
-    };
-    let entry = crate::history::Entry::now(
+) -> Option<crate::history::Entry> {
+    let info = model.connection.info()?;
+    Some(crate::history::Entry::now(
         &info.target,
         &info.database,
         &model.environment().label(),
         sql,
         outcome,
         elapsed,
-    );
+    ))
+}
+
+/// Offers a statement to the history and reports what was kept.
+///
+/// A history that cannot be written must not stop anyone working, so a failure
+/// here is swallowed after the fact is recorded: the statement already ran.
+fn record_history_entry(
+    history: &crate::history::History,
+    entry: crate::history::Entry,
+) -> (Option<crate::history::Entry>, crate::history::Recorded) {
     match history.record(&entry) {
         Ok(recorded) if recorded.was_written() => (Some(entry), recorded),
         Ok(recorded) => (None, recorded),
@@ -3200,11 +3379,22 @@ fn spawn_load_definition(
 /// The file is written through the same export machinery a scripted export
 /// uses, so it lands complete or not at all, and never replaces a file that is
 /// already there.
+#[cfg(test)]
 fn export_visible_rows(
     model: &Model,
     path: &str,
     format: crate::app::model::ExportFormat,
 ) -> Result<String, Diagnostic> {
+    let visible = prepare_visible_rows_export(model, format)?;
+    write_visible_rows_export(visible, path, format)
+}
+
+/// Snapshots the currently visible result rows and validates format constraints
+/// on the UI thread before handing disk I/O to a blocking worker.
+fn prepare_visible_rows_export(
+    model: &Model,
+    format: crate::app::model::ExportFormat,
+) -> Result<crate::query::result::ResultSet, Diagnostic> {
     let Some(set) = model.visible_result() else {
         return Err(Diagnostic::new(
             DiagnosticKind::Usage,
@@ -3227,7 +3417,6 @@ fn export_visible_rows(
         .iter()
         .filter_map(|index| set.rows.get(*index).cloned())
         .collect();
-    let visible_row_count = visible.rows.len();
     if matches!(
         format,
         crate::app::model::ExportFormat::Json | crate::app::model::ExportFormat::Ndjson
@@ -3242,7 +3431,16 @@ fn export_visible_rows(
             .next_action(crate::cli::output::REPEATED_COLUMN_ADVICE)
         })?;
     }
+    Ok(visible)
+}
 
+/// Formats and atomically writes a snapshotted result set to disk.
+fn write_visible_rows_export(
+    visible: crate::query::result::ResultSet,
+    path: &str,
+    format: crate::app::model::ExportFormat,
+) -> Result<String, Diagnostic> {
+    let visible_row_count = visible.rows.len();
     let destination = expand_home(path);
     // The advice is written for the reader who will see it: someone in the
     // client, who has no command-line flags to pass.
