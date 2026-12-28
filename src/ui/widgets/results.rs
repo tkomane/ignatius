@@ -137,6 +137,15 @@ pub(crate) fn shows_notice(model: &Model, notice: &str) -> bool {
     if crate::app::discovery::hides_result_grid(model).is_some() {
         return false;
     }
+    // Two borders and two lines hold the rows' own words, and no notice.
+    let screen = Rect::new(0, 0, model.size.0, model.size.1);
+    if crate::ui::layout::usable_terminal_size(model.size.0, model.size.1)
+        && crate::ui::layout::pane_geometry(model, screen)
+            .results
+            .is_some_and(|pane| pane.height <= 4)
+    {
+        return false;
+    }
     match model.visible_result() {
         Some(set) => {
             set.is_available()

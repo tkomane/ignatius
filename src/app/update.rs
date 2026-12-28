@@ -194,7 +194,9 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
         model.motion.settle();
     }
     let said = footer_words(model);
+    let answers = result_answers(model);
     let effects = reduce(model, message);
+    say_new_answers(model, &answers);
     // The footer has room for one message, and draws a paste or a format result
     // before the words of a later key. The newest one is the one to read.
     let says = footer_words(model);
@@ -206,6 +208,38 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
         model.motion.settle();
     }
     effects
+}
+
+/// The answers that have a place in the Results pane: cell update, copy, refresh, comparison.
+fn result_answers(model: &Model) -> [Option<String>; 4] {
+    let clipboard = model.clipboard_notice.as_ref();
+    [
+        model.cell_update_notice.clone(),
+        clipboard.map(|notice| notice.message()),
+        model.refresh_notice.clone(),
+        model.result_diff_notice.clone(),
+    ]
+}
+
+/// Says each new answer in the footer when the Results pane does not draw it, and takes
+/// away the one that it replaces. An answer can arrive long after the key.
+fn say_new_answers(model: &mut Model, before: &[Option<String>; 4]) {
+    let answers = result_answers(model);
+    for (old, new) in before.iter().zip(&answers) {
+        if old != new && old.is_some() && model.buffer_notice == old.as_deref().and_then(sentence) {
+            model.buffer_notice = None;
+        }
+    }
+    for (index, (old, new)) in before.iter().zip(answers).enumerate() {
+        if old == &new || new.is_none() || model.buffer_notice.is_some() {
+            continue;
+        }
+        if index == 1 {
+            say_unseen_copy_notice(model);
+        } else {
+            say_unseen(model, new);
+        }
+    }
 }
 
 /// The words that a key can leave in the footer.
@@ -594,7 +628,6 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.pending_copy = None;
             model.clipboard_notice =
                 Some(crate::app::model::ClipboardNotice::Sent { bytes, characters });
-            say_unseen_copy_notice(model);
             Vec::new()
         }
         Message::RetainedDataUnavailable => {
@@ -5784,11 +5817,16 @@ fn refuse(model: &mut Model, action: &Action) -> Vec<Effect> {
 
 /// Puts a reason in the footer as a sentence.
 fn say(model: &mut Model, reason: &str) -> Vec<Effect> {
-    let mut letters = reason.trim_end_matches('.').chars();
-    model.buffer_notice = letters
-        .next()
-        .map(|first| format!("{}{}.", first.to_uppercase(), letters.as_str()));
+    model.buffer_notice = sentence(reason);
     Vec::new()
+}
+
+/// A reason as a sentence: a capital first and one full stop last.
+fn sentence(reason: &str) -> Option<String> {
+    let mut letters = reason.trim_end_matches('.').chars();
+    letters
+        .next()
+        .map(|first| format!("{}{}.", first.to_uppercase(), letters.as_str()))
 }
 
 /// Says how rows are shown, for when the screen itself cannot show it.
@@ -9888,7 +9926,7 @@ fn adjust_panes(model: &mut Model, action: &Action) {
         model.splits.zoomed = !model.splits.zoomed;
         return;
     }
-    model.splits.zoomed = false;
+    let zoomed = std::mem::take(&mut model.splits.zoomed);
     let geometry = pane_geometry(model, area);
     let grow = matches!(action, Action::GrowPane);
     if model.focus == Focus::Objects {
@@ -9908,6 +9946,17 @@ fn adjust_panes(model: &mut Model, action: &Action) {
             editor.height.saturating_sub(1)
         };
         model.splits.editor_rows = Some(desired.clamp(3, geometry.body.height.saturating_sub(3)));
+    }
+    let after = pane_geometry(model, area);
+    if !zoomed && (after.objects, after.editor) == (geometry.objects, geometry.editor) {
+        say(
+            model,
+            if grow {
+                "this pane is as large as it gets"
+            } else {
+                "this pane is as small as it gets"
+            },
+        );
     }
 }
 
@@ -11219,7 +11268,6 @@ fn copy_confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::Activate | Action::RunBuffer => {
             let Some(value) = copy_payload_for_candidate(model, candidate) else {
                 model.clipboard_notice = Some(crate::app::model::ClipboardNotice::Stale);
-                say_unseen_copy_notice(model);
                 return Vec::new();
             };
             model.clipboard_notice = None;

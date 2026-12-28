@@ -6127,6 +6127,35 @@ fn a_width_key_that_cannot_change_the_column_says_why() {
     }
 }
 
+#[test]
+fn a_size_key_and_a_copy_answer_in_the_smallest_results_pane() {
+    use crate::app::update::update;
+    use crate::app::{Action, Message};
+
+    let p = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    let screen = |model: &Model| render_to_string(model, &Keymap::new(), &p, 80, 24);
+    let mut model = connected_model(Environment::Local);
+    with_rows(&mut model, &["id"], &[&[Cell::Text("1".into())]]);
+    model.size = (80, 24);
+    model.focus = Focus::Editor;
+    for _ in 0..24 {
+        let before = screen(&model);
+        update(&mut model, Message::Action(Action::GrowPane));
+        assert!(screen(&model) != before || screen(&model).contains("as large as it gets"));
+        for action in [Action::CopyValue, Action::OpenResultControls] {
+            let mut asked = model.clone();
+            let before = screen(&asked);
+            update(&mut asked, Message::Action(action.clone()));
+            assert_ne!(screen(&asked), before, "{action:?}");
+        }
+    }
+    assert!(screen(&model).contains("This pane is as large as it gets."));
+    for _ in 0..24 {
+        update(&mut model, Message::Action(Action::ShrinkPane));
+    }
+    assert!(screen(&model).contains("This pane is as small as it gets."));
+}
+
 /// An open screen keeps the keys that are not its own, and has to say so.
 #[test]
 fn a_chord_that_an_open_screen_keeps_says_to_close_it() {
