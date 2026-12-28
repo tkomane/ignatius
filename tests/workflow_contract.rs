@@ -511,14 +511,13 @@ fn workflow_security_exceptions_are_the_reviewed_set() {
     assert_eq!(
         exceptions,
         BTreeSet::from([
-            "cache-poisoning ci.yml".to_owned(),
             "self-repository ci.yml".to_owned(),
             "self-repository release.yml".to_owned(),
         ]),
         "a zizmor exception was added or removed without updating this reviewed contract"
     );
 
-    // The ci.yml cache exception is justified only while CI distributes nothing.
+    // CI restores caches and runs code from pull requests, so it distributes nothing.
     let ci = workflow_text(&root.join(".github/workflows/ci.yml"));
     for forbidden in [
         "actions/upload-artifact@",
@@ -529,7 +528,7 @@ fn workflow_security_exceptions_are_the_reviewed_set() {
     ] {
         assert!(
             !ci.contains(forbidden),
-            "ci.yml must stay non-distributing while its cache-poisoning exception exists: {forbidden}"
+            "ci.yml must stay non-distributing: {forbidden}"
         );
     }
 }
@@ -675,11 +674,6 @@ fn workflows_are_read_only_bounded_and_do_not_use_privileged_pr_code() {
             }
             // Reads the artifacts of an earlier run in this repository.
             Some("windows-archive-runtime-diagnostic.yml") => &[("workflow", read_runs)],
-            // Asks for another Mac when GitHub had none. It builds nothing.
-            Some("macos-gate.yml") => &[(
-                "workflow",
-                &["actions: write", "checks: read", "contents: read"],
-            )],
             // Opens an issue when the owner's Mac reports a failure after a merge.
             Some("apple-silicon.yml") => &[("workflow", &["contents: read", "issues: write"])],
             _ => &[("workflow", read)],
@@ -747,7 +741,6 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
     let ci = workflow_text(&root.join("ci.yml"));
     let macos = workflow_text(&root.join("macos.yml"));
-    let gate = workflow_text(&root.join("macos-gate.yml"));
 
     // The steps live in two files, so a test target added to one must reach the other.
     let shared = job_block(&ci, "test");
@@ -760,6 +753,11 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
             .collect::<Vec<_>>()
     };
     assert_eq!(commands(&native), commands(&shared));
+    // Tests that start cargo side by side can find xtask missing on macOS.
+    let xtask = "IGNATIUS_XTASK_BIN: ${{ github.workspace }}/target/debug/xtask\n        run: cargo test --locked --workspace --all-targets";
+    assert!(native.contains(xtask) && shared.contains(xtask));
+    let mac = fs::read_to_string(root.join("../../scripts/mac-check/tests.sh")).expect("tests.sh");
+    assert!(mac.contains("export IGNATIUS_XTASK_BIN=\"$PWD/target/debug/xtask\"\n"));
     // Apple silicon is scarce at GitHub, so it is asked for by hand only.
     assert!(native.contains(
         "runs-on: ${{ github.event_name == 'workflow_dispatch' && 'macos-latest' || 'macos-26-intel' }}"
@@ -770,8 +768,7 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
         "only macos.yml may ask for a Mac"
     );
 
-    // macos.yml runs on version tags too. A run for a release must not start from a
-    // cache or leave one behind, and .github/zizmor.yml has no exception for it.
+    // The caches of this repository fill its 10 GB limit, so only main saves this one.
     let steps: Vec<_> = native.lines().collect();
     let cache = steps
         .iter()
@@ -783,23 +780,34 @@ fn macos_tests_match_the_shared_platform_tests_and_answer_for_the_required_check
             .filter(|line| is_yaml_content(line))
             .map(|line| line.trim())
             .collect::<Vec<_>>(),
-        [
-            "with:",
-            "lookup-only: ${{ startsWith(github.ref, 'refs/tags/') }}",
-            "save-if: ${{ github.ref == 'refs/heads/main' }}",
-        ],
-        "the macOS cache must stay off on version tags"
+        ["with:", "save-if: ${{ github.ref == 'refs/heads/main' }}"],
     );
 
-    // The ruleset requires this name, and one job alone may give it a result.
-    assert!(job_block(&gate, "gate").contains("    name: Test on macOS\n"));
-    assert!(!macos.contains("Test on macOS\n"));
-    for trigger in ["branches: [main]", "tags: [\"v*\"]", "  pull_request:\n"] {
-        assert!(
-            macos.contains(trigger) && gate.contains(trigger),
-            "{trigger}"
-        );
+    // The ruleset requires this name. A run by hand can start on any branch and uses
+    // another Mac, so it must not answer under it.
+    assert!(native.contains(
+        "    name: ${{ github.event_name == 'workflow_dispatch' && 'macOS tests on Apple silicon' || 'Test on macOS' }}\n"
+    ));
+    for trigger in ["branches: [main]", "  pull_request:\n"] {
+        assert!(macos.contains(trigger), "{trigger}");
     }
+}
+
+/// A version tag names a commit that `main` tested already, and release.yml checks that
+/// it is on main and runs the whole Linux gate again before it builds anything.
+#[test]
+fn a_version_tag_starts_the_release_and_repeats_no_other_checks() {
+    let started: Vec<_> = workflow_paths()
+        .into_iter()
+        .filter(|path| {
+            let workflow = workflow_text(path);
+            let (on, _) = workflow.split_once("\npermissions:").expect("triggers");
+            on.lines()
+                .any(|line| line.trim_start().starts_with("tags:"))
+        })
+        .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+        .collect();
+    assert_eq!(started, ["release.yml"]);
 }
 
 #[cfg(unix)]
@@ -827,120 +835,6 @@ fn the_smoke_test_runs_the_binary_that_the_platform_job_tested() {
         !shared.lines().any(|line| line.trim().starts_with("cargo ")),
         "a cargo command here can compile a binary that no other step tested"
     );
-}
-
-/// Runs the real gate script against a fake `gh` that answers each request with
-/// the next line of a script, and repeats the last one.
-#[cfg(unix)]
-fn macos_gate(runs: &[&str], jobs: &[&str], annotation: &str, rerun: &str) -> (i32, String, usize) {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let dir = tempfile::tempdir().expect("isolated gate");
-    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).expect(name);
-    write("runs", &runs.join("\n"));
-    write("jobs", &jobs.join("\n"));
-    write("annotation", annotation);
-    write(
-        "gh",
-        &format!(
-            r#"#!/usr/bin/env bash
-next() {{ head -n 1 "$1"; if (($(wc -l < "$1") > 0)); then sed -i.bak 1d "$1"; fi; }}
-cd "{}"
-case "$*" in
-  *rerun-failed-jobs*) echo again >> reruns; {rerun} ;;
-  *annotations*) cat annotation ;;
-  */jobs*) next jobs ;;
-  *macos.yml/runs*) next runs ;;
-  *) echo "unexpected request: $*" >&2; exit 9 ;;
-esac
-"#,
-            dir.path().display()
-        ),
-    );
-    fs::set_permissions(dir.path().join("gh"), fs::Permissions::from_mode(0o755))
-        .expect("executable gh");
-    let path = std::env::var("PATH").expect("PATH");
-    let output = std::process::Command::new("bash")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/await-macos-tests.sh"))
-        .env("PATH", format!("{}:{path}", dir.path().display()))
-        .env("REPOSITORY", "synthetic/repository")
-        .env("HEAD_SHA", "0000000")
-        .env("HEAD_BRANCH", "topic")
-        .env("EVENT_NAME", "pull_request")
-        .env("POLL_SECONDS", "0")
-        .env("LIMIT_SECONDS", "3")
-        .env_remove("GITHUB_STEP_SUMMARY")
-        .output()
-        .expect("run the gate");
-    let reruns = fs::read_to_string(dir.path().join("reruns"))
-        .map_or(0, |requests| requests.lines().count());
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    (output.status.code().expect("exit status"), text, reruns)
-}
-
-#[cfg(unix)]
-#[test]
-fn the_macos_gate_fails_only_for_the_code_or_for_want_of_any_mac() {
-    const DROPPED: &str = "The job was not acquired by Runner of type hosted";
-
-    // Dropped twice, then given a Mac: the drops are not a result.
-    let (code, text, reruns) = macos_gate(
-        &[
-            "",
-            "7 queued null 1",
-            "7 completed failure 1",
-            "7 completed cancelled 2",
-            "7 in_progress null 3",
-            "7 completed success 3",
-        ],
-        &["70 cancelled 0 0", "71 cancelled 0 0"],
-        DROPPED,
-        "true",
-    );
-    assert_eq!((code, reruns), (0, 2), "{text}");
-    assert!(text.contains("passed on macOS, on attempt 3"), "{text}");
-
-    // The tests failed on a Mac. Asking again would hide it.
-    let (code, text, reruns) = macos_gate(
-        &["7 completed failure 1"],
-        &["70 failure 1000021731 12"],
-        "",
-        "true",
-    );
-    assert_eq!((code, reruns), (1, 0), "{text}");
-    assert!(text.contains("did not pass (failure)"), "{text}");
-
-    // A newer push replaced this run. Asking again would cancel the newer one.
-    let (code, text, reruns) = macos_gate(
-        &["7 completed cancelled 1"],
-        &["70 cancelled 0 0"],
-        "Canceling since a higher priority waiting request exists",
-        "true",
-    );
-    assert_eq!((code, reruns), (1, 0), "{text}");
-    assert!(text.contains("cancelled before they started"), "{text}");
-
-    // The re-run is accepted but not visible yet: the old job has no conclusion.
-    let (code, text, _) = macos_gate(
-        &["7 completed failure 1", "7 completed success 1"],
-        &["70 null 0 0"],
-        "",
-        "true",
-    );
-    assert_eq!(code, 0, "{text}");
-
-    // Never a Mac, or never allowed to ask: a failure that says nothing was tested.
-    for rerun in ["true", "exit 1"] {
-        let (code, text, reruns) = macos_gate(
-            &["7 completed failure 1"],
-            &["70 cancelled 0 0"],
-            DROPPED,
-            rerun,
-        );
-        assert_eq!(code, 1, "{text}");
-        assert!(reruns >= 5, "{text}");
-        assert!(text.contains("othing was tested"), "{text}");
-    }
 }
 
 #[test]
@@ -1388,7 +1282,6 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "cargo test --locked --workspace --all-targets --all-features",
         "cargo test --locked --workspace --doc --all-features",
         "cargo +1.90.0 check --locked --workspace --all-targets --all-features",
-        "--test cloud_identity_integration",
         "cargo test --locked --test postgres_socket_integration",
         "workflow-lint:\n    name: GitHub Actions semantics",
         "Lint workflows and referenced local action metadata",
@@ -1451,24 +1344,8 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         "all CI triggers must run the TCP/TLS matrix"
     );
     for expected in [
-        "IGNATIUS_TEST_PG_URI: postgres://",
-        "IGNATIUS_TEST_PG_TLS_URI: postgres://",
-        "--test postgres_integration",
-        "--test cli_contract",
-        "--test terminal_sql_contract",
-        "--test password_prompt",
-        "--test cloud_identity_integration",
-        "--test parameter_semantics_contract",
-        "--test runtime_privacy_contract",
-        "--test notice_retention_contract",
-        "--test sql_rewrite_server_contract",
-        "--test qa_editor_rewrites_contract",
-        "--test qa_truthful_answers_contract",
-        "--test plain_ctrl_c_contract",
-        "--test qa_plain_ctrl_c_contract",
-        "--test partition_contract",
-        "--test qa_truthful_b_contract",
-        "--test qa_smaller_faults_contract",
+        "\n      IGNATIUS_TEST_PG_URI: postgres://",
+        "\n      IGNATIUS_TEST_PG_TLS_URI: postgres://",
         "generated_and_identity_columns_use_server_defaults_in_live_insert_templates -- --exact --nocapture",
         "cargo test --locked --lib postgres::session",
         "sslmode=verify-full&sslrootcert=${{ github.workspace }}/docker/tls/generated/ca.crt",
@@ -1479,39 +1356,25 @@ fn shared_ci_runs_the_complete_declared_coverage() {
         );
     }
 
-    assert_eq!(
-        integration
-            .matches("--test retained_result_contract")
-            .count(),
-        2,
-        "retained-result contracts must use real endpoints over both plain and verified TLS"
-    );
-    assert_eq!(
-        integration
-            .matches("--test notice_retention_contract")
-            .count(),
-        2,
-        "notice contracts must use real endpoints over both plain and verified TLS"
-    );
-    assert_eq!(
-        integration
-            .matches("cli::interactive::tests::notice_")
-            .count(),
-        2,
-        "runtime notice retirement must use real endpoints over both routes"
-    );
+    // These ran over plain PostgreSQL with every other database test. They run once more with TLS.
+    for expected in [
+        "--test parameter_semantics_contract",
+        "--test runtime_privacy_contract",
+        "--test notice_retention_contract",
+        "--test retained_result_contract",
+        "--test plan_history_contract",
+        "cli::interactive::tests::notice_",
+    ] {
+        assert!(
+            integration.contains(expected),
+            "this contract must also run over verified TLS: {expected}"
+        );
+    }
 
     let socket = job_block(&workflow, "socket-integration");
     for expected in [
         "IGNATIUS_TEST_PG_SOCKET_URI=\"host='$IGNATIUS_SOCKET_DIR'",
-        "cargo test --locked --test postgres_socket_integration",
-        "cargo test --locked --test guided_commands_contract",
-        "compact_connection_loss::compact_workbench_preserves_prefix_and_reports_a_verified_backend_loss -- --exact --nocapture",
-        "a_live_named_parameter_companion_watch_is_refused_before_prompt_or_result -- --exact --nocapture",
-        "a_live_statement_watch_polls_the_sql_before_its_directive -- --exact --nocapture",
-        "a_live_catalogue_quick_select_preserves_identifier_bytes_and_undo -- --exact --nocapture",
-        "a_live_object_insert_prompts_only_for_writable_columns -- --exact --nocapture",
-        "a_live_wide_insert_template_explains_limit_before_staging -- --exact --nocapture",
+        "cargo test --locked --test postgres_socket_integration --test guided_commands_contract -- --show-output 2>&1 |\n            scripts/refuse-skipped-tests.sh\n",
         "Start the socket fixture",
         "pg_isready -h 127.0.0.1",
     ] {
@@ -1520,6 +1383,215 @@ fn shared_ci_runs_the_complete_declared_coverage() {
             "the socket integration job is missing its live-endpoint wiring: {expected}"
         );
     }
+    // Every test that asks for the socket is in that job. No other has one.
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for entry in fs::read_dir(tests).expect("tests") {
+        let path = entry.expect("a test").path();
+        let reads = path.extension().is_some_and(|kind| kind == "rs")
+            && fs::read_to_string(&path)
+                .expect("a test")
+                .contains("std::env::var(\"IGNATIUS_TEST_PG_SOCKET_URI\")");
+        let name = path.file_stem().expect("a name").to_string_lossy();
+        assert!(
+            !reads || name == "workflow_contract" || socket.contains(&format!("--test {name} ")),
+            "{name} never meets a Unix socket"
+        );
+    }
+}
+
+/// The real step with a `cargo` that writes down what it is asked for. A file that is not
+/// there never meets a server on a pull request, and nothing else would tell.
+#[cfg(unix)]
+#[test]
+fn every_test_that_can_ask_for_a_server_is_in_the_postgresql_jobs() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ci = workflow_text(&root.join(".github/workflows/ci.yml"));
+    let step = "Every database test over plain PostgreSQL and TLS";
+    let script = step_script(&job_block(&ci, "integration"), step);
+    let folder = tempfile::tempdir().expect("a folder");
+    let cargo = folder.path().join("cargo");
+    let body = "#!/bin/bash\nprintf '%s\\n' \"$@\" > \"$ASKED\"\necho successes:\necho \"$SAYS\"\n";
+    fs::write(&cargo, body).expect("a stand-in");
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).expect("executable");
+    let path = std::env::var("PATH").expect("PATH");
+    let run = |says: &str| {
+        std::process::Command::new("bash")
+            .args(["-c", &script])
+            .current_dir(root)
+            .env("PATH", format!("{}:{path}", folder.path().display()))
+            .env("ASKED", folder.path().join("asked"))
+            .env("SAYS", says)
+            .output()
+            .expect("run the step")
+            .status
+            .success()
+    };
+    assert!(run("test a ... ok"));
+    for (says, passes) in [
+        ("skipping: IGNATIUS_TEST_PG_URI is not set", false),
+        ("skipping: IGNATIUS_TEST_PG_TLS_URI is not set", false),
+        (
+            "skipping: IGNATIUS_TEST_PG_PLPGSQL_CHECK_URI is not set",
+            true,
+        ),
+        ("skipping: ssl_groups needs PostgreSQL 18", true),
+    ] {
+        assert_eq!(run(says), passes, "{says}");
+    }
+    let asked = fs::read_to_string(folder.path().join("asked")).expect("the request");
+    let asked: BTreeSet<_> = asked.lines().collect();
+    for expected in ["--locked", "--lib", "--no-fail-fast", "--show-output"] {
+        assert!(asked.contains(expected), "{asked:?}");
+    }
+
+    let reads = |path: &Path| {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        text.contains("IGNATIUS_TEST_PG_URI") || text.contains("IGNATIUS_TEST_PG_TLS_URI")
+    };
+    let mut found = 0;
+    let mut open = vec![root.join("tests")];
+    while let Some(directory) = open.pop() {
+        for entry in fs::read_dir(&directory).expect("tests") {
+            let path = entry.expect("a test").path();
+            if path.is_dir() {
+                open.push(path);
+            } else if reads(&path) {
+                // A helper that reads it would hide the tests that use the helper.
+                assert_eq!(directory, root.join("tests"), "{}", path.display());
+                let name = path.file_stem().expect("a name").to_string_lossy();
+                assert!(asked.contains(format!("--test={name}").as_str()), "{name}");
+                found += 1;
+            }
+        }
+    }
+    assert!(found > 70, "{found}");
+}
+
+/// The real check behind the PostgreSQL jobs, given what cargo said.
+#[cfg(unix)]
+fn refuse_skipped_tests(said: &str, allowed: Option<&str>) -> (bool, String, String) {
+    use std::io::Write as _;
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/refuse-skipped-tests.sh");
+    let mut child = std::process::Command::new("bash")
+        .arg(script)
+        .args(allowed)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run the check");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(said.as_bytes()).expect("the output");
+    drop(stdin);
+    let output = child.wait_with_output().expect("the check");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_that_skipped_for_want_of_a_server_fails_the_job() {
+    let ran = "test a ... ok\n\nsuccesses:\n\n---- a stderr ----\n";
+    let skipped = |why: &str| format!("{ran}skipping: {why}\n\nsuccesses:\n    a\n");
+    let allowed = Some("IGNATIUS_TEST_PG_(SOCKET|POSTGIS)_URI");
+
+    let (passed, stdout, _) = refuse_skipped_tests(ran, None);
+    assert!(passed && stdout.starts_with(ran) && stdout.contains("No test skipped."));
+
+    let missing = skipped("IGNATIUS_TEST_PG_URI is not set");
+    for allowed in [None, allowed] {
+        let (passed, stdout, stderr) = refuse_skipped_tests(&missing, allowed);
+        assert!(!passed && stdout.starts_with(&missing), "{stdout}");
+        assert!(
+            stderr.contains("1 skipping: IGNATIUS_TEST_PG_URI is not set"),
+            "{stderr}"
+        );
+    }
+
+    let socket = skipped("IGNATIUS_TEST_PG_SOCKET_URI is not set");
+    assert!(!refuse_skipped_tests(&socket, None).0);
+    let (passed, stdout, _) = refuse_skipped_tests(&socket, allowed);
+    assert!(passed && stdout.contains("1 skipping: IGNATIUS_TEST_PG_SOCKET_URI"));
+    // One that is allowed does not hide one that is not.
+    let (passed, _, stderr) = refuse_skipped_tests(&format!("{socket}{missing}"), allowed);
+    assert!(!passed && !stderr.contains("SOCKET"), "{stderr}");
+
+    // Without --show-output a skip cannot be seen.
+    let (passed, _, stderr) = refuse_skipped_tests("test a ... ok\n", None);
+    assert!(!passed && stderr.contains("--show-output"), "{stderr}");
+}
+
+/// The shell body of the shared action with a `docker` that fails `failures` times.
+#[cfg(unix)]
+fn pull_fixture(failures: usize) -> (std::process::Output, String, String) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let action =
+        fs::read_to_string(root.join(".github/actions/select-postgres-fixture/action.yml"))
+            .expect("read the action");
+    let scripts = run_scripts(&action);
+    let [(_, script)] = scripts.as_slice() else {
+        panic!("the action has one script");
+    };
+    let folder = tempfile::tempdir().expect("a folder");
+    let calls = folder.path().join("calls");
+    let tool = |name: &str, body: &str| {
+        let path = folder.path().join(name);
+        fs::write(
+            &path,
+            format!("#!/bin/bash\necho \"{name} $*\" >> \"$CALLS\"\n{body}\n"),
+        )
+        .expect("a stand-in");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+    };
+    tool(
+        "docker",
+        "[[ $(grep -c '^docker' \"$CALLS\") -gt $FAILURES ]]",
+    );
+    tool("sleep", "");
+    let path = std::env::var("PATH").expect("PATH");
+    let output = std::process::Command::new("bash")
+        .args(["-c", script.trim_start_matches('|')])
+        .env("PATH", format!("{}:{path}", folder.path().display()))
+        .env("CALLS", &calls)
+        .env("FAILURES", failures.to_string())
+        .env("INPUT_MAJOR", "18")
+        .env("GITHUB_WORKSPACE", root)
+        .env("GITHUB_OUTPUT", folder.path().join("output"))
+        .output()
+        .expect("run the action");
+    let read = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap_or_default();
+    (output, read("calls"), read("output"))
+}
+
+#[cfg(unix)]
+#[test]
+fn an_image_is_asked_for_three_times_before_a_job_gives_up() {
+    let (output, calls, answer) = pull_fixture(0);
+    assert!(output.status.success());
+    let image = answer.trim().strip_prefix("image=").expect("an image");
+    assert!(image.starts_with("docker.io/library/postgres@sha256:"));
+    assert_eq!(calls, format!("docker pull --quiet {image}\n"));
+
+    let (output, calls, answer) = pull_fixture(2);
+    assert!(output.status.success());
+    assert_eq!(answer.lines().count(), 1);
+    assert_eq!(calls.matches("docker pull").count(), 3);
+    assert_eq!(calls.matches("sleep").count(), 2);
+
+    let (output, calls, answer) = pull_fixture(9);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(calls.matches("docker pull").count(), 3);
+    assert!(answer.is_empty(), "a job must not go on without the image");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("in three attempts. Nothing was tested."),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -1695,10 +1767,6 @@ fn shared_ci_uses_reviewed_immutable_postgresql_fixtures() {
     let images = fs::read_to_string(root.join("docker/postgres-images.env"))
         .expect("read PostgreSQL fixture digest map");
 
-    assert!(
-        workflow.contains("tags: [\"v*\"]"),
-        "tagged source must receive the same CI coverage as main"
-    );
     for expected in [
         "postgres-fixture-drift:\n    name: Reviewed PostgreSQL fixture drift",
         "      check_postgres_fixture_drift:\n        description:",
@@ -1936,14 +2004,38 @@ fn fixture_drift_reports_every_matching_major_and_succeeds() {
 
 #[cfg(unix)]
 #[test]
-fn fixture_drift_reports_simultaneous_14_and_18_changes_before_failing() {
+fn fixture_drift_warns_about_moved_images_and_stays_green() {
     let (output, summary, inspections) = fixture_drift_run("drift");
-    assert!(!output.status.success());
+    // A newer image is no fault here. A run that is red each week for it hides the
+    // advisory that is one.
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_every_fixture_major_is_reported(&summary);
     assert_eq!(inspections.len(), 5);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("PostgreSQL 14-alpine moved"));
-    assert!(stderr.contains("PostgreSQL 18-alpine moved"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // GitHub reads an annotation only at the start of a line.
+    let warned: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("::warning file=docker/postgres-images.env,"))
+        .filter_map(|line| line.split_once("::"))
+        .map(|(title, _)| title)
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            "title=PostgreSQL 14 image moved",
+            "title=PostgreSQL 18 image moved"
+        ]
+    );
+    let moved: Vec<_> = summary
+        .lines()
+        .filter(|line| line.contains("**moved**"))
+        .map(|line| &line[..5])
+        .collect();
+    assert_eq!(moved, ["| 14 ", "| 18 "]);
 }
 
 #[cfg(unix)]

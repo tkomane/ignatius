@@ -4,12 +4,6 @@
 # matching contract change in the same reviewed pull request. Prefer fixing a
 # finding. An exception records why the fix is wrong today and who owns it.
 rules:
-  cache-poisoning:
-    ignore:
-      # ci.yml runs on version tags only to produce verification evidence. It
-      # uploads no artifact and holds no write permission, so a restored cache
-      # cannot reach anything distributed. The contract test keeps that true.
-      - ci.yml
   self-repository:
     ignore:
       # GitHub's `$/` self-repository syntax is not yet parsed by actionlint
