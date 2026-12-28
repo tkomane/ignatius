@@ -25,8 +25,11 @@ Working in several git worktrees at once? Set `IGNATIUS_DEV_PORT` so that each h
 its own servers, as `docs/operations/local-development.md` describes.
 
 Main is protected: changes arrive as a pull request, and its required CI checks
-must pass before it can merge. The pre-push hook runs the same gates locally
-first, so a failure is found in seconds rather than after a push.
+must pass before it can merge. The pre-push hook runs formatting, lints,
+documentation and the tests on your machine first. That takes minutes, and leaves out
+Rust 1.90, the dependency check, CodeQL and the other systems, which only CI has.
+[What each check tells you](docs/operations/pipeline.md#what-happens-to-a-change), also
+for a pull request from a fork.
 
 Every pull request also gets tests from a dedicated principal QA engineer, who did
 not write the change. They are added to your pull request. The owner then decides

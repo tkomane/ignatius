@@ -72,13 +72,14 @@ marketing:
   signed and attested by `.github/workflows/release-sign.yml`: it has a keyless Sigstore
   signature and a provenance statement in the SLSA v1 format. That statement names the
   signing workflow as the builder, not the earlier run that compiled the archive, and the
-  project claims no SLSA level. The release notes give the command that checks
-  it. Apple has not notarised the macOS binary, and the Windows one has
+  project claims no SLSA level. [Verify a download](docs/operations/pipeline.md#verify-a-download)
+  gives the commands that check it. Apple has not notarised the macOS binary, and the Windows one has
   no Authenticode signature, so either system may warn about it or block it.
 - **A file of `0.1.0-rc.1` or `0.1.0-rc.2` could still be replaced**, and `SHA256SUMS`
   with it. GitHub's immutable releases are on since 28 December 2026 and lock the files
   of every later release only. The check of the signature or the provenance would fail
   for a file that the release workflows did not sign.
+  [What stops a bad change on its way to a release](docs/operations/pipeline.md#what-stops-what)
 
 ## Severity triage and response targets
 
