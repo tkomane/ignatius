@@ -247,7 +247,7 @@ fn source_relation(sql: &str) -> Result<(Vec<Token>, usize, ParsedRelation), Upd
             "the statement reads differently if standard_conforming_strings is off",
         ));
     }
-    let mut tokens = lex(sql);
+    let mut tokens = lex(sql)?;
     read_names(&mut tokens);
     if let Some(index) = tokens
         .iter()
@@ -1015,7 +1015,7 @@ enum Token {
     Literal,
 }
 
-fn lex(sql: &str) -> Vec<Token> {
+fn lex(sql: &str) -> Result<Vec<Token>, UpdateRefusal> {
     let bytes = sql.as_bytes();
     let mut tokens = Vec::new();
     let mut index = 0usize;
@@ -1023,30 +1023,49 @@ fn lex(sql: &str) -> Vec<Token> {
         match bytes[index] {
             byte if byte.is_ascii_whitespace() => index += 1,
             b'\'' => {
-                index = statements::skip_single_quoted(sql, index);
+                let Some(end) = statements::closed_single_quoted(sql, index) else {
+                    return Err(UpdateRefusal::UnsupportedSource(
+                        "the statement has an unterminated string literal",
+                    ));
+                };
+                index = end;
                 tokens.push(Token::Literal);
             }
             b'"' => {
-                let end = statements::skip_double_quoted(sql, index);
-                let raw = &sql[index + 1..end.saturating_sub(1).min(sql.len())];
+                let Some(end) = statements::closed_double_quoted(sql, index) else {
+                    return Err(UpdateRefusal::UnsupportedSource(
+                        "the statement has an unterminated quoted identifier",
+                    ));
+                };
+                let raw = &sql[index + 1..end - 1];
                 tokens.push(Token::Ident(raw.replace("\"\"", "\"")));
                 index = end;
             }
-            b'$' => {
-                let end = statements::skip_dollar_quoted(sql, index);
-                if end > index {
+            b'$' => match statements::dollar_quote(sql, index) {
+                statements::DollarQuote::Closed(end) => {
                     tokens.push(Token::Literal);
                     index = end;
-                } else {
+                }
+                statements::DollarQuote::Unterminated => {
+                    return Err(UpdateRefusal::UnsupportedSource(
+                        "the statement has an unterminated dollar-quoted literal",
+                    ));
+                }
+                statements::DollarQuote::NotQuote => {
                     tokens.push(Token::Symbol('$'));
                     index += 1;
                 }
-            }
+            },
             b'-' if bytes.get(index + 1) == Some(&b'-') => {
                 index = statements::skip_line_comment(sql, index);
             }
             b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                index = statements::skip_block_comment(sql, index);
+                let Some(end) = statements::closed_block_comment(sql, index) else {
+                    return Err(UpdateRefusal::UnsupportedSource(
+                        "the statement has an unterminated block comment",
+                    ));
+                };
+                index = end;
             }
             byte if is_identifier_start(byte) => {
                 let start = index;
@@ -1067,7 +1086,7 @@ fn lex(sql: &str) -> Vec<Token> {
             }
         }
     }
-    tokens
+    Ok(tokens)
 }
 
 #[cfg(test)]

@@ -1843,6 +1843,7 @@ fn bench_snapshot_and_runbook_commands_parse_flags() {
         "smoke",
         "--dry-run",
         "--allow-writes",
+        "--confirm-production",
         "--stop-on-error",
         "--format",
         "markdown",
@@ -1859,6 +1860,7 @@ fn bench_snapshot_and_runbook_commands_parse_flags() {
     assert_eq!(rb_args.cell.as_deref(), Some("smoke"));
     assert!(rb_args.dry_run);
     assert!(rb_args.allow_writes);
+    assert!(rb_args.confirm_production);
     assert!(rb_args.stop_on_error);
     assert_eq!(rb_args.format, CliRunbookFormat::Markdown);
     assert_eq!(
@@ -2660,7 +2662,7 @@ fn every_command_declares_its_production_guard() {
         ("bench", Flag("allow-write")),
         ("plan-diff", Flag("allow-write")),
         ("profile-queries", Flag("allow-write")),
-        ("runbook", Flag("allow-writes")),
+        ("runbook", Flag("confirm-production")),
         ("import", Flag("confirm-production")),
         ("restore", Flag("confirm-production")),
         ("sync", Flag("confirm-production")),
@@ -2687,7 +2689,7 @@ fn every_command_declares_its_production_guard() {
         ("partition plan", Reads),
         ("plan-history capture", Reads),
         ("pool-stats", Reads),
-        ("profile-routine", Reads),
+        ("profile-routine", Flag("confirm-production")),
         ("replication", Reads),
         ("snapshot capture", Reads),
         ("snapshot check", Reads),
@@ -2787,6 +2789,291 @@ fn a_production_write_needs_the_flag_or_a_read_only_session_that_holds_it() {
 }
 
 #[test]
+fn runbook_production_write_guard_refuses_unconfirmed_writes_and_allows_reads() {
+    let target = |environment: &str| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+    let prod = target("production");
+    let staging = target("staging");
+
+    let mixed = crate::runbook::parse_markdown_runbook(
+        "# Ops\n\n```sql\n-- @name: read_cell\nSELECT 1;\n```\n\n```sql\n-- @name: drop_cell\nDROP TABLE scratch;\n```\n",
+        "ops.md",
+    )
+    .expect("parse mixed runbook");
+    let dml = crate::runbook::parse_markdown_runbook(
+        "# Ops\n\n```sql\n-- @name: update_cell\nUPDATE accounts SET active = true;\n```\n",
+        "dml.md",
+    )
+    .expect("parse dml runbook");
+
+    // Production + --allow-writes without confirmation is refused for destructive and write cells.
+    let err = check_runbook_production_write_guard(&prod, &mixed, None, true, false)
+        .expect_err("destructive runbook cell must be refused on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(err.headline.contains("destructive"), "{}", err.headline);
+
+    let err = check_runbook_production_write_guard(&prod, &dml, None, true, false)
+        .expect_err("write runbook cell must be refused on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(err.headline.contains("write or DDL"), "{}", err.headline);
+
+    // Selecting only a read cell is allowed even with --allow-writes.
+    assert!(
+        check_runbook_production_write_guard(&prod, &mixed, Some("read_cell"), true, false).is_ok()
+    );
+    // Selecting the write cell is refused.
+    assert!(
+        check_runbook_production_write_guard(&prod, &mixed, Some("drop_cell"), true, false)
+            .is_err()
+    );
+    // Without --allow-writes, write cells are blocked at runtime rather than executed.
+    assert!(check_runbook_production_write_guard(&prod, &mixed, None, false, false).is_ok());
+    // Explicit --confirm-production allows execution.
+    assert!(check_runbook_production_write_guard(&prod, &mixed, None, true, true).is_ok());
+    // Non-production targets are unaffected.
+    assert!(check_runbook_production_write_guard(&staging, &mixed, None, true, false).is_ok());
+}
+
+#[test]
+fn maintain_guards_refuse_read_only_and_unconfirmed_production_before_connecting() {
+    let target = |environment: &str, read_only: bool| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            read_only,
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+    let local_ro = target("local", true);
+    let prod_rw = target("production", false);
+    let prod_ro = target("production", true);
+
+    let vacuum_plain = MaintainAction::Vacuum {
+        table: Some("orders".into()),
+        full: false,
+        freeze: false,
+        verbose: false,
+        analyze: false,
+    };
+    let vacuum_full = MaintainAction::Vacuum {
+        table: Some("orders".into()),
+        full: true,
+        freeze: false,
+        verbose: false,
+        analyze: false,
+    };
+    let analyze = MaintainAction::Analyze {
+        table: Some("orders".into()),
+        verbose: false,
+    };
+    let reindex_blocking = MaintainAction::Reindex {
+        target: Some("orders".into()),
+        concurrently: false,
+        schema: false,
+        database: false,
+    };
+    let reindex_concurrent = MaintainAction::Reindex {
+        target: Some("orders".into()),
+        concurrently: true,
+        schema: false,
+        database: false,
+    };
+
+    // Progress is read-only and stays allowed on both read-only and production targets.
+    assert!(check_maintenance_guards(&local_ro, &MaintainAction::Progress, false).is_ok());
+    assert!(check_maintenance_guards(&prod_ro, &MaintainAction::Progress, false).is_ok());
+
+    // Every mutating maintenance action is refused on read-only targets, even with --confirm-production.
+    for action in [
+        &vacuum_plain,
+        &vacuum_full,
+        &analyze,
+        &reindex_blocking,
+        &reindex_concurrent,
+    ] {
+        for confirm in [false, true] {
+            let err = check_maintenance_guards(&local_ro, action, confirm)
+                .expect_err("read-only target must refuse maintenance");
+            assert_eq!(err.kind, DiagnosticKind::Usage);
+            assert!(err.headline.contains("read-only"), "{}", err.headline);
+            assert!(
+                err.likely_cause
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("default_transaction_read_only"),
+                "{:?}",
+                err.likely_cause
+            );
+        }
+    }
+
+    // Production locking operations require --confirm-production.
+    let err = check_maintenance_guards(&prod_rw, &vacuum_full, false)
+        .expect_err("VACUUM FULL must require confirmation on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(
+        err.headline
+            .contains("refusing VACUUM FULL against production"),
+        "{}",
+        err.headline
+    );
+    assert!(check_maintenance_guards(&prod_rw, &vacuum_full, true).is_ok());
+
+    let err = check_maintenance_guards(&prod_rw, &reindex_blocking, false)
+        .expect_err("non-concurrent REINDEX must require confirmation on production");
+    assert_eq!(err.kind, DiagnosticKind::Usage);
+    assert!(
+        err.headline
+            .contains("refusing non-concurrent REINDEX against production"),
+        "{}",
+        err.headline
+    );
+    assert!(check_maintenance_guards(&prod_rw, &reindex_blocking, true).is_ok());
+    assert!(check_maintenance_guards(&prod_rw, &reindex_concurrent, false).is_ok());
+    assert!(check_maintenance_guards(&prod_rw, &analyze, false).is_ok());
+}
+
+#[test]
+fn profile_routine_production_guard_refuses_unconfirmed_production_targets() {
+    let target = |environment: &str, read_only: bool| {
+        let options = ConnectionOptions {
+            environment: Some(environment.to_owned()),
+            read_only,
+            ..ConnectionOptions::default()
+        };
+        let args = options.to_args().expect("arguments");
+        crate::connection::resolve(
+            None,
+            &args,
+            &EnvSnapshot::default(),
+            &config::Config::default().connection,
+        )
+        .expect("resolve")
+    };
+
+    for read_only in [false, true] {
+        let prod = target("production", read_only);
+        let err = check_profile_routine_production_guard(&prod, false)
+            .expect_err("profile-routine must refuse production without confirmation");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(
+            err.next_action
+                .as_deref()
+                .unwrap_or_default()
+                .contains("--confirm-production"),
+            "{:?}",
+            err.next_action
+        );
+        assert!(check_profile_routine_production_guard(&prod, true).is_ok());
+    }
+    assert!(check_profile_routine_production_guard(&target("staging", false), false).is_ok());
+
+    let parsed = Cli::try_parse_from([
+        "ignatius",
+        "profile-routine",
+        "postgres://localhost/app",
+        "public.calculate_tax",
+        "--confirm-production",
+    ])
+    .expect("parse profile-routine --confirm-production");
+    let Some(Command::ProfileRoutine(args)) = parsed.command else {
+        panic!("expected profile-routine command");
+    };
+    assert!(args.confirm_production);
+
+    // `listen` is a read-only subscriber and must never advertise --confirm-production.
+    assert!(
+        Cli::try_parse_from([
+            "ignatius",
+            "listen",
+            "postgres://localhost/app",
+            "events",
+            "--confirm-production",
+        ])
+        .is_err(),
+        "listen must not accept --confirm-production"
+    );
+}
+
+#[test]
+fn migrate_apply_and_ledger_output_escape_terminal_controls_and_bidi() {
+    let hostile = "ok\x1b[31mred\x1b]52;c;ZGF0YQ==\x07\u{202E}txt";
+    let assert_clean = |text: &str| {
+        assert!(
+            text.chars().all(|c| c == '\n' || !c.is_control()),
+            "raw control leaked: {text:?}"
+        );
+        assert!(
+            !text.contains('\u{202E}'),
+            "raw BiDi override leaked: {text:?}"
+        );
+    };
+
+    let mut apply_out = Vec::new();
+    write_migrate_apply_table(
+        &mut apply_out,
+        &[crate::migrate::AppliedMigration {
+            version: hostile.into(),
+            name: hostile.into(),
+            checksum: "abc".into(),
+            execution_ms: 5,
+        }],
+    )
+    .expect("render apply table");
+    let apply_text = String::from_utf8(apply_out).expect("UTF-8");
+    assert_clean(&apply_text);
+    assert!(apply_text.contains("\\x1B[31m"), "{apply_text}");
+    assert!(apply_text.contains("\\u{202E}"), "{apply_text}");
+
+    let plan = crate::migrate::MigrationPlan::new(
+        Vec::new(),
+        vec![crate::migrate::MigrationRecord {
+            version: "001".into(),
+            name: hostile.into(),
+            checksum: "deadbeef".into(),
+            applied_at: "2026-12-28T00:00:00Z".into(),
+            execution_ms: 1,
+        }],
+    )
+    .expect("plan");
+    let mut verify_err = Vec::new();
+    for entry in plan.missing() {
+        name_mismatch(&mut verify_err, "missing", entry).expect("render verify finding");
+    }
+    let verify_text = String::from_utf8(verify_err).expect("UTF-8");
+    assert_clean(&verify_text);
+    assert!(verify_text.contains("missing:"), "{verify_text}");
+    assert!(verify_text.contains("\\u{202E}"), "{verify_text}");
+
+    let mismatch = migrate_ledger_mismatch(&[hostile]);
+    assert_clean(&mismatch.headline);
+    assert!(
+        mismatch.headline.contains("\\x1B[31m"),
+        "{}",
+        mismatch.headline
+    );
+}
+
+#[test]
 fn one_captured_plan_shows_the_names_in_it_escaped() {
     let plan = r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"orders",
         "Index Name":"i\u001b]0;pwned\u0007\u009b","Startup Cost":0.0,"Total Cost":1.0,"Plan Rows":1},
@@ -2878,4 +3165,45 @@ fn ctrl_c_before_a_client_tool_starts_comes_back_and_starts_nothing() {
     assert!(child.status.success(), "{:?}: {said}", child.status);
     assert!(said.contains("1 passed"), "{said}");
     assert!(!marker.exists());
+}
+
+#[test]
+fn qa_maintain_read_only_refuses_all_scopes_including_schema_and_database_reindex() {
+    let options = ConnectionOptions {
+        environment: Some("production".to_owned()),
+        read_only: true,
+        ..ConnectionOptions::default()
+    };
+    let target = crate::connection::resolve(
+        None,
+        &options.to_args().expect("arguments"),
+        &EnvSnapshot::default(),
+        &config::Config::default().connection,
+    )
+    .expect("resolve");
+
+    for action in [
+        MaintainAction::Analyze {
+            table: None,
+            verbose: false,
+        },
+        MaintainAction::Reindex {
+            target: Some("public".into()),
+            concurrently: true,
+            schema: true,
+            database: false,
+        },
+        MaintainAction::Reindex {
+            target: None,
+            concurrently: false,
+            schema: false,
+            database: true,
+        },
+    ] {
+        let err = check_maintenance_guards(&target, &action, true)
+            .expect_err("read-only must refuse every non-progress maintenance action");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(err.headline.contains("read-only"), "{}", err.headline);
+    }
+    assert!(check_maintenance_guards(&target, &MaintainAction::Progress, false).is_ok());
 }

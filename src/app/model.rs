@@ -1208,7 +1208,9 @@ impl RoutineRunnerState {
                 options: crate::routine::RoutineExecutionOptions {
                     args: self.args.clone(),
                     rollback_savepoint: self.rollback_savepoint,
-                    timeout_ms: Some(30_000),
+                    timeout_ms: (self.rollback_savepoint
+                        || routine.kind != crate::routine::RoutineKind::Procedure)
+                        .then_some(30_000),
                 },
             })
     }
@@ -5806,10 +5808,18 @@ impl Model {
         self.import_in_flight = None;
         if let Some(ops) = &mut self.maintenance_ops {
             ops.limits = None;
+            self.maintenance_limits_request = self.maintenance_limits_request.wrapping_add(1);
             if ops.run.take().is_some() {
+                self.maintenance_ops_request = self.maintenance_ops_request.wrapping_add(1);
                 ops.executing = false;
                 ops.status_message = Some(
                     "The connection ended during maintenance; its outcome is unknown.".to_owned(),
+                );
+            } else if ops.executing {
+                self.maintenance_ops_request = self.maintenance_ops_request.wrapping_add(1);
+                ops.executing = false;
+                ops.status_message = Some(
+                    "The connection ended before maintenance operations got an answer.".to_owned(),
                 );
             }
         }
@@ -5849,8 +5859,8 @@ impl Model {
     /// The user's own work that the server may still be running.
     ///
     /// Leaving the client does not stop it. Reads that the client makes for
-    /// its own screens are not listed, and neither is a file export, which is
-    /// written before the next key is handled.
+    /// its own screens are not listed, and neither is a file, which the quit
+    /// waits for.
     #[must_use]
     pub(crate) fn unfinished_work(&self) -> Option<UnfinishedWork> {
         let route = |requested| {
