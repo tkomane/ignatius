@@ -1024,3 +1024,26 @@ fn discarding_a_pending_journal_on_an_empty_workspace_does_not_recreate_it() {
     );
     assert!(!path.exists());
 }
+
+#[test]
+fn qa_dropped_pending_checkpoint_does_not_leak_sequence_gate() {
+    let temp_dir = tempfile::tempdir().expect("tempdir");
+    let recovery_dir = temp_dir.path().join("recovery");
+    let (mut session, previous) = start_session(&recovery_dir);
+    assert!(previous.is_none());
+
+    let mut buffers = BufferManager::new();
+    buffers.active_buffer_mut().editor.insert('A');
+
+    let pending = session
+        .prepare_checkpoint(&buffers, false)
+        .expect("dirty buffer prepares checkpoint");
+    drop(pending);
+
+    let empty = BufferManager::new();
+    assert!(
+        session.prepare_checkpoint(&empty, false).is_none(),
+        "dropping an unwritten PendingCheckpoint must advance completed_seq via Drop"
+    );
+    assert!(!recovery_dir.join(RECOVERY_FILE_NAME).exists());
+}
