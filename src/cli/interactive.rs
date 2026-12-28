@@ -4967,8 +4967,10 @@ async fn run_until_interrupted<T>(
     tokio::select! {
         biased;
         () = interrupted => {
-            cancel().await;
-            running.await
+            // The statement goes out first. When Ctrl+C was already waiting, the
+            // server would else be asked while it runs nothing, and the statement
+            // would run to its end with nobody listening.
+            tokio::join!(biased; running, cancel()).0
         }
         result = &mut running => result,
     }
