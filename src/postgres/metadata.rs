@@ -1325,7 +1325,7 @@ pub async fn schema_graph(
          EXISTS( \
              SELECT 1 FROM pg_catalog.pg_index idx \
              WHERE idx.indrelid = con.conrelid \
-               AND idx.indisunique \
+               AND idx.indisunique AND idx.indpred IS NULL \
                AND idx.indkey::smallint[] @> con.conkey \
                AND con.conkey @> idx.indkey::smallint[] \
          ) AS is_one_to_one, \

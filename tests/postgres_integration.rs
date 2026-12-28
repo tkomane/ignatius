@@ -3465,6 +3465,37 @@ fn w03_concurrent_column_drop_between_review_and_send_reports_clean_server_error
     );
 }
 
+/// The document said nothing of the constraints past the limit.
+#[test]
+fn a_document_of_more_constraints_than_the_limit_says_that_it_is_incomplete() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = format!("many_checks_{}", std::process::id());
+    let checks = |count: usize| {
+        let one = |n: usize| format!("CONSTRAINT c_{n} CHECK (id > {n})");
+        (0..count).map(one).collect::<Vec<_>>().join(", ")
+    };
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 10, JobId(1)));
+        assert_eq!(done.status, ExecutionStatus::Succeeded, "{:?}", done.error);
+    };
+    run(&format!(
+        "CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (id int, {})",
+        checks(5000)
+    ));
+    let at_limit = fx.block_on(fx.session.schema_documentation(&schema));
+    run(&format!(
+        "ALTER TABLE {schema}.t ADD CONSTRAINT z CHECK (id > 0)"
+    ));
+    let over = fx.block_on(fx.session.schema_documentation(&schema));
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+
+    assert!(!at_limit.expect("5000").truncated);
+    let over = over.expect("5001");
+    assert!(over.truncated);
+    assert_eq!(over.relations[0].constraints.len(), 5000);
+}
+
 fn verify_schema_graph_cardinality(schema: &str) {
     use ignatius::diagram::{Cardinality, DiagramFormat};
 
@@ -3485,8 +3516,10 @@ fn verify_schema_graph_cardinality(schema: &str) {
          CREATE TABLE {schema}.orders (\
              order_id bigint PRIMARY KEY,\
              customer_id integer NOT NULL REFERENCES {schema}.customers(customer_id),\
-             notes text\
-         );"
+             notes text,\
+             is_open boolean NOT NULL DEFAULT true\
+         );\
+         CREATE UNIQUE INDEX one_open_order ON {schema}.orders (customer_id) WHERE is_open;"
     );
     let setup_res = fx.block_on(fx.session.execute(&setup_sql, 100, JobId(9001)));
     assert_eq!(
@@ -3518,6 +3551,7 @@ fn verify_schema_graph_cardinality(schema: &str) {
         .iter()
         .find(|e| e.source_table == "orders" && e.target_table == "customers")
         .expect("orders -> customers edge");
+    // The partial unique index allows many closed orders for one customer.
     assert_eq!(order_edge.cardinality, Cardinality::OneToMany);
 
     let mermaid = graph.render(DiagramFormat::Mermaid);

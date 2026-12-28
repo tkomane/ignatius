@@ -223,8 +223,7 @@ pub fn render_markdown(document: &SchemaDocument) -> String {
         markdown_cell(&document.generated_at)
     ));
     if document.truncated {
-        output
-            .push_str("> This document reached a relation or column bound and is incomplete.\n\n");
+        output.push_str("> This document reached a limit on what is read and is incomplete.\n\n");
     }
 
     output.push_str("## Contents\n\n");

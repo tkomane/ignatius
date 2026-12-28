@@ -138,7 +138,7 @@ fn truncation_is_stated_in_the_document() {
     let mut document = fixture();
     document.truncated = true;
     let text = render_markdown(&document);
-    assert!(text.contains("reached a relation or column bound"));
+    assert!(text.contains("reached a limit on what is read"));
 }
 
 #[test]

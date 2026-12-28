@@ -15,6 +15,10 @@ pub const MAX_RELATIONS: usize = 500;
 /// Largest number of columns documented for one schema.
 pub const MAX_COLUMNS: usize = 5000;
 
+/// Largest number of indexes documented for one schema, and as many each of
+/// constraints, policies and referencing columns.
+const MAX_DETAILS: usize = 5000;
+
 impl Session {
     /// Reads one schema's catalog into a documentation model.
     ///
@@ -161,12 +165,13 @@ impl Session {
                  JOIN pg_class ic ON ic.oid = i.indexrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE n.nspname = $1 AND c.relkind IN ('r','p','m') \
-                 ORDER BY c.relname, ic.relname LIMIT 5000",
+                 ORDER BY c.relname, ic.relname LIMIT 5001",
                 &[&schema],
             )
             .await
             .map_err(|error| from_query_error(&error, 1))?;
-        for row in rows {
+        document.truncated |= rows.len() > MAX_DETAILS;
+        for row in rows.into_iter().take(MAX_DETAILS) {
             let relation: String = row.get(0);
             // NULL when the index was dropped after the statement listed it.
             let Some(definition) = row.get(2) else {
@@ -198,12 +203,13 @@ impl Session {
                  JOIN pg_class c ON c.oid = con.conrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE n.nspname = $1 AND con.contype IN ('p','f','u','c','x') \
-                 ORDER BY c.relname, con.conname LIMIT 5000",
+                 ORDER BY c.relname, con.conname LIMIT 5001",
                 &[&schema],
             )
             .await
             .map_err(|error| from_query_error(&error, 1))?;
-        for row in rows {
+        document.truncated |= rows.len() > MAX_DETAILS;
+        for row in rows.into_iter().take(MAX_DETAILS) {
             let relation: String = row.get(0);
             // NULL when the constraint was dropped after the statement listed it.
             let Some(definition) = row.get(3) else {
@@ -237,12 +243,13 @@ impl Session {
                  JOIN pg_class c ON c.oid = p.polrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE n.nspname = $1 \
-                 ORDER BY c.relname, p.polname LIMIT 5000",
+                 ORDER BY c.relname, p.polname LIMIT 5001",
                 &[&schema],
             )
             .await
             .map_err(|error| from_query_error(&error, 1))?;
-        for row in rows {
+        document.truncated |= rows.len() > MAX_DETAILS;
+        for row in rows.into_iter().take(MAX_DETAILS) {
             let relation: String = row.get(0);
             if let Some(table) = document.relations.iter_mut().find(|r| r.name == relation) {
                 let raw_command: String = row.get(2);
@@ -284,12 +291,13 @@ impl Session {
                  JOIN pg_attribute fa ON fa.attrelid = fc.oid AND fa.attnum = k.fattnum \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE con.contype = 'f' AND n.nspname = $1 \
-                 ORDER BY c.relname, a.attnum LIMIT 5000",
+                 ORDER BY c.relname, a.attnum LIMIT 5001",
                 &[&schema],
             )
             .await
             .map_err(|error| from_query_error(&error, 1))?;
-        for row in rows {
+        document.truncated |= rows.len() > MAX_DETAILS;
+        for row in rows.into_iter().take(MAX_DETAILS) {
             let relation: String = row.get(0);
             let column: String = row.get(1);
             let target_schema: String = row.get(2);
