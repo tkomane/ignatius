@@ -638,12 +638,12 @@ def release(shape: str, theme: str) -> str:
     )
     desc = f"Four acts with three steps each. {acts} The archives are for {' '.join(TARGETS)}."
     if shape == "wide":
-        d = Plate("release-wide", theme, 1200, 876, title, desc)
+        d = Plate("release-wide", theme, 1200, 912, title, desc)
         d.text(62, 104, title, 50, room=800, face=SERIF, weight=500, track=-0.9)
         d.text(64, 146, WORK, 22, room=700, face=SERIF, fill="soft", italic=True, then=(DECIDE, "accent"))
         y = 178
         for act, workflow, steps in ACTS:
-            tall = 200 if act == "Build" else 156
+            tall = 210 if act == "Build" else 166
             d.line(64, y, 1137, y, "divider", 1)
             rail = y + 70
             d.text(64, rail + 4, act, 32, room=200, face=SERIF, weight=500)
