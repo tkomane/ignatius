@@ -90,35 +90,38 @@ fn browse_command_paginates_by_keyset_and_protects_output_files() {
     assert!(!rows1.is_empty(), "orders fixture must yield rows");
     assert_eq!(body1["page_size"], 2);
 
-    // 2. If next_cursor exists, advance with --after using resolved PK values
-    if body1["has_more"] == serde_json::Value::Bool(true)
-        && let Some(vals) = body1["next_cursor"]["pk_values"].as_array()
-    {
-        let cursor_arg: String = vals
-            .iter()
-            .filter_map(|v| v.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
-        if !cursor_arg.is_empty() {
-            let page2 = binary(&root)
-                .args([
-                    "browse",
-                    &uri,
-                    "--table",
-                    "orders",
-                    "--page-size",
-                    "2",
-                    "--after",
-                    &cursor_arg,
-                    "--format",
-                    "table",
-                ])
-                .output()
-                .expect("run browse page 2");
-            assert_eq!(code(&page2), 0, "stderr: {}", stderr(&page2));
-            assert!(stdout(&page2).contains("orders"));
-        }
-    }
+    // 2. The orders fixture has more than one page, so there is a next cursor,
+    // and it leads to rows that the first page did not have.
+    assert_eq!(rows1.len(), 2, "{body1}");
+    assert_eq!(body1["has_more"], true, "{body1}");
+    let cursor_arg = body1["next_cursor"]["pk_values"]
+        .as_array()
+        .expect("the values of the next cursor")
+        .iter()
+        .map(|value| value.as_str().expect("a cursor value is text"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let page2 = binary(&root)
+        .args([
+            "browse",
+            &uri,
+            "--table",
+            "orders",
+            "--page-size",
+            "2",
+            "--after",
+            &cursor_arg,
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run browse page 2");
+    assert_eq!(code(&page2), 0, "stderr: {}", stderr(&page2));
+    let body2: serde_json::Value =
+        serde_json::from_str(&stdout(&page2)).expect("valid browse json");
+    let rows2 = body2["rows"].as_array().expect("rows array");
+    assert!(!rows2.is_empty(), "{body2}");
+    assert!(rows2.iter().all(|row| !rows1.contains(row)), "{body2}");
 
     // 3. Atomic file write + overwrite protection
     let out_path = root.join("browse.json");

@@ -333,11 +333,11 @@ async fn cancelling_an_in_flight_tls_benchmark_drains_cancel_eof_and_recovers() 
         return;
     }
     let ca = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docker/tls/generated/ca.crt");
-    let uri = if raw_uri.contains('?') {
-        raw_uri
-    } else {
-        format!("{raw_uri}?sslmode=verify-full&sslrootcert={}", ca.display())
-    };
+    // Whatever the variable asks for, this test verifies the certificate.
+    let server = raw_uri
+        .split_once('?')
+        .map_or(raw_uri.as_str(), |(server, _)| server);
+    let uri = format!("{server}?sslmode=verify-full&sslrootcert={}", ca.display());
     let target = resolve(
         Some(&uri),
         &ConnectionArgs::default(),
