@@ -13902,7 +13902,7 @@ fn sample_audit_snapshot() -> crate::audit::SecurityAuditSnapshot {
             table: "orders".to_owned(),
             grantee: "analyst".to_owned(),
             privileges: vec!["SELECT".to_owned(), "INSERT".to_owned()],
-            is_grantable: false,
+            grantable: Vec::new(),
         }],
         truncated: false,
     }

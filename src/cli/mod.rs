@@ -2608,6 +2608,17 @@ fn diagram_command(
     };
 
     let rendered = graph.render(format);
+    // The terminal cards say so themselves. The other formats have no place for it.
+    if let Some(total) = graph.truncated_from
+        && !matches!(format, DiagramFormat::Unicode | DiagramFormat::Ascii)
+    {
+        writeln!(
+            err,
+            "Note: the diagram has {} of {total} tables. Name a schema or a table for a complete one.",
+            graph.tables.len()
+        )
+        .map_err(io_diagnostic)?;
+    }
 
     if let Some(ref destination) = args.output {
         let mut export = crate::query::export::Export::create(destination, args.force)?;

@@ -571,7 +571,12 @@ impl ServerActivitySnapshot {
                 json_string(&b.query),
             );
         }
-        out.push_str("  ],\n");
+        let _ = writeln!(
+            out,
+            "  ],\n  \"backends_truncated_from\": {},",
+            self.truncated_from
+                .map_or_else(|| "null".to_owned(), |total| total.to_string())
+        );
         out.push_str("  \"lock_blocker_tree\": [\n");
         for (idx, node) in tree.iter().enumerate() {
             let comma = if idx + 1 == tree.len() { "" } else { "," };

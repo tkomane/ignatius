@@ -1618,7 +1618,8 @@ pub async fn security_audit(
          g.table_name::text AS table_name, \
          g.grantee::text AS grantee, \
          ARRAY_AGG(DISTINCT g.privilege_type::text ORDER BY g.privilege_type::text) AS privileges, \
-         BOOL_OR(g.is_grantable = 'YES') AS is_grantable \
+         COALESCE(ARRAY_AGG(DISTINCT g.privilege_type::text ORDER BY g.privilege_type::text) \
+             FILTER (WHERE g.is_grantable = 'YES'), ARRAY[]::text[]) AS grantable \
          FROM information_schema.role_table_grants g \
          WHERE g.table_schema !~ '^pg_' AND g.table_schema <> 'information_schema' \
            AND ($1::text IS NULL OR lower(g.table_schema::text) = lower($1::text)) \
@@ -1701,7 +1702,7 @@ pub async fn security_audit(
             table: row.get("table_name"),
             grantee: row.get("grantee"),
             privileges: row.get("privileges"),
-            is_grantable: row.get("is_grantable"),
+            grantable: row.get("grantable"),
         });
     }
 

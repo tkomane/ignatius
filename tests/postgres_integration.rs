@@ -13,6 +13,7 @@
 #![allow(clippy::print_stderr)]
 
 use ignatius::app::grid::ResultGridState;
+use ignatius::audit::SecurityAuditSnapshot;
 use ignatius::config::Config;
 use ignatius::connection::{ConnectionArgs, EnvSnapshot, SslMode, resolve};
 use ignatius::postgres::session::StatementCancellation;
@@ -3783,6 +3784,57 @@ fn security_audit_captures_roles_rls_policies_and_privilege_grants() {
         "grant contains INSERT: {:?}",
         grant.privileges
     );
+}
+
+#[test]
+fn the_reviewed_audit_scripts_run_and_change_nothing_when_they_are_not_edited() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    let schema = "audit_scripts";
+    let role = "audit_scripts_reader";
+    let run = |sql: &str| {
+        let done = fx.block_on(fx.session.execute(sql, 100, JobId(9303)));
+        assert_eq!(
+            done.status,
+            ExecutionStatus::Succeeded,
+            "{sql}\n{:?}",
+            done.error
+        );
+    };
+    let clean = format!("DROP SCHEMA IF EXISTS {schema} CASCADE; DROP ROLE IF EXISTS {role};");
+    run(&clean);
+    run(&format!(
+        "CREATE ROLE {role};
+         CREATE SCHEMA {schema};
+         CREATE TABLE {schema}.notes (id int PRIMARY KEY, tenant int);
+         ALTER TABLE {schema}.notes ENABLE ROW LEVEL SECURITY;
+         CREATE POLICY own ON {schema}.notes AS RESTRICTIVE FOR UPDATE TO {role}
+             USING (tenant = 1) WITH CHECK (tenant = 2);
+         CREATE POLICY adds ON {schema}.notes FOR INSERT WITH CHECK (tenant = 3);
+         GRANT SELECT, INSERT ON {schema}.notes TO {role};
+         GRANT UPDATE ON {schema}.notes TO {role} WITH GRANT OPTION;"
+    ));
+    let audit = || {
+        fx.block_on(fx.session.security_audit(Some(schema)))
+            .expect("an audit")
+    };
+    let before = audit();
+    let grant = before
+        .grants
+        .iter()
+        .find(|grant| grant.grantee == role)
+        .expect("the grant");
+    assert_eq!(grant.privileges, ["INSERT", "SELECT", "UPDATE"]);
+    assert_eq!(grant.grantable, ["UPDATE"]);
+
+    run(&SecurityAuditSnapshot::reviewed_rls_remediation_sql(
+        &before.tables[0],
+    ));
+    run(&SecurityAuditSnapshot::reviewed_grant_sql(grant));
+    let after = audit();
+    run(&clean);
+    assert_eq!(after.tables, before.tables);
+    assert_eq!(after.grants, before.grants);
 }
 
 #[test]

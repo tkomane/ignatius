@@ -181,11 +181,17 @@ pub struct TableGrantEntry {
     pub grantee: String,
     /// Sorted list of granted privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, etc.).
     pub privileges: Vec<String>,
-    /// Whether any privilege was granted `WITH GRANT OPTION`.
-    pub is_grantable: bool,
+    /// Those of `privileges` that were granted `WITH GRANT OPTION`, sorted.
+    pub grantable: Vec<String>,
 }
 
 impl TableGrantEntry {
+    /// Whether any privilege was granted `WITH GRANT OPTION`.
+    #[must_use]
+    pub fn is_grantable(&self) -> bool {
+        !self.grantable.is_empty()
+    }
+
     /// Qualified `schema.table` name.
     #[must_use]
     pub fn qualified_name(&self) -> String {
@@ -268,7 +274,9 @@ impl SecurityAuditSnapshot {
             let policy_ident = quote_identifier(&format!("{}_isolation_policy", table.table));
             let _ = writeln!(
                 out,
-                "\nCREATE POLICY {policy_ident} ON {fq}\n  \
+                "\n-- Starter policy: it lets every role read and change every row that its\n\
+                 -- grants allow. Replace both `true` with your own rule before you run it.\n\
+                 CREATE POLICY {policy_ident} ON {fq}\n  \
                  AS PERMISSIVE\n  \
                  FOR ALL\n  \
                  TO PUBLIC\n  \
@@ -300,15 +308,15 @@ impl SecurityAuditSnapshot {
                     .with_check_expr
                     .as_deref()
                     .map_or(String::new(), |c| format!("\n  WITH CHECK ({c})"));
+                // The policy exists, so CREATE POLICY would fail. ALTER POLICY
+                // changes its roles and expressions, and nothing else.
                 let _ = writeln!(
                     out,
-                    "\n-- Existing policy: {}\n\
-                     CREATE POLICY {pol_ident} ON {fq}\n  \
-                     AS {mode}\n  \
-                     FOR {}\n  \
+                    "\n-- Existing policy: {} (AS {mode} FOR {}, which only a new policy can change)\n\
+                     ALTER POLICY {pol_ident} ON {fq}\n  \
                      TO {roles}{using_clause}{check_clause};",
                     sanitize_for_display(&p.policy_name),
-                    p.command
+                    sanitize_for_display(&p.command)
                 );
             }
         }
@@ -368,24 +376,36 @@ impl SecurityAuditSnapshot {
             quote_identifier(&grant.schema),
             quote_identifier(&grant.table)
         );
-        let grantee = if grant.grantee.eq_ignore_ascii_case("PUBLIC") {
+        let grantee = if grant.grantee == "PUBLIC" {
             "PUBLIC".to_owned()
         } else {
             quote_identifier(&grant.grantee)
         };
-        let privs = if grant.privileges.is_empty() {
-            "SELECT".to_owned()
-        } else {
-            grant.privileges.join(", ")
-        };
-        let grant_opt = if grant.is_grantable {
-            " WITH GRANT OPTION"
-        } else {
-            ""
-        };
+        let privs = grant.privileges.join(", ");
+        let plain: Vec<&str> = grant
+            .privileges
+            .iter()
+            .filter(|privilege| !grant.grantable.contains(privilege))
+            .map(String::as_str)
+            .collect();
+        let mut grants = String::new();
+        if !plain.is_empty() {
+            let _ = writeln!(
+                grants,
+                "GRANT {} ON TABLE {fq} TO {grantee};",
+                plain.join(", ")
+            );
+        }
+        if grant.is_grantable() {
+            let _ = writeln!(
+                grants,
+                "GRANT {} ON TABLE {fq} TO {grantee} WITH GRANT OPTION;",
+                grant.grantable.join(", ")
+            );
+        }
         format!(
             "-- Reviewed Privilege Grant Script for {}.{}\n\
-             GRANT {privs} ON TABLE {fq} TO {grantee}{grant_opt};\n\
+             {grants}\
              -- To revoke instead:\n\
              -- REVOKE {privs} ON TABLE {} FROM {};\n",
             sanitize_for_display(&grant.schema),
@@ -520,14 +540,24 @@ impl SecurityAuditSnapshot {
                 let _ = writeln!(out, "(no explicit table privilege grants found)");
             }
             for g in &self.grants {
-                let opt = if g.is_grantable { "YES" } else { "NO" };
+                let opt = if !g.is_grantable() {
+                    "NO"
+                } else if g.grantable == g.privileges {
+                    "YES"
+                } else {
+                    "SOME"
+                };
+                let mut privileges = g.privileges.join(", ");
+                if opt == "SOME" {
+                    let _ = write!(privileges, " (may grant {})", g.grantable.join(", "));
+                }
                 let _ = writeln!(
                     out,
                     "{:<28} {:<20} {:<12} {}",
                     truncate_cell(&g.qualified_name(), 28),
                     truncate_cell(&g.grantee, 20),
                     opt,
-                    g.privileges.join(", ")
+                    privileges
                 );
             }
         }
@@ -620,23 +650,25 @@ impl SecurityAuditSnapshot {
             } else {
                 ","
             };
-            let privs = g
-                .privileges
-                .iter()
-                .map(|p| json_string(p))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let list = |privileges: &[String]| {
+                privileges
+                    .iter()
+                    .map(|p| json_string(p))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             let _ = writeln!(
                 out,
-                "    {{\"schema\": {}, \"table\": {}, \"grantee\": {}, \"is_grantable\": {}, \"privileges\": [{}]}}{comma}",
+                "    {{\"schema\": {}, \"table\": {}, \"grantee\": {}, \"is_grantable\": {}, \"privileges\": [{}], \"grantable_privileges\": [{}]}}{comma}",
                 json_string(&g.schema),
                 json_string(&g.table),
                 json_string(&g.grantee),
-                g.is_grantable,
-                privs
+                g.is_grantable(),
+                list(&g.privileges),
+                list(&g.grantable)
             );
         }
-        out.push_str("  ]\n}\n");
+        let _ = writeln!(out, "  ],\n  \"truncated\": {}\n}}", self.truncated);
         out
     }
 }

@@ -248,7 +248,7 @@ Inside the overlay:
 - `Up` / `Down` navigates and selects active roles, tables, or privilege grants.
 - `s` or `1` / `2` / `3` switches between `Roles & Memberships` (`1`), `Row-Level Security (RLS)` (`2`), and `Table Privilege Grants` (`3`).
 - `r` explicitly refreshes the live security audit snapshot without closing the overlay.
-- `e` or `Enter` loads reviewed remediation / role / grant SQL (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `CREATE POLICY`, `ALTER ROLE`, `GRANT` / `REVOKE`) into the SQL editor buffer as an undoable edit (`Ctrl+Z`), with zero hidden writes.
+- `e` or `Enter` loads reviewed remediation / role / grant SQL (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, `CREATE POLICY` for a table without a policy, `ALTER POLICY` for each one that exists, `ALTER ROLE`, `GRANT` / `REVOKE`) into the SQL editor buffer as an undoable edit (`Ctrl+Z`), with zero hidden writes. The `CREATE POLICY` is a starting point: it restricts nothing until you replace its two `true`.
 - `Esc` closes the overlay without side effects.
 The printable `t` remains ordinary editor input outside the chord and overlay.
 The `ignatius audit` CLI command provides non-interactive parity.
