@@ -1437,6 +1437,10 @@ modifiers followed by one key: a single character, `f1` to `f24`, or one of
 
 The bindable action names are the authority in `src/ui/keymap.rs`:
 `run-buffer`, `run-statement`, `refresh-result`, `cancel`, `quit`, `toggle-help`,
+`shift+` alone works with a letter and with the named keys. A terminal sends
+`Shift+1` as the character it types, which depends on the keyboard, so `shift+1` is
+refused: bind that character instead. A bound capital letter no longer types itself.
+
 `focus-next`, `format-buffer`, `switch-theme`, `tune-preferences`,
 `toggle-error-detail`, `dismiss`, `toggle-sidebar`, `open-palette`,
 `open-result-grid`, `narrow-column`, `widen-column`,

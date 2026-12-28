@@ -32,6 +32,7 @@ source can generate user-facing notes.
 - Fixed: `ignatius runbook` refuses a file with more than 200 SQL cells. It ran the first 200, left out the rest without a word and exited `0`.
 - Fixed: `ignatius seed` gives a foreign key values of the column it references. It always took them from the primary key, so a key to another unique column failed.
 - Fixed: `sync` and `seed` place a table after its parents also when a parent is part of a foreign-key cycle. It could come first, and the copy or insert then failed.
+- Fixed: A key bound with `shift+` and a letter, `shift+tab` or `alt+shift+` and a letter now works. Such a line in the configuration was accepted and did nothing. `shift+1` and the like are refused, because a terminal sends the character instead.
 - Fixed: Quitting the workbench while a statement, import, benchmark or other work of yours runs no longer leaves without a word. The first quit says what still runs, that `Ctrl+C` cancels it, and that the server may still finish it. The second quit leaves at once.
 - Fixed: The status bar, the command palette and help show `Ctrl+K q` first for formatting. They led with `Ctrl+Shift+F`, which GNOME Terminal, Xfce Terminal and Konsole keep for their own search and others send as `Ctrl+F`. It still works where the terminal sends it. Help says the same of `Ctrl+Shift+D`, which duplicates a line.
 - Fixed: `Ctrl+/` toggles the line comment in terminals without the Kitty keyboard protocol too. They send it as another byte, and it did nothing.
