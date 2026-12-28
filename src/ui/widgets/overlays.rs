@@ -3608,13 +3608,16 @@ fn routine_notice_lines(
     let theme = &presentation.theme;
     let shown = |text: &str, before: usize| {
         let room = width.saturating_sub(before);
-        // Escaping all of a long text on every frame is slow.
-        let start: String = text.chars().take(room + 1).collect();
-        truncate_to_width(
-            &sanitize_for_display(&start),
-            room,
-            !presentation.glyphs.is_ascii(),
-        )
+        let unicode = !presentation.glyphs.is_ascii();
+        // Escaping all of a long text on every frame is slow. An accent can be a
+        // character without a width, so what is taken can fit and still be cut.
+        let mut rest = text.chars();
+        let start: String = rest.by_ref().take(room * 4 + 1).collect();
+        let mut start = sanitize_for_display(&start);
+        if rest.next().is_some() {
+            start.push_str(if unicode { "\u{2026}" } else { "..." });
+        }
+        truncate_to_width(&start, room, unicode)
     };
     let message = shown(&notice.message, display_width(&label));
     let mut lines = vec![Line::from(vec![
@@ -4154,7 +4157,7 @@ pub(crate) fn render_routine_runner(
                     let label = format!("  [{}{place}] ", sanitize_for_display(&notice.severity));
                     lines.extend(routine_notice_lines(notice, label, width, presentation));
                 }
-                // What does not fit is counted, so nothing is cut unseen.
+                // What does not fit is counted, where the screen has a row for it.
                 if let Some(cut @ 1..) = lines.len().checked_sub(visible_rows) {
                     lines.truncate(outcome_ends.max(visible_rows.saturating_sub(1)));
                     lines.push(Line::from(Span::styled(

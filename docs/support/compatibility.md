@@ -1502,10 +1502,12 @@ that the plan reports none.
 After the driver connects, each query, export or plan observation window admits
 at most 256 server notices and 1 MiB of retained UTF-8 severity/message/SQLSTATE
 fields. Details, hints and contexts have 1 MiB of their own, so that they cannot push
-out a message. A message, detail or hint over 64 KiB is shortened, and one that no
-longer fits is left out. The notice then counts once as shortened. A context is cut
-at 1 KiB, innermost call first, and says so itself.
-`run-routine`, `profile-routine` and `maintain` give the same counts on stderr. Successful statement
+out a message. A message, detail or hint over 64 KiB is shortened, and a detail or
+hint that no longer fits is left out. The notice then counts once as shortened. A
+context is cut at 1 KiB, innermost call first, and then ends in `[notice truncated]`.
+One that no longer fits is `null`. Neither is counted.
+`run-routine`, `profile-routine` and `maintain` give the same counts on stderr. When a routine
+fails, the notices that came before the error are there too. Successful statement
 drains do not replenish the whole-operation allowance; idle/metadata storage is
 separately bounded and pending idle entries are charged to the next operation.
 Later messages are counted as omitted rather than causing SQL replay, rollback,

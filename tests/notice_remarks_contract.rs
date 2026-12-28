@@ -9,12 +9,20 @@ use std::process::{Command, Stdio};
 const RAISE: &str = r"RAISE NOTICE 'the message' USING DETAIL = E'first \x1b[31mline\nsecond line', HINT = 'the hint';";
 
 struct Said {
+    success: bool,
     out: String,
     err: String,
 }
 
-/// Runs the client against the test server, or returns `None` without one.
+/// Like [`run`], for a command that has to succeed.
 fn ignatius(args: &[&str], input: &str) -> Option<Said> {
+    let said = run(args, input)?;
+    assert!(said.success, "{}{}", said.out, said.err);
+    Some(said)
+}
+
+/// Runs the client against the test server, or returns `None` without one.
+fn run(args: &[&str], input: &str) -> Option<Said> {
     let uri = std::env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
     if uri.is_empty() {
         eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
@@ -43,12 +51,11 @@ fn ignatius(args: &[&str], input: &str) -> Option<Said> {
     stdin.write_all(input.as_bytes()).expect("takes the input");
     drop(stdin);
     let output = child.wait_with_output().expect("ends");
-    let said = Said {
+    Some(Said {
+        success: output.status.success(),
         out: String::from_utf8(output.stdout).expect("UTF-8"),
         err: String::from_utf8(output.stderr).expect("UTF-8"),
-    };
-    assert!(output.status.success(), "{}{}", said.out, said.err);
-    Some(said)
+    })
 }
 
 fn sql(sql: &str) -> Option<Said> {
@@ -147,4 +154,24 @@ fn a_deep_call_stack_loses_no_notice_and_a_flood_is_counted() {
         assert!(said.err.contains(counted), "{command}: {}", said.err);
     }
     sql("DROP SCHEMA notice_remarks_deep CASCADE");
+}
+
+#[test]
+fn a_failed_call_shows_the_notices_that_came_before_the_error() {
+    let made = sql("DROP SCHEMA IF EXISTS notice_remarks_failed CASCADE; \
+         CREATE SCHEMA notice_remarks_failed; \
+         CREATE FUNCTION notice_remarks_failed.f(n int DEFAULT 300) RETURNS void \
+         LANGUAGE plpgsql AS $$ BEGIN FOR i IN 1..n LOOP RAISE NOTICE 'number %', i; END LOOP; \
+         RAISE EXCEPTION 'failed'; END $$;");
+    if made.is_none() {
+        return;
+    }
+    for command in ["run-routine", "profile-routine"] {
+        let said = run(&[command, "URI", "notice_remarks_failed.f"], "").expect("a server");
+        assert_eq!(said.err.matches("NOTICE: number ").count(), 256);
+        let counted = "Client omitted 44 observed server notices";
+        assert!(said.err.contains(counted), "{command}: {}", said.err);
+        assert!((said.out + &said.err).contains("failed"), "{command}");
+    }
+    sql("DROP SCHEMA notice_remarks_failed CASCADE");
 }

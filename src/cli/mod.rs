@@ -5138,13 +5138,20 @@ fn run_routine_command(
         },
     };
     let cancellation = crate::postgres::session::StatementCancellation::new();
-    let result = rt.block_on(cancel_on_ctrl_c(
+    let called = rt.block_on(cancel_on_ctrl_c(
         err,
         &cancellation,
         "the server",
         session.call_routine(&call, &cancellation),
-    ))?;
-    write_missing_notices(err, &session)?;
+    ));
+    let result = match called {
+        Ok(result) => result,
+        Err(failed) => {
+            // The error is the outcome, whether or not this can be written.
+            let _ = write_missing_notices(err, &session);
+            return Err(failed);
+        }
+    };
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_result_table(&result),
@@ -5158,6 +5165,7 @@ fn run_routine_command(
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;
     }
+    write_missing_notices(err, &session)?;
 
     if presentation.verbose {
         writeln!(
@@ -5241,7 +5249,6 @@ fn profile_routine_command(
 
     let routine = rt.block_on(session.find_routine(&readings))?;
     let report = rt.block_on(session.profile_routine(&routine))?;
-    write_missing_notices(err, &session)?;
 
     let rendered = match args.format {
         CliRoutineFormat::Table => crate::routine::render_routine_profile_table(&report),
@@ -5254,6 +5261,7 @@ fn profile_routine_command(
     } else {
         write!(out, "{rendered}").map_err(io_diagnostic)?;
     }
+    write_missing_notices(err, &session)?;
 
     if presentation.verbose {
         let sample = match (&report.sample_call_skipped, report.elapsed_ms) {
@@ -5704,13 +5712,17 @@ async fn maintain_until_answered(
     Ok(result)
 }
 
-/// Says how many notices of the call that just ended its result does not hold.
+/// Shows the notices of the call that just ended which its result does not hold,
+/// as after an error, and says how many the client did not keep.
 fn write_missing_notices(
     err: &mut impl Write,
     session: &crate::postgres::Session,
 ) -> Result<(), Diagnostic> {
     match session.take_connection_notice_report() {
-        Some(report) => write_notice_counts(err, report.counts).map_err(io_diagnostic),
+        Some(report) => {
+            write_server_notices(err, &report.unattributed).map_err(io_diagnostic)?;
+            write_notice_counts(err, report.counts).map_err(io_diagnostic)
+        }
         None => Ok(()),
     }
 }
