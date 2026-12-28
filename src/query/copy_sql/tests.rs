@@ -1851,3 +1851,73 @@ fn yaml_and_toml_refuse_two_columns_of_one_name() {
         assert_eq!(result, Err(REPEATED_KEY_COLUMN));
     }
 }
+
+#[test]
+fn qa_ascii_and_psql_tables_align_multiline_controls_null_and_empty_with_wide_headers() {
+    use crate::query::value::display_width;
+
+    let cols = vec![
+        "日本語".to_owned(),
+        "e\u{0301}tag".to_owned(),
+        "state".to_owned(),
+    ];
+    let r1 = vec![
+        Cell::Text("line1\nline2\t🚀".to_owned()),
+        Cell::Text("\x1b[31mred\x1b[0m".to_owned()),
+        Cell::Null,
+    ];
+    let r2 = vec![
+        Cell::Text("".to_owned()),
+        Cell::Text("NULL".to_owned()),
+        Cell::Text("ok".to_owned()),
+    ];
+    let rows = vec![r1.as_slice(), r2.as_slice()];
+
+    let pipe_cols = |line: &str| -> Vec<usize> {
+        line.char_indices()
+            .filter(|&(_, ch)| ch == '|')
+            .map(|(i, _)| display_width(&line[..i]))
+            .collect()
+    };
+
+    let (ascii_tbl, included, truncated) = build_table_ascii(&cols, &rows, 10).unwrap();
+    assert_eq!((included, truncated), (2, false));
+    assert!(!ascii_tbl.contains('\x1b'));
+    let ascii_lines: Vec<&str> = ascii_tbl.lines().collect();
+    let expected_ascii_w = display_width(ascii_lines[0]);
+    for line in &ascii_lines {
+        assert_eq!(display_width(line), expected_ascii_w, "{ascii_tbl}");
+    }
+    let header_pipes = pipe_cols(ascii_lines[1]);
+    assert_eq!(header_pipes, pipe_cols(ascii_lines[3]), "{ascii_tbl}");
+    assert_eq!(header_pipes, pipe_cols(ascii_lines[4]), "{ascii_tbl}");
+
+    // Row ASCII formatter preserves alignment with escaped controls, multiline, and NULL.
+    let row_ascii = build_row_ascii(&cols, &r1).unwrap();
+    assert!(!row_ascii.contains('\x1b'));
+    let row_lines: Vec<&str> = row_ascii.lines().collect();
+    let row_w = display_width(row_lines[0]);
+    for line in &row_lines {
+        assert_eq!(display_width(line), row_w, "{row_ascii}");
+    }
+    assert_eq!(
+        pipe_cols(row_lines[1]),
+        pipe_cols(row_lines[3]),
+        "{row_ascii}"
+    );
+
+    // psql expanded keeps `|` aligned across wide headers and escaped values.
+    let (psql_exp, _, _) = build_table_psql_expanded(&cols, &rows, 10).unwrap();
+    assert!(!psql_exp.contains('\x1b'));
+    let exp_pipe_cols: Vec<usize> = psql_exp
+        .lines()
+        .filter(|l| l.contains(" | "))
+        .map(|l| display_width(&l[..l.find(" | ").unwrap()]))
+        .collect();
+    assert_eq!(exp_pipe_cols.len(), 6);
+    assert!(
+        exp_pipe_cols.iter().all(|&c| c == exp_pipe_cols[0]),
+        "{psql_exp}"
+    );
+    assert!(psql_exp.contains("NULL"));
+}

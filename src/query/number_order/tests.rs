@@ -67,3 +67,53 @@ fn an_extreme_exponent_is_compared_and_does_not_overflow() {
     assert!(NumberKey::parse("1e9223372036854775807") > NumberKey::parse("1"));
     assert!(NumberKey::parse("1e-9223372036854775807") < NumberKey::parse("1"));
 }
+
+#[test]
+fn qa_decimal_key_eq_matches_ord_across_scale_boundaries_and_zeros() {
+    let samples = [
+        "0",
+        "-0",
+        "-0.000",
+        "0e-9223372036854775807",
+        "0e9223372036854775807",
+        "10e9223372036854775807",
+        "100e9223372036854775806",
+        "1e-9223372036854775807",
+        "10e-9223372036854775808",
+        "100.00",
+        "1e2",
+        "000100.0000",
+        "-100.00",
+        "-1e2",
+    ];
+    let parsed: Vec<(&str, Option<NumberKey>)> =
+        samples.iter().map(|s| (*s, NumberKey::parse(s))).collect();
+    for (ls, l) in &parsed {
+        for (rs, r) in &parsed {
+            if let (Some(lk), Some(rk)) = (l, r) {
+                assert_eq!(
+                    lk == rk,
+                    lk.cmp(rk) == Ordering::Equal,
+                    "eq/ord mismatch for {ls} vs {rs}"
+                );
+                assert_eq!(
+                    lk.cmp(rk),
+                    rk.cmp(lk).reverse(),
+                    "antisymmetry failed for {ls} vs {rs}"
+                );
+            }
+        }
+    }
+    // Check explicit equivalence for zero spellings and extreme scale edge.
+    // `10e-9223372036854775808` overflows i64 exponent parsing (returns None),
+    // while `1e-9223372036854775807` stays valid and equals `0.1e-9223372036854775806`.
+    assert_eq!(
+        NumberKey::parse("0e9223372036854775807"),
+        NumberKey::parse("-0.000")
+    );
+    assert_eq!(
+        NumberKey::parse("1e-9223372036854775807"),
+        NumberKey::parse("0.1e-9223372036854775806")
+    );
+    assert!(NumberKey::parse("10e-9223372036854775808").is_none());
+}
