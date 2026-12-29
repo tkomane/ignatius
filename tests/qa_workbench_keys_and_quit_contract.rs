@@ -13,6 +13,7 @@ use ignatius::connection::Environment;
 use ignatius::history::{Entry, Outcome, Recorded};
 use ignatius::postgres::session::SessionInfo;
 use ignatius::postgres::tls::TlsState;
+use ignatius::query::result::{Execution, ExecutionStatus, NoticeReport, TransactionState};
 use ignatius::ui::keymap::CHORDS;
 use ignatius::ui::layout::render_to_string;
 use ignatius::ui::{GlyphTier, Glyphs, Keymap, Presentation, Theme};
@@ -222,6 +223,80 @@ fn what_ran_as_a_whole_or_in_parts_is_no_draft() {
             kept(&mut model, sql);
         }
         assert!(!asks_once(&mut model), "{text:?}");
+    }
+}
+
+/// A history file that cannot be written keeps nothing, so what ran is a draft again
+/// once that is known. While the answer is on its way, the quit waits for the file.
+#[test]
+fn sql_that_the_history_file_did_not_take_is_a_draft() {
+    let mut model = typed("SELECT 1;");
+    let effects = press(&mut model, Action::RunBuffer);
+    let [Effect::Execute { job, .. }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    let done = Execution {
+        notice_report: NoticeReport::default(),
+        job: *job,
+        statements: Vec::new(),
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::ZERO,
+        error: None,
+        transaction: TransactionState::Autocommit,
+    };
+    let effects = update(&mut model, Message::ExecutionFinished(Box::new(done)));
+    assert!(
+        matches!(effects[..], [Effect::RecordHistory { .. }]),
+        "{effects:?}"
+    );
+    assert!(!asks_once(&mut model.clone()), "it is on its way");
+    update(
+        &mut model,
+        Message::HistoryRecorded {
+            entry: Box::new(None),
+            recorded: Recorded::Failed,
+        },
+    );
+    assert!(screen(&model).contains("[not in history]"));
+    assert!(asks_once(&mut model));
+}
+
+/// With work that runs and a draft at once, in every size down to 40x8, light, dark
+/// and without colour: how to leave and how to stay are there, and the words can be
+/// told from what is behind them.
+#[test]
+fn the_question_about_work_and_a_draft_is_whole_in_small_terminals() {
+    for (theme, colour) in [
+        (ThemeChoice::Dark, true),
+        (ThemeChoice::Light, true),
+        (ThemeChoice::Light, false),
+    ] {
+        for tier in [GlyphTier::Unicode, GlyphTier::Ascii] {
+            for (width, height) in [(40, 8), (40, 12), (60, 10), (80, 24), (120, 40)] {
+                for runs in [false, true] {
+                    let mut model = typed("SELECT 1;");
+                    model.presentation =
+                        Presentation::new(Theme::new(theme, colour), Glyphs::new(tier), true);
+                    model.size = (width, height);
+                    if runs {
+                        press(&mut model, Action::RunBuffer);
+                    }
+                    assert!(press(&mut model, Action::Quit).is_empty());
+                    let place = format!("{theme:?} {colour} {width}x{height} runs {runs}");
+                    let shown = screen(&model);
+                    let words = shown
+                        .replace(['|', '\u{2502}', '\u{2503}', '+'], " ")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    for needed in ["not saved.", "quit again", "Ctrl Q.", "Esc to stay"] {
+                        assert!(words.contains(needed), "{needed:?}, {place}\n{shown}");
+                    }
+                    assert_eq!(words.contains("still running."), runs, "{place}\n{shown}");
+                    assert_eq!(press(&mut model, Action::Quit), [Effect::Quit], "{place}");
+                }
+            }
+        }
     }
 }
 
