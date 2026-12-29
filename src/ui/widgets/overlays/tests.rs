@@ -4413,3 +4413,97 @@ fn qa_keycap_rows_and_activity_selection_survive_narrow_ascii_and_no_color() {
     assert!(line.contains(" | "), "{line:?}");
     assert!(!line.contains('\u{00b7}'), "{line:?}");
 }
+
+fn sample_definition() -> crate::app::model::Definition {
+    crate::app::model::Definition {
+        pending: None,
+        heading: "table \"public\".\"orders\"".to_owned(),
+        definition: Some(crate::postgres::metadata::Definition {
+            kind: ObjectKind::Table,
+            schema: "public".into(),
+            name: "orders".into(),
+            source: crate::postgres::metadata::DefinitionSource::Assembled,
+            text: "CREATE TABLE \"public\".\"orders\" (\n    \"id\" bigint NOT NULL\n);".to_owned(),
+            drop_statement: "DROP TABLE IF EXISTS \"public\".\"orders\";".to_owned(),
+        }),
+        error: None,
+        scroll: 0,
+        include_drop: false,
+    }
+}
+
+#[test]
+fn render_definition_uses_clean_title_keycap_footer_and_exact_shadow_rect() {
+    let area = Rect::new(0, 0, 100, 28);
+    let unicode = presentation(ColorDepth::TrueColor);
+    let expected_box = crate::ui::layout::definition_box(area, &unicode);
+    let mut buf = Buffer::empty(area);
+    let returned = super::render_definition(&sample_definition(), &unicode, area, &mut buf);
+    assert_eq!(returned, Some(expected_box));
+
+    let screen = buffer_to_string(&buf);
+    let top_row = screen
+        .lines()
+        .nth(usize::from(expected_box.y))
+        .expect("top border row");
+    assert!(top_row.contains("Definition"), "{top_row:?}");
+    assert!(!top_row.contains("[e/Enter]"), "{top_row:?}");
+    assert!(!top_row.contains("[d]"), "{top_row:?}");
+    assert!(!top_row.contains("arrows scroll"), "{top_row:?}");
+    assert!(!top_row.contains("Esc closes"), "{top_row:?}");
+
+    let footer_row = screen
+        .lines()
+        .nth(usize::from(expected_box.bottom().saturating_sub(2)))
+        .expect("footer row");
+    assert!(
+        footer_row.contains("e/Enter Load in Editor"),
+        "{footer_row:?}"
+    );
+    assert!(footer_row.contains("d Toggle DROP"), "{footer_row:?}");
+    assert!(
+        footer_row.contains("\u{2191}/\u{2193} Scroll"),
+        "{footer_row:?}"
+    );
+    assert!(footer_row.contains("Esc Close"), "{footer_row:?}");
+    assert!(!footer_row.contains("[e/Enter]"), "{footer_row:?}");
+    assert!(!footer_row.contains("j/k"), "{footer_row:?}");
+
+    // ASCII fallback uses Up/Down and ` | ` separators without middle dot.
+    let ascii = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false).with_depth(ColorDepth::None),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let ascii_box = crate::ui::layout::definition_box(area, &ascii);
+    let mut ascii_buf = Buffer::empty(area);
+    assert_eq!(
+        super::render_definition(&sample_definition(), &ascii, area, &mut ascii_buf),
+        Some(ascii_box)
+    );
+    let ascii_screen = buffer_to_string(&ascii_buf);
+    let ascii_footer = ascii_screen
+        .lines()
+        .nth(usize::from(ascii_box.bottom().saturating_sub(2)))
+        .expect("ascii footer row");
+    assert!(
+        ascii_footer.contains("e/Enter Load in Editor"),
+        "{ascii_footer:?}"
+    );
+    assert!(ascii_footer.contains("d Toggle DROP"), "{ascii_footer:?}");
+    assert!(ascii_footer.contains("Up/Down Scroll"), "{ascii_footer:?}");
+    assert!(ascii_footer.contains("Esc Close"), "{ascii_footer:?}");
+    assert!(ascii_footer.contains(" | "), "{ascii_footer:?}");
+    assert!(!ascii_footer.contains('\u{00b7}'), "{ascii_footer:?}");
+}
+
+#[test]
+fn render_definition_tiny_height_renders_body_without_panicking() {
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 5);
+    let mut buf = Buffer::empty(area);
+    let returned = super::render_definition(&sample_definition(), &pres, area, &mut buf);
+    assert!(returned.is_some());
+    let screen = buffer_to_string(&buf);
+    assert!(screen.contains("orders"), "{screen}");
+}

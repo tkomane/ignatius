@@ -354,7 +354,7 @@ fn density_inspector_definition_and_palette_viewports_follow_the_same_boxes() {
             definition_viewport(size, &p),
             (
                 usize::from(definition.width.saturating_sub(4)),
-                usize::from(definition.height.saturating_sub(5))
+                usize::from(definition.height.saturating_sub(6))
             )
         );
         let mut model = density_overlay_models()
@@ -1784,7 +1784,7 @@ fn a_definition_is_shown_as_sql_with_where_it_came_from() {
             || text.contains("Assembled from the catalogue"),
         "where the text came from must be stated: {text}"
     );
-    assert!(text.contains("Esc closes"), "{text}");
+    assert!(text.contains("Esc Close"), "{text}");
 
     // It is coloured the way the editor colours SQL, from the same lexer.
     let area = Rect::new(0, 0, 120, 34);

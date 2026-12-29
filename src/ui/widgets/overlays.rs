@@ -1571,6 +1571,40 @@ pub(crate) fn render_definition(
     let (_, height) = definition_viewport((area.width, area.height), presentation);
     ratatui::widgets::Clear.render(box_area, buf);
 
+    let block = overlay_block(
+        format!(" {}Definition ", presentation.icon(Icon::Schema)),
+        presentation,
+    );
+    let inner = block.inner(box_area);
+    block.render(box_area, buf);
+
+    let inset = u16::from(inner.width > 1);
+    let keys = keycap_rows(
+        &[
+            ("e/Enter", "Load in Editor"),
+            ("d", "Toggle DROP"),
+            (arrow_keys(presentation), "Scroll"),
+            ("Esc", "Close"),
+        ],
+        inner.width.saturating_sub(inset),
+        presentation,
+    );
+    // Keep at least one body row; on a single inner row skip the footer so the
+    // definition heading still renders without panicking.
+    let keys_height = if inner.height <= 1 {
+        0
+    } else {
+        hint_rows_height(&keys, inner.height, 1)
+    };
+    let body_height = inner.height.saturating_sub(keys_height);
+    let body_area = Rect::new(inner.x, inner.y, inner.width, body_height);
+    let footer_area = Rect::new(
+        inner.x.saturating_add(inset),
+        body_area.bottom(),
+        inner.width.saturating_sub(inset),
+        keys_height,
+    );
+
     let mut lines = vec![Line::from(Span::styled(
         sanitize_for_display(&open.heading),
         theme.style(Token::Header).add_modifier(Modifier::BOLD),
@@ -1592,13 +1626,15 @@ pub(crate) fn render_definition(
 
         let text = definition.full_script(open.include_drop);
         let total = text.lines().count();
-        let scroll = open.scroll.min(total.saturating_sub(height));
+        let reserved = 2 + usize::from(total > height);
+        let shown = height.min(usize::from(body_height).saturating_sub(reserved));
+        let scroll = open.scroll.min(total.saturating_sub(shown));
         let syntax = crate::query::highlight::tokens(&text);
         let mut start = 0usize;
         for (index, source) in text.lines().enumerate() {
             let line_start = start;
             start += source.len() + 1;
-            if index < scroll || index >= scroll + height {
+            if index < scroll || index >= scroll + shown {
                 continue;
             }
             let mut spans = Vec::new();
@@ -1623,12 +1659,12 @@ pub(crate) fn render_definition(
             lines.push(Line::from(spans));
         }
 
-        if total > height {
+        if total > shown && shown > 0 {
             lines.push(Line::from(Span::styled(
                 format!(
                     "showing {}-{} of {total} lines",
                     scroll + 1,
-                    (scroll + height).min(total)
+                    (scroll + shown).min(total)
                 ),
                 theme.style(Token::Info),
             )));
@@ -1640,15 +1676,10 @@ pub(crate) fn render_definition(
         )));
     }
 
-    Paragraph::new(lines)
-        .block(overlay_block(
-            format!(
-                " {}Definition  [e/Enter] Load in Editor  [d] Toggle DROP  arrows scroll, Esc closes ",
-                presentation.icon(Icon::Schema)
-            ),
-            presentation,
-        ))
-        .render(box_area, buf);
+    Paragraph::new(lines).render(body_area, buf);
+    if keys_height > 0 {
+        Paragraph::new(keys).render(footer_area, buf);
+    }
     Some(box_area)
 }
 fn split_chord_columns<T>(items: &[T], cols: usize) -> Vec<&[T]> {
@@ -5483,11 +5514,10 @@ pub(crate) fn render_index_advisor(
         return Some(modal_area);
     }
 
-    let arrows = format!("{}/j/k", arrow_keys(presentation));
     let keys = keycap_rows(
         &[
             ("1/2/3", "Tabs"),
-            (arrows.as_str(), "Navigate"),
+            (arrow_keys(presentation), "Navigate"),
             ("e", "Editor"),
             ("c", "Copy SQL"),
             ("r", "Refresh"),
@@ -5961,11 +5991,10 @@ pub(crate) fn render_wal_observability(
         return Some(modal_area);
     }
 
-    let arrows = format!("{}/j/k", arrow_keys(presentation));
     let keys = keycap_rows(
         &[
             ("1/2/3", "Tabs"),
-            (arrows.as_str(), "Navigate"),
+            (arrow_keys(presentation), "Navigate"),
             ("r", "Refresh"),
             ("Esc", "Close"),
         ],
@@ -6719,11 +6748,10 @@ pub(crate) fn render_connection_pool(
         return Some(modal_area);
     }
 
-    let arrows = format!("{}/j/k", arrow_keys(presentation));
     let keys = keycap_rows(
         &[
             ("1/2/3", "Tabs"),
-            (arrows.as_str(), "Navigate"),
+            (arrow_keys(presentation), "Navigate"),
             ("c", "Copy SQL"),
             ("r", "Refresh"),
             ("Esc", "Close"),
@@ -7326,11 +7354,10 @@ pub(crate) fn render_data_masking(
         return Some(modal_area);
     }
 
-    let arrows = format!("{}/j/k", arrow_keys(presentation));
     let keys = keycap_rows(
         &[
             ("1/2", "Tabs"),
-            (arrows.as_str(), "Navigate"),
+            (arrow_keys(presentation), "Navigate"),
             ("Space/Enter", "Cycle Rule"),
             ("c", "Copy SQL"),
             ("r", "Refresh"),
@@ -7601,11 +7628,10 @@ pub(crate) fn render_data_sync(
         return Some(modal_area);
     }
 
-    let arrows = format!("{}/j/k", arrow_keys(presentation));
     let keys = keycap_rows(
         &[
             ("1/2", "Tabs"),
-            (arrows.as_str(), "Navigate"),
+            (arrow_keys(presentation), "Navigate"),
             ("r", "Refresh"),
             ("Esc", "Close"),
         ],
@@ -7937,11 +7963,10 @@ pub(crate) fn render_synthetic_seed(
         return Some(modal_area);
     }
 
-    let arrows = format!("{}/j/k", arrow_keys(presentation));
     let keys = keycap_rows(
         &[
             ("1/2", "Tabs"),
-            (arrows.as_str(), "Navigate"),
+            (arrow_keys(presentation), "Navigate"),
             ("s", "Cycle Seed"),
             ("n", "Cycle Rows"),
             ("r", "Refresh"),

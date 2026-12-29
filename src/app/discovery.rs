@@ -375,7 +375,7 @@ pub fn overlay_hint_actions(model: &Model) -> Option<Vec<(Action, &'static str)>
         }
         let label = match setup.phase {
             crate::app::setup::SetupPhase::SkippedSaved { .. } => "Start",
-            crate::app::setup::SetupPhase::Tuning { .. } if setup.first_run => "Skip",
+            crate::app::setup::SetupPhase::Tuning { .. } if setup.first_run => "Write defaults",
             crate::app::setup::SetupPhase::Tuning { .. } => "Cancel",
         };
         return Some(vec![(Action::Dismiss, label), (Action::Quit, "Quit")]);
