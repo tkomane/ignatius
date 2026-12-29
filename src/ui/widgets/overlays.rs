@@ -9130,13 +9130,14 @@ fn render_logical_replication_frame(
         " {} LOGICAL REPLICATION & SLOTS ",
         presentation.icon(Icon::Database)
     );
-    let keys = ModalKeys::brackets(&[
+    let key_hints = [
         ("1-3", "Tabs"),
-        ("j/k", "Select"),
+        (arrow_keys(presentation), "Select"),
         ("Enter/g", "Load Reviewed SQL"),
         ("r", "Refresh"),
         ("Esc", "Close"),
-    ]);
+    ];
+    let keys = ModalKeys::brackets(&key_hints);
     let report_opt = state.report.as_ref();
     let slots_cnt = report_opt.map_or(0, |r| r.slots.len());
     let pubs_cnt = report_opt.map_or(0, |r| r.publications.len());
@@ -9596,14 +9597,15 @@ fn render_cluster_config_frame(
         " {} CLUSTER CONFIG, HBA & INFRASTRUCTURE ",
         presentation.icon(Icon::Database)
     );
-    let keys = ModalKeys::brackets(&[
+    let key_hints = [
         ("1-5", "Tabs"),
         ("m", "Modified/Risk"),
-        ("j/k", "Select"),
+        (arrow_keys(presentation), "Select"),
         ("Enter/g", "Load Reviewed SQL"),
         ("r", "Refresh"),
         ("Esc", "Close"),
-    ]);
+    ];
+    let keys = ModalKeys::brackets(&key_hints);
     let report_opt = state.report.as_ref();
     let filter = (!state.filter_text.is_empty()).then_some(state.filter_text.as_str());
 
@@ -10221,8 +10223,8 @@ fn render_data_browser_frame(
         " {} LIVE DATA BROWSER & CRUD ",
         presentation.icon(Icon::Table)
     );
-    let keys = ModalKeys::brackets(&[
-        ("j/k", "Row"),
+    let key_hints = [
+        (arrow_keys(presentation), "Row"),
         ("h/l", "Col"),
         ("n/p", "Next/Prev Keyset Page"),
         ("s", "Sort"),
@@ -10230,7 +10232,8 @@ fn render_data_browser_frame(
         ("d", "Load DELETE SQL"),
         ("r", "Refresh"),
         ("Esc", "Close"),
-    ]);
+    ];
+    let keys = ModalKeys::brackets(&key_hints);
     let page_opt = state.page.as_ref();
     let pk_vec = page_opt
         .map(|p| &p.pk_columns)
@@ -10563,15 +10566,16 @@ fn render_plan_diff_frame(
         " {} EXTENDED EXPLAIN & PLAN DIFF ",
         presentation.icon(Icon::Database)
     );
-    let keys = ModalKeys::brackets(&[
+    let key_hints = [
         ("1-3", "Tabs"),
         ("a", "Capture Baseline A"),
         ("b", "Capture Candidate B"),
         ("m", "Toggle Analyze+Buffers+WAL"),
-        ("j/k", "Select"),
+        (arrow_keys(presentation), "Select"),
         ("r", "Refresh"),
         ("Esc", "Close"),
-    ]);
+    ];
+    let keys = ModalKeys::brackets(&key_hints);
     let report_opt = state.report.as_ref();
     let single_opt = state.single_plan();
 
@@ -11350,12 +11354,13 @@ fn render_result_analytics_frame(
         " {} RESULT ANALYTICS (ZERO-QUERY) ",
         presentation.icon(Icon::Rows)
     );
-    let keys = ModalKeys::brackets(&[
+    let key_hints = [
         ("1-2", "Tabs"),
-        ("j/k", "Column"),
+        (arrow_keys(presentation), "Column"),
         ("e", "Export CSV/HTML/Parquet"),
         ("Esc", "Close"),
-    ]);
+    ];
+    let keys = ModalKeys::brackets(&key_hints);
     let analytics = &state.analytics;
     let mut capsules = CapsuleBar::indented();
     push_kv_capsule(

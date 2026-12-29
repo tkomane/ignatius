@@ -17397,7 +17397,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
             |model| model.logical_replication = Some(LogicalReplicationState::default()),
             &[
                 " 1-3 Tabs",
-                " j/k Select",
+                " \u{2191}/\u{2193} Select",
                 " Enter/g Load Reviewed SQL",
                 " r Refresh",
                 " Esc Close",
@@ -17408,7 +17408,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
             &[
                 " 1-5 Tabs",
                 " m Modified/Risk",
-                " j/k Select",
+                " \u{2191}/\u{2193} Select",
                 " Enter/g Load Reviewed SQL",
                 " r Refresh",
                 " Esc Close",
@@ -17417,7 +17417,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
         (
             |model| model.data_browser = Some(DataBrowserState::new("public", "orders")),
             &[
-                " j/k Row",
+                " \u{2191}/\u{2193} Row",
                 " h/l Col",
                 " n/p Next/Prev Keyset Page",
                 " s Sort",
@@ -17434,7 +17434,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                 " a Capture Baseline A",
                 " b Capture Candidate B",
                 " m Toggle Analyze+Buffers+WAL",
-                " j/k Select",
+                " \u{2191}/\u{2193} Select",
                 " r Refresh",
                 " Esc Close",
             ],
@@ -17445,7 +17445,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
             },
             &[
                 " 1-2 Tabs",
-                " j/k Column",
+                " \u{2191}/\u{2193} Column",
                 " e Export CSV/HTML/Parquet",
                 " Esc Close",
             ],
