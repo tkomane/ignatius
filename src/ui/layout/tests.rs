@@ -6363,3 +6363,44 @@ pub(crate) fn boxed_words(frame: &str, title: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+#[test]
+fn connecting_banner_hides_waiting_prose_only_when_banner_renders() {
+    use crate::app::model::{ConnectingStep, ConnectionState};
+
+    let mut model = Model::new(100);
+    model.connection = ConnectionState::Connecting {
+        step: ConnectingStep::ServerHandshake,
+        target: "localhost:5432/postgres".into(),
+    };
+    model.reduced_motion = true;
+    let pres = presentation(ThemeChoice::Dark, false, GlyphTier::Unicode);
+    let keymap = Keymap::new();
+
+    // Standard terminal: banner renders, waiting prose is suppressed, Results frame stays.
+    let standard = render_to_string(&model, &keymap, &pres, 80, 24);
+    assert!(standard.contains("Results"), "{standard}");
+    assert!(
+        standard.contains("Connecting to localhost:5432/postgres"),
+        "{standard}"
+    );
+    assert!(
+        !standard.contains("Waiting for the connection."),
+        "{standard}"
+    );
+    assert!(
+        !standard.contains("Results will appear here after a query finishes."),
+        "{standard}"
+    );
+
+    // Narrow usable terminal (40 wide -> inner_banner.width == 38 < TOO_SMALL_WIDTH):
+    // waiting prose remains visible on the Results pane because the banner will not render.
+    let mut narrow_model = model.clone();
+    narrow_model.focus = Focus::Results;
+    let narrow = render_to_string(&narrow_model, &keymap, &pres, 40, 24);
+    assert!(narrow.contains("Waiting for the connection."), "{narrow}");
+
+    // Wide-but-short terminal (inner_banner.height < TOO_SMALL_HEIGHT): waiting prose remains visible.
+    let short = render_to_string(&narrow_model, &keymap, &pres, 80, 10);
+    assert!(short.contains("Waiting for the connection."), "{short}");
+}

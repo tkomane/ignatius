@@ -933,19 +933,79 @@ fn render_panes(
     if let Some(editor) = geometry.editor {
         render_editor(model, keymap, presentation, editor, buf);
     }
+    let connecting_banner = if let crate::app::model::ConnectionState::Connecting { step, target } =
+        &model.connection
+        && geometry.body.width > 4
+        && geometry.body.height > 2
+    {
+        let banner_y = geometry
+            .results
+            .map_or(geometry.body.y.saturating_add(1), |results| {
+                results.y.saturating_add(1)
+            });
+        let banner_bottom = geometry.body.bottom().saturating_sub(1);
+        let inner_banner = Rect::new(
+            geometry.body.x.saturating_add(1),
+            banner_y,
+            geometry.body.width.saturating_sub(2),
+            banner_bottom.saturating_sub(banner_y),
+        );
+        (banner_bottom > banner_y
+            && inner_banner.width >= crate::ui::widgets::banner::TOO_SMALL_WIDTH
+            && inner_banner.height >= crate::ui::widgets::banner::TOO_SMALL_HEIGHT)
+            .then_some((step, target, inner_banner))
+    } else {
+        None
+    };
     if let Some(results) = geometry.results {
         if model.transaction == crate::query::result::TransactionState::Failed {
             render_results(model, keymap, presentation, results, buf);
         } else if let Some(error) = &model.error {
             render_error(model, error, presentation, results, buf);
+        } else if connecting_banner.is_some() {
+            // Paint the Results pane frame and SurfacePane interior without
+            // top-left waiting prose underneath the centred boot wordmark.
+            let focused = model.focus == Focus::Results;
+            let focus_pulse = (focused && !model.reduced_motion && !presentation.reduced_motion)
+                .then(|| model.motion().focus_pulse())
+                .flatten();
+            let focus_style =
+                crate::ui::widgets::focus_accent_style(&presentation.theme, focus_pulse)
+                    .add_modifier(ratatui::style::Modifier::BOLD);
+            let mut title_spans = Vec::new();
+            if model.splits.zoomed && focused {
+                title_spans.push(Span::styled(
+                    "(zoomed) ",
+                    presentation.theme.style(Token::Info),
+                ));
+            }
+            let primary_style = if focused {
+                focus_style
+            } else {
+                presentation.theme.style(Token::Header)
+            };
+            title_spans.push(Span::styled(
+                format!(
+                    "{}Results",
+                    presentation.icon(crate::ui::glyphs::Icon::Rows)
+                ),
+                primary_style,
+            ));
+            if focused {
+                title_spans.push(Span::styled("  [focused]", focus_style));
+            }
+            crate::ui::widgets::pane_block_line_with_motion(
+                Line::from(title_spans),
+                focused,
+                focus_pulse,
+                presentation,
+            )
+            .render(results, buf);
         } else {
             render_results(model, keymap, presentation, results, buf);
         }
     }
-    if let crate::app::model::ConnectionState::Connecting { step, target } = &model.connection
-        && geometry.body.width > 4
-        && geometry.body.height > 2
-    {
+    if let Some((step, target, inner_banner)) = connecting_banner {
         let banner_state = if presentation.reduced_motion || model.reduced_motion {
             crate::ui::widgets::banner::BannerState::Final
         } else {
@@ -960,29 +1020,13 @@ fn render_panes(
                 step.label()
             )
         };
-        if geometry.body.width > 4 && geometry.body.height > 2 {
-            let banner_y = geometry
-                .results
-                .map_or(geometry.body.y.saturating_add(1), |results| {
-                    results.y.saturating_add(1)
-                });
-            let banner_bottom = geometry.body.bottom().saturating_sub(1);
-            if banner_bottom > banner_y {
-                let inner_banner = Rect::new(
-                    geometry.body.x.saturating_add(1),
-                    banner_y,
-                    geometry.body.width.saturating_sub(2),
-                    banner_bottom.saturating_sub(banner_y),
-                );
-                render_banner(
-                    banner_state,
-                    Some(&step_label),
-                    presentation,
-                    inner_banner,
-                    buf,
-                );
-            }
-        }
+        render_banner(
+            banner_state,
+            Some(&step_label),
+            presentation,
+            inner_banner,
+            buf,
+        );
     }
     let footer = render_footer(model, keymap, presentation, geometry.footer, buf);
     let layout_notice = model.layout_notice.filter(|_| !footer.layout_notice_fits);
