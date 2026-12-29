@@ -92,7 +92,7 @@ meet in use. None is known to change data in your database by itself.
 - `browse --after` refuses a text key that holds a comma.
 - `analytics` leaves `NaN` out of the mean and the percentiles.
 - `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
-  does.
+  does. This is fixed after 0.1.0-rc.4.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.

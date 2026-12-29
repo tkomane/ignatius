@@ -16,6 +16,7 @@ source can generate user-facing notes.
 - Fixed: While the workbench asks for a password, the header and the footer say `Waiting for password`. They said `Connection failed`, which they now say only when you press `Esc` or the attempt fails.
 - Fixed: The header shows the classification from the flags or the profile, such as `[PROD]`, before the server answers. It showed `[UNCLASSIFIED]` until the connection was open. While a profile is still being resolved and nothing is known, it shows none.
 - Fixed: The results sort an `interval` column by value in all four `IntervalStyle` settings. With `postgres_verbose` and `sql_standard` they sorted it as text. The smallest and largest value of such a column in `ignatius analytics` are right too, and `infinity` counts as the largest.
+- Fixed: `ignatius completion` no longer crashes with exit `101` when its reader stops early, as in `ignatius completion bash | head -1`, or when the disk is full. Commands that print one whole answer, such as `version`, `config`, `doctor`, `lint`, `ddl`, `docs`, `audit` and `seed` without `--insert`, ended with exit `70` there. They now end quietly with the exit code of their answer, so `lint --fail-on` still reports a finding.
 
 ## [0.1.0-rc.4]
 
