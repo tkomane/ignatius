@@ -44,11 +44,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Widget};
 
 #[cfg(test)]
+use crate::app::grid::column_alignment;
+#[cfg(test)]
 use crate::app::model::QueryPhase;
 #[cfg(test)]
 use crate::ui::widgets::overlays::plan_metrics;
-#[cfg(test)]
-use crate::ui::widgets::results::column_alignment;
 
 pub use crate::app::model::Presentation;
 

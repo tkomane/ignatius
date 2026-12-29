@@ -11,6 +11,8 @@
 //! this build has never heard of still display correctly.
 
 use crate::query::value::Cell;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Fixed value-free explanation for an essential description not retained.
@@ -495,6 +497,106 @@ pub fn repeated_columns(columns: &[String]) -> Vec<&str> {
     repeated
 }
 
+/// Retained rows, with a version that says whether they are still the same rows.
+///
+/// What is worked out from many rows can then be kept. Rows read and change like a
+/// `Vec`. Every way to change them goes through `deref_mut`, which gives them a
+/// version that no other rows in this process have, so equal versions mean equal rows.
+#[derive(Clone, Default)]
+pub struct Rows {
+    cells: Vec<Vec<Cell>>,
+    version: u64,
+}
+
+impl Rows {
+    /// No rows. All empty rows share this version.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            cells: Vec::new(),
+            version: 0,
+        }
+    }
+
+    /// Differs from the version of any other rows.
+    pub(crate) const fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn next_version() -> u64 {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        LAST.fetch_add(1, Ordering::Relaxed) + 1
+    }
+}
+
+impl Deref for Rows {
+    type Target = Vec<Vec<Cell>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.cells
+    }
+}
+
+impl DerefMut for Rows {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.version = Self::next_version();
+        &mut self.cells
+    }
+}
+
+impl From<Vec<Vec<Cell>>> for Rows {
+    fn from(cells: Vec<Vec<Cell>>) -> Self {
+        Self {
+            cells,
+            version: Self::next_version(),
+        }
+    }
+}
+
+impl FromIterator<Vec<Cell>> for Rows {
+    fn from_iter<I: IntoIterator<Item = Vec<Cell>>>(rows: I) -> Self {
+        rows.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl<'a> IntoIterator for &'a Rows {
+    type Item = &'a Vec<Cell>;
+    type IntoIter = std::slice::Iter<'a, Vec<Cell>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.cells.iter()
+    }
+}
+
+impl IntoIterator for Rows {
+    type Item = Vec<Cell>;
+    type IntoIter = std::vec::IntoIter<Vec<Cell>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.cells.into_iter()
+    }
+}
+
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        self.cells == other.cells
+    }
+}
+
+impl Eq for Rows {}
+
+impl PartialEq<Vec<Vec<Cell>>> for Rows {
+    fn eq(&self, other: &Vec<Vec<Cell>>) -> bool {
+        self.cells == *other
+    }
+}
+
+impl std::fmt::Debug for Rows {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cells.fmt(f)
+    }
+}
+
 /// Rows returned by one statement, bounded by a cap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultSet {
@@ -509,7 +611,7 @@ pub struct ResultSet {
     /// Optional aligned structured-type metadata. Empty when no columns qualify.
     structured_columns: Vec<Option<crate::structured::Column>>,
     /// Retained rows. Never longer than the cap.
-    pub rows: Vec<Vec<Cell>>,
+    pub rows: Rows,
     /// Total rows the server sent, including any beyond the cap.
     pub rows_seen: u64,
     /// The cap that was applied.
@@ -526,7 +628,7 @@ impl ResultSet {
             column_types: vec![None; columns.len()],
             structured_columns: Vec::new(),
             columns,
-            rows: Vec::new(),
+            rows: Rows::new(),
             rows_seen: 0,
             cap,
             retention: ResultRetention::Complete,
@@ -541,7 +643,7 @@ impl ResultSet {
             columns: Vec::new(),
             column_types: Vec::new(),
             structured_columns: Vec::new(),
-            rows: Vec::new(),
+            rows: Rows::new(),
             rows_seen: 0,
             cap,
             retention: ResultRetention::Unavailable {

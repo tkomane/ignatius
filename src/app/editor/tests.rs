@@ -1553,3 +1553,84 @@ fn text_that_is_back_to_where_it_started_is_not_unsaved() {
     editor.undo();
     assert!(editor.has_unsaved_text());
 }
+
+/// Compares what the editor keeps with a reading of the text it holds now.
+fn assert_reading_is_current(step: &str, editor: &Editor) {
+    let text = editor.text();
+    assert_eq!(editor.syntax(), tokens(text), "{step}: {text:?}");
+    assert_eq!(
+        editor.statement_range(),
+        crate::query::statements::statement_range_at(text, editor.cursor()),
+        "{step}: {text:?}"
+    );
+    let mut start = 0;
+    for (index, line) in text.split('\n').enumerate() {
+        let end = start + line.len();
+        assert_eq!(
+            editor.line_bounds(index + 1),
+            (start, end),
+            "{step}: {text:?}"
+        );
+        start = end + 1;
+    }
+}
+
+#[test]
+fn the_kept_reading_follows_every_edit() {
+    type Edit = fn(&mut Editor);
+    let edits: [(&str, Edit); 21] = [
+        ("insert", |e| e.insert('\'')),
+        ("newline", Editor::insert_newline),
+        ("backspace", Editor::backspace),
+        ("delete", Editor::delete_forward),
+        ("delete word", Editor::delete_word_left),
+        ("set text", |e| {
+            e.set_text("SELECT 1;\r\nSELECT 'a;b' -- c\n;x")
+        }),
+        ("replace range", |e| e.replace_range(0..6, "TABLE")),
+        ("literal", |e| e.insert_literal("/* 1;")),
+        ("replace match", |e| {
+            e.replace_match(0..1, "(");
+        }),
+        ("replace all", |e| {
+            e.replace_all("1", "$$;$$;", true);
+        }),
+        ("paste", |e| {
+            e.insert_paste("\"a;\nb\"; ");
+        }),
+        ("comment", |e| {
+            e.toggle_line_comment();
+        }),
+        ("duplicate line", |e| {
+            e.duplicate_line();
+        }),
+        ("line up", |e| {
+            e.move_line_up();
+        }),
+        ("line down", |e| {
+            e.move_line_down();
+        }),
+        ("delete line", |e| {
+            e.delete_line();
+        }),
+        ("undo", Editor::undo),
+        ("redo", Editor::redo),
+        ("left", Editor::move_left),
+        ("start", Editor::move_buffer_start),
+        ("up", Editor::move_up),
+    ];
+    let mut editor = Editor::with_text("SELECT 1;\nSELECT 'two';\n\nSELECT 3");
+    assert_reading_is_current("with text", &editor);
+    let mut next = 1usize;
+    for _ in 0..3000 {
+        // A fixed walk through the edits in ever other orders.
+        next = next.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let (name, edit) = edits[(next >> 16) % edits.len()];
+        edit(&mut editor);
+        assert_reading_is_current(name, &editor);
+        assert_reading_is_current("a copy", &editor.clone());
+        if editor.text().len() > 400 {
+            editor.set_text("SELECT 1; SELECT 2");
+        }
+    }
+}

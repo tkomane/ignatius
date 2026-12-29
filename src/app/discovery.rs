@@ -3921,7 +3921,7 @@ fn rows_prerequisite(model: &Model) -> String {
         plan_in_the_way(model)
     } else if model.visible_result().is_none_or(|set| set.rows.is_empty()) {
         "run a query that returns rows first"
-    } else if model.filtered_rows().is_empty() {
+    } else if model.displayed_rows().is_empty() {
         "no row matches the filter"
     } else {
         "focus the Results pane"
@@ -3960,11 +3960,8 @@ fn plan_action_prerequisite(
 }
 
 fn current_statement(model: &Model) -> Option<String> {
-    let source =
-        crate::query::error_location::source_at_cursor(model.editor.text(), model.editor.cursor())?;
-    let sql = model.editor.text()[source.start..source.end]
-        .trim()
-        .to_owned();
+    let (start, end) = model.editor.statement_range()?;
+    let sql = model.editor.text()[start..end].trim().to_owned();
     (!sql.is_empty() && crate::query::statements::single_statement(&sql).is_some()).then_some(sql)
 }
 
@@ -4003,7 +4000,7 @@ fn result_posture(model: &Model) -> ResultPosture {
     if set.rows.is_empty() {
         return ResultPosture::NoRows;
     }
-    if !model.result_filter.trim().is_empty() && model.filtered_rows().is_empty() {
+    if !model.result_filter.trim().is_empty() && model.displayed_rows().is_empty() {
         ResultPosture::FilteredEmpty
     } else {
         ResultPosture::Rows

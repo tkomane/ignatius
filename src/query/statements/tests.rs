@@ -517,6 +517,11 @@ fn statement_range_at_and_navigation_match_split_at_every_byte_offset() {
             "offset={offset}"
         );
         assert_eq!(
+            range_at(&statement_ranges(sql), offset),
+            statement_range_at(sql, offset),
+            "offset={offset}"
+        );
+        assert_eq!(
             next_statement_start(sql, offset),
             statements
                 .iter()
@@ -541,6 +546,7 @@ fn statement_range_at_and_navigation_match_split_at_every_byte_offset() {
 
     for empty in ["", "   \n\t ", "-- only comment\n", "/* block */ ; ; "] {
         assert_eq!(statement_range_at(empty, 0), None, "{empty:?}");
+        assert_eq!(range_at(&statement_ranges(empty), 0), None, "{empty:?}");
         assert_eq!(statement_at(empty, 0), None, "{empty:?}");
         assert_eq!(next_statement_start(empty, 0), None, "{empty:?}");
         assert_eq!(prev_statement_start(empty, 0), None, "{empty:?}");
@@ -593,6 +599,11 @@ fn qa_is_effectively_empty_and_span_lookup_match_reference_on_adversarial_inputs
             assert_eq!(
                 statement_range_at(sql, offset),
                 expected.as_ref().map(|s| (s.start, s.end)),
+                "sql={sql:?} offset={offset}"
+            );
+            assert_eq!(
+                range_at(&statement_ranges(sql), offset),
+                statement_range_at(sql, offset),
                 "sql={sql:?} offset={offset}"
             );
             assert_eq!(

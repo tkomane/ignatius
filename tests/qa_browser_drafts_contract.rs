@@ -72,7 +72,7 @@ impl Client {
             .statements
             .pop()
             .and_then(|statement| statement.result_set)
-            .map(|set| set.rows)
+            .map(|set| set.rows.to_vec())
             .unwrap_or_default()
             .iter()
             .map(|row| row[0].raw().unwrap_or_default().to_owned())

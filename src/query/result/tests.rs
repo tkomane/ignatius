@@ -347,3 +347,29 @@ fn retained_result_summary_counts_all_loss_reasons_and_skips_nonresult_ordinals(
         Some("Data limited in 3 result set(s)")
     );
 }
+
+#[test]
+fn rows_have_the_same_version_only_while_they_are_the_same() {
+    let mut set = ResultSet::new(vec!["n".into()], 2);
+    assert_eq!(set.rows.version(), Rows::new().version());
+    let mut seen = vec![set.rows.version()];
+    let mut changed = |rows: &Rows| {
+        assert!(!seen.contains(&rows.version()));
+        seen.push(rows.version());
+    };
+    set.push(row("1"));
+    changed(&set.rows);
+    set.rows[0][0] = Cell::Null;
+    changed(&set.rows);
+    changed(&vec![row("1")].into());
+    changed(&vec![row("1")].into());
+
+    let copy = set.clone();
+    assert_eq!(copy.rows.version(), set.rows.version());
+    set.push(row("2"));
+    changed(&set.rows);
+    let version = set.rows.version();
+    assert!(!set.push(row("beyond the cap")));
+    assert_eq!(set.rows.version(), version, "nothing was retained");
+    assert_eq!(set.rows, vec![vec![Cell::Null], row("2")]);
+}

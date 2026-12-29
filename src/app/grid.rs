@@ -13,6 +13,7 @@ use crate::query::result::ResultSet;
 use crate::query::value::{Cell, display_width, sanitize_for_display, truncate_to_width};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The narrowest width that still leaves a column distinguishable.
 pub const MIN_COLUMN_WIDTH: usize = 4;
@@ -291,6 +292,28 @@ pub fn automatic_column_width(set: &ResultSet, index: usize) -> usize {
     width.max(MIN_COLUMN_WIDTH)
 }
 
+/// Decides which columns read as numbers and should be right-aligned.
+pub(crate) fn column_alignment(set: &ResultSet) -> Vec<bool> {
+    (0..set.columns.len())
+        .map(|index| {
+            let mut saw_value = false;
+            for row in &set.rows {
+                let Some(cell) = row.get(index) else { continue };
+                let Some(text) = cell.raw() else { continue };
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                saw_value = true;
+                if trimmed.parse::<f64>().is_err() {
+                    return false;
+                }
+            }
+            saw_value
+        })
+        .collect()
+}
+
 /// The local direction applied to one source column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortDirection {
@@ -349,6 +372,93 @@ pub enum GridCommand {
     Reset,
 }
 
+/// What the grid works out from every retained row, kept until its inputs change.
+///
+/// Every frame and most keys ask for these. Each answer is kept with the inputs that
+/// decide it and compared with the live ones before it is used, because the filter, the
+/// sort and the result are fields that anything may change. A copy starts empty and two
+/// grids are equal without it.
+#[derive(Default)]
+struct GridFacts(Mutex<Facts>);
+
+#[derive(Default)]
+struct Facts {
+    source: Source,
+    widths: Option<Arc<[usize]>>,
+    numeric: Option<Arc<[bool]>>,
+    shown: Option<Shown>,
+    /// The statistics of one column over exactly these shown rows.
+    stats: Option<(Arc<[usize]>, usize, ColumnQuickStats)>,
+}
+
+/// The result that the kept facts are about.
+#[derive(Default, PartialEq, Eq)]
+struct Source {
+    available: bool,
+    rows: u64,
+    columns: Vec<String>,
+    column_types: Vec<Option<String>>,
+}
+
+/// The rows that a filter and a sort leave, in their order.
+struct Shown {
+    filter: String,
+    sort: Option<SortSpec>,
+    rows: Arc<[usize]>,
+}
+
+impl Source {
+    fn of(set: &ResultSet) -> Self {
+        Self {
+            available: set.is_available(),
+            rows: set.rows.version(),
+            columns: set.columns.clone(),
+            column_types: set.column_types.clone(),
+        }
+    }
+
+    fn is(&self, set: &ResultSet) -> bool {
+        self.rows == set.rows.version()
+            && self.available == set.is_available()
+            && self.columns == set.columns
+            && self.column_types == set.column_types
+    }
+}
+
+impl GridFacts {
+    /// The kept facts about `set`, without any about another result.
+    fn about(&self, set: &ResultSet) -> MutexGuard<'_, Facts> {
+        let mut facts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if !facts.source.is(set) {
+            *facts = Facts {
+                source: Source::of(set),
+                ..Facts::default()
+            };
+        }
+        facts
+    }
+}
+
+impl Clone for GridFacts {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for GridFacts {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for GridFacts {}
+
+impl std::fmt::Debug for GridFacts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GridFacts").finish_non_exhaustive()
+    }
+}
+
 /// The disposable presentation state for the current retained result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultGridState {
@@ -374,6 +484,7 @@ pub struct ResultGridState {
     pub columns_signature: Vec<String>,
     /// A short limitation or recovery note for the current result view.
     pub note: Option<String>,
+    facts: GridFacts,
 }
 
 impl Default for ResultGridState {
@@ -390,6 +501,7 @@ impl Default for ResultGridState {
             held_column: None,
             columns_signature: Vec::new(),
             note: None,
+            facts: GridFacts::default(),
         }
     }
 }
@@ -534,6 +646,64 @@ impl ResultGridState {
             |name| sanitize_for_display(name),
         );
         Some(format!("sorted by {name} {}", sort.direction.label()))
+    }
+
+    /// The source rows of `set` that pass `filter`, in the order of the local sort.
+    pub(crate) fn shown_rows(&self, set: &ResultSet, filter: &str) -> Arc<[usize]> {
+        let mut facts = self.facts.about(set);
+        if let Some(shown) = &facts.shown
+            && shown.filter == filter
+            && shown.sort == self.sort
+        {
+            return Arc::clone(&shown.rows);
+        }
+        let filtered = crate::app::result_filter::filter_rows(set, filter);
+        let rows: Arc<[usize]> = self.sort_rows(&filtered, set).into();
+        facts.shown = Some(Shown {
+            filter: filter.to_owned(),
+            sort: self.sort,
+            rows: Arc::clone(&rows),
+        });
+        rows
+    }
+
+    /// [`automatic_column_width`] of every source column.
+    pub(crate) fn automatic_widths(&self, set: &ResultSet) -> Arc<[usize]> {
+        Arc::clone(self.facts.about(set).widths.get_or_insert_with(|| {
+            (0..set.columns.len())
+                .map(|index| automatic_column_width(set, index))
+                .collect()
+        }))
+    }
+
+    /// Which source columns read as numbers and are aligned to the right.
+    pub(crate) fn numeric_columns(&self, set: &ResultSet) -> Arc<[bool]> {
+        Arc::clone(
+            self.facts
+                .about(set)
+                .numeric
+                .get_or_insert_with(|| column_alignment(set).into()),
+        )
+    }
+
+    /// [`ColumnQuickStats`] of `column` over `rows`, which [`Self::shown_rows`] returned.
+    pub(crate) fn quick_stats(
+        &self,
+        set: &ResultSet,
+        rows: &Arc<[usize]>,
+        column: usize,
+    ) -> ColumnQuickStats {
+        let mut facts = self.facts.about(set);
+        // The kept rows are held here, so no other rows can have their address.
+        if let Some((over, of, stats)) = &facts.stats
+            && Arc::ptr_eq(over, rows)
+            && *of == column
+        {
+            return stats.clone();
+        }
+        let stats = ColumnQuickStats::compute(set, rows, column);
+        facts.stats = Some((Arc::clone(rows), column, stats.clone()));
+        stats
     }
 
     /// Orders source-row indices without changing the server-owned result.

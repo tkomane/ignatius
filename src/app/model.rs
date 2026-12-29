@@ -17,6 +17,7 @@ use crate::postgres::SessionInfo;
 use crate::query::error_location::{ErrorLocation, StatementSource};
 use crate::query::result::{Execution, JobId, Notice};
 use secrecy::{ExposeSecret, SecretString};
+use std::sync::Arc;
 use std::time::Duration;
 use unicode_segmentation::GraphemeCursor;
 
@@ -6185,11 +6186,11 @@ impl Model {
     /// Which retained source rows are displayed, after filtering and local grid
     /// sorting. The result itself is never reordered.
     #[must_use]
-    pub fn displayed_rows(&self) -> Vec<usize> {
-        let filtered = self.filtered_rows();
-        self.visible_result().map_or(filtered.clone(), |set| {
-            self.result_grid.sort_rows(&filtered, set)
-        })
+    pub fn displayed_rows(&self) -> Arc<[usize]> {
+        self.visible_result().map_or_else(
+            || Vec::new().into(),
+            |set| self.result_grid.shown_rows(set, &self.result_filter),
+        )
     }
 
     /// What the result pane says about how much is being shown.
@@ -6205,7 +6206,7 @@ impl Model {
         if !set.is_available() || self.result_filter.trim().is_empty() {
             return set.window_label();
         }
-        let matching = self.filtered_rows().len();
+        let matching = self.displayed_rows().len();
         let retained = set.retained();
         if set.retention_reason()
             == Some(crate::query::result::RetentionReason::RetainedResultLimit)
