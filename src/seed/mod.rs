@@ -5,7 +5,7 @@ use crate::query::identifiers::{quote_identifier, quote_literal};
 use crate::query::value::{ReportText, sanitize_for_display};
 use crate::sync::TableKey;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 mod parents;
@@ -905,6 +905,14 @@ pub fn generate_checked_fixtures(
             _ => None,
         })
         .collect();
+    // Only the numbers of these tables can start higher than their own rows ask for.
+    let linked: HashSet<&TableKey> = tables
+        .iter()
+        .flat_map(|table| {
+            let keys = table.composite_foreign_keys.iter();
+            keys.flat_map(|fk| [&table.key, &fk.parent_table])
+        })
+        .collect();
     let mut later = Vec::new();
     let mut total_rows = 0;
 
@@ -945,6 +953,9 @@ pub fn generate_checked_fixtures(
                     pool.push(val.clone());
                 }
             }
+            if row_idx == 0 && linked.contains(&table.key) {
+                start_own_references(table, &plan.fills, &mut row_vals, &mut references);
+            }
             plan.settle(&row_vals, row_idx);
 
             table_rows.push(row_vals);
@@ -977,6 +988,45 @@ pub fn generate_checked_fixtures(
         duration_ms: start.elapsed().as_millis() as u64,
     };
     (report, findings)
+}
+
+/// Corrects the first row where a column refers to a later column of its own table. It got
+/// a `1`, for want of rows above, and the numbers of this run can start higher. The
+/// reference stays empty, or points at its own row where it cannot be empty.
+fn start_own_references(
+    table: &TableGenerator,
+    filled: &[bool],
+    row: &mut [String],
+    references: &mut ReferencePools,
+) {
+    for (at, column) in table.columns.iter().enumerate() {
+        let SeedStrategy::ForeignKeySample {
+            parent_table,
+            parent_column,
+        } = &column.strategy
+        else {
+            continue;
+        };
+        if *parent_table != table.key || filled[at] {
+            continue;
+        }
+        let referred = table.columns.iter().position(|c| c.name == *parent_column);
+        let Some(referred) = referred.filter(|&to| to > at || filled[to]) else {
+            continue;
+        };
+        if row[at] == row[referred] {
+            continue;
+        }
+        row[at] = if column.is_nullable {
+            "NULL".to_owned()
+        } else {
+            row[referred].clone()
+        };
+        let pool = references.get_mut(&(table.key.clone(), column.name.clone()));
+        if let Some(first) = pool.and_then(|pool| pool.last_mut()) {
+            first.clone_from(&row[at]);
+        }
+    }
 }
 
 #[cfg(test)]
