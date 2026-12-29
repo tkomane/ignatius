@@ -24,42 +24,217 @@ use std::time::Duration;
 #[test]
 fn the_untrimmed_row_count_is_what_a_wrapped_paragraph_draws() {
     use super::{untrimmed_row_count, wrapped_line_count};
-    use ratatui::text::Line;
+    use ratatui::text::{Line, Span};
     use ratatui::widgets::{Paragraph, Widget, Wrap};
 
     let texts = [
         String::new(),
         "short".into(),
         "exactly ten".into(),
+        "1234567890".into(),
+        "1234567890 word".into(),
+        "123456789 word".into(),
         "word ".repeat(12),
         format!("{}{}", " ".repeat(14), "deep ".repeat(9)),
         format!("{}x", " ".repeat(75)),
+        " ".repeat(75),
         "x".repeat(95),
         "a    b     ".repeat(8),
+        "\u{65e5}\u{672c}\u{8a9e}".into(),
         "\u{65e5}\u{672c}\u{8a9e} ".repeat(11),
+        "\u{65e5}\u{672c}\u{8a9e} x".into(),
         format!("{}#", "# ".repeat(30)),
+        // ZWJ emoji sequences
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}".into(),
+        "\u{1f468}\u{200d}\u{1f4bb} dev ".repeat(8),
+        // Combining marks
+        "e\u{0301}".repeat(20),
+        "cafe\u{0301} ".repeat(10),
+        // Non-breaking space (treated as word text, not a wrap gap)
+        "alpha\u{00a0}beta\u{00a0}gamma ".repeat(5),
+        // Tabs (zero cell width, whitespace)
+        "a\tb\tc\t".repeat(8),
+        "12345 \t".into(),
+        "1234\t  ".into(),
+        "1234 \t\tx".into(),
+        "1234 \t ".into(),
+        "\t ".repeat(12),
+        // Zero-width space
+        "ab\u{200b}cd\u{200b}".repeat(8),
+        // Alternating whitespace widths exceeding inline run capacity
+        "a \t \u{200b}\t \u{200b}\t \u{200b}\t \u{200b}\t b".repeat(4),
     ];
+    let wide_ws_texts: [String; 3] = [
+        "12\u{3000}\u{3000}x".into(),
+        "1234 \u{3000} ".into(),
+        "a \t\u{3000} \u{200b}\u{3000}\t \u{200b}\t b".repeat(4),
+    ];
+    let buf_height = 500u16;
     for width in 1..=40 {
         for text in &texts {
             // Marks around the text show which rows it took.
             let lines = [Line::from("^"), Line::from(text.as_str()), Line::from("$")];
-            let mut page = Buffer::empty(Rect::new(0, 0, width, 300));
+            let mut page = Buffer::empty(Rect::new(0, 0, width, buf_height));
             Paragraph::new(lines.to_vec())
                 .wrap(Wrap { trim: false })
                 .render(page.area, &mut page);
-            let end = (0..300).rev().find(|row| page[(0, *row)].symbol() == "$");
+            let end = (0..buf_height)
+                .rev()
+                .find(|row| page[(0, *row)].symbol() == "$");
             assert_eq!(
                 untrimmed_row_count(&lines, width),
                 end.expect("the last line is drawn") + 1,
                 "{text:?} at {width}"
             );
         }
+
+        for text in &wide_ws_texts {
+            let lines = [Line::from("^"), Line::from(text.as_str()), Line::from("$")];
+            // Ratatui 0.30.2's Paragraph::render panics out of bounds when a width-2
+            // ideographic space shares a pending whitespace run at width == 2.
+            if width == 2 {
+                let _ = untrimmed_row_count(&lines, width);
+                continue;
+            }
+            let mut page = Buffer::empty(Rect::new(0, 0, width, buf_height));
+            Paragraph::new(lines.to_vec())
+                .wrap(Wrap { trim: false })
+                .render(page.area, &mut page);
+            let end = (0..buf_height)
+                .rev()
+                .find(|row| page[(0, *row)].symbol() == "$");
+            assert_eq!(
+                untrimmed_row_count(&lines, width),
+                end.expect("the last line is drawn") + 1,
+                "{text:?} at {width}"
+            );
+        }
+
+        // Words spanning multiple Span boundaries wrap as one continuous word.
+        let multi = [
+            Line::from("^"),
+            Line::from(vec![
+                Span::raw("  hel"),
+                Span::raw("lo\u{00a0}wo"),
+                Span::raw("rld\tcafe\u{0301} "),
+                Span::raw("\u{65e5}\u{672c}\u{8a9e}"),
+            ]),
+            Line::from("$"),
+        ];
+        let mut page = Buffer::empty(Rect::new(0, 0, width, buf_height));
+        Paragraph::new(multi.to_vec())
+            .wrap(Wrap { trim: false })
+            .render(page.area, &mut page);
+        let end = (0..buf_height)
+            .rev()
+            .find(|row| page[(0, *row)].symbol() == "$");
+        assert_eq!(
+            untrimmed_row_count(&multi, width),
+            end.expect("the last line is drawn") + 1,
+            "multi-span at {width}"
+        );
     }
+    // Width 0 clamps to 1 without panicking.
+    assert_eq!(untrimmed_row_count(&[Line::from("abc")], 0), 3);
+
     // The trimming count is why this one exists.
-    let deep = [Line::from(texts[4].as_str())];
+    let deep = [Line::from(texts[7].as_str())];
     assert!(
         (1..=40).any(|width| wrapped_line_count(&deep, width) < untrimmed_row_count(&deep, width))
     );
+}
+
+#[test]
+fn qa_untrimmed_row_count_wide_transitions_and_pending_ws_model_parity() {
+    use super::{PendingWs, untrimmed_row_count};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::text::Line;
+    use ratatui::widgets::{Paragraph, Widget, Wrap};
+    use std::collections::VecDeque;
+
+    let cases = [
+        "abcd\u{65e5}",
+        "1234\u{65e5}\u{672c}",
+        "a bcd\u{65e5}",
+        "    \u{65e5}",
+        "\u{65e5}a\u{672c}b",
+        "abcd ",
+        "abcd  ",
+        "abcd   ",
+        "   ",
+        " \t \u{200b} \t \u{200b} \t \u{200b} \t \u{200b} x",
+    ];
+    for width in [1u16, 2, 3, 4, 5, 6, 7, 8, 12] {
+        for text in cases {
+            let lines = [Line::from("^"), Line::from(text), Line::from("$")];
+            // Ratatui 0.30.2 panics OOB at width == 2 when a pending whitespace run
+            // precedes a width-2 glyph ("    \u{65e5}").
+            if width == 2 && text.contains('\u{65e5}') {
+                let _ = untrimmed_row_count(&lines, width);
+                continue;
+            }
+            let mut page = Buffer::empty(Rect::new(0, 0, width, 200));
+            Paragraph::new(lines.to_vec())
+                .wrap(Wrap { trim: false })
+                .render(page.area, &mut page);
+            let end = (0..200)
+                .rev()
+                .find(|row| page[(0, *row)].symbol() == "$")
+                .expect("sentinel drawn");
+            assert_eq!(
+                untrimmed_row_count(&lines, width),
+                end + 1,
+                "{text:?} at width={width}"
+            );
+        }
+    }
+
+    // Extreme width bounds never panic or overflow.
+    assert_eq!(untrimmed_row_count(&[], 0), 0);
+    assert_eq!(untrimmed_row_count(&[Line::from("abc")], u16::MAX), 1);
+    assert_eq!(untrimmed_row_count(&[Line::from("  \u{65e5}")], 1), 1);
+
+    // Verify PendingWs ring buffer + Heap promotion + drain_up_to + clear match VecDeque exactly.
+    let mut ws = PendingWs::new();
+    let mut reference = VecDeque::<u16>::new();
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let widths = [0u16, 1, 2, 3];
+    for _ in 0..500 {
+        match next() % 10 {
+            0..=5 => {
+                let w = widths[(next() as usize) % widths.len()];
+                ws.push(w);
+                reference.push_back(w);
+            }
+            6..=8 => {
+                let mut rem = (next() % 8) as usize;
+                let mut ref_removed = 0usize;
+                while let Some(&front) = reference.front() {
+                    let fw = usize::from(front);
+                    if fw > rem {
+                        break;
+                    }
+                    rem -= fw;
+                    ref_removed += fw;
+                    reference.pop_front();
+                }
+                let got_removed = ws.drain_up_to(rem + ref_removed);
+                assert_eq!(got_removed, ref_removed);
+            }
+            _ => {
+                ws.clear();
+                reference.clear();
+            }
+        }
+        assert_eq!(ws.is_empty(), reference.is_empty());
+    }
 }
 
 #[test]

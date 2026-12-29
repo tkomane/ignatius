@@ -193,7 +193,7 @@ complete formatting edit. An unterminated or over-limit buffer remains
 untouched. Formatting is local and does not run SQL, load metadata, write
 history or files, or change machine output.
 
-In plain mode, enter `\\format` before the semicolon. The formatted preview is
+In plain mode, enter `\format` before the semicolon. The formatted preview is
 written to stderr and the pending SQL remains there until a later terminator;
 result rows, when eventually executed, remain on stdout. Use synthetic SQL only
 when exercising this path.

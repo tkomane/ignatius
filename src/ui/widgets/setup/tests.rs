@@ -91,6 +91,52 @@ fn setup_renders_every_step_and_skipped_card_cleanly_at_all_depths_and_sizes() {
     }
 }
 
+#[test]
+fn qa_render_skipped_saved_pads_palette_keycap_chip() {
+    let catalog = ValidatedThemes::resolve(ThemeSelection::Atelier, None).unwrap();
+    let mut skipped = sample_setup(true);
+    skipped.phase = SetupPhase::SkippedSaved {
+        path: PathBuf::from("/tmp/ignatius-test/config.toml"),
+        error: None,
+    };
+    let area = Rect::new(0, 0, 80, 24);
+    let pres = Presentation::new(
+        Theme::new(ThemeChoice::Atelier, true).with_depth(ColorDepth::TrueColor),
+        Glyphs::new(GlyphTier::Unicode),
+        false,
+    );
+    let mut buf = Buffer::empty(area);
+    render_setup(
+        &skipped,
+        &catalog,
+        &KeymapSnapshot::default(),
+        &pres,
+        area,
+        &mut buf,
+    );
+    let expected = pres.theme.keycap(Token::Focus);
+
+    let (key_x, key_y) = (0..area.height)
+        .find_map(|y| {
+            let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            row.find("Later: Ctrl+P -> Tune preferences")
+                .map(|pos| ((row[..pos].chars().count() + "Later: ".len()) as u16, y))
+        })
+        .expect("skipped palette key hint row");
+
+    for pad_x in [key_x - 1, key_x + "Ctrl+P".len() as u16] {
+        assert_eq!(buf[(pad_x, key_y)].symbol(), " ");
+        assert_eq!(buf[(pad_x, key_y)].bg, expected.bg.expect("keycap bg"));
+        assert_eq!(buf[(pad_x, key_y)].fg, expected.fg.expect("keycap fg"));
+        assert_eq!(buf[(pad_x, key_y)].modifier, expected.add_modifier);
+    }
+    assert_eq!(buf[(key_x - 2, key_y)].symbol(), ":");
+    assert_ne!(buf[(key_x - 2, key_y)].modifier, expected.add_modifier);
+    let after = key_x + "Ctrl+P".len() as u16;
+    assert_eq!(buf[(after + 1, key_y)].symbol(), "-");
+    assert_ne!(buf[(after + 1, key_y)].modifier, expected.add_modifier);
+}
+
 fn ascii_presentation() -> Presentation {
     Presentation::new(
         Theme::new(ThemeChoice::Atelier, false).with_depth(ColorDepth::None),

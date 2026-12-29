@@ -1204,9 +1204,9 @@ fn render_skipped_saved(
         )));
     }
     lines.push(Line::from(vec![
-        Span::styled("Later: ", theme.style(Token::Text)),
-        Span::styled(keys.palette.as_str(), theme.keycap(Token::Focus)),
-        Span::styled(" -> Tune preferences", theme.style(Token::Text)),
+        Span::styled("Later:", theme.style(Token::Text)),
+        Span::styled(format!(" {} ", keys.palette), theme.keycap(Token::Focus)),
+        Span::styled("-> Tune preferences", theme.style(Token::Text)),
     ]));
     lines.push(Line::from(Span::styled(
         "Shell: ignatius setup",

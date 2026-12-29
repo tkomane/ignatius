@@ -1510,6 +1510,44 @@ fn render_error_uses_consistent_left_margin_and_keycap_hint_degrading_cleanly() 
 }
 
 #[test]
+fn qa_render_error_pads_detail_keycap_chip_on_both_sides() {
+    let area = Rect::new(0, 0, 90, 20);
+    let pres = presentation_at(ColorDepth::TrueColor);
+    let expected_bg = pres.theme.keycap(Token::Info).bg.expect("keycap bg");
+
+    for (expanded, needle) in [
+        (true, " Ctrl+D to collapse."),
+        (false, "hidden. Ctrl+D to expand."),
+    ] {
+        let mut model = Model::new(10);
+        model.error_expanded = expanded;
+        let mut buf = Buffer::empty(area);
+        super::render_error(&model, &labelled_error(), &pres, area, &mut buf);
+
+        let (key_x, key_y) = (0..area.height)
+            .find_map(|y| {
+                let row: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                row.contains(needle)
+                    .then(|| {
+                        row.find("Ctrl+D")
+                            .map(|pos| (row[..pos].chars().count() as u16, y))
+                    })
+                    .flatten()
+            })
+            .expect("Ctrl+D row");
+
+        // Leading and trailing padding cells carry the keycap background; next cell is 't'.
+        assert_eq!(buf[(key_x - 1, key_y)].symbol(), " ");
+        assert_eq!(buf[(key_x - 1, key_y)].bg, expected_bg);
+        let after = key_x + "Ctrl+D".len() as u16;
+        assert_eq!(buf[(after, key_y)].symbol(), " ");
+        assert_eq!(buf[(after, key_y)].bg, expected_bg);
+        assert_eq!(buf[(after + 1, key_y)].symbol(), "t");
+        assert_ne!(buf[(after + 1, key_y)].bg, expected_bg);
+    }
+}
+
+#[test]
 fn multi_digit_row_gutter_keeps_left_breathing_room_synced_with_hit_testing() {
     let rows: Vec<Vec<Cell>> = (1..=14)
         .map(|i| vec![Cell::Text(i.to_string()), Cell::Text(format!("row_{i}"))])

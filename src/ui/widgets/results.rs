@@ -2374,7 +2374,7 @@ pub(crate) fn render_error(
     let key_hint = |verb: &'static str| -> Vec<Span<'static>> {
         detail_key.clone().map_or_else(Vec::new, |key| {
             vec![
-                Span::styled(key, theme.keycap(Token::Info)),
+                Span::styled(format!(" {key} "), theme.keycap(Token::Info)),
                 Span::styled(verb, theme.style(Token::Muted)),
             ]
         })
@@ -2392,7 +2392,7 @@ pub(crate) fn render_error(
         }
         if !error.technical.is_empty() {
             let mut spans = vec![gutter(None, Token::Muted)];
-            spans.extend(key_hint(" to collapse."));
+            spans.extend(key_hint("to collapse."));
             if spans.len() > 1 {
                 lines.push(Line::from(spans));
             }
@@ -2401,11 +2401,11 @@ pub(crate) fn render_error(
         let mut spans = vec![
             gutter(None, Token::Muted),
             Span::styled(
-                format!("{} technical field(s) hidden. ", error.technical.len()),
+                format!("{} technical field(s) hidden.", error.technical.len()),
                 theme.style(Token::Muted),
             ),
         ];
-        spans.extend(key_hint(" to expand."));
+        spans.extend(key_hint("to expand."));
         lines.push(Line::from(spans));
     }
     // What ran before the error stays as it is.
