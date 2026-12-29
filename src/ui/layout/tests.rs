@@ -3768,7 +3768,10 @@ fn a_plain_plan_is_a_readable_tree_with_estimate_only_wording() {
         text.contains("not measured"),
         "plain plans do not imply timing"
     );
-    assert!(text.contains("Attention:"), "{text}");
+    assert!(
+        text.contains("Hotspot Seq Scan") && text.contains("[attention: estimated cost]"),
+        "{text}"
+    );
 }
 
 #[test]

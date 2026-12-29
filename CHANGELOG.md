@@ -11,6 +11,7 @@ source can generate user-facing notes.
 - Fixed: `Ctrl+Q` no longer drops a draft without a word. While a tab holds changed SQL, or a note beside it, that was neither saved nor run, the first quit stays and says how many drafts there are. A second quit leaves. With nothing to lose, one quit leaves at once, as before.
 - Fixed: The object tree names procedures, aggregates and window functions as such beside their names. They were listed as functions.
 - Improved: While the names for completion are read again, the list still says that the snapshot it uses is partial.
+- Improved: The header of the plan explorer takes one row instead of three where there is room for the details, so two more rows of the plan are visible. It names the hotspot first. In a narrow pane it leaves out whole facts and never cuts a number, and a plan that was cut says so.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
 
 ## [0.1.0-rc.4]
