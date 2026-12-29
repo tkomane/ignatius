@@ -1543,6 +1543,11 @@ SQL that ran counts too when the history is off or paused, when it holds a crede
 or when it is older than the 200 newest statements. A comment beside or below SQL that ran
 counts, unless it ran with it. A `psql` command such as `\dt` does not.
 
+When the connection ends, the header and the footer say so within a second, whichever
+screen used it last and also while nothing runs. An answer that is still on its way, and a
+prompt or review that is open for the session, come first. A server or network that goes
+silent without closing the connection is not noticed until something is sent.
+
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. A statement that is not a read
 is refused on a production connection in either mode, because a run that is

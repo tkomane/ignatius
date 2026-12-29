@@ -5993,6 +5993,23 @@ impl Model {
         None
     }
 
+    /// Whether something on screen still belongs to the open session: work whose
+    /// answer comes, or a question whose keys would reach the pane below it if it
+    /// closed by itself.
+    #[must_use]
+    pub(crate) fn holds_on_to_session(&self) -> bool {
+        self.unfinished_work().is_some()
+            || self.session_isolation_in_flight
+            || self.parameter_prompt.is_some()
+            || self.update_prompt.is_some()
+            || self.pending_update.is_some()
+            || self.pending_run.is_some()
+            || self.pending_plan.is_some()
+            || self.pending_operation.is_some()
+            || self.pending_import.is_some()
+            || self.import_wizard.is_some()
+    }
+
     /// What quitting now would leave behind, or `None` when nothing is at stake.
     #[must_use]
     pub(crate) fn quit_stakes(&self) -> Option<QuitStakes> {

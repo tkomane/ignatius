@@ -36846,3 +36846,28 @@ fn switching_profile_clears_connection_overlays_and_rejects_stale_responses() {
     assert!(cluster.loading, "stale response must be ignored");
     assert!(cluster.status_message.is_none());
 }
+
+#[test]
+fn a_watch_that_ends_with_the_connection_says_so() {
+    let mut model = connected();
+    model.watch = Some(crate::app::model::WatchState {
+        sql: "SELECT 1".into(),
+        interval_secs: 60,
+        iteration: 1,
+    });
+    update(&mut model, Message::ConnectionLost);
+    assert!(model.watch.is_none());
+    assert!(split_frame(&model).contains("The watch stopped."));
+}
+
+#[test]
+fn a_question_on_screen_keeps_the_session_until_it_is_answered() {
+    // Its keys would otherwise reach the pane below it.
+    let mut model = typed("SELECT :a;");
+    assert!(!model.holds_on_to_session());
+    update(&mut model, Message::Action(Action::RunBuffer));
+    assert!(model.parameter_prompt.is_some());
+    assert!(model.holds_on_to_session());
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(!model.holds_on_to_session());
+}

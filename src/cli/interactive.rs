@@ -422,7 +422,25 @@ async fn poll_notice_sources(
             ),
         );
     }
-    changed
+    changed | note_lost_connection(model, user.as_deref())
+}
+
+/// Tells the model once that the connection it works on has ended, whoever used
+/// it last, and says whether it did.
+///
+/// This is the one place that looks. An answer that is still on its way comes
+/// first, because it knows more about what was lost.
+fn note_lost_connection(model: &mut Model, user: Option<&InstalledSession>) -> bool {
+    let lost = user.is_some_and(|opened| {
+        opened.generation == model.connection_generation
+            && !opened.retired.load(std::sync::atomic::Ordering::SeqCst)
+            && opened.is_closed()
+    }) && matches!(model.connection, crate::app::ConnectionState::Connected(_))
+        && !model.holds_on_to_session();
+    if lost {
+        update(model, Message::ConnectionLost);
+    }
+    lost
 }
 
 fn send_operation_notice(
@@ -4139,10 +4157,6 @@ fn spawn_execute_maintenance(
                 result: Box::new(result),
             },
         );
-        // This was the query connection, so the workbench has to know it ended.
-        if opened.is_some_and(|session| session.is_closed()) {
-            send_connection_message(&tx, request_generation, Message::ConnectionLost);
-        }
     });
 }
 

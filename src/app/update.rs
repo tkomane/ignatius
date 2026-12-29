@@ -511,7 +511,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::ConnectionLost => {
+            // Between two runs nothing else on screen says that they ended.
+            let watched = model.watch.is_some();
             connection_lost_cleanup(model);
+            if watched {
+                model.buffer_notice = Some("The watch stopped.".to_owned());
+            }
             Vec::new()
         }
         Message::WorkerStopped { place } => {
@@ -16537,16 +16542,7 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
     model.focus = Focus::Results;
 
     if execution.connection_lost {
-        if let Some(info) = model.connection.info() {
-            model.connection = ConnectionState::Lost {
-                info: Box::new(info.clone()),
-            };
-        }
-        model.plan.failed(
-            execution.analyzed,
-            "the connection was lost while reading the query plan",
-            "reconnect and check the session before trying again; nothing was retried",
-        );
+        connection_lost_cleanup(model);
         return Vec::new();
     }
 
