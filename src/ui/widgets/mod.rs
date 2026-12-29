@@ -38,7 +38,7 @@ use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Widget, Wrap};
+use ratatui::widgets::{Block, Paragraph, Widget};
 
 /// Counts the cells Ratatui paints for a span of text.
 pub(crate) fn painted_width(text: &str) -> usize {
@@ -202,28 +202,200 @@ pub(crate) const fn inset_empty_area(area: Rect) -> Rect {
 /// How many rows `Paragraph` draws at `width` when it wraps without trimming.
 ///
 /// [`wrapped_line_count`] ignores leading spaces, so it is too low for indented
-/// text. Ratatui's own count is unstable, so it wraps each long line here.
+/// text. Mirrors `Paragraph::wrap(Wrap { trim: false })` over each line's
+/// styled graphemes without allocating a scratch screen buffer.
 pub(crate) fn untrimmed_row_count(lines: &[Line<'_>], width: u16) -> u16 {
-    const END: &str = "#";
-    let cols = usize::from(width.max(1));
-    let rows = lines.iter().map(|line| {
-        let cells: usize = line.iter().map(|span| painted_width(&span.content)).sum();
-        if cells <= cols {
-            return 1;
+    let max_width = usize::from(width.max(1));
+    let rows: usize = lines
+        .iter()
+        .map(|line| untrimmed_line_rows(line, max_width))
+        .sum();
+    u16::try_from(rows).unwrap_or(u16::MAX)
+}
+
+/// Queue of pending whitespace grapheme widths for [`untrimmed_line_rows`].
+///
+/// Keeps up to eight consecutive equal-width runs inline on the stack so normal
+/// lines (including spaces, tabs, ZWSP, and wide spaces) never allocate.
+enum PendingWs {
+    Inline {
+        runs: [(u16, usize); 8],
+        head: usize,
+        len: usize,
+    },
+    Heap(std::collections::VecDeque<u16>),
+}
+
+impl PendingWs {
+    const fn new() -> Self {
+        Self::Inline {
+            runs: [(0, 0); 8],
+            head: 0,
+            len: 0,
         }
-        // Two rows that follow each other hold more than one width of cells.
-        let height = u16::try_from(cells / cols * 2 + 2).unwrap_or(u16::MAX);
-        let mut page = Buffer::empty(Rect::new(0, 0, width.max(1), height));
-        Paragraph::new(vec![line.clone(), Line::from(END)])
-            .wrap(Wrap { trim: false })
-            .render(page.area, &mut page);
-        // The mark is the last thing drawn, so its row is the line's row count.
-        let mark = (0..height)
-            .rev()
-            .find(|row| page[(0, *row)].symbol() == END);
-        usize::from(mark.unwrap_or(height))
-    });
-    u16::try_from(rows.sum::<usize>()).unwrap_or(u16::MAX)
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Inline { len, .. } => *len == 0,
+            Self::Heap(queue) => queue.is_empty(),
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::new();
+    }
+
+    fn push(&mut self, width: u16) {
+        match self {
+            Self::Inline { runs, head, len } => {
+                if *len > 0 {
+                    let back = (*head + *len - 1) % runs.len();
+                    if runs[back].0 == width {
+                        runs[back].1 += 1;
+                        return;
+                    }
+                }
+                if *len < runs.len() {
+                    let slot = (*head + *len) % runs.len();
+                    runs[slot] = (width, 1);
+                    *len += 1;
+                    return;
+                }
+                let mut queue = std::collections::VecDeque::new();
+                for offset in 0..*len {
+                    let (run_width, count) = runs[(*head + offset) % runs.len()];
+                    queue.extend(std::iter::repeat_n(run_width, count));
+                }
+                queue.push_back(width);
+                *self = Self::Heap(queue);
+            }
+            Self::Heap(queue) => queue.push_back(width),
+        }
+    }
+
+    fn drain_up_to(&mut self, mut remaining: usize) -> usize {
+        let mut removed = 0usize;
+        match self {
+            Self::Inline { runs, head, len } => {
+                while *len > 0 {
+                    let (run_width, count) = runs[*head];
+                    let width = usize::from(run_width);
+                    if width == 0 {
+                        *head = (*head + 1) % runs.len();
+                        *len -= 1;
+                        continue;
+                    }
+                    if width > remaining {
+                        break;
+                    }
+                    let take = count.min(remaining / width);
+                    let step = take * width;
+                    remaining -= step;
+                    removed += step;
+                    if take == count {
+                        *head = (*head + 1) % runs.len();
+                        *len -= 1;
+                    } else {
+                        runs[*head].1 -= take;
+                        break;
+                    }
+                }
+            }
+            Self::Heap(queue) => {
+                while let Some(&front) = queue.front() {
+                    let width = usize::from(front);
+                    if width > remaining {
+                        break;
+                    }
+                    remaining -= width;
+                    removed += width;
+                    queue.pop_front();
+                }
+            }
+        }
+        removed
+    }
+}
+
+/// Row count for one `Line` under `Paragraph::wrap(Wrap { trim: false })`.
+fn untrimmed_line_rows(line: &Line<'_>, max_width: usize) -> usize {
+    let mut rows = 0usize;
+    let mut line_width = 0usize;
+    let mut line_empty = true;
+    let mut word_width = 0usize;
+    let mut word_empty = true;
+    let mut ws_width = 0usize;
+    let mut ws = PendingWs::new();
+    let mut non_whitespace_previous = false;
+
+    for grapheme in line
+        .spans
+        .iter()
+        .flat_map(|span| span.styled_graphemes(Style::default()))
+    {
+        let is_whitespace = grapheme.is_whitespace();
+        let raw_width = grapheme.symbol.cell_width();
+        let symbol_width = usize::from(raw_width);
+
+        // Ignore symbols wider than the line limit, matching Ratatui's WordWrapper.
+        if symbol_width > max_width {
+            continue;
+        }
+
+        let word_found = non_whitespace_previous && is_whitespace;
+        let untrimmed_overflow = line_empty && word_width + ws_width + symbol_width > max_width;
+
+        if word_found || untrimmed_overflow {
+            if !ws.is_empty() {
+                line_empty = false;
+                line_width += ws_width;
+                ws.clear();
+                ws_width = 0;
+            }
+            if !word_empty {
+                line_empty = false;
+                line_width += word_width;
+                word_empty = true;
+                word_width = 0;
+            }
+        }
+
+        let line_full = line_width >= max_width;
+        let pending_word_overflow =
+            symbol_width > 0 && line_width + ws_width + word_width >= max_width;
+
+        if line_full || pending_word_overflow {
+            let remaining_width = max_width.saturating_sub(line_width);
+            rows += 1;
+            line_width = 0;
+            line_empty = true;
+
+            ws_width -= ws.drain_up_to(remaining_width);
+
+            if is_whitespace && ws.is_empty() {
+                continue;
+            }
+        }
+
+        if is_whitespace {
+            ws_width += symbol_width;
+            ws.push(raw_width);
+        } else {
+            word_width += symbol_width;
+            word_empty = false;
+        }
+
+        non_whitespace_previous = !is_whitespace;
+    }
+
+    if !ws.is_empty() || !word_empty {
+        line_empty = false;
+    }
+    if !line_empty || rows == 0 {
+        rows += 1;
+    }
+    rows
 }
 
 /// How many rows a set of word-wrapped lines needs at `width`, measured the
