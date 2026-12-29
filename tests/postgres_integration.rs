@@ -1667,7 +1667,7 @@ fn oversized_returning_warns_that_the_write_can_have_taken_effect() {
     ));
     assert_eq!(observed.status, ExecutionStatus::Succeeded);
     assert_eq!(
-        observed.statements[0].result_set.as_ref().unwrap().rows,
+        *observed.statements[0].result_set.as_ref().unwrap().rows,
         [vec![Cell::Text("1".into())]]
     );
 }
@@ -4026,7 +4026,7 @@ fn a_local_sort_gives_the_order_of_the_server() {
         .into_iter()
         .map(|row| sets[0].rows[row].clone())
         .collect();
-    assert_eq!(sorted, sets[1].rows);
+    assert_eq!(sorted, *sets[1].rows);
 }
 
 #[test]
@@ -6978,7 +6978,12 @@ fn a_type_name_the_session_reads_differently_does_not_run_another_overload() {
         );
         let sql = format!("SELECT ran FROM {schema}.log");
         let done = fx.block_on(fx.session.execute(&sql, 10, JobId(9642)));
-        let rows = done.statements[0].result_set.as_ref().unwrap().rows.clone();
+        let rows = done.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .to_vec();
         (called, rows)
     };
 
@@ -15404,7 +15409,12 @@ fn generated_copy_and_insert_replay_aliased_columns_into_their_source_columns() 
         done
     };
     let rows_of = |done: ignatius::query::Execution| {
-        done.statements[0].result_set.as_ref().unwrap().rows.clone()
+        done.statements[0]
+            .result_set
+            .as_ref()
+            .unwrap()
+            .rows
+            .to_vec()
     };
 
     run(
@@ -15621,7 +15631,7 @@ fn statement_concurrently_not_valid_if_exists_and_if_not_exists_toggles_execute_
         10224,
     );
     assert_eq!(
-        state.statements[0].result_set.as_ref().unwrap().rows,
+        *state.statements[0].result_set.as_ref().unwrap().rows,
         [vec![Cell::Text("f".to_owned())]]
     );
 
@@ -15670,7 +15680,7 @@ fn session_setting_made_inside_a_transaction_is_reverted_by_rollback_on_live_pos
             .as_ref()
             .expect("SHOW returns a row")
             .rows
-            .clone()
+            .to_vec()
     };
     let turn_off = || {
         assert_eq!(
@@ -15721,7 +15731,7 @@ fn session_datestyle_par_maint_workers_io_concurrency_and_vacuum_cost_delay_cont
             .as_ref()
             .expect("one row")
             .rows
-            .clone()
+            .to_vec()
     };
 
     assert_eq!(
@@ -15942,7 +15952,7 @@ fn object_select_sample_column_indexes_visibility_map_and_time_buckets_execute_a
         let exec = run(sql, job);
         assert_eq!(exec.status, ExecutionStatus::Succeeded, "{sql}: {exec:?}");
         let set = exec.statements[0].result_set.as_ref().unwrap();
-        (set.columns.clone(), set.rows.clone())
+        (set.columns.clone(), set.rows.to_vec())
     };
     let text = |value: &str| Cell::Text(value.to_owned());
     let number = |cell: &Cell| -> i64 {
@@ -16142,7 +16152,7 @@ type M126Rows = (Vec<Option<String>>, Vec<Vec<Cell>>);
 fn m126_rows(fx: &Fixture, sql: &str, job: u64) -> M126Rows {
     let (execution, _) = m126_result(fx, sql, job);
     let set = execution.statements[0].result_set.as_ref().expect("rows");
-    (set.column_types.clone(), set.rows.clone())
+    (set.column_types.clone(), set.rows.to_vec())
 }
 
 fn m126_sqlstate(fx: &Fixture, sql: &str, job: u64) -> String {
@@ -16291,7 +16301,7 @@ fn results_table_upsert_typed_values_cte_and_create_table_exports_work_against_l
         10304,
     );
     m126_result(&fx, &upsert, 10305);
-    let mut changed = set.rows.clone();
+    let mut changed = set.rows.to_vec();
     changed[0][2] = Cell::Text("changed 'note' \\ \u{e9}".to_owned());
     let changed_rows: Vec<&[Cell]> = changed.iter().map(Vec::as_slice).collect();
     let (update_again, _, _) =
@@ -16307,7 +16317,7 @@ fn results_table_upsert_typed_values_cte_and_create_table_exports_work_against_l
     let (cte, _, _) = build_typed_values_cte(&columns, &types, &rows, 200).expect("cte");
     let (cte_types, cte_rows) = m126_rows(&fx, &cte, 10308);
     assert_eq!(cte_types, set.column_types);
-    assert_eq!(cte_rows, set.rows);
+    assert_eq!(cte_rows, *set.rows);
 
     // The whole route: swapped aliases, a renamed key, a hidden column, values
     // of many types with NULL, quotes, backslashes and multi-byte text.

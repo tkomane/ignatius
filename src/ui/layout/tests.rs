@@ -6895,3 +6895,109 @@ fn qa_overlay_shadow_rects_cover_inspector_help_notices_chords_password_review_a
     let surface_bg = rich_pres.theme.surface(Token::Surface).bg.unwrap();
     assert_ne!(tiny_inspector[(18, 1)].bg, surface_bg);
 }
+
+/// Compares the frame of a model that has lived with that of a copy, which keeps nothing
+/// of what was worked out for earlier frames.
+fn assert_draws_nothing_stale(step: &str, model: &Model) {
+    use crate::ui::theme::ColorDepth;
+
+    for (width, height, theme, tier, depth) in [
+        (40, 8, ThemeChoice::Dark, GlyphTier::Ascii, ColorDepth::None),
+        (
+            120,
+            40,
+            ThemeChoice::Light,
+            GlyphTier::Unicode,
+            ColorDepth::TrueColor,
+        ),
+        (
+            120,
+            40,
+            ThemeChoice::Dark,
+            GlyphTier::Nerd,
+            ColorDepth::Basic16,
+        ),
+    ] {
+        let presentation = presentation_at_depth(theme, depth != ColorDepth::None, tier, depth);
+        assert_eq!(
+            rendered_buffer(model, &presentation, width, height),
+            rendered_buffer(&model.clone(), &presentation, width, height),
+            "{step} at {width}x{height}"
+        );
+    }
+}
+
+fn act_and_check(model: &mut Model, action: crate::app::Action) {
+    let step = format!("{action:?}");
+    crate::app::update(model, crate::app::Message::Action(action));
+    assert_draws_nothing_stale(&step, model);
+}
+
+#[test]
+fn a_result_frame_shows_nothing_of_an_earlier_one() {
+    use crate::app::message::{Action, Direction};
+
+    let text = |value: &str| Cell::Text(value.to_owned());
+    let mut model = connected_model(Environment::Local);
+    model.reduced_motion = true;
+    model.size = (120, 40);
+    let columns = ["id", "price", "took"];
+    let show = |model: &mut Model, price: &str, took: Cell, kind: Option<&str>| {
+        with_rows(
+            model,
+            &columns,
+            &[
+                &[text("1"), text("$9.00"), text("1 day")],
+                &[text("2"), text(price), took],
+                &[text("10"), text("-$20.00"), text("23:00:00")],
+            ],
+        );
+        let set = model.last_execution.as_mut().unwrap().statements[0]
+            .result_set
+            .as_mut()
+            .unwrap();
+        set.column_types = vec![Some("integer".into()), kind.map(str::to_owned), None];
+    };
+    show(&mut model, "$100.00", Cell::Null, Some("money"));
+    model
+        .result_grid
+        .reset_for_result(&columns.map(str::to_owned));
+    model.focus = Focus::Results;
+    for action in [
+        Action::Move(Direction::Down),
+        Action::Move(Direction::Right),
+        Action::SortResultColumn,
+        Action::SortResultColumn,
+        Action::WidenColumn,
+        Action::StartFilter,
+        Action::Insert('0'),
+        Action::Insert('0'),
+        Action::Backspace,
+        Action::Activate,
+        Action::PinResultSnapshot,
+        Action::ToggleExpandedRow,
+        Action::ToggleExpandedRow,
+    ] {
+        act_and_check(&mut model, action);
+    }
+    // The same shape, as a refresh or a watch brings it, with other values and types.
+    for (price, took, kind) in [
+        ("$7.00", text("3 days"), Some("money")),
+        ("a much longer value than before", Cell::Null, Some("text")),
+        ("$8.00", text("x"), None),
+        ("$8.00", text("x"), Some("money")),
+    ] {
+        show(&mut model, price, took, kind);
+        assert_draws_nothing_stale(price, &model);
+        for action in [
+            Action::CompareResultSnapshot,
+            Action::Dismiss,
+            Action::HideResultColumn,
+            Action::ShowAllResultColumns,
+            Action::ClearResultFilter,
+            Action::Move(Direction::Right),
+        ] {
+            act_and_check(&mut model, action);
+        }
+    }
+}

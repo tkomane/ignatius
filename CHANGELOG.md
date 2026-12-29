@@ -14,6 +14,7 @@ source can generate user-facing notes.
 - Improved: While the names for completion are read again, the list still says that the snapshot it uses is partial.
 - Improved: The header of the plan explorer takes one row instead of three where there is room for the details, so two more rows of the plan are visible. It names the hotspot first. In a narrow pane it leaves out whole facts and never cuts a number, and a plan that was cut says so.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
+- Improved: Moving in a large result no longer slows down with the number of rows. With 10,000 rows, sorted and filtered, a screen update took 35 ms in a release build and now takes about 0.1 ms.
 
 ## [0.1.0-rc.4]
 

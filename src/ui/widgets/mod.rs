@@ -1123,11 +1123,12 @@ fn grid_columns(
     set: &crate::query::result::ResultSet,
     grid_width: usize,
 ) -> (Vec<usize>, Vec<usize>) {
-    let widths: Vec<usize> = (0..set.columns.len())
-        .map(|index| {
-            let automatic = crate::app::grid::automatic_column_width(set, index);
-            model.result_grid.width_for(index, automatic)
-        })
+    let widths: Vec<usize> = model
+        .result_grid
+        .automatic_widths(set)
+        .iter()
+        .enumerate()
+        .map(|(index, automatic)| model.result_grid.width_for(index, *automatic))
         .collect();
     let visible_columns = model.result_grid.visible_columns(set.columns.len());
     let selected_column = visible_columns

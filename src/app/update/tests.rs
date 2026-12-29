@@ -8153,7 +8153,7 @@ fn grid_sort_is_local_keeps_the_selected_record_and_emits_no_effect() {
             model.result_grid.sort.map(|sort| sort.direction),
             expected.0
         );
-        assert_eq!(model.displayed_rows(), expected.1);
+        assert_eq!(*model.displayed_rows(), expected.1);
         assert_eq!(model.selected_source_row(), Some(0));
     }
 
@@ -26366,7 +26366,7 @@ fn composable_cell_exclude_column_null_and_clear_filter_preserve_source_row() {
     model.selected_column = 1;
     assert!(update(&mut model, Message::Action(Action::ExcludeBySelectedCell)).is_empty());
     assert_eq!(model.result_filter, "status:!=failed");
-    assert_eq!(model.displayed_rows(), vec![1, 2, 3]);
+    assert_eq!(*model.displayed_rows(), [1, 2, 3]);
 
     // Idempotent re-application leaves filter unchanged.
     model.result_filter = "status:!=failed".into();
@@ -26380,21 +26380,21 @@ fn composable_cell_exclude_column_null_and_clear_filter_preserve_source_row() {
         model.result_filter,
         "status:!=failed status:!null note:!null"
     );
-    assert_eq!(model.displayed_rows(), vec![2, 3]);
+    assert_eq!(*model.displayed_rows(), [2, 3]);
 
     // 3. Select row 1 ("4", waiting -> source row 3), clear filter -> stays on source row 3 (display row 3).
     model.selected_row = 1;
     assert_eq!(model.selected_source_row(), Some(3));
     assert!(update(&mut model, Message::Action(Action::ClearResultFilter)).is_empty());
     assert!(model.result_filter.is_empty());
-    assert_eq!(model.displayed_rows(), vec![0, 1, 2, 3]);
+    assert_eq!(*model.displayed_rows(), [0, 1, 2, 3]);
     assert_eq!(model.selected_source_row(), Some(3));
     assert_eq!(model.selected_row, 3);
 
     // 4. FilterColumnNull on column 2 selects rows [0, 1].
     assert!(update(&mut model, Message::Action(Action::FilterColumnNull)).is_empty());
     assert_eq!(model.result_filter, "note:null");
-    assert_eq!(model.displayed_rows(), vec![0, 1]);
+    assert_eq!(*model.displayed_rows(), [0, 1]);
 
     // 5. At 16 terms, appending a 17th leaves existing filter untouched with a notice.
     let full = (0..crate::app::result_filter::MAX_FILTER_TERMS)
