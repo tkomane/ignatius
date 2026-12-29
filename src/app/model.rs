@@ -1194,6 +1194,8 @@ pub struct RoutineRunnerState {
     /// Rows of the profile report scrolled past. The routine list has no
     /// offset of its own: it follows `selected_routine_idx`.
     pub profile_scroll: u16,
+    /// Rows of the Arguments tab outcome (status, rows, and notices) scrolled past.
+    pub outcome_scroll: usize,
     /// Filter string for fuzzy-matching routine names.
     pub filter: String,
 }
@@ -1266,6 +1268,7 @@ impl RoutineRunnerState {
             self.last_result = None;
             self.last_profile = None;
             self.profile_scroll = 0;
+            self.outcome_scroll = 0;
             self.status_message = None;
         }
         self.selected_routine_idx = new_idx as usize;
@@ -1312,6 +1315,7 @@ impl RoutineRunnerState {
             self.last_result = None;
             self.last_profile = None;
             self.profile_scroll = 0;
+            self.outcome_scroll = 0;
             self.status_message = None;
         }
     }
