@@ -404,6 +404,17 @@ impl SyncReport {
     }
 }
 
+/// The refusal to write into a destination that opens its sessions read-only.
+pub(crate) fn read_only_destination(cause: &str) -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Usage,
+        "refusing to synchronize into a read-only destination",
+        "checking whether sync can write to the destination",
+    )
+    .likely_cause(cause)
+    .next_action("use a connection that may write, or --dry-run to verify")
+}
+
 /// Truncates string with ellipsis if exceeding max length.
 #[must_use]
 pub fn truncate_str(s: &str, max_len: usize) -> String {

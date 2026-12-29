@@ -3745,3 +3745,25 @@ fn ctrl_c_right_after_the_partial_file_is_made_is_an_interrupted_export() {
     assert!(child.status.success(), "{:?}: {said}", child.status);
     assert!(said.contains(REPORTED), "{said}");
 }
+
+/// A client that takes no key any more cannot even be told to quit.
+#[test]
+fn a_key_reader_that_panics_is_heard_and_one_that_ends_is_not() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let watch = InputWatch(tx.clone());
+    assert!(
+        std::thread::spawn(move || {
+            let _watch = watch;
+            panic!("synthetic fault in the key reader");
+        })
+        .join()
+        .is_err()
+    );
+    assert!(matches!(rx.try_recv(), Ok(Message::InputStopped)));
+    drop(InputWatch(tx));
+    assert!(rx.try_recv().is_err(), "a quit ends the thread as well");
+    for (kept, told) in [(true, "offers the text"), (false, "is lost")] {
+        let next = input_stopped(kept).next_action.expect("what to do");
+        assert!(next.contains(told), "{next}");
+    }
+}

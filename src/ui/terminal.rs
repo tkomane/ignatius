@@ -18,8 +18,10 @@ use crossterm::event::{
 };
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{execute, terminal};
+use std::cell::Cell;
 use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// Which optional terminal modes to turn on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,13 +238,96 @@ impl Drop for TerminalGuard {
     }
 }
 
+/// A panic on another thread than the one that draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerPanic {
+    /// The place in the source.
+    pub place: String,
+    /// Whether the code that started the work reports the failure itself, as
+    /// [`reports_its_own_panic`] says.
+    pub reported: bool,
+}
+
+/// The panic that the event loop has not asked for yet.
+static WORKER_PANIC: Mutex<Option<WorkerPanic>> = Mutex::new(None);
+
+thread_local! {
+    static REPORTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs work whose caller tells the user when it panics.
+///
+/// Such work has no part in the session, so its failure says nothing about the
+/// connection or a transaction that is open on it.
+pub fn reports_its_own_panic<T>(work: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        // Threads of the pool are used again.
+        fn drop(&mut self) {
+            REPORTED.set(false);
+        }
+    }
+    REPORTED.set(true);
+    let _reset = Reset;
+    work()
+}
+
+/// Takes what is known about a worker that panicked, once.
+#[must_use]
+pub fn take_worker_panic() -> Option<WorkerPanic> {
+    WORKER_PANIC
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+}
+
+/// Keeps the first panic, unless a later one is the first that nobody reports.
+fn keep_worker_panic(panic: WorkerPanic) {
+    let mut held = WORKER_PANIC.lock().unwrap_or_else(PoisonError::into_inner);
+    if held
+        .as_ref()
+        .is_none_or(|held| held.reported && !panic.reported)
+    {
+        *held = Some(panic);
+    }
+}
+
+/// The crate and the file, without the folder that they were built in, which
+/// can hold a person's name.
+fn place_in_source(file: &str, line: u32) -> String {
+    let parts: Vec<&str> = file.split(['/', '\\']).collect();
+    let from = parts
+        .iter()
+        .rposition(|part| *part == "src")
+        .map_or(parts.len() - 1, |src| src.saturating_sub(1));
+    format!("{}:{line}", parts[from..].join("/"))
+}
+
 /// Installs a panic hook that attempts restoration before the previous hook runs.
 ///
 /// Without this, a panic prints its message into the alternate screen, which then
 /// disappears, leaving the user with a broken terminal and no explanation.
+///
+/// Call it on the thread that draws. While the screen is up, a panic on another
+/// thread does not end the client, so its terminal stays as it is, and
+/// [`take_worker_panic`] hands over the place. The message itself is left out,
+/// because it can hold the user's SQL.
 pub fn install_panic_hook() {
+    let drawing = std::thread::current().id();
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // The thread that draws holds standard output for as long as the client
+        // runs. A worker that restored the terminal here would wait for it forever.
+        if std::thread::current().id() != drawing && TERMINAL_STATE.load(Ordering::SeqCst) != 0 {
+            keep_worker_panic(WorkerPanic {
+                place: info.location().map_or_else(
+                    || "unknown".to_owned(),
+                    |at| place_in_source(at.file(), at.line()),
+                ),
+                reported: REPORTED.get(),
+            });
+            return;
+        }
         let restored = take_terminal_state().map(|(entered_full_screen, options)| {
             if entered_full_screen {
                 let mut stdout = io::stdout();

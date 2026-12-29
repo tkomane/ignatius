@@ -199,6 +199,13 @@ port = 1
 dbname = "destination"
 user = "sync"
 environment = "development"
+
+[profiles.guarded]
+host = "127.0.0.1"
+port = 1
+dbname = "destination"
+user = "sync"
+read-only = true
 "#,
     )
     .expect("write sync profiles");
@@ -214,6 +221,26 @@ fn assert_production_refusal(output: &Output) {
     );
     assert!(message.contains("--confirm-production"), "{message}");
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn sync_pipeline_refuses_a_read_only_destination_before_it_connects() {
+    let root = destination_profiles();
+    let run = |extra: &[&str]| {
+        binary_in(root.path())
+            .args(["sync", "--source", UNREACHABLE_SOURCE])
+            .args(["--target", "@guarded"])
+            .args(extra)
+            .output()
+            .expect("run sync into a read-only profile")
+    };
+    let refused = run(&[]);
+    let message = stderr(&refused);
+    assert_eq!(code(&refused), 2, "{message}");
+    assert!(message.contains("read-only destination"), "{message}");
+    // A dry run writes nothing, so it goes on to the source, which is not there.
+    let dry = run(&["--dry-run"]);
+    assert!(!stderr(&dry).contains("read-only destination"));
 }
 
 #[test]
@@ -339,6 +366,49 @@ fn sync_pipeline_target_environment_requires_a_literal_destination() {
         message.contains("--target-environment requires a literal destination"),
         "{message}"
     );
+}
+
+/// Both options are about the source. Someone who meant the destination would
+/// believe that it is protected.
+#[test]
+fn sync_pipeline_asks_when_a_safety_option_may_have_been_meant_for_the_destination() {
+    let root = destination_profiles();
+    let run = |options: &[&str]| {
+        let output = binary_in(root.path())
+            .args(["sync", "--source", UNREACHABLE_SOURCE])
+            .args(options)
+            .output()
+            .expect("run sync with a safety option");
+        (code(&output), stderr(&output))
+    };
+    let literal = ["--target", UNREACHABLE_SOURCE];
+    let production = ["--environment", "production"];
+
+    let (exit, message) = run(&[literal, production].concat());
+    assert_eq!(exit, 2, "{message}");
+    assert!(message.contains("--target-environment"), "{message}");
+
+    for target in [literal, ["--target", "@development"]] {
+        let (exit, message) = run(&[&target[..], &["--read-only"]].concat());
+        assert_eq!(exit, 2, "{message}");
+        assert!(message.contains("covers the source only"), "{message}");
+    }
+
+    // Clear cases go on to the source, which is not there.
+    for clear in [
+        &[
+            &literal[..],
+            &production,
+            &["--target-environment", "staging"],
+        ]
+        .concat(),
+        &[&literal[..], &production, &["--dry-run"]].concat(),
+        &[&literal[..], &["--read-only", "--dry-run"]].concat(),
+        &[&literal[..], &["--environment", "staging"]].concat(),
+    ] {
+        let (exit, message) = run(clear);
+        assert_eq!(exit, 4, "{clear:?}: {message}");
+    }
 }
 
 #[test]

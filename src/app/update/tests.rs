@@ -2182,6 +2182,45 @@ fn connected() -> Model {
     model
 }
 
+/// A worker that panicked never answers. The screen waited for it for good.
+#[test]
+fn a_stopped_worker_is_told_and_leaves_the_text() {
+    let stopped = || Message::WorkerStopped {
+        place: "src/x.rs:1:2".to_owned(),
+    };
+    let mut model = connected();
+    model.editor.set_text("SELECT 'draft'");
+    update(&mut model, Message::Action(Action::RunBuffer));
+    let job = model.phase.job().expect("the statement runs");
+    assert!(update(&mut model, stopped()).is_empty());
+    assert_eq!(model.phase, QueryPhase::Idle);
+    assert_eq!(model.editor.text(), "SELECT 'draft'");
+    assert!(matches!(model.connection, ConnectionState::Lost { .. }));
+    let error = model.error.clone().expect("the client says so");
+    assert!(error.headline.contains("outcome"), "{}", error.headline);
+    assert!(
+        model.unfinished_work().is_none(),
+        "quitting asks no question about a statement that nobody runs"
+    );
+    // The answer can still come from another worker, and belongs to nothing.
+    update(
+        &mut model,
+        Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"])),
+    );
+    assert!(matches!(model.connection, ConnectionState::Lost { .. }));
+
+    let mut connecting = Model::new(100);
+    update(
+        &mut connecting,
+        Message::ConnectingStep {
+            step: crate::app::model::ConnectingStep::ServerHandshake,
+            target: "db".to_owned(),
+        },
+    );
+    update(&mut connecting, stopped());
+    assert!(matches!(connecting.connection, ConnectionState::Failed(_)));
+}
+
 fn execution(job: JobId, status: ExecutionStatus, rows: &[&str]) -> Box<Execution> {
     let mut set = ResultSet::new(vec!["value".into()], 100);
     for row in rows {
