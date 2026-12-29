@@ -1138,8 +1138,9 @@ pub fn inspector_viewport(size: (u16, u16), presentation: &Presentation) -> (usi
 
 // --------------------------------------------------------------- definition
 
-/// Rows the frame, the heading and the note take from a definition.
-const DEFINITION_CHROME_ROWS: u16 = 5;
+/// Rows the frame, the heading, the note, the paging line and the keycap rail
+/// take from a definition.
+const DEFINITION_CHROME_ROWS: u16 = 6;
 
 /// The box a definition occupies inside an area.
 ///

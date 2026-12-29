@@ -17145,7 +17145,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             "123",
             &[
                 " 1/2/3 Tabs",
-                " \u{2191}/\u{2193}/j/k Navigate",
+                " \u{2191}/\u{2193} Navigate",
                 " e Editor",
                 " c Copy SQL",
                 " r Refresh",
@@ -17158,7 +17158,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             "123",
             &[
                 " 1/2/3 Tabs",
-                " \u{2191}/\u{2193}/j/k Navigate",
+                " \u{2191}/\u{2193} Navigate",
                 " r Refresh",
                 " Esc Close",
                 "Read from the server",
@@ -17169,7 +17169,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             "123",
             &[
                 " 1/2/3 Tabs",
-                " \u{2191}/\u{2193}/j/k Navigate",
+                " \u{2191}/\u{2193} Navigate",
                 " c Copy SQL",
                 " r Refresh",
                 " Esc Close",
@@ -17181,7 +17181,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             "12",
             &[
                 " 1/2 Tabs",
-                " \u{2191}/\u{2193}/j/k Navigate",
+                " \u{2191}/\u{2193} Navigate",
                 " Space/Enter Cycle Rule",
                 " c Copy SQL",
                 " r Refresh",
@@ -17194,7 +17194,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             "12",
             &[
                 " 1/2 Tabs",
-                " \u{2191}/\u{2193}/j/k Navigate",
+                " \u{2191}/\u{2193} Navigate",
                 " r Refresh",
                 " Esc Close",
                 "Read from the server",
@@ -17205,7 +17205,7 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             "12",
             &[
                 " 1/2 Tabs",
-                " \u{2191}/\u{2193}/j/k Navigate",
+                " \u{2191}/\u{2193} Navigate",
                 " s Cycle Seed",
                 " n Cycle Rows",
                 " r Refresh",
