@@ -2050,6 +2050,7 @@ fn connection_details_rows(lines: &[Line<'static>], outer: Rect) -> RowWindow {
 /// Every fact of the connection details, before wrapping.
 fn connection_details_lines(model: &Model, theme: &Theme) -> Vec<Line<'static>> {
     let connection_state = match &model.connection {
+        _ if model.waits_for_password() => crate::app::model::WAITS_FOR_PASSWORD.to_owned(),
         crate::app::model::ConnectionState::Disconnected => "Not connected".to_owned(),
         crate::app::model::ConnectionState::Connecting { .. } => "Connecting".to_owned(),
         crate::app::model::ConnectionState::Connected(_) => "Connected".to_owned(),
@@ -2068,7 +2069,14 @@ fn connection_details_lines(model: &Model, theme: &Theme) -> Vec<Line<'static>> 
         || "unknown until connected".to_owned(),
         |info| info.user.clone(),
     );
-    let environment = model.environment().label();
+    let environment = model.shown_environment();
+    let production = environment
+        .as_ref()
+        .is_some_and(crate::connection::Environment::is_production);
+    let environment = environment.map_or_else(
+        || "unknown until connected".to_owned(),
+        |environment| environment.label(),
+    );
     let posture = model.connection.info().map_or_else(
         || "unknown until connected".to_owned(),
         |info| info.posture().to_owned(),
@@ -2092,7 +2100,7 @@ fn connection_details_lines(model: &Model, theme: &Theme) -> Vec<Line<'static>> 
         &mut lines,
         "Environment",
         environment,
-        if model.environment().is_production() {
+        if production {
             theme.style(Token::EnvironmentProduction)
         } else {
             theme.style(Token::EnvironmentNonProduction)

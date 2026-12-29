@@ -712,6 +712,7 @@ async fn event_loop(
         Some(target) => {
             let step = connecting_step_for(target.sslmode);
             model.connecting_step = Some(step);
+            model.target_environment = Some(target.environment.clone());
             crate::app::ConnectionState::Connecting {
                 step,
                 target: target.safe_display(),
@@ -2898,6 +2899,10 @@ fn spawn_connect(
         // way, so that is the stage named; a plain target names the server
         // handshake. Resolution and credential work already happened before the
         // terminal was taken, so they are not re-run or shown as done here.
+        let _ = tx.send(connection_message(
+            request,
+            Message::TargetClassified(target.environment.clone()),
+        ));
         let _ = tx.send(connection_message(
             request,
             Message::ConnectingStep {

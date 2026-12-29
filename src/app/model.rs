@@ -3977,6 +3977,9 @@ impl NamePrompt {
     }
 }
 
+/// The state of a connection whose password is being typed.
+pub(crate) const WAITS_FOR_PASSWORD: &str = "Waiting for password";
+
 /// A password the user is typing because the server asked for one.
 ///
 /// The characters live here and nowhere else, for as long as it takes to try
@@ -5221,6 +5224,11 @@ pub struct Model {
     /// Kept separately from [`ConnectionState::Connecting`] so a failure can
     /// still name the stage it happened in after the state becomes `Failed`.
     pub connecting_step: Option<ConnectingStep>,
+    /// How the user classified the target of the current or next connection.
+    ///
+    /// Flags and profiles say this before the server answers. `None` while a
+    /// target is still being resolved, so that nothing is claimed about it.
+    pub target_environment: Option<Environment>,
     /// Boot reveal state for the identity mark over the initial connecting wait.
     pub banner: crate::ui::widgets::banner::BannerState,
     /// Whether the boot reveal has already started once in this process.
@@ -5717,6 +5725,8 @@ impl Model {
     pub fn new(row_cap: usize) -> Self {
         Self {
             connection_generation: 1,
+            // Without a target nothing is classified.
+            target_environment: Some(Environment::Unclassified),
             row_cap,
             size: (crate::ui::MIN_COLUMNS, crate::ui::MIN_ROWS),
             sidebar_visible: true,
@@ -6050,6 +6060,24 @@ impl Model {
         self.connection
             .info()
             .map_or(Environment::Unclassified, |info| info.environment.clone())
+    }
+
+    /// The classification to show: that of the session, or before there is one,
+    /// that of its target. `None` while it is not known.
+    ///
+    /// What may run is decided by [`Self::environment`].
+    #[must_use]
+    pub fn shown_environment(&self) -> Option<Environment> {
+        self.connection.info().map_or_else(
+            || self.target_environment.clone(),
+            |info| Some(info.environment.clone()),
+        )
+    }
+
+    /// Whether the connection waits for a password that is being typed.
+    #[must_use]
+    pub const fn waits_for_password(&self) -> bool {
+        self.password_prompt.is_some() && matches!(self.connection, ConnectionState::Failed(_))
     }
 
     /// Whether statements are being written to the history right now.

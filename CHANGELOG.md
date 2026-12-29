@@ -13,6 +13,8 @@ source can generate user-facing notes.
 - Improved: While the names for completion are read again, the list still says that the snapshot it uses is partial.
 - Improved: The header of the plan explorer takes one row instead of three where there is room for the details, so two more rows of the plan are visible. It names the hotspot first. In a narrow pane it leaves out whole facts and never cuts a number, and a plan that was cut says so.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
+- Fixed: While the workbench asks for a password, the header and the footer say `Waiting for password`. They said `Connection failed`, which they now say only when you press `Esc` or the attempt fails.
+- Fixed: The header shows the classification from the flags or the profile, such as `[PROD]`, before the server answers. It showed `[UNCLASSIFIED]` until the connection was open. While a profile is still being resolved and nothing is known, it shows none.
 
 ## [0.1.0-rc.4]
 

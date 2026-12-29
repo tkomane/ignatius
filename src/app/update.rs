@@ -468,6 +468,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.buffer_notice = Some(warning);
             Vec::new()
         }
+        Message::TargetClassified(environment) => {
+            model.target_environment = Some(environment);
+            Vec::new()
+        }
         Message::ConnectingStep { step, target } => {
             if !model.banner_played {
                 model.banner_played = true;
@@ -18366,6 +18370,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.connection_generation = model.connection_generation.wrapping_add(1).max(1);
     model.credential_provider = summary.and_then(|item| item.auth.clone());
     model.credential_presentation = summary.and_then(|item| item.provider_presentation.clone());
+    model.target_environment = summary.and_then(|item| item.classification.clone());
     model.connection = ConnectionState::Connecting {
         step: ConnectingStep::ResolvingProfile,
         target: profile.clone().unwrap_or_default(),

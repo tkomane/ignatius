@@ -7592,6 +7592,35 @@ fn guided_removal_keeps_a_long_dismiss_binding_visible_without_clipped_copy() {
     assert!(!screen.contains("Undo"), "{screen}");
 }
 
+/// What a database was classified as holds from the moment its target is known, and
+/// nothing of the earlier one is left while the next is still being resolved.
+#[test]
+fn the_classification_of_a_target_is_shown_before_the_server_answers() {
+    use crate::connection::Environment;
+
+    let mut model = Model::new(100);
+    assert_eq!(model.shown_environment(), Some(Environment::Unclassified));
+    update(
+        &mut model,
+        Message::TargetClassified(Environment::Production),
+    );
+    update(
+        &mut model,
+        Message::ConnectionFailed(Box::new(Diagnostic::new(
+            DiagnosticKind::Authentication,
+            "the server requires a password",
+            "connecting",
+        ))),
+    );
+    assert!(model.waits_for_password());
+    assert_eq!(model.shown_environment(), Some(Environment::Production));
+
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(!model.waits_for_password());
+    begin_connection(&mut model, None);
+    assert_eq!(model.shown_environment(), None);
+}
+
 #[test]
 fn a_server_asking_for_a_password_is_asked_back_rather_than_only_reported() {
     let mut model = Model::new(100);
@@ -23267,6 +23296,7 @@ fn switching_connections_waits_for_running_benchmark_and_cleans_up_once_finished
         idle_in_transaction_session_timeout: None,
         search_path: None,
         environment: "staging".to_owned(),
+        classification: Some(crate::connection::Environment::Staging),
         read_only: false,
         auth: None,
         provider_presentation: None,
@@ -23308,6 +23338,11 @@ fn switching_connections_waits_for_running_benchmark_and_cleans_up_once_finished
         vec![Effect::ConnectProfile {
             profile: Some("staging".to_owned()),
         }]
+    );
+    // The server has not answered, but the profile says what this database is.
+    assert_eq!(
+        model.shown_environment(),
+        Some(crate::connection::Environment::Staging)
     );
     assert!(model.query_bench.is_none());
     assert_ne!(model.query_bench_request, first_req);
@@ -23401,6 +23436,7 @@ fn pin_and_compare_result_snapshot_lifecycle_and_connection_clear() {
         idle_in_transaction_session_timeout: None,
         search_path: None,
         environment: "staging".to_owned(),
+        classification: None,
         read_only: false,
         auth: None,
         provider_presentation: None,

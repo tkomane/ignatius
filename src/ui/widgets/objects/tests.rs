@@ -73,6 +73,7 @@ fn profile() -> ConnectionProfileSummary {
         idle_in_transaction_session_timeout: None,
         search_path: None,
         environment: "local".into(),
+        classification: None,
         read_only: false,
         auth: None,
         provider_presentation: None,
