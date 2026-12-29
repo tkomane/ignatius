@@ -1,9 +1,10 @@
 # Polish, performance, shadow-rect, and showcase wave - 29 December 2026
 
-- **Why**: after `0.1.0-rc.4` was prepared (`#529`), a focused pass landed correctness fixes,
-  rendering and completion optimizations, unified modal footer rails, regenerated showcase
-  assets, and the last footer-hint cleanup so `main` is crisp heading into final `0.1.0`
-  rehearsal and owner review.
+- **Why**: around `0.1.0-rc.4` (`#529`, `c7b42572`), `#519`-`#526` landed before it and `#527`,
+  `#530`-`#532`, and this follow-up branch landed after it, completing a focused pass of
+  correctness fixes, rendering and completion optimizations, unified modal footer rails,
+  regenerated showcase assets, and the last footer-hint cleanup so `main` is crisp heading into
+  final `0.1.0` rehearsal and owner review.
 - **Merged on `main` (`#519`-`#527`, `#530`-`#532`)**:
   - `#519` (`dfe903ff`): single-pass borrowed completion lexing and zero-alloc ASCII case folding.
   - `#520` (`c1874097`): normalized `DecimalKey` equality matching `Ord`, and display-width
