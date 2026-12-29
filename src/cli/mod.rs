@@ -7341,17 +7341,22 @@ fn run_seed(
             )
             .map_err(io_diagnostic)?;
         }
-        let fk_issues = crate::seed::unsupported_composite_fks(&tables);
-        if !fk_issues.is_empty() {
-            writeln!(
-                err,
-                "Notice: seed cannot satisfy these composite foreign keys: {}",
-                crate::query::value::sanitize_for_display(&fk_issues.join("; "))
-            )
-            .map_err(io_diagnostic)?;
-        }
     }
-    let report = crate::seed::generate_fixtures(&tables, args.rows, args.seed);
+    let (report, findings) = crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
+    if args.insert {
+        findings.refuse()?;
+    } else if !findings.refused.is_empty() {
+        writeln!(
+            err,
+            "Notice: seed cannot satisfy these composite foreign keys: {}",
+            crate::query::value::sanitize_for_display(&findings.refused.join("; "))
+        )
+        .map_err(io_diagnostic)?;
+    }
+    for note in &findings.notes {
+        let note = crate::query::value::sanitize_for_display(note);
+        writeln!(err, "Notice: {note}").map_err(io_diagnostic)?;
+    }
 
     let rendered = match args.format {
         CliSeedFormat::Sql => report.render_sql(),
