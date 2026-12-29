@@ -200,6 +200,7 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     if answers_quit && model.quit_question == QuitQuestion::Asked {
         model.quit_question = QuitQuestion::Answering;
     }
+    let asked_to_close = model.close_question;
     let said = footer_words(model);
     let answers = result_answers(model);
     let effects = reduce(model, message);
@@ -208,9 +209,11 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
         QuitQuestion::Answering | QuitQuestion::Outrun if answers_quit => QuitQuestion::Unasked,
         unchanged => unchanged,
     };
-    if model
-        .close_question
-        .is_some_and(|asked| asked.buffer_id != model.buffers.active_buffer().id)
+    // Only the way back to the command, by its chord or the palette, keeps the question.
+    if answers_quit
+        && model.close_question == asked_to_close
+        && !model.prefix_pending
+        && model.palette.is_none()
     {
         model.close_question = None;
     }
@@ -289,7 +292,7 @@ fn quit_waits_for_save(model: &mut Model) -> bool {
 }
 
 /// Asks before tabs with drafts are closed, and says whether it asked. The same
-/// command closes them next, unless the open tab or its text changed.
+/// command closes them next, unless the user did something else first.
 fn asked_before_closing(model: &mut Model, others: bool) -> bool {
     let question = crate::app::model::CloseQuestion {
         others,

@@ -1547,7 +1547,7 @@ counts, unless it ran with it. A `psql` command such as `\dt` does not.
 A quit while a named query is being saved waits for the file. It leaves once the file is
 written, and stays when it is not, with the reason on screen. Quitting again does not wait.
 Closing a tab with such SQL, or the other tabs, asks in the footer too, and the same command
-again closes them.
+again closes them. Any other key takes the question back.
 
 When the connection ends, the header and the footer say so within a second, whichever
 screen used it last and also while nothing runs. An answer that is still on its way, and a
