@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
+
 ## [0.1.0-rc.4]
 
 29 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.4.md) first. They say why, what changes for scripts and which faults are known.
