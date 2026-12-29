@@ -536,10 +536,10 @@ pub(crate) fn render_parameter_prompt(
     )
 }
 
-/// Says what still runs when the user quits, how to cancel it, and that
-/// quitting again leaves without waiting for the server.
+/// Says what still runs when the user quits and how to cancel it, how many
+/// drafts would be lost, and that quitting again leaves without waiting.
 pub(crate) fn render_quit_question(
-    work: crate::app::model::UnfinishedWork,
+    stakes: crate::app::model::QuitStakes,
     keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
@@ -549,31 +549,45 @@ pub(crate) fn render_quit_question(
 
     let theme = &presentation.theme;
     let key = |action| sanitize_for_display(&action_key_label(keymap, action));
-    let cancel = match work.cancel {
-        CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
-        CancelRoute::Requested => {
-            "Cancellation was requested, and the server has not confirmed it.".to_owned()
-        }
-        CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
-    };
-    let text = theme.style(Token::Text);
-    let lines = vec![
-        Line::from(Span::styled(
-            format!("{} is still running.", work.subject),
-            theme.style(Token::Warning),
+    let warning = |text: String| Line::from(Span::styled(text, theme.style(Token::Warning)));
+    let plain = |text: String| Line::styled(text, theme.style(Token::Text));
+    let mut lines = Vec::new();
+    if let Some(work) = stakes.work {
+        lines.push(warning(format!("{} is still running.", work.subject)));
+        lines.push(plain(match work.cancel {
+            CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
+            CancelRoute::Requested => {
+                "Cancellation was requested, and the server has not confirmed it.".to_owned()
+            }
+            CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
+        }));
+    }
+    match stakes.drafts {
+        0 => {}
+        1 => lines.push(warning(
+            "1 draft is not saved. Leaving drops it.".to_owned(),
         )),
-        Line::styled(cancel, text),
-        Line::styled(
-            format!("To leave anyway, quit again with {}.", key(&Action::Quit)),
-            text,
-        ),
-        Line::styled(work.after, text),
-    ];
+        drafts => lines.push(warning(format!(
+            "{drafts} drafts are not saved. Leaving drops them."
+        ))),
+    }
+    lines.push(plain(format!(
+        "To leave anyway, quit again with {}.",
+        key(&Action::Quit)
+    )));
+    if let Some(work) = stakes.work {
+        lines.push(plain(work.after.to_owned()));
+    }
+    let subject = if stakes.work.is_some() {
+        "Still running"
+    } else {
+        "Not saved"
+    };
     let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
         let key = sanitize_for_display(&key);
-        format!(" Still running  {key} to stay ")
+        format!(" {subject}  {key} to stay ")
     });
-    let title = stay.unwrap_or_else(|| " Still running ".to_owned());
+    let title = stay.unwrap_or_else(|| format!(" {subject} "));
     let block = overlay_block(title, presentation);
     let widest = prompt_box(area, presentation, (72, 5));
     let rows = wrapped_line_count(&lines, block.inner(widest).width);

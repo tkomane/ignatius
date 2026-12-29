@@ -1536,6 +1536,13 @@ and an analyzed plan comparison while their screen is open. It does not cover th
 client's own reads, such as the object tree and completion. A closed terminal window and `SIGTERM` leave
 without a question, and plain mode does not ask.
 
+The first quit also stays while a tab holds SQL that quitting would drop, and says how
+many tabs do. That is SQL that you changed since you opened or saved it, and that is not
+in the history. Crash recovery does not keep it, because a normal quit is no crash.
+SQL that ran counts too when the history is off or paused, when it holds a credential,
+or when it is older than the 200 newest statements. A comment beside or below SQL that ran
+counts, unless it ran with it. A `psql` command such as `\dt` does not.
+
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. A statement that is not a read
 is refused on a production connection in either mode, because a run that is

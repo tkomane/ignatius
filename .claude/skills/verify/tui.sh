@@ -288,7 +288,16 @@ close_client() {
   local code fault=""
   need_screen
   [[ -s "$exited" ]] || tm send-keys -t "$session" C-q
-  for _ in $(seq 1 100); do [[ ! -s "$exited" ]] || break; sleep 0.1; done
+  local answered=""
+  for _ in $(seq 1 100); do
+    [[ ! -s "$exited" ]] || break
+    # SQL that never ran is asked about once. The next quit leaves.
+    if [[ -z "$answered" ]] && screen | grep -q 'not saved. Leaving'; then
+      tm send-keys -t "$session" C-q
+      answered=1
+    fi
+    sleep 0.1
+  done
   if [[ ! -s "$exited" ]]; then
     fault="the client did not quit on Ctrl+Q within 10 seconds. With --plain, type '\\q' and Enter first."
   else

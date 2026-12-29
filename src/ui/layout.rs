@@ -538,10 +538,16 @@ fn render_overlays(
     }
     // Above everything: the next key answers this question.
     if model.quit_question == crate::app::model::QuitQuestion::Asked
-        && let Some(work) = model.unfinished_work()
+        && let Some(stakes) = model.quit_stakes()
     {
         render_layer(&mut |b| {
-            crate::ui::widgets::overlays::render_quit_question(work, keymap, presentation, area, b)
+            crate::ui::widgets::overlays::render_quit_question(
+                stakes,
+                keymap,
+                presentation,
+                area,
+                b,
+            )
         });
     }
 }

@@ -36017,6 +36017,185 @@ fn the_quit_question_is_whole_at_80_by_24_and_names_the_configured_keys() {
     assert!(!frame.contains("Press Ctrl+C"), "{frame}");
 }
 
+/// A connected workbench whose only tab holds SQL that was typed.
+fn typed(sql: &str) -> Model {
+    let mut model = connected();
+    show_ascii_without_colour(&mut model, (100, 30));
+    model.focus = Focus::Editor;
+    model.editor.set_text("");
+    update(&mut model, Message::Pasted(sql.into()));
+    assert_eq!(model.editor.text(), sql);
+    model
+}
+
+/// Runs the buffer to its end, as far as the request to record it.
+fn ran(model: &mut Model) -> Option<String> {
+    update(model, Message::Action(Action::RunBuffer));
+    let job = model.phase.job().expect("a statement runs");
+    let done = Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"]));
+    match update(model, done).as_slice() {
+        [Effect::RecordHistory { sql, .. }] => Some(sql.clone()),
+        _ => None,
+    }
+}
+
+fn recorded(model: &mut Model, sql: &str) {
+    let took = Duration::from_millis(1);
+    let outcome = crate::history::Outcome::Succeeded;
+    let entry = crate::history::Entry::now("t", "d", "local", sql, outcome, took);
+    update(
+        model,
+        Message::HistoryRecorded {
+            entry: Box::new(Some(entry)),
+            recorded: crate::history::Recorded::Written,
+        },
+    );
+}
+
+fn leaves_at_once(mut model: Model) {
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+}
+
+#[test]
+fn quitting_with_a_draft_asks_once_and_the_second_quit_leaves() {
+    let mut model = typed("SELECT 1;");
+    asked_to_quit(&mut model);
+    for (width, height) in [(80, 24), (40, 12)] {
+        let frame = crate::ui::layout::render_to_string(
+            &model,
+            &crate::ui::Keymap::new(),
+            &model.presentation,
+            width,
+            height,
+        );
+        assert_eq!(
+            crate::ui::layout::tests::boxed_words(&frame, "Not saved"),
+            "1 draft is not saved. Leaving drops it. To leave anyway, quit again with Ctrl+Q.",
+            "{frame}"
+        );
+        assert!(frame.contains("Esc to stay"), "{frame}");
+    }
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+
+    let mut model = typed("SELECT 1;");
+    asked_to_quit(&mut model);
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(!split_frame(&model).contains("not saved"));
+    assert_eq!(model.editor.text(), "SELECT 1;");
+}
+
+#[test]
+fn a_quit_with_nothing_to_lose_stays_instant() {
+    leaves_at_once(typed(" \n "));
+    leaves_at_once(typed(r"\dt public.*"));
+    leaves_at_once(typed(r"\x maybe"));
+
+    // Opened and not changed.
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    leaves_at_once(model);
+
+    let mut model = typed("SELECT 1;");
+    model.editor.mark_saved();
+    leaves_at_once(model);
+
+    // It ran, and the history has it or is about to.
+    let mut model = typed("SELECT 1;\nSELECT 2;");
+    let sql = ran(&mut model).expect("it is recorded");
+    leaves_at_once(model.clone());
+    recorded(&mut model, &sql);
+    leaves_at_once(model);
+}
+
+#[test]
+fn sql_that_the_history_does_not_have_is_a_draft_although_it_ran() {
+    // Changed since it ran.
+    let mut model = typed("SELECT 1;");
+    let sql = ran(&mut model).expect("it is recorded");
+    recorded(&mut model, &sql);
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 2;".into()));
+    asked_to_quit(&mut model);
+
+    // Only one of its two statements ran.
+    let mut model = typed("SELECT 1;\nSELECT 2;");
+    recorded(&mut model, "SELECT 1");
+    asked_to_quit(&mut model);
+    recorded(&mut model, "SELECT 2");
+    assert_eq!(model.quit_question, QuitQuestion::Outrun);
+
+    // The history is paused, or off, or refuses a credential.
+    let mut model = typed("SELECT 1;");
+    model.history_paused = true;
+    assert_eq!(ran(&mut model), None);
+    asked_to_quit(&mut model);
+
+    let mut model = typed("SELECT 1;");
+    recorded(&mut model, "SELECT 1;");
+    model.history_disabled = true;
+    asked_to_quit(&mut model);
+
+    let mut model = typed("ALTER ROLE app PASSWORD 'synthetic';");
+    ran(&mut model);
+    asked_to_quit(&mut model);
+    update(
+        &mut model,
+        Message::HistoryRecorded {
+            entry: Box::new(None),
+            recorded: crate::history::Recorded::LooksLikeACredential,
+        },
+    );
+    assert_eq!(model.quit_question, QuitQuestion::Asked);
+}
+
+#[test]
+fn one_question_counts_the_drafts_of_every_tab_beside_the_running_work() {
+    let mut model = typed("SELECT 1;");
+    update(&mut model, Message::Action(Action::NewEditorBuffer));
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 2;".into()));
+    update(&mut model, Message::Action(Action::RunBuffer));
+    asked_to_quit(&mut model);
+    // What still runs reaches the history only when it ends here.
+    let frame = split_frame(&model);
+    let words = crate::ui::layout::tests::boxed_words(&frame, "Still running");
+    assert_eq!(
+        words,
+        "A statement is still running. Press Ctrl+C to cancel it. 2 drafts are not saved. \
+         Leaving drops them. To leave anyway, quit again with Ctrl+Q. The server may still \
+         finish it."
+    );
+
+    // The statement ends and one draft is left, so the question stays.
+    let job = model.phase.job().expect("it runs");
+    update(
+        &mut model,
+        Message::ExecutionFinished(execution(job, ExecutionStatus::Succeeded, &["1"])),
+    );
+    let frame = split_frame(&model);
+    assert!(frame.contains("1 draft is not saved."), "{frame}");
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Quit)),
+        vec![Effect::Quit]
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_signal_leaves_without_asking_about_a_draft() {
+    let mut model = typed("SELECT 1;");
+    assert_eq!(
+        update(&mut model, Message::TerminalTermination),
+        vec![Effect::ShutdownAfterSignal]
+    );
+}
+
 #[test]
 fn replacing_every_match_says_when_there_were_more_than_it_replaces() {
     let mut model = connected();

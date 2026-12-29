@@ -274,9 +274,7 @@ impl History {
         if entry.sql.trim().is_empty() {
             return Ok(Recorded::Empty);
         }
-        // The words alone would miss a password inside a URI, as in the
-        // CONNECTION of a subscription or an argument of dblink.
-        if mentions_a_credential(&entry.sql) || redact_text(&entry.sql) != entry.sql {
+        if refuses(&entry.sql) {
             return Ok(Recorded::LooksLikeACredential);
         }
 
@@ -467,6 +465,14 @@ const CREDENTIAL_WORDS: &[&str] = &[
 pub fn mentions_a_credential(sql: &str) -> bool {
     let lowered = sql.to_lowercase();
     CREDENTIAL_WORDS.iter().any(|word| lowered.contains(word))
+}
+
+/// Whether the history never writes this statement, because of a credential.
+///
+/// The words alone would miss a password inside a URI, as in the CONNECTION of
+/// a subscription or an argument of dblink.
+pub(crate) fn refuses(sql: &str) -> bool {
+    mentions_a_credential(sql) || redact_text(sql) != sql
 }
 
 /// Maximum number of history entries returned by a single offline search or

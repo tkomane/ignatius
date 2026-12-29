@@ -632,6 +632,16 @@ exec "$IGNATIUS_TEST_BINARY" --ascii --color never connect "$IGNATIUS_TEST_TARGE
             .unwrap_or_else(|| panic!("timed out waiting for {description}"))
     }
 
+    /// The first quit asks about the draft and the second one drops it.
+    fn quit_dropping_the_draft(&mut self) -> std::process::ExitStatus {
+        self.send(b"\x11");
+        self.wait_for_frame("the question about the draft", |frame| {
+            frame.contains("1 draft is not saved. Leaving drops it.")
+        });
+        self.send(b"\x11");
+        self.wait_for_exit("the second Ctrl+Q")
+    }
+
     fn owned_client_pid(&self) -> Option<i32> {
         let pid: i32 = std::fs::read_to_string(&self.client_pid)
             .ok()?
@@ -820,8 +830,7 @@ fn a_live_owner_keeps_its_checkpoint_through_secondary_edits_and_quits() {
     let early_edited = early.wait_for_frame("the early secondary draft", |frame| {
         frame.contains(EARLY_DRAFT)
     });
-    early.send(b"\x11");
-    let exit = early.wait_for_exit("Ctrl+Q in the early secondary");
+    let exit = early.quit_dropping_the_draft();
     assert!(exit.success(), "secondary Ctrl+Q failed: {exit}");
     assert!(
         early.transcript().contains("\x1b[?1049l"),
@@ -854,8 +863,7 @@ fn a_live_owner_keeps_its_checkpoint_through_secondary_edits_and_quits() {
         frame.contains(LATE_DRAFT)
     });
     assert_secondary(&late_edited);
-    late.send(b"\x11");
-    let exit = late.wait_for_exit("Ctrl+Q in the late secondary");
+    let exit = late.quit_dropping_the_draft();
     assert!(exit.success(), "secondary Ctrl+Q failed: {exit}");
     assert_eq!(
         std::fs::read(&journal_path).expect("read the interrupted owner's journal"),
@@ -970,8 +978,7 @@ fn sigterm_preserves_the_draft_until_an_explicit_restore_and_quit() {
     accepted.wait_for_frame("the restored draft", |frame| {
         frame.contains(DRAFT) && !frame.contains("CRASH RECOVERY")
     });
-    accepted.send(b"\x11");
-    let status = accepted.wait_for_exit("Ctrl+Q after accepting recovery");
+    let status = accepted.quit_dropping_the_draft();
     assert!(status.success(), "Ctrl+Q exited unsuccessfully: {status}");
     let saved = RecoveryJournal::load_from_disk(&journal_dir)
         .expect("read final journal")

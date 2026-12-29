@@ -6576,10 +6576,10 @@ fn overlay_renderers_return_exact_shadow_rects_without_buffer_clone() {
         statements: 1,
     };
     quit_model.quit_question = QuitQuestion::Asked;
-    let work = quit_model.unfinished_work().expect("unfinished work");
+    let stakes = quit_model.quit_stakes().expect("unfinished work");
     let mut scratch = Buffer::empty(area);
     let quit_box = crate::ui::widgets::overlays::render_quit_question(
-        work,
+        stakes,
         &keymap,
         &rich_pres,
         area,
