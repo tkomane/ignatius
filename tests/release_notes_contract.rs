@@ -3,11 +3,45 @@
 #[cfg(unix)]
 mod unix {
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::OnceLock;
 
     use serde_json::{Value, json};
     use tempfile::tempdir;
+
+    /// The xtask that `cargo xtask` and CI hand to the tests, or else one built here, once.
+    ///
+    /// On macOS cargo copies the program into place again on every `cargo xtask`, also when
+    /// there is nothing to build. The tests of this file run side by side, so they replaced
+    /// it under each other, and macOS killed the program or never started it.
+    fn xtask() -> &'static Path {
+        static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+        PROGRAM.get_or_init(|| match std::env::var_os("IGNATIUS_XTASK_BIN") {
+            Some(given) => given.into(),
+            None => build_xtask(),
+        })
+    }
+
+    fn build_xtask() -> PathBuf {
+        let output = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args(["build", "--locked", "--package", "xtask"])
+            .arg("--message-format=json-render-diagnostics")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("run cargo");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|message| message["target"]["name"] == "xtask")
+            .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+            .expect("cargo names the program that it built")
+    }
 
     fn run_validator(catalogue: &Path, changelog: &Path) -> std::process::Output {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -19,6 +53,7 @@ mod unix {
             .arg(catalogue)
             .arg("--changelog")
             .arg(changelog)
+            .env("IGNATIUS_XTASK_BIN", xtask())
             .current_dir(working_directory.path())
             .output()
             .expect("run release notes validator")
