@@ -13,6 +13,9 @@
 - **Found by QA**: a key with a generated column was refused, although `0.1.0-rc.3` filled a
   subtype whose fixed kind both tables compute. The other columns now come from one parent,
   and a notice says that PostgreSQL computes the rest.
+  A column that refers to its own table pointed at row 1, which does not exist when an empty
+  table starts at a number of its parents. That first reference now stays empty, or points
+  at its own row.
 - **Said before an insert**: a table that gets fewer rows, a key that stays empty, and a parent
   that is not part of the run are notices. A key that no rows satisfy is refused and named.
 - **Tables that hold rows already**: an insert lets the tables that a composite key connects

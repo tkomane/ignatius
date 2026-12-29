@@ -167,6 +167,43 @@ fn a_generated_column_that_fits_no_parent_leaves_nothing_behind() {
     assert_eq!(live.count("party"), 0);
 }
 
+/// The parents hold rows and the children none, so the children start at a number of the
+/// parents. A first row that points at row 1 of its own table then points nowhere.
+/// 0.1.0-rc.3 filled these.
+#[test]
+fn a_reference_to_the_own_table_survives_parents_with_rows() {
+    let Some(live) = Live::new(
+        "own",
+        "CREATE TABLE p (a int, b int, PRIMARY KEY (a, b));
+         INSERT INTO p SELECT i, i FROM generate_series(1, 3) i;
+         CREATE TABLE maybe (up int, a int UNIQUE, b int, PRIMARY KEY (a, b),
+             FOREIGN KEY (a, b) REFERENCES p, CHECK (up <> a));
+         ALTER TABLE maybe ADD FOREIGN KEY (up) REFERENCES maybe (a);
+         CREATE TABLE always (up int NOT NULL, a int UNIQUE, b int, PRIMARY KEY (a, b),
+             FOREIGN KEY (a, b) REFERENCES p);
+         ALTER TABLE always ADD FOREIGN KEY (up) REFERENCES always (a);
+         CREATE TABLE other (up int, a int UNIQUE, b int, PRIMARY KEY (a, b));
+         ALTER TABLE other ADD FOREIGN KEY (up) REFERENCES other (a);
+         CREATE TABLE c (a int, b int, PRIMARY KEY (a, b), FOREIGN KEY (a, b) REFERENCES p,
+             FOREIGN KEY (a, b) REFERENCES other);",
+    ) else {
+        return;
+    };
+    // The check allows no row that is its own parent, so one row is enough here.
+    for run in 1..=2 {
+        let output = live.insert("1", "1");
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        for table in ["maybe", "always", "other", "c"] {
+            assert_eq!(live.count(table), run, "{table}");
+        }
+    }
+    live.sql("ALTER TABLE maybe DROP CONSTRAINT maybe_check");
+    let output = live.insert("20", "1");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(live.count("maybe WHERE up IS NULL"), 3);
+    assert_eq!(live.count("always"), 22);
+}
+
 /// Four levels, three keys that overlap in the third, the same table name in both
 /// schemas, names that need quotes, and texts, dates and enums inside the keys.
 #[test]
