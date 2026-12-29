@@ -987,10 +987,10 @@ fn composite_fk_skips_parent_tuples_with_null_for_not_null_child_column() {
         vec!["NULL".to_owned(), "'bad'".to_owned()],
         vec!["42".to_owned(), "'good'".to_owned()],
     ];
-    let picked = choose_composite_tuple(&pool, &tables[1].columns, &[0, 1], &mut prng);
+    let picked = ParentDraw::new(&pool, &tables[1].columns, vec![0, 1]).next(&mut prng);
     assert_eq!(picked, Some(vec!["42".to_owned(), "'good'".to_owned()]));
     assert_eq!(
-        choose_composite_tuple(&pool[..1], &tables[1].columns, &[0, 1], &mut prng),
+        ParentDraw::new(&pool[..1], &tables[1].columns, vec![0, 1]).next(&mut prng),
         None
     );
 }
@@ -1174,4 +1174,79 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
     for row in &report.tables[3].rows {
         assert!(self_parent_tenants.contains(row[0].as_str()), "{row:?}");
     }
+}
+
+#[test]
+fn a_composite_key_inside_the_primary_key_takes_each_parent_once() {
+    let column = |name: &str, is_primary_key: bool, max: i64| ColumnGenerator {
+        name: name.into(),
+        data_type: "integer".into(),
+        is_nullable: false,
+        is_primary_key,
+        strategy: if is_primary_key {
+            SeedStrategy::IntegerSequence { start: 1, step: 1 }
+        } else {
+            SeedStrategy::IntegerRange { min: 1, max }
+        },
+    };
+    let table = |name: &str, columns: Vec<ColumnGenerator>, keys: Vec<CompositeForeignKey>| {
+        TableGenerator {
+            key: TableKey::new("public", name),
+            columns,
+            has_identity: false,
+            composite_foreign_keys: keys,
+        }
+    };
+    let key = |columns: [&str; 2], parent: &str| CompositeForeignKey {
+        name: format!("{parent}_fkey"),
+        columns: columns.map(str::to_owned).to_vec(),
+        parent_table: TableKey::new("public", parent),
+        parent_columns: vec!["a".into(), "b".into()],
+    };
+    let parent = |name: &str| {
+        let columns = vec![column("a", true, 0), column("b", true, 0)];
+        table(name, columns, Vec::new())
+    };
+    let tables = [
+        parent("one"),
+        parent("two"),
+        // The primary key is the foreign key.
+        table(
+            "note",
+            vec![column("a", true, 0), column("b", true, 0)],
+            vec![key(["a", "b"], "one")],
+        ),
+        // It is made of two.
+        table(
+            "link",
+            ["a", "b", "c", "d"]
+                .map(|name| column(name, true, 0))
+                .to_vec(),
+            vec![key(["a", "b"], "one"), key(["c", "d"], "two")],
+        ),
+        table("last", vec![column("n", false, 1_000_000)], Vec::new()),
+    ];
+    for seed in 0..20 {
+        let report = generate_fixtures(&tables, 200, seed);
+        let parents = &report.tables[0].rows;
+        for child in &report.tables[2..4] {
+            let mut rows = child.rows.clone();
+            assert!(rows.iter().all(|row| parents.contains(&row[..2].to_vec())));
+            rows.sort();
+            rows.dedup();
+            assert_eq!(rows.len(), 200, "{} with seed {seed}", child.key.table);
+        }
+    }
+
+    // How a parent is taken changes nothing in a table without such a key.
+    let mut loose = tables.clone();
+    for table in &mut loose[2..4] {
+        for column in &mut table.columns {
+            column.is_primary_key = false;
+        }
+    }
+    assert_eq!(
+        generate_fixtures(&tables, 50, 7).tables[4].rows,
+        generate_fixtures(&loose, 50, 7).tables[4].rows
+    );
 }
