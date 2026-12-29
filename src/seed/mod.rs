@@ -1024,7 +1024,17 @@ pub fn generate_fixtures(
                     .collect::<Option<Vec<usize>>>()?;
                 let pool = composite_references
                     .get(&(fk.parent_table.clone(), fk.parent_columns.clone()))?;
-                Some(ParentDraw::new(pool, &table.columns, columns))
+                let mut draw = ParentDraw::new(pool, &table.columns, columns);
+                if fk.parent_table == table.key {
+                    // Its parents are the rows above, so there is no set to take once.
+                    draw.left = None;
+                    draw.own_rows = fk
+                        .parent_columns
+                        .iter()
+                        .map(|name| col_index.get(name.as_str()).copied())
+                        .collect();
+                }
+                Some(draw)
             })
             .collect();
 
@@ -1084,6 +1094,13 @@ pub fn generate_fixtures(
                 }
             }
 
+            for draw in &mut draws {
+                if let Some(own) = &draw.own_rows {
+                    let parent = own.iter().map(|&idx| row_vals[idx].clone()).collect();
+                    draw.admit(&table.columns, parent);
+                }
+            }
+
             table_rows.push(row_vals);
             total_rows += 1;
         }
@@ -1116,33 +1133,42 @@ struct ParentDraw {
     /// The parents still to take, when the key is part of the child's primary key.
     /// Each is taken once then, because a second time could repeat that key.
     left: Option<Vec<usize>>,
+    /// Where the parent's columns stand when the key points at its own table.
+    own_rows: Option<Vec<usize>>,
 }
 
 impl ParentDraw {
     fn new(pool: &[Vec<String>], child: &[ColumnGenerator], columns: Vec<usize>) -> Self {
-        let parents = pool
-            .iter()
-            .filter(|parent| {
-                parent.len() == columns.len()
-                    && parent.iter().zip(&columns).all(|(value, &idx)| {
-                        child[idx].is_nullable || !value.eq_ignore_ascii_case("NULL")
-                    })
-            })
-            .cloned()
-            .collect();
-        Self {
+        let mut draw = Self {
             all_nullable: columns.iter().all(|&idx| child[idx].is_nullable),
             left: columns
                 .iter()
                 .any(|&idx| child[idx].is_primary_key)
                 .then(Vec::new),
             columns,
-            parents,
+            parents: Vec::new(),
+            own_rows: None,
+        };
+        for parent in pool {
+            draw.admit(child, parent.clone());
+        }
+        draw
+    }
+
+    /// Adds a parent row, unless it holds a NULL that the child cannot.
+    fn admit(&mut self, child: &[ColumnGenerator], parent: Vec<String>) {
+        let fits = parent.len() == self.columns.len()
+            && parent
+                .iter()
+                .zip(&self.columns)
+                .all(|(value, &idx)| child[idx].is_nullable || !value.eq_ignore_ascii_case("NULL"));
+        if fits {
+            self.parents.push(parent);
         }
     }
 
-    /// The next parent row. It takes one random number either way, so that the
-    /// tables after this one get the same rows.
+    /// The next parent row. Taking each once uses as many random numbers as drawing
+    /// freely, so a table after this one that does not refer to it keeps its rows.
     fn next(&mut self, prng: &mut DeterministicPrng) -> Option<Vec<String>> {
         if self.parents.is_empty() {
             return None;

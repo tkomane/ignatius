@@ -8,7 +8,7 @@ source can generate user-facing notes.
 
 ## Unreleased
 
-- Fixed: `ignatius seed` fills a table whose primary key is, or holds, a foreign key of several columns, such as a note for each order line. In 0.1.0-rc.4 two rows could get the same parent, and PostgreSQL then refused all of them. It is also faster with many rows.
+- Fixed: `ignatius seed` fills a table whose primary key is, or holds, a foreign key of several columns, such as a note for each order line. In 0.1.0-rc.4 two rows could get the same parent. When that repeated the primary key, PostgreSQL refused all rows of the run. It is also faster with many rows.
 
 ## [0.1.0-rc.4]
 
