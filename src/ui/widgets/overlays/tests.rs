@@ -4258,7 +4258,11 @@ fn keycap_rows_renders_empty_key_prose_without_blank_pill_or_separator() {
         // Wrapped onto its own line, prose carries no leading space or separator.
         let wrapped = keycap_rows(&hints, 36, &pres);
         assert_eq!(wrapped.len(), 2);
-        let second: String = wrapped[1].spans.iter().map(|s| s.content.as_ref()).collect();
+        let second: String = wrapped[1]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
         assert_eq!(second, "(empty is text, not NULL)");
     }
 }
@@ -4319,9 +4323,15 @@ fn server_activity_uses_full_row_selection_and_wraps_database_summary() {
     assert!(text.contains("Cache Hit: 99.42%"), "{text}");
 
     let sel_y = row_of(&buf, "> PID 101 (app)");
-    let expected_sel = pres.theme.style(Token::Selection).add_modifier(Modifier::BOLD);
-    // Left pane is 28 cols wide inside a 1-col border.
-    for x in 1..29 {
+    let sel_x = (0..area.width)
+        .find(|&x| buf[(x, sel_y)].symbol() == ">")
+        .expect("selection row start");
+    let expected_sel = pres
+        .theme
+        .style(Token::Selection)
+        .add_modifier(Modifier::BOLD);
+    // Left pane is 28 cols wide starting at the selected "> " marker.
+    for x in sel_x..sel_x + 28 {
         let cell = &buf[(x, sel_y)];
         assert_eq!(cell.bg, expected_sel.bg.unwrap_or(Color::Reset), "col {x}");
     }
@@ -4332,7 +4342,13 @@ fn overlay_status_insets_one_cell_when_wide_enough() {
     let pres = presentation(ColorDepth::TrueColor);
     let wide = Rect::new(0, 0, 12, 1);
     let mut wbuf = Buffer::empty(wide);
-    super::render_overlay_status_styled("Ready", pres.theme.style(Token::Info), &pres, wide, &mut wbuf);
+    super::render_overlay_status_styled(
+        "Ready",
+        pres.theme.style(Token::Info),
+        &pres,
+        wide,
+        &mut wbuf,
+    );
     assert_eq!(wbuf[(0, 0)].symbol(), " ");
     assert_eq!(wbuf[(1, 0)].symbol(), "R");
 

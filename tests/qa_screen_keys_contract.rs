@@ -146,7 +146,7 @@ fn hints(frame: &str) -> Vec<String> {
             .map(|hint| hint.trim().to_owned())
             .filter(|hint| !hint.is_empty())
             .rev()
-            .take_while(|hint| hint.contains(' ') && hint.len() < 30)
+            .take_while(|hint| hint.contains(' ') && hint.len() < 40)
             .collect()
     }
 }
