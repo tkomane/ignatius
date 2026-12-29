@@ -108,7 +108,9 @@ fn close_buffer_action_workflow() {
     type_text(&mut model, "SELECT 42;");
     assert_eq!(model.editor.text(), "SELECT 42;");
 
-    // Closing lone buffer resets text to empty
+    // The first close asks about the draft. The second resets the lone buffer.
+    update(&mut model, Message::Action(Action::CloseEditorBuffer));
+    assert_eq!(model.editor.text(), "SELECT 42;");
     update(&mut model, Message::Action(Action::CloseEditorBuffer));
     assert_eq!(model.buffers.count(), 1);
     assert_eq!(model.editor.text(), "");
@@ -123,7 +125,8 @@ fn close_buffer_action_workflow() {
     assert_eq!(model.buffers.count(), 3);
     assert_eq!(model.buffers.active_idx, 2);
 
-    // Close buffer 3
+    // Close buffer 3, which holds a draft too
+    update(&mut model, Message::Action(Action::CloseEditorBuffer));
     update(&mut model, Message::Action(Action::CloseEditorBuffer));
     assert_eq!(model.buffers.count(), 2);
     assert_eq!(model.buffers.active_idx, 1);

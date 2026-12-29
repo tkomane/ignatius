@@ -20,6 +20,9 @@ source can generate user-facing notes.
 - Fixed: `ignatius completion` no longer crashes with exit `101` when its reader stops early, as in `ignatius completion bash | head -1`, or when the disk is full. Commands that print one whole answer, such as `version`, `config`, `doctor`, `lint`, `ddl`, `docs`, `audit` and `seed` without `--insert`, ended with exit `70` there. They now end quietly with the exit code of their answer, so `lint --fail-on` still reports a finding.
 - Fixed: When the connection ends, the header and the footer say so on every screen, and also while nothing runs. After a routine call, a benchmark or a read for a screen they went on showing the target as connected, with `Ready` and `Autocommit`.
 - Fixed: When the connection closes during a routine call, the message says that its changes were not kept, or that this is unknown when the call could commit by itself. It said that the rollback could not be confirmed, also with rollback off.
+- Fixed: `Ctrl+Q` does not ask about a draft whose text is the same again as when you opened or saved it.
+- Fixed: `Ctrl+Q` right after the name of a query to save leaves once the file is written. The client stayed open. If the file cannot be written, the client stays and says why.
+- Fixed: `Ctrl+K -` asks before it closes a tab with a draft that was neither saved nor run, and so does closing the other tabs. The same command again closes them.
 
 ## [0.1.0-rc.4]
 

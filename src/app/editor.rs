@@ -57,6 +57,30 @@ struct Snapshot {
     missing_recovery_tail: bool,
 }
 
+/// Stands for a text without a second copy of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fingerprint {
+    bytes: usize,
+    hash: u64,
+}
+
+impl Fingerprint {
+    fn of(text: &str) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        Self {
+            bytes: text.len(),
+            hash: hasher.finish(),
+        }
+    }
+
+    fn matches(self, text: &str) -> bool {
+        self.bytes == text.len() && self == Self::of(text)
+    }
+}
+
 /// A multi-line SQL buffer with movement, editing and undo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Editor {
@@ -68,6 +92,9 @@ pub struct Editor {
     /// whether their source span still belongs to the visible buffer.
     revision: u64,
     modified: bool,
+    /// The text that came from elsewhere or was saved last, unless a crash left
+    /// it unknown. Leaving that same text loses nothing.
+    original: Option<Fingerprint>,
     /// This draft descends from a checkpoint that omitted the end of its source.
     missing_recovery_tail: bool,
     /// The column vertical movement is trying to keep, in characters.
@@ -96,6 +123,7 @@ impl Default for Editor {
             cursor: 0,
             revision: 0,
             modified: false,
+            original: Some(Fingerprint::of("")),
             missing_recovery_tail: false,
             goal_column: None,
             past: VecDeque::new(),
@@ -117,6 +145,7 @@ impl Editor {
         let line_starts = compute_line_starts(&text);
         let cursor = text.len();
         Self {
+            original: Some(Fingerprint::of(&text)),
             text,
             line_starts,
             cursor,
@@ -183,8 +212,9 @@ impl Editor {
     }
 
     /// Records that the buffer now matches something on disk.
-    pub const fn mark_saved(&mut self) {
+    pub fn mark_saved(&mut self) {
         self.modified = false;
+        self.original = Some(Fingerprint::of(&self.text));
     }
 
     /// Restores the unsaved-edit marker without touching text or undo history.
@@ -194,6 +224,9 @@ impl Editor {
     /// would correctly report "matches disk" for content that never did.
     pub const fn restore_modified(&mut self, modified: bool) {
         self.modified = modified;
+        if modified {
+            self.original = None;
+        }
     }
 
     /// Whether recovery omitted the tail of the source this draft was edited from.
@@ -210,6 +243,16 @@ impl Editor {
     #[must_use]
     pub const fn is_modified(&self) -> bool {
         self.modified
+    }
+
+    /// Whether the buffer holds text that is neither what it started from nor
+    /// what was saved last. This reads the whole text, so it is not for every key.
+    pub(crate) fn has_unsaved_text(&self) -> bool {
+        self.modified
+            && !self.text.trim().is_empty()
+            && self
+                .original
+                .is_none_or(|original| !original.matches(&self.text))
     }
 
     /// The line and column of the cursor, both one-based, for the status bar.
@@ -330,7 +373,7 @@ impl Editor {
         self.goal_column = None;
         self.last_edit = Some(EditKind::Replace);
         // Loading is not editing: the buffer matches what it was loaded from.
-        self.modified = false;
+        self.mark_saved();
         self.revision = self.revision.wrapping_add(1);
         self.window = crate::app::list_window::ListWindow::default();
         self.held_column = None;

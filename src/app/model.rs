@@ -5179,6 +5179,29 @@ fn written_parts(sql: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The tabs that a close command named when it asked about their drafts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CloseQuestion {
+    /// Whether the other tabs were to close, and not the open one.
+    pub others: bool,
+    /// The tab that was open.
+    pub buffer_id: u64,
+    /// What it held.
+    pub revision: u64,
+}
+
+/// A saved query that is on its way to its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SavingQuery {
+    /// Which answer ends it.
+    pub request: u64,
+    /// The text that is being saved.
+    pub source: SubmissionSource,
+    /// Whether the user quit meanwhile. The client leaves once the file is
+    /// written, and stays when it is not.
+    pub then_quit: bool,
+}
+
 /// What the user would leave behind by quitting now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct QuitStakes {
@@ -5287,6 +5310,10 @@ pub struct Model {
     pub should_quit: bool,
     /// Whether the client asked about running work and drafts before it leaves.
     pub(crate) quit_question: QuitQuestion,
+    /// Whether closing tabs asked about drafts. The same command then closes them.
+    pub(crate) close_question: Option<CloseQuestion>,
+    /// The saved query that is being written.
+    pub(crate) saving_query: Option<SavingQuery>,
     /// Counter used to hand out job identities.
     pub next_job: u64,
     /// Counter used to reject late update-metadata responses.
@@ -6024,6 +6051,15 @@ impl Model {
     ///
     /// Crash recovery does not keep it: a normal quit closes the journal.
     fn unkept_drafts(&self) -> usize {
+        self.unkept_drafts_among(|_, _, _| true)
+    }
+
+    /// [`Self::unkept_drafts`] among the tabs that `counts` accepts. It gets each
+    /// tab, the text in it as it is now, and whether the tab is the open one.
+    pub(crate) fn unkept_drafts_among(
+        &self,
+        counts: impl Fn(&crate::buffer::EditorBuffer, &Editor, bool) -> bool,
+    ) -> usize {
         let active = self
             .buffers
             .active_idx
@@ -6033,16 +6069,12 @@ impl Model {
             .buffers
             .iter()
             .enumerate()
-            .map(|(index, buffer)| {
+            .filter_map(|(index, buffer)| {
                 // The open tab is edited here and copied into its buffer later.
-                if index == active {
-                    &self.editor
-                } else {
-                    &buffer.editor
-                }
+                let open = index == active;
+                let editor = if open { &self.editor } else { &buffer.editor };
+                (counts(buffer, editor, open) && editor.has_unsaved_text()).then(|| editor.text())
             })
-            .filter(|editor| editor.is_modified() && !editor.text().trim().is_empty())
-            .map(Editor::text)
             .collect();
         if changed.is_empty() {
             return 0;

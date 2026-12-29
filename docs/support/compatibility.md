@@ -106,7 +106,8 @@ meet in use. None is known to change data in your database by itself.
 - A statement that you draft from a result row is written at the cursor, also behind other text
   on the same line.
 - The Pub/Sub screen uses only the channel `events`.
-- The object tree lists procedures and aggregates under functions.
+- The object tree keeps procedures, aggregates and window functions in the group
+  `functions`. The row of each one says what it is.
 - The preview of the test data generator starts at the first table, not at the selected one.
 - A click in the empty space after the last column of the results selects nothing.
 
@@ -1537,11 +1538,16 @@ client's own reads, such as the object tree and completion. A closed terminal wi
 without a question, and plain mode does not ask.
 
 The first quit also stays while a tab holds SQL that quitting would drop, and says how
-many tabs do. That is SQL that you changed since you opened or saved it, and that is not
-in the history. Crash recovery does not keep it, because a normal quit is no crash.
+many tabs do. That is SQL that differs from what you opened or saved last, and that is not
+in the history. Text that is back to where it started does not count. Crash recovery does not keep it, because a normal quit is no crash.
 SQL that ran counts too when the history is off or paused, when it holds a credential,
 or when it is older than the 200 newest statements. A comment beside or below SQL that ran
 counts, unless it ran with it. A `psql` command such as `\dt` does not.
+
+A quit while a named query is being saved waits for the file. It leaves once the file is
+written, and stays when it is not, with the reason on screen. Quitting again does not wait.
+Closing a tab with such SQL, or the other tabs, asks in the footer too, and the same command
+again closes them.
 
 When the connection ends, the header and the footer say so within a second, whichever
 screen used it last and also while nothing runs. An answer that is still on its way, and a
