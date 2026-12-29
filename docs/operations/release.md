@@ -39,8 +39,9 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 **Tagged on 29 December 2026, not published:** `0.1.0-rc.4`, the tag `v0.1.0-rc.4` on
 `c7b42572167197327340f60ccef2d2828dcd1d89`
 ([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28),
-[notes](../../release-notes/0.1.0-rc.4.md)). In the first attempt of its build GitHub lost a
-macOS machine, and **Re-run failed jobs** started the second.
+[notes](../../release-notes/0.1.0-rc.4.md)). It built
+`ci/52584728016-1`, and the repeat builds matched. GitHub lost a macOS machine in the first
+attempt; **Re-run failed jobs** completed the same candidate.
 [Build](https://github.com/tkomane/ignatius/actions/runs/52584728016). The newest published
 version is the next one.
 

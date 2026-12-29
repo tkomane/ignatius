@@ -91,7 +91,8 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Finish `0.1.0-rc.4`: its build, then signing and publishing.
+1. Sign and publish `0.1.0-rc.4`. Its build passed on 29 December 2026, and GitHub keeps
+   the files until 5 January 2027. [Steps](operations/release.md#steps)
 2. Use the newest test version by hand in Warp, Windows Terminal and a Linux desktop, and
    plain mode with a screen reader. Record each in `docs/support/compatibility.md`.
 3. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
