@@ -18,10 +18,13 @@ is in the [dated entries](#where-a-new-entry-goes).
 - `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
   `0.1.0-rc.4` has the fix, and no published version has it yet
   ([entry](status/entries/2026-12-28-third-test-version.md)).
-- `0.1.0-rc.4` is prepared to replace it, and is not tagged or published yet. The owner
-  approved it on
+- `0.1.0-rc.4` is to replace it. The tag `v0.1.0-rc.4` exists since 29 December 2026, and
+  the version is not published yet. The owner approved it on
   [28 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28).
   Its [notes](../release-notes/0.1.0-rc.4.md) say what changes for scripts.
+- `main` has fixes that `0.1.0-rc.4` lacks, `seed` and the question about drafts among them.
+  All gates passed on it on 29 December 2026
+  ([entry](status/entries/2026-12-29-checks-on-main.md)).
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -68,9 +71,9 @@ and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-o
 
 ## Waiting for the owner
 
-1. The tag of `0.1.0-rc.4`, for one exact commit, after both rehearsals on it. The
-   signing rehearsal writes to a public log and needs a yes too.
-   [Steps](operations/release.md#steps)
+1. Whether another test version is made from `main` before the use by hand, because
+   `0.1.0-rc.4` lacks the fixes since. Its tag needs a yes for one exact commit, and so does
+   the signing rehearsal, which writes to a public log. [Steps](operations/release.md#steps)
 2. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
 3. A trademark search, and whether to register a domain. The name stays, although another
@@ -88,12 +91,12 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Use `0.1.0-rc.4`, once it is published, by hand in Warp, Windows Terminal and a Linux
-   desktop, and plain mode with a screen reader. Record each in
-   `docs/support/compatibility.md`.
-2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
+1. Finish `0.1.0-rc.4`: its build, then signing and publishing.
+2. Use the newest test version by hand in Warp, Windows Terminal and a Linux desktop, and
+   plain mode with a screen reader. Record each in `docs/support/compatibility.md`.
+3. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
-3. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
+4. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
 
 The [delivery plan](product/agent-delivery-plan.md) has the work packages behind these
 steps.

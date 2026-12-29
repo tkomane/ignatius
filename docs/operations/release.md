@@ -36,9 +36,13 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**Prepared on 29 December 2026, not tagged and not published:** `0.1.0-rc.4`
+**Tagged on 29 December 2026, not published:** `0.1.0-rc.4`, the tag `v0.1.0-rc.4` on
+`c7b42572167197327340f60ccef2d2828dcd1d89`
 ([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28),
-[notes](../../release-notes/0.1.0-rc.4.md)). The newest published version is the next one.
+[notes](../../release-notes/0.1.0-rc.4.md)). In the first attempt of its build GitHub lost a
+macOS machine, and **Re-run failed jobs** started the second.
+[Build](https://github.com/tkomane/ignatius/actions/runs/52584728016). The newest published
+version is the next one.
 
 **Published on 28 December 2026** at 21:36 SAST: the tag `v0.1.0-rc.3` on
 `cb2a5a098e6b5bc86257cd650dc14f70cf02d014` built `ci/52360323229-1`, which became the
