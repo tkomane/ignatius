@@ -4278,3 +4278,72 @@ fn query_performance_styles_reset_keycap_as_warning() {
     assert_eq!(bang_cell.fg, expected.fg.unwrap_or(Color::Reset));
     assert_eq!(bang_cell.bg, expected.bg.unwrap_or(Color::Reset));
 }
+
+#[test]
+fn server_activity_uses_full_row_selection_and_wraps_database_summary() {
+    use crate::activity::{BackendProcess, ServerActivitySnapshot};
+
+    let snapshot = ServerActivitySnapshot {
+        backends: vec![BackendProcess {
+            pid: 101,
+            backend_start: None,
+            query_start: None,
+            database: "ignatius_demo".into(),
+            username: "app".into(),
+            application_name: String::new(),
+            client_addr: "127.0.0.1".into(),
+            state: "active".into(),
+            wait_event_type: None,
+            wait_event: None,
+            query_age_ms: None,
+            xact_age_ms: None,
+            query: "SELECT 1".into(),
+            blocked_by: Vec::new(),
+            lock_summary: None,
+            is_self: false,
+        }],
+        ..Default::default()
+    };
+    let mut state = crate::app::model::ServerActivityState::new(snapshot, true);
+    state.rendered_lines = vec![
+        "Database: ignatius_demo | Size: 12.4 GB | Cache Hit: 99.42%".into(),
+        "Backends: 1".into(),
+        "PID   USER  STATE".into(),
+    ];
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    super::render_server_activity(&state, &pres, area, &mut buf);
+
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("Cache Hit: 99.42%"), "{text}");
+
+    let sel_y = row_of(&buf, "> PID 101 (app)");
+    let expected_sel = pres.theme.style(Token::Selection).add_modifier(Modifier::BOLD);
+    // Left pane is 28 cols wide inside a 1-col border.
+    for x in 1..29 {
+        let cell = &buf[(x, sel_y)];
+        assert_eq!(cell.bg, expected_sel.bg.unwrap_or(Color::Reset), "col {x}");
+    }
+}
+
+#[test]
+fn overlay_status_insets_one_cell_when_wide_enough() {
+    let pres = presentation(ColorDepth::TrueColor);
+    let wide = Rect::new(0, 0, 12, 1);
+    let mut wbuf = Buffer::empty(wide);
+    super::render_overlay_status_styled("Ready", pres.theme.style(Token::Info), &pres, wide, &mut wbuf);
+    assert_eq!(wbuf[(0, 0)].symbol(), " ");
+    assert_eq!(wbuf[(1, 0)].symbol(), "R");
+
+    let narrow = Rect::new(0, 0, 11, 1);
+    let mut nbuf = Buffer::empty(narrow);
+    super::render_overlay_status_styled(
+        "Ready",
+        pres.theme.style(Token::Info),
+        &pres,
+        narrow,
+        &mut nbuf,
+    );
+    assert_eq!(nbuf[(0, 0)].symbol(), "R");
+}

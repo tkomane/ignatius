@@ -2516,9 +2516,13 @@ pub(crate) fn render_server_activity(
             sanitize_for_display(&b.username)
         );
         let styled_line = if is_selected {
+            let selection_style = theme.style(Token::Selection).add_modifier(Modifier::BOLD);
+            let width = usize::from(left_area.width);
+            let fitted = truncate_to_width(&label, width, !presentation.glyphs.is_ascii());
+            let pad = width.saturating_sub(display_width(&fitted));
             Line::from(Span::styled(
-                label,
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
+                format!("{fitted}{}", " ".repeat(pad)),
+                selection_style,
             ))
         } else if !b.blocked_by.is_empty() {
             Line::from(Span::styled(label, theme.style(Token::Danger)))
@@ -2573,7 +2577,35 @@ pub(crate) fn render_server_activity(
             let abs_idx = activity.scroll_y.saturating_add(offset_idx);
             let scrolled_line: String = line.chars().skip(activity.scroll_x).collect();
             let clean = sanitize_for_display(&scrolled_line);
-            if activity.mode == crate::activity::ActivityViewMode::Backends
+            if abs_idx == 0
+                && activity.scroll_x == 0
+                && clean.starts_with("Database: ")
+                && display_width(&clean) > right_width
+                && right_width >= 16
+            {
+                let sep = " | ";
+                let mut current = String::new();
+                for part in clean.split(sep) {
+                    if current.is_empty() {
+                        current.push_str(part);
+                    } else if display_width(&current) + sep.len() + display_width(part)
+                        <= right_width
+                    {
+                        current.push_str(sep);
+                        current.push_str(part);
+                    } else {
+                        activity_lines.push(Line::from(Span::styled(
+                            std::mem::take(&mut current),
+                            theme.style(Token::Text),
+                        )));
+                        current.push_str(part);
+                    }
+                }
+                if !current.is_empty() {
+                    activity_lines
+                        .push(Line::from(Span::styled(current, theme.style(Token::Text))));
+                }
+            } else if activity.mode == crate::activity::ActivityViewMode::Backends
                 && abs_idx == 2
                 && !clean.trim().is_empty()
             {
@@ -12098,11 +12130,18 @@ fn render_overlay_status_styled(
     buf: &mut Buffer,
 ) {
     let unicode = !presentation.glyphs.is_ascii();
+    let inset = u16::from(area.width >= 12);
+    let inner = Rect::new(
+        area.x.saturating_add(inset),
+        area.y,
+        area.width.saturating_sub(inset),
+        area.height,
+    );
     Paragraph::new(Line::from(Span::styled(
-        truncate_to_width(text, usize::from(area.width), unicode),
+        truncate_to_width(text, usize::from(inner.width), unicode),
         style,
     )))
-    .render(area, buf);
+    .render(inner, buf);
 }
 
 fn render_overlay_status(
