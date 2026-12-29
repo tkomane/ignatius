@@ -1200,13 +1200,6 @@ fn a_key_that_cannot_be_filled_is_refused_and_named() {
             vec![uuids("p"), keyed("c", &["a!", "b!"], &[("a b", "p", "a")])],
             "public.c (c_key0): the columns of both tables must match",
         ),
-        (
-            vec![
-                uuids("p"),
-                keyed("c", &["a!", "b!"], &[("a z", "p", "a b")]),
-            ],
-            "public.c (c_key0): a column of the key is not in the plan",
-        ),
     ];
     for (tables, reason) in cases {
         let (_, findings) = generate_checked_fixtures(&tables, 5, 1);
@@ -1216,6 +1209,42 @@ fn a_key_that_cannot_be_filled_is_refused_and_named() {
         let (_, findings) = generate_checked_fixtures(&tables, 0, 1);
         assert_eq!(findings, SeedFindings::default());
     }
+}
+
+/// `z` is generated, so the plan does not have it. The rest of the key still comes from
+/// the parents, once each where the primary key needs that.
+#[test]
+fn the_known_part_of_a_key_with_a_generated_column_comes_from_the_parents() {
+    let computes = "public.c (c_key0): PostgreSQL computes a column of this key, and rejects the \
+                    rows if the value has no parent in public.p";
+    let parent = || keyed("p", &["a!:uuid", "b!"], &[]);
+    let in_child = [parent(), keyed("c", &["a!:uuid"], &[("a z", "p", "a b")])];
+    let (report, findings) = generate_checked_fixtures(&in_child, 4, 1);
+    assert!(findings.refuse().is_ok());
+    assert_eq!(findings.notes, [computes]);
+    let parents: Vec<&String> = report.tables[0].rows.iter().map(|row| &row[0]).collect();
+    let children: Vec<&String> = report.tables[1].rows.iter().map(|row| &row[0]).collect();
+    assert_eq!(children, parents);
+
+    let in_parent = [
+        parent(),
+        keyed("c", &["id!", "a:uuid", "b?"], &[("a b", "p", "a z")]),
+    ];
+    let (report, findings) = generate_checked_fixtures(&in_parent, 4, 1);
+    assert_eq!(
+        findings.notes,
+        [
+            "public.c (c_key0): the key stays empty, because PostgreSQL computes a column of it in public.p"
+        ]
+    );
+    assert!(report.tables[1].rows.iter().all(|row| row[2] == "NULL"));
+
+    let parent_later = [
+        keyed("c", &["a!", "b!"], &[("a b", "p", "a z")]),
+        keyed("p", &["a!", "b!"], &[]),
+    ];
+    let (_, findings) = generate_checked_fixtures(&parent_later, 4, 1);
+    assert_eq!(findings.notes, [computes]);
 }
 
 /// A parent outside the run can hold what counting gives, as it could in 0.1.0-rc.3.

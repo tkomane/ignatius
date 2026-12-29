@@ -30,11 +30,20 @@ fn label(table: &TableKey, fk: &CompositeForeignKey) -> String {
     format!("{} ({})", table.display(), fk.name)
 }
 
+fn computed(label: &str, fk: &CompositeForeignKey) -> String {
+    format!(
+        "{label}: PostgreSQL computes a column of this key, and rejects the rows if the value has \
+         no parent in {}",
+        fk.parent_table.display()
+    )
+}
+
+fn position(name: &String, all: &[String]) -> Option<usize> {
+    all.iter().position(|other| other == name)
+}
+
 fn positions(names: &[String], all: &[String]) -> Option<Vec<usize>> {
-    names
-        .iter()
-        .map(|name| all.iter().position(|other| other == name))
-        .collect()
+    names.iter().map(|name| position(name, all)).collect()
 }
 
 fn pick<'a>(row: &[&'a str], at: &[usize]) -> Vec<&'a str> {
@@ -110,6 +119,8 @@ impl<'a> Key<'a> {
         parent: &'a GeneratedTableData,
         referenced: &[usize],
     ) -> Self {
+        let mut seen = HashSet::new();
+        let in_part = columns.len() < fk.columns.len();
         let parents = parent
             .rows
             .iter()
@@ -127,6 +138,8 @@ impl<'a> Key<'a> {
                             .is_none_or(|first| values[first] == values[at])
                     })
             })
+            // Several parents can hold the part of the key that is known.
+            .filter(|values| !in_part || seen.insert(values.clone()))
             .collect();
         Self {
             fk,
@@ -393,26 +406,50 @@ impl<'a> KeyPlan<'a> {
         let mut loose = Vec::new();
         for fk in &table.composite_foreign_keys {
             let parent = tables.get(&fk.parent_table).copied();
-            let referenced = match parent {
-                _ if fk.parent_table == table.key => positions(&fk.parent_columns, &names),
-                Some(at) if at < generated.len() => {
-                    positions(&fk.parent_columns, &generated[at].columns)
-                }
-                _ => Some(vec![0; fk.parent_columns.len()]),
+            let theirs = match parent {
+                _ if fk.parent_table == table.key => Some(&names),
+                Some(at) => generated.get(at).map(|parent| &parent.columns),
+                None => None,
             };
-            let (Some(columns), Some(referenced)) = (positions(&fk.columns, &names), referenced)
-            else {
-                let label = label(&table.key, fk);
-                findings
-                    .refused
-                    .push(format!("{label}: a column of the key is not in the plan"));
-                continue;
-            };
-            if columns.len() != referenced.len() {
+            if fk.columns.len() != fk.parent_columns.len() {
                 let label = label(&table.key, fk);
                 findings
                     .refused
                     .push(format!("{label}: the columns of both tables must match"));
+                continue;
+            }
+            // PostgreSQL computes a generated column, and no row here has its value. The
+            // others still come from one parent.
+            let (mut columns, mut referenced) = (Vec::new(), Vec::new());
+            let mut stays_empty = false;
+            for (column, parent_column) in fk.columns.iter().zip(&fk.parent_columns) {
+                let there = theirs.map_or(Some(0), |theirs| position(parent_column, theirs));
+                let Some(here) = position(column, &names) else {
+                    continue;
+                };
+                if let Some(there) = there {
+                    columns.push(here);
+                    referenced.push(there);
+                } else if child[here].is_nullable {
+                    stays_empty = true;
+                    plan.fills[here] = true;
+                    plan.empty.push(here);
+                }
+            }
+            if columns.len() < fk.columns.len() {
+                let label = label(&table.key, fk);
+                let parent = fk.parent_table.display();
+                findings.notes.push(if stays_empty {
+                    format!(
+                        "{label}: the key stays empty, because PostgreSQL computes a column of it \
+                         in {parent}"
+                    )
+                } else {
+                    computed(&label, fk)
+                });
+            }
+            if columns.is_empty() {
+                continue;
             } else if fk.parent_table == table.key {
                 own.push((fk, columns, referenced));
             } else if let Some(parent) = parent.and_then(|at| generated.get(at)) {
@@ -627,8 +664,11 @@ pub(super) fn check(
                 .collect::<Vec<Vec<String>>>(),
         )
     };
-    let (Some(rows), Some(parents)) = (read(child, &fk.columns), read(parent, &fk.parent_columns))
-    else {
+    let Some(rows) = read(child, &fk.columns) else {
+        return; // Said when the child was planned.
+    };
+    let Some(parents) = read(parent, &fk.parent_columns) else {
+        findings.notes.push(computed(&label(&table.key, fk), fk));
         return;
     };
     let parents: HashSet<Vec<String>> = parents.into_iter().collect();

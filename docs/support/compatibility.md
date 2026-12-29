@@ -1967,12 +1967,24 @@ unique column that is not an integer key, a `CHECK` constraint, a partition key
 outside every partition, and a foreign key to a table that is not part of the
 run.
 
+**A primary key made of foreign keys of one column** can fail the same way, because each
+of these columns draws a random parent for itself:
+
+- An ordinary join table such as `user_roles (user_id, role_id)` gets the same pair twice
+  with about one `--seed` in three, at any number of rows.
+- A table that shares the primary key of its parent, such as `profile (user_id)`, nearly
+  always fails from five rows on.
+
+The insert then ends with exit code `7`, names the table, and leaves the database as it
+was. With `--verbose` it shows the SQLSTATE `23505`, a duplicate key. For a join table, try
+another `--seed`. For the other one, leave the table out: name the others with `--table`.
+
 A foreign key of several columns gets its values from one parent row:
 
 - **Keys that share a column**, such as the tenant of a user and of a group, get parent
   rows that agree on it. Two keys on the same columns are filled as well.
 - **When the primary key is made of parents**, each combination of parent rows is taken
-  once. If there are fewer combinations than `--rows`, the table gets fewer rows, and a
+  once. If `seed` finds fewer combinations than `--rows`, the table gets fewer rows, and a
   notice on standard error says how many before anything is inserted. A random tenant for
   each user and each group often gives that.
 - **A key to its own table** points at a row above. The first row stays empty, or is its
@@ -1984,6 +1996,10 @@ A foreign key of several columns gets its values from one parent row:
 - **A parent that `--table` or `--schema` leaves out**: the key stays empty where it can.
   Where it cannot, its columns count up, and PostgreSQL rejects the rows if the parent does
   not hold these values. A notice says which of the two it is.
+- **A generated column in the key**: PostgreSQL computes its value, so `seed` takes only the
+  other columns from one parent row. That fills a table whose parent computes the same value,
+  such as a fixed kind. Where only the parent computes the column, the key stays empty if it
+  can. PostgreSQL rejects the rows if the value does not fit. A notice says so.
 - **No parent rows that agree**: `--insert` is refused before anything is inserted, and the
   keys are named. The script is still written, with a notice that PostgreSQL will reject
   it. When all columns of these keys count up, the insert is tried, because parents from
