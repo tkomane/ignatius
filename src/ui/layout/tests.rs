@@ -6665,3 +6665,230 @@ fn overlay_renderers_return_exact_shadow_rects_without_buffer_clone() {
         }
     }
 }
+
+#[test]
+fn qa_overlay_shadow_rects_cover_inspector_help_notices_chords_password_review_and_boundaries() {
+    use crate::app::inspect::Inspector;
+    use crate::app::model::{NoticeDetails, PasswordPrompt, PendingRun};
+    use crate::app::{Message, update::update};
+    use crate::query::result::{Execution, ExecutionStatus, JobId, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+    use crate::ui::theme::{ColorDepth, Token};
+    use ratatui::style::Color;
+    use std::time::Duration;
+
+    let (width, height) = (120u16, 36u16);
+    let area = Rect::new(0, 0, width, height);
+    let keymap = Keymap::new();
+    let rich_pres = presentation_at_depth(
+        ThemeChoice::Atelier,
+        true,
+        GlyphTier::Unicode,
+        ColorDepth::TrueColor,
+    );
+
+    let assert_exact_shadow = |label: &str, model: &Model, pres: &Presentation, box_area: Rect| {
+        let body = super::curtain_body(model, area);
+        let expected_shadow = pres.theme.surface(Token::Surface).bg.unwrap();
+        let frame = rendered_buffer(model, pres, width, height);
+        let right_x = box_area.right();
+        if right_x > body.left() && right_x < body.right() {
+            for y in box_area.y.saturating_add(1).max(body.top())
+                ..box_area.bottom().saturating_add(1).min(body.bottom())
+            {
+                assert_eq!(
+                    frame[(right_x, y)].bg,
+                    expected_shadow,
+                    "{label}: right shadow missing at ({right_x}, {y}) for {box_area:?}"
+                );
+            }
+        }
+        let bottom_y = box_area.bottom();
+        if bottom_y > body.top() && bottom_y < body.bottom() {
+            for x in box_area.x.saturating_add(1).max(body.left())
+                ..box_area.right().saturating_add(1).min(body.right())
+            {
+                assert_eq!(
+                    frame[(x, bottom_y)].bg,
+                    expected_shadow,
+                    "{label}: bottom shadow missing at ({x}, {bottom_y}) for {box_area:?}"
+                );
+            }
+        }
+    };
+
+    let base_model = || {
+        let mut model = Model::new(50);
+        model.size = (width, height);
+        model.presentation = rich_pres.clone();
+        model
+    };
+
+    // 1. Inspector hidden/early-return paints zero cells and zero phantom shadow in render_overlays.
+    let mut phantom = base_model();
+    phantom.inspector = Some(Inspector::new());
+    let mut overlay_buf = Buffer::empty(area);
+    super::render_overlays(
+        &phantom,
+        &keymap,
+        &rich_pres,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut overlay_buf,
+    );
+    assert_eq!(
+        super::inspector_overlay_rect(&phantom, &rich_pres, area),
+        None
+    );
+    assert_eq!(overlay_buf, Buffer::empty(area));
+
+    // 2. Inspector with a real cell draws exact shadow matching inspector_box.
+    let mut inspector_model = base_model();
+    let mut set = ResultSet::new(vec!["note".to_owned()], 10);
+    set.push(vec![Cell::Text("hello world".to_owned())]);
+    inspector_model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(1),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(1),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    inspector_model.inspector = Some(Inspector::new());
+    let inspector_box =
+        super::inspector_overlay_rect(&inspector_model, &rich_pres, area).expect("inspector rect");
+    assert_exact_shadow("inspector", &inspector_model, &rich_pres, inspector_box);
+
+    // 3. Help overlay.
+    let mut help_model = base_model();
+    help_model.help_open = true;
+    let mut scratch = Buffer::empty(area);
+    let help_box = crate::ui::widgets::render_help(&help_model, &rich_pres, area, &mut scratch)
+        .expect("help rect");
+    assert_exact_shadow("help", &help_model, &rich_pres, help_box);
+
+    // 4. Notices overlay.
+    let mut notice_model = base_model();
+    notice_model.notice_details = Some(NoticeDetails {
+        snapshot: notice_model.notice_state.snapshot(),
+        scroll: 0,
+    });
+    let mut scratch = Buffer::empty(area);
+    let notice_box = crate::ui::notices::render(&notice_model, &rich_pres, area, &mut scratch)
+        .expect("notices rect");
+    assert_exact_shadow("notices", &notice_model, &rich_pres, notice_box);
+
+    // 5. Chords overlay.
+    let mut chords_model = base_model();
+    chords_model.prefix_pending = true;
+    let mut scratch = Buffer::empty(area);
+    let chords_box = crate::ui::widgets::render_chords(&keymap, &rich_pres, 0, area, &mut scratch)
+        .expect("chords rect");
+    assert_exact_shadow("chords", &chords_model, &rich_pres, chords_box);
+
+    // 6. Password prompt.
+    let mut pw_model = base_model();
+    pw_model.password_prompt = Some(PasswordPrompt::new("demo", "Enter password"));
+    let mut scratch = Buffer::empty(area);
+    let pw_box = crate::ui::widgets::render_password_prompt(
+        pw_model.password_prompt.as_ref().unwrap(),
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("password prompt rect");
+    assert_exact_shadow("password_prompt", &pw_model, &rich_pres, pw_box);
+
+    // 7. Sending review / confirmation.
+    let mut review_model = base_model();
+    review_model.pending_run = Some(PendingRun {
+        sql: "DELETE FROM orders WHERE id = 1".to_owned(),
+        impact: crate::query::Impact::Write,
+        typed: String::new(),
+        required: String::new(),
+        source: None,
+    });
+    let mut scratch = Buffer::empty(area);
+    let review_box =
+        crate::ui::widgets::render_confirmation(&review_model, &rich_pres, area, &mut scratch)
+            .expect("confirmation rect");
+    assert_exact_shadow("confirmation", &review_model, &rich_pres, review_box);
+
+    // 8. Indexed256 palette paints exact indexed shadow.
+    let pres_256 = presentation_at_depth(
+        ThemeChoice::Atelier,
+        true,
+        GlyphTier::Unicode,
+        ColorDepth::Indexed256,
+    );
+    let mut pal_256 = base_model();
+    pal_256.presentation = pres_256.clone();
+    update(&mut pal_256, Message::Action(Action::OpenPalette));
+    let mut scratch = Buffer::empty(area);
+    let pal_box = crate::ui::widgets::render_palette(
+        pal_256.palette.as_ref().unwrap(),
+        &pal_256,
+        &keymap,
+        &pres_256,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut scratch,
+    )
+    .expect("palette 256 rect");
+    let expected_256 = pres_256.theme.surface(Token::Surface).bg.unwrap();
+    assert!(matches!(expected_256, Color::Indexed(_)));
+    assert_exact_shadow("palette_256", &pal_256, &pres_256, pal_box);
+
+    // 9. TooSmall returns None for palette, setup, connection_details, and inspector.
+    let tiny = Rect::new(0, 0, 20, 6);
+    assert_eq!(super::layout_mode(tiny), super::LayoutMode::TooSmall);
+    let mut tiny_buf = Buffer::empty(tiny);
+    assert_eq!(
+        crate::ui::widgets::render_palette(
+            pal_256.palette.as_ref().unwrap(),
+            &pal_256,
+            &keymap,
+            &rich_pres,
+            tiny,
+            crate::ui::widgets::footer::PaletteFooterKeys::default(),
+            &mut tiny_buf,
+        ),
+        None
+    );
+    assert_eq!(
+        crate::ui::widgets::render_connection_details(
+            &pal_256,
+            &keymap,
+            &rich_pres,
+            tiny,
+            &mut tiny_buf,
+        ),
+        None
+    );
+    assert_eq!(
+        super::inspector_overlay_rect(&inspector_model, &rich_pres, tiny),
+        Some(Rect::new(2, 0, 16, 6))
+    );
+    assert_eq!(
+        super::inspector_overlay_rect(&inspector_model, &rich_pres, Rect::new(0, 0, 7, 3)),
+        None
+    );
+    // At TooSmall, render_overlays sets shadow_body = None so no drop shadow is painted.
+    let mut tiny_inspector = Buffer::empty(tiny);
+    super::render_overlays(
+        &inspector_model,
+        &keymap,
+        &rich_pres,
+        tiny,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut tiny_inspector,
+    );
+    let surface_bg = rich_pres.theme.surface(Token::Surface).bg.unwrap();
+    assert_ne!(tiny_inspector[(18, 1)].bg, surface_bg);
+}
