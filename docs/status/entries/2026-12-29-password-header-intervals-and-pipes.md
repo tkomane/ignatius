@@ -22,7 +22,8 @@ Faults from a hand test after 0.1.0-rc.4.
   rollback off, or a `COMMIT` without an answer, stays "unknown".
 - **Drafts**: a tab keeps the length and a hash of the text it started from. They are compared
   at quit and at close, not at each key, so `[modified]` still shows after an undo. A quit
-  during a save waits for its answer.
+  during a save waits for its answer. Only the chord or the palette on the way back to the
+  command keeps the question about a tab. A duplicated draft is a draft.
 - **Still open**: commands that change something, such as `sync`, `import`,
   `migrate apply` and `seed --insert`, can still exit with `70` when the reader of their
   report leaves early.
