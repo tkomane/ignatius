@@ -4507,3 +4507,37 @@ fn render_definition_tiny_height_renders_body_without_panicking() {
     let screen = buffer_to_string(&buf);
     assert!(screen.contains("orders"), "{screen}");
 }
+
+#[test]
+fn qa_render_definition_wrapped_footer_never_collides_with_body_at_width_40() {
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 40, 12);
+    let mut buf = Buffer::empty(area);
+    let box_area = super::render_definition(&sample_definition(), &pres, area, &mut buf)
+        .expect("definition box at 40x12");
+    let screen = buffer_to_string(&buf);
+    let lines: Vec<&str> = screen.lines().collect();
+    // Both rows of wrapped footer keycaps stay inside the box and distinct from heading/body.
+    let footer_rows: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.contains("Load in Editor")
+                || line.contains("Toggle DROP")
+                || line.contains("Esc Close")
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    assert!(footer_rows.len() >= 2, "expected wrapped footer: {screen}");
+    let heading_row = lines
+        .iter()
+        .position(|line| line.contains("orders"))
+        .expect("heading row");
+    assert!(heading_row < footer_rows[0], "{screen}");
+    assert!(
+        footer_rows
+            .iter()
+            .all(|&r| r < usize::from(box_area.bottom().saturating_sub(1))),
+        "{screen}"
+    );
+}
