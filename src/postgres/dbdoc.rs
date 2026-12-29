@@ -194,6 +194,8 @@ impl Session {
         schema: &str,
         document: &mut SchemaDocument,
     ) -> Result<(), Diagnostic> {
+        // A foreign key to a partitioned table has a copy in the same table for each
+        // partition. Only the declared one is listed, here and in the references.
         let rows = self
             .client()
             .query(
@@ -203,6 +205,9 @@ impl Session {
                  JOIN pg_class c ON c.oid = con.conrelid \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE n.nspname = $1 AND con.contype IN ('p','f','u','c','x') \
+                   AND NOT EXISTS (SELECT 1 FROM pg_constraint whole \
+                                   WHERE whole.oid = con.conparentid \
+                                     AND whole.conrelid = con.conrelid) \
                  ORDER BY c.relname, con.conname LIMIT 5001",
                 &[&schema],
             )
@@ -291,6 +296,9 @@ impl Session {
                  JOIN pg_attribute fa ON fa.attrelid = fc.oid AND fa.attnum = k.fattnum \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  WHERE con.contype = 'f' AND n.nspname = $1 \
+                   AND NOT EXISTS (SELECT 1 FROM pg_constraint whole \
+                                   WHERE whole.oid = con.conparentid \
+                                     AND whole.conrelid = con.conrelid) \
                  ORDER BY c.relname, a.attnum, fn.nspname, fc.relname, fa.attname LIMIT 5001",
                 &[&schema],
             )

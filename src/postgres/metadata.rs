@@ -1227,6 +1227,8 @@ pub async fn dependencies(
     client: &Client,
     object: &ObjectSummary,
 ) -> Result<Dependencies, Diagnostic> {
+    // A foreign key to a partitioned table has a copy for each partition, on both
+    // sides. It is listed once, as it was declared.
     const USED_BY: &str = "SELECT DISTINCT n.nspname::text AS schema, \
          c.relname::text AS name, c.relkind::text AS relkind, \
          'view rule'::text AS reason \
@@ -1243,9 +1245,11 @@ pub async fn dependencies(
          FROM pg_catalog.pg_constraint con \
          JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         JOIN pg_catalog.pg_class ref ON ref.oid = con.confrelid \
+         JOIN pg_catalog.pg_class ref ON con.confrelid = ref.oid \
+           OR con.confrelid IN (SELECT pg_catalog.pg_partition_ancestors(ref.oid)) \
          JOIN pg_catalog.pg_namespace rn ON rn.oid = ref.relnamespace \
-         WHERE con.contype = 'f' AND rn.nspname = $1 AND ref.relname = $2 \
+         WHERE con.contype = 'f' AND con.conparentid = 0 \
+           AND rn.nspname = $1 AND ref.relname = $2 \
          ORDER BY 1, 2";
 
     const DEPENDS_ON: &str = "SELECT DISTINCT n.nspname::text AS schema, \
@@ -1267,6 +1271,9 @@ pub async fn dependencies(
          JOIN pg_catalog.pg_class ref ON ref.oid = con.confrelid \
          JOIN pg_catalog.pg_namespace rn ON rn.oid = ref.relnamespace \
          WHERE con.contype = 'f' AND n.nspname = $1 AND c.relname = $2 \
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint whole \
+                           WHERE whole.oid = con.conparentid \
+                             AND whole.conrelid = con.conrelid) \
          ORDER BY 1, 2";
 
     let (schema, name) = (object.schema.as_str(), object.name.as_str());
@@ -3919,6 +3926,8 @@ pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
      GROUP BY n.nspname, c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull \
      ORDER BY n.nspname, c.relname, a.attnum";
 
+/// A foreign key to a partitioned table has a copy in the same table for each
+/// partition, and only the declared one is an edge.
 pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
      con.conname::text AS constraint_name, \
      src_ns.nspname::text AS source_schema, \
@@ -3960,6 +3969,8 @@ pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
      JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid \
      JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace \
      WHERE con.contype = 'f' \
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint whole \
+                       WHERE whole.oid = con.conparentid AND whole.conrelid = con.conrelid) \
        AND src_ns.nspname !~ '^pg_' AND src_ns.nspname <> 'information_schema' \
        AND tgt_ns.nspname !~ '^pg_' AND tgt_ns.nspname <> 'information_schema' \
        AND ($1::text IS NULL OR src_ns.nspname = $1 OR tgt_ns.nspname = $1) \

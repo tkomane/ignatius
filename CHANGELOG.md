@@ -16,6 +16,7 @@ source can generate user-facing notes.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
 - Fixed: `ignatius seed` fills tables with several foreign keys that share a column, such as a membership whose user and group have the same tenant. It takes parent rows that agree. Two keys on the same columns, a key to the same row or table, and a deferred cycle work too. In 0.1.0-rc.4 `--insert` refused all of these, although 0.1.0-rc.3 filled them when the keys were numbers. When fewer combinations of parents exist than rows were asked for, a notice says how many rows the table gets.
 - Fixed: `ignatius seed --insert --table` fills a table again whose parent is left out, when the parent already holds the values. `--rows 0` ends with exit code `0` for every kind of foreign key.
+- Fixed: `ignatius docs` lists a foreign key to a partitioned table once, as it was declared. It listed every partition as a target too, so 365 partitions gave 732 arrows in the diagram. The same holds for `ignatius diagram`, for the dependencies of a table, and for the queries on constraints and foreign keys that the workbench drafts.
 
 ## [0.1.0-rc.4]
 

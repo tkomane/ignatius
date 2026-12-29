@@ -615,12 +615,17 @@ pub fn build_table_locks_sql(schema: &str, name: &str) -> Result<String, ObjectS
     ))
 }
 
+/// Leaves out the copies of a foreign key to a partitioned table. The same table has one
+/// for each partition, beside the key that was declared.
+const DECLARED_KEY_SQL: &str = "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint whole
+                  WHERE whole.oid = c.conparentid AND whole.conrelid = c.conrelid)";
+
 /// Builds a `pg_catalog.pg_constraint` inspection query for `"schema"."name"`.
 pub fn build_table_constraints_sql(schema: &str, name: &str) -> Result<String, ObjectSqlError> {
     validate_table(schema, name)?;
     let regclass = regclass_literal(schema, name, true);
     check_byte_cap(format!(
-        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\nORDER BY c.contype ASC, c.conname ASC;"
+        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND {DECLARED_KEY_SQL}\nORDER BY c.contype ASC, c.conname ASC;"
     ))
 }
 
@@ -751,7 +756,7 @@ pub fn build_table_foreign_keys_sql(schema: &str, name: &str) -> Result<String, 
     validate_table(schema, name)?;
     let regclass = regclass_literal(schema, name, true);
     check_byte_cap(format!(
-        "SELECT CASE WHEN c.conrelid = {regclass} THEN 'outgoing' ELSE 'incoming' END AS direction,\n       c.conname AS constraint_name,\n       c.conrelid::pg_catalog.regclass::text AS source_table,\n       c.confrelid::pg_catalog.regclass::text AS target_table,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND (c.conrelid = {regclass} OR c.confrelid = {regclass})\nORDER BY direction DESC, c.conname ASC;"
+        "SELECT CASE WHEN c.conrelid = {regclass} THEN 'outgoing' ELSE 'incoming' END AS direction,\n       c.conname AS constraint_name,\n       c.conrelid::pg_catalog.regclass::text AS source_table,\n       c.confrelid::pg_catalog.regclass::text AS target_table,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND ((c.conrelid = {regclass}\n        AND {DECLARED_KEY_SQL})\n    OR (c.conparentid = 0\n        AND c.confrelid IN (\n            SELECT {regclass}\n            UNION ALL SELECT pg_catalog.pg_partition_ancestors({regclass})\n        )))\nORDER BY direction DESC, c.conname ASC;"
     ))
 }
 
@@ -1078,7 +1083,7 @@ pub fn build_table_unindexed_fks_sql(schema: &str, name: &str) -> Result<String,
     validate_table(schema, name)?;
     let regclass = regclass_literal(schema, name, true);
     check_byte_cap(format!(
-        "SELECT c.conname AS constraint_name,\n       c.confrelid::pg_catalog.regclass::text AS referenced_table,\n       (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname), ', ' ORDER BY k.ord)\n        FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)\n        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS fk_columns,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND c.conrelid = {regclass}\n  AND NOT EXISTS (\n      SELECT 1\n      FROM pg_catalog.pg_index i\n      WHERE i.indrelid = c.conrelid\n        AND i.indisvalid\n        AND i.indisready\n        AND i.indpred IS NULL\n        AND i.indnkeyatts >= pg_catalog.array_length(c.conkey, 1)\n        AND (pg_catalog.string_to_array(i.indkey::text, ' ')::int2[])[1:pg_catalog.array_length(c.conkey, 1)] = c.conkey\n  )\nORDER BY c.conname ASC;"
+        "SELECT c.conname AS constraint_name,\n       c.confrelid::pg_catalog.regclass::text AS referenced_table,\n       (SELECT pg_catalog.string_agg(pg_catalog.quote_ident(a.attname), ', ' ORDER BY k.ord)\n        FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)\n        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS fk_columns,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.contype = 'f'\n  AND c.conrelid = {regclass}\n  AND {DECLARED_KEY_SQL}\n  AND NOT EXISTS (\n      SELECT 1\n      FROM pg_catalog.pg_index i\n      WHERE i.indrelid = c.conrelid\n        AND i.indisvalid\n        AND i.indisready\n        AND i.indpred IS NULL\n        AND i.indnkeyatts >= pg_catalog.array_length(c.conkey, 1)\n        AND (pg_catalog.string_to_array(i.indkey::text, ' ')::int2[])[1:pg_catalog.array_length(c.conkey, 1)] = c.conkey\n  )\nORDER BY c.conname ASC;"
     ))
 }
 
@@ -1147,7 +1152,7 @@ pub fn build_table_not_valid_constraints_sql(
     validate_table(schema, name)?;
     let regclass = regclass_literal(schema, name, true);
     check_byte_cap(format!(
-        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND NOT c.convalidated\nORDER BY c.conname ASC;"
+        "SELECT c.conname AS constraint_name,\n       CASE c.contype\n           WHEN 'p' THEN 'PRIMARY KEY'\n           WHEN 'f' THEN 'FOREIGN KEY'\n           WHEN 'u' THEN 'UNIQUE'\n           WHEN 'c' THEN 'CHECK'\n           WHEN 'x' THEN 'EXCLUSION'\n           ELSE c.contype::text\n       END AS constraint_type,\n       pg_catalog.pg_get_constraintdef(c.oid, true) AS definition\nFROM pg_catalog.pg_constraint c\nWHERE c.conrelid = {regclass}\n  AND NOT c.convalidated\n  AND {DECLARED_KEY_SQL}\nORDER BY c.conname ASC;"
     ))
 }
 
