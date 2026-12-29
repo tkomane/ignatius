@@ -107,7 +107,6 @@ meet in use. None is known to change data in your database by itself.
   on the same line.
 - The Pub/Sub screen uses only the channel `events`.
 - The object tree lists procedures and aggregates under functions.
-- The routine runner does not scroll to all notices of a call. It counts the others.
 - The preview of the test data generator starts at the first table, not at the selected one.
 - A click in the empty space after the last column of the results selects nothing.
 

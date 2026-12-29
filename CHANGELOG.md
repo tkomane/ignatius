@@ -57,6 +57,7 @@ source can generate user-facing notes.
 - Fixed: In the data browser, `s` sorts by the selected column. It kept the first one. "Go to row" refuses `1,2,3`, which it read as 123.
 - New: `ignatius seed` fills foreign keys of several columns with the values of one parent row. With `--insert` it refuses one that it cannot fill, such as a key to its own table, before anything is inserted.
 - Security: The reviewed update of one cell checks again, inside the statement, that no table inherits from the one you change. One attached during the review could be changed too.
+- Fixed: The routine runner scrolls to every notice of a call. It only counted the ones that did not fit.
 - Fixed: A click in a scrolled editor moved the text under the pointer.
 - Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 
