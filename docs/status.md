@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-28.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-29.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -9,15 +9,19 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 ## In short
 
-- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.3`.
+- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.4`.
 - `0.1.0-rc.3` has been a public test version since 28 December 2026
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
   [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28)).
   It replaces `0.1.0-rc.2` of 27 December, which has faults that could change or remove the
   wrong rows. Its [notes](../release-notes/0.1.0-rc.3.md) say what changes for scripts.
 - `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
-  `main` has the fix, and no published version has it yet
+  `0.1.0-rc.4` has the fix, and no published version has it yet
   ([entry](status/entries/2026-12-28-third-test-version.md)).
+- `0.1.0-rc.4` is prepared to replace it, and is not tagged or published yet. The owner
+  approved it on
+  [28 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28).
+  Its [notes](../release-notes/0.1.0-rc.4.md) say what changes for scripts.
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -58,17 +62,22 @@ Also missing, without a task of their own:
 ## Known gaps
 
 What PostgreSQL features, settings and platforms are supported is in
-[compatibility](support/compatibility.md), with the limits of each command.
+[compatibility](support/compatibility.md), with the limits of each command. The faults that
+a user can meet are in the [notes of 0.1.0-rc.4](../release-notes/0.1.0-rc.4.md#known-limitations)
+and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-of-010-rc4).
 
 ## Waiting for the owner
 
-1. The approval of `0.1.0` itself. Those for the test versions do not cover it.
+1. The tag of `0.1.0-rc.4`, for one exact commit, after both rehearsals on it. The
+   signing rehearsal writes to a public log and needs a yes too.
+   [Steps](operations/release.md#steps)
+2. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
-2. A trademark search, and whether to register a domain. The name stays, although another
+3. A trademark search, and whether to register a domain. The name stays, although another
    tool has the same command.
    [What was checked](product/landscape.md)
-3. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
-4. Whether the workbench may try out a routine that writes, with rollback on. Today
+4. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
+5. Whether the workbench may try out a routine that writes, with rollback on. Today
    PostgreSQL refuses it there.
    [Entry](status/archive/2026-12.md#the-routine-runner-works-with-procedures-and-writes---22-december-2026)
 
@@ -79,8 +88,9 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Use `0.1.0-rc.3` by hand in Warp, Windows Terminal and a Linux desktop, and plain
-   mode with a screen reader. Record each in `docs/support/compatibility.md`.
+1. Use `0.1.0-rc.4`, once it is published, by hand in Warp, Windows Terminal and a Linux
+   desktop, and plain mode with a screen reader. Record each in
+   `docs/support/compatibility.md`.
 2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
 3. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.

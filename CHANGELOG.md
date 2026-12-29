@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+## [0.1.0-rc.4]
+
+29 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.4.md) first. They say why, what changes for scripts and which faults are known.
+
 - Fixed: The maintenance runner says that the session is read-only and starts nothing there.
 - Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.
 - Improved: Saving the history, recovery copies, exports, saved queries and snippets no longer holds up typing. A quit waits until the files that you asked for are written, and up to two seconds for the history. When such a file fails after the quit, the message is on stderr.
@@ -44,8 +48,17 @@ source can generate user-facing notes.
 - Changed: Undo keeps up to 32 MiB of text besides its 200 steps, and always the newest step. **A large buffer has fewer steps than before**: about 63 at 512 KiB and 32 at 1 MiB.
 - Improved: The program contains 12 fewer third-party packages, because unused parts of two libraries are left out.
 - Fixed: In an array slice such as `a[x:E'2'::int]` or `a[:né]`, a part of the text after the colon was read as a `:name` parameter.
-- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or a parenthesis inside a text or a quoted name, such as `note = 'a;b'`. A parenthesis hidden in a `$$` text no longer passes the check for balanced ones.
+- Fixed: `ignatius browse --filter` accepts a semicolon, `--` or `/*` inside a text or a quoted name, such as `note = 'a;b'`, and a parenthesis inside a `$$` text. Such a parenthesis no longer passes the check for balanced ones.
 - Fixed: `ignatius plan-history capture` refuses SQL that an older server setting would read as several statements, as the other commands do.
+- Fixed: The table copies of the results line up when a column holds wide characters, such as Japanese.
+- Improved: Completion in a large SQL buffer takes less work.
+- Fixed: The results sort `money` and `interval` columns by value. They were sorted as text.
+- Fixed: `ignatius browse --table` refuses other text around a quoted name, such as `app.a"b"`, which it read as `app.ab`. **A script that wrote it so** gets exit code 2.
+- Fixed: In the data browser, `s` sorts by the selected column. It kept the first one. "Go to row" refuses `1,2,3`, which it read as 123.
+- New: `ignatius seed` fills foreign keys of several columns with the values of one parent row. With `--insert` it refuses one that it cannot fill, such as a key to its own table, before anything is inserted.
+- Security: The reviewed update of one cell checks again, inside the statement, that no table inherits from the one you change. One attached during the review could be changed too.
+- Fixed: The routine runner scrolls to every notice of a call. It only counted the ones that did not fit.
+- Fixed: A click in a scrolled editor moved the text under the pointer.
 - Improved: The release and compatibility pages name `0.1.0-rc.3` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.3/`, byte for byte as published.
 
 ## [0.1.0-rc.3]

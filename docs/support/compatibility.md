@@ -46,6 +46,81 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
+## Known faults of 0.1.0-rc.4
+
+The [release notes](../../release-notes/0.1.0-rc.4.md#known-limitations) list the faults that
+can mislead you or stop a common task. These are the others that we know of and that you can
+meet in use. None is known to change data in your database by itself.
+
+**Connecting**
+
+- `PGOPTIONS` with a setting other than the time limits, `search_path` and read-only is
+  refused.
+- An unescaped colon in a `.pgpass` password is accepted. `psql` cuts the password there.
+- An empty `PGCONNECT_TIMEOUT` counts as not set. `psql` refuses it.
+- On Windows, the Azure CLI is found only from Microsoft's installer, and `gcloud` only from
+  Google's own package.
+- `pool-stats` cannot read the admin console of PgBouncer. Connect it to a database.
+- The warning about a `SET` behind a pooler does not see what a function or `DO` block sets.
+- A password written in an unusual place can still show in a message.
+  [What is not recognised](../security/data-handling.md#redaction-boundary)
+
+**SQL and `psql`**
+
+- With `standard_conforming_strings` off, sending, highlighting and formatting still read
+  the text as if it were on. [Details](#differences-from-psql)
+- `a[low:high]` asks for a parameter `:high`. Write `a[low : high]`.
+- Format writes `- a` for `-a`. The meaning stays.
+- In plain mode on production, a mistyped word such as `SELEC` is called a write.
+- After a fault in the part that reads its input, plain mode says so and ends with exit code
+  `0`.
+- "Strip comments" keeps a comment that stands inside a text continued over several lines.
+
+**Reports and commands**
+
+- `audit`, `diagram`, `growth` and `partition` give an empty report for
+  `--schema information_schema` and `pg_catalog`.
+- `seed --insert` fails, and rolls back, for a `CHECK` constraint and for a unique column that is
+  no integer key. A foreign key of several columns to its own table is refused.
+- `diagram` marks a column that a unique index only includes, or one of several columns that are
+  unique together, with `UQ`.
+- `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
+  someone drops a table or an index at the same moment.
+- `docs` in Mermaid draws a foreign key with a unique index as "many".
+- `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
+- `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
+- `browse --after` refuses a text key that holds a comma.
+- `analytics` leaves `NaN` out of the mean and the percentiles.
+- `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
+  does.
+- A `restore-drill` that is killed leaves its scratch database behind.
+- An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
+  `Ctrl+C` writes them.
+
+**Workbench**
+
+- After `kill -9` or a crash, the recovered text can lack what you typed in the last two
+  seconds.
+- An import cannot be cancelled on the import screen while it runs.
+- A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
+- A statement that you draft from a result row is written at the cursor, also behind other text
+  on the same line.
+- The Pub/Sub screen uses only the channel `events`.
+- The object tree lists procedures and aggregates under functions.
+- The preview of the test data generator starts at the first table, not at the selected one.
+- A click in the empty space after the last column of the results selects nothing.
+
+**Looks**
+
+- Tables of `browse`, `analytics` and some reports and lists do not line up with wide
+  characters, such as Japanese.
+- A tab in pasted SQL is shown as `\t`, and a tab as delimiter as nothing in the import screen.
+- In a window of about 42 columns, the keys at the bottom are cut off.
+- In a terminal that does not draw dim text, `NULL` and the text `[null]` look the same.
+- An unknown `theme` in the configuration gets a message that names only four of the nine.
+- Box drawing is used when any of `LC_ALL`, `LC_CTYPE` and `LANG` says UTF-8, also when the
+  first one that counts does not.
+
 ## What a report cannot see
 
 PostgreSQL gives no answer in some cases. Ignatius shows `unknown`, `-` or `?`
@@ -1870,8 +1945,9 @@ them. With `--insert`, any other type, such as `jsonb`, an array, `inet` or
 Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
 unique column that is not an integer key, a `CHECK` constraint, a partition key
-outside every partition, a composite foreign key, and a foreign key to a table
-that is not part of the run.
+outside every partition, and a foreign key to a table that is not part of the
+run. A composite foreign key gets whole key values of a parent row. One that
+cannot, such as a key to its own table, is refused before anything is inserted.
 
 ## Schema comparison and DDL scripts
 

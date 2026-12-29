@@ -170,6 +170,16 @@ fn publishing_reads_only_what_the_tagged_runs_retain() {
     }
 }
 
+/// The anchor that GitHub gives a heading.
+fn heading_anchor(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+
 /// These files are read from the tagged source, so a fault in them costs the version.
 #[test]
 fn the_tagged_source_can_be_released_under_its_version() {
@@ -199,9 +209,25 @@ fn the_tagged_source_can_be_released_under_its_version() {
             let path = rest
                 .strip_prefix(&format!("v{VERSION}/"))
                 .unwrap_or_else(|| panic!("{word} is not of v{VERSION}"));
+            let (path, anchor) = path.split_once('#').unwrap_or((path, ""));
             let exists = Path::new(env!("CARGO_MANIFEST_DIR")).join(path).is_file();
             assert!(exists, "{word}");
+            let leads = anchor.is_empty()
+                || read(path)
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("## "))
+                    .any(|title| heading_anchor(title) == anchor);
+            assert!(leads, "no heading for {word}");
         }
+    }
+    // A merge can put the same lines in twice.
+    let mut told = std::collections::HashSet::new();
+    let entries = changelog
+        .split("\n## ")
+        .find(|section| section.starts_with(&format!("[{VERSION}]")))
+        .expect("the section of this version");
+    for entry in entries.lines().filter(|line| line.starts_with("- ")) {
+        assert!(told.insert(entry), "told twice: {entry}");
     }
     assert!(notes.contains(&format!("--source-ref refs/tags/v{VERSION}\n")));
     assert!(notes.contains(".github/workflows/release-sign.yml"));
