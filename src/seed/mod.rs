@@ -1012,6 +1012,22 @@ pub fn generate_fixtures(
             })
             .collect();
 
+        let mut draws: Vec<ParentDraw> = table
+            .composite_foreign_keys
+            .iter()
+            .filter(|fk| fk.columns.len() >= 2 && fk.columns.len() == fk.parent_columns.len())
+            .filter_map(|fk| {
+                let columns = fk
+                    .columns
+                    .iter()
+                    .map(|name| col_index.get(name.as_str()).copied())
+                    .collect::<Option<Vec<usize>>>()?;
+                let pool = composite_references
+                    .get(&(fk.parent_table.clone(), fk.parent_columns.clone()))?;
+                Some(ParentDraw::new(pool, &table.columns, columns))
+            })
+            .collect();
+
         for row_idx in 0..rows_per_table {
             let mut row_vals = Vec::with_capacity(table.columns.len());
             for col in &table.columns {
@@ -1030,32 +1046,13 @@ pub fn generate_fixtures(
             }
 
             // Fill each composite FK atomically from one complete parent tuple.
-            for fk in &table.composite_foreign_keys {
-                if fk.columns.len() < 2 || fk.columns.len() != fk.parent_columns.len() {
-                    continue;
-                }
-                let child_indices: Option<Vec<usize>> = fk
-                    .columns
-                    .iter()
-                    .map(|name| col_index.get(name.as_str()).copied())
-                    .collect();
-                let Some(child_indices) = child_indices else {
-                    continue;
-                };
-                let all_nullable = child_indices
-                    .iter()
-                    .all(|&idx| table.columns[idx].is_nullable);
-                let chosen = composite_references
-                    .get(&(fk.parent_table.clone(), fk.parent_columns.clone()))
-                    .and_then(|pool| {
-                        choose_composite_tuple(pool, &table.columns, &child_indices, &mut prng)
-                    });
-                if let Some(tuple) = chosen {
-                    for (idx, value) in child_indices.into_iter().zip(tuple) {
+            for draw in &mut draws {
+                if let Some(tuple) = draw.next(&mut prng) {
+                    for (&idx, value) in draw.columns.iter().zip(tuple) {
                         row_vals[idx] = value;
                     }
-                } else if all_nullable {
-                    for idx in child_indices {
+                } else if draw.all_nullable {
+                    for &idx in &draw.columns {
                         row_vals[idx] = "NULL".to_owned();
                     }
                 }
@@ -1108,23 +1105,58 @@ pub fn generate_fixtures(
     }
 }
 
-/// Picks one complete parent tuple whose positions satisfy child nullability.
-fn choose_composite_tuple(
-    pool: &[Vec<String>],
-    columns: &[ColumnGenerator],
-    child_indices: &[usize],
-    prng: &mut DeterministicPrng,
-) -> Option<Vec<String>> {
-    let eligible: Vec<&Vec<String>> = pool
-        .iter()
-        .filter(|tuple| {
-            tuple.len() == child_indices.len()
-                && tuple.iter().zip(child_indices).all(|(value, &idx)| {
-                    columns[idx].is_nullable || !value.eq_ignore_ascii_case("NULL")
-                })
-        })
-        .collect();
-    prng.choose(&eligible).copied().cloned()
+/// Gives the rows of one table their parent rows for one composite foreign key.
+struct ParentDraw {
+    /// Where the columns of the key stand in the child.
+    columns: Vec<usize>,
+    /// Whether a row may do without a parent.
+    all_nullable: bool,
+    /// The parent rows whose values the child can hold.
+    parents: Vec<Vec<String>>,
+    /// The parents still to take, when the key is part of the child's primary key.
+    /// Each is taken once then, because a second time could repeat that key.
+    left: Option<Vec<usize>>,
+}
+
+impl ParentDraw {
+    fn new(pool: &[Vec<String>], child: &[ColumnGenerator], columns: Vec<usize>) -> Self {
+        let parents = pool
+            .iter()
+            .filter(|parent| {
+                parent.len() == columns.len()
+                    && parent.iter().zip(&columns).all(|(value, &idx)| {
+                        child[idx].is_nullable || !value.eq_ignore_ascii_case("NULL")
+                    })
+            })
+            .cloned()
+            .collect();
+        Self {
+            all_nullable: columns.iter().all(|&idx| child[idx].is_nullable),
+            left: columns
+                .iter()
+                .any(|&idx| child[idx].is_primary_key)
+                .then(Vec::new),
+            columns,
+            parents,
+        }
+    }
+
+    /// The next parent row. It takes one random number either way, so that the
+    /// tables after this one get the same rows.
+    fn next(&mut self, prng: &mut DeterministicPrng) -> Option<Vec<String>> {
+        if self.parents.is_empty() {
+            return None;
+        }
+        let drawn = prng.next_u64() as usize;
+        let Some(left) = &mut self.left else {
+            return Some(self.parents[drawn % self.parents.len()].clone());
+        };
+        if left.is_empty() {
+            left.extend(0..self.parents.len());
+        }
+        let parent = left.swap_remove(drawn % left.len());
+        Some(self.parents[parent].clone())
+    }
 }
 
 #[cfg(test)]
