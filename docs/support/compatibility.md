@@ -1953,8 +1953,10 @@ Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
 unique column that is not an integer key, a `CHECK` constraint, a partition key
 outside every partition, and a foreign key to a table that is not part of the
-run. A composite foreign key gets whole key values of a parent row. One that
-cannot, such as a key to its own table, is refused before anything is inserted.
+run. A composite foreign key gets whole key values of a parent row, and each parent
+once when the key is part of the primary key. A primary key that holds only some of
+its columns can still repeat when the parents share those values. A key that seed
+cannot fill, such as one to its own table, is refused before anything is inserted.
 
 ## Schema comparison and DDL scripts
 
