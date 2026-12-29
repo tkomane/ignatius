@@ -4227,3 +4227,54 @@ fn sending_review_rail_styles_keys_with_theme_keycap_across_depths() {
         }
     }
 }
+
+#[test]
+fn keycap_rows_renders_empty_key_prose_without_blank_pill_or_separator() {
+    let hints = [
+        ("Enter", "Keep value"),
+        ("Esc", "Discard"),
+        ("", "(empty is text, not NULL)"),
+    ];
+    for pres in [presentation(ColorDepth::TrueColor), ascii_presentation()] {
+        let rows = keycap_rows(&hints, 80, &pres);
+        assert_eq!(rows.len(), 1);
+        let text: String = rows[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        let sep = if pres.glyphs.is_ascii() {
+            " |"
+        } else {
+            " \u{00b7}"
+        };
+        assert!(text.contains("(empty is text, not NULL)"), "{text}");
+        assert!(!text.contains(&format!("{sep} (empty")), "{text}");
+        assert!(!text.contains("   (empty"), "{text}");
+        let prose_span = rows[0]
+            .spans
+            .iter()
+            .find(|s| s.content.contains("(empty is text, not NULL)"))
+            .expect("prose span");
+        assert_eq!(prose_span.style, pres.theme.style(Token::Muted));
+        assert_eq!(prose_span.style.bg, None);
+
+        // Wrapped onto its own line, prose carries no leading space or separator.
+        let wrapped = keycap_rows(&hints, 36, &pres);
+        assert_eq!(wrapped.len(), 2);
+        let second: String = wrapped[1].spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(second, "(empty is text, not NULL)");
+    }
+}
+
+#[test]
+fn query_performance_styles_reset_keycap_as_warning() {
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 120, 24);
+    let mut buf = Buffer::empty(area);
+    let state = crate::app::model::QueryPerformanceState::default();
+    render_query_performance(&state, &pres, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains(" ! Reset Stats"), "{text}");
+    assert!(!text.contains("[!]"), "{text}");
+    let bang_cell = cell_at(&buf, " ! ");
+    let expected = pres.theme.recessed_pill(Token::Warning);
+    assert_eq!(bang_cell.fg, expected.fg.unwrap_or(Color::Reset));
+    assert_eq!(bang_cell.bg, expected.bg.unwrap_or(Color::Reset));
+}

@@ -2078,7 +2078,7 @@ pub(crate) fn render_schema_diagram(
     let summary_height = render_capsule_bar(summary_rows, inner, buf);
     let body_top = inner.y.saturating_add(summary_height);
 
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             (arrow_keys(presentation), "Table"),
             ("1", "1-hop"),
@@ -2450,7 +2450,7 @@ pub(crate) fn render_server_activity(
         0
     };
     let body_top = inner.y.saturating_add(header_height);
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             (arrow_keys(presentation), "Backend"),
             ("l", "Toggle Locks Tree"),
@@ -2817,7 +2817,7 @@ pub(crate) fn render_security_audit(
         return;
     }
 
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             (arrow_keys(presentation), "Select"),
             ("s/1/2/3", "Section (Roles/RLS/Grants)"),
@@ -3037,7 +3037,7 @@ pub(crate) fn render_schema_diff(
         return;
     }
 
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("Tab/1/2/3", "Tab"),
             (arrow_keys(presentation), "Navigate"),
@@ -3341,7 +3341,7 @@ pub(crate) fn render_import_wizard(
         }
     }
     hints.push(("Esc", "Close"));
-    let keys = hint_rows(&hints, inner.width - 1, presentation);
+    let keys = keycap_rows(&hints, inner.width - 1, presentation);
     let keys_height = hint_rows_height(&keys, inner.height, 5);
 
     let chunks = Layout::default()
@@ -3825,7 +3825,7 @@ pub(crate) fn render_routine_runner(
         .collect();
 
     let keys = if state.arg_input.is_some() {
-        hint_rows(
+        keycap_rows(
             &[
                 ("Enter", "Keep value"),
                 ("Esc", "Discard"),
@@ -3835,7 +3835,7 @@ pub(crate) fn render_routine_runner(
             presentation,
         )
     } else {
-        hint_rows(
+        keycap_rows(
             &[
                 ("Tab/1-3", "Step"),
                 (arrow_keys(presentation), "Select"),
@@ -4516,7 +4516,7 @@ pub(crate) fn render_maintenance_ops(
             ("Esc", "Close"),
         ],
     };
-    let keys = hint_rows(hints, inner.width, presentation);
+    let keys = keycap_rows(hints, inner.width, presentation);
     let status_lines: Vec<Line<'_>> = state
         .status_message
         .iter()
@@ -5053,7 +5053,7 @@ pub(crate) fn render_query_performance(
             .collect()
     };
     let status_height = super::wrapped_line_count(&status_lines, inner.width).clamp(1, 4);
-    let mut keys = hint_rows(
+    let mut keys = keycap_rows(
         &[
             ("m", "Mean Time"),
             ("t", "Total Time"),
@@ -5068,8 +5068,8 @@ pub(crate) fn render_query_performance(
         presentation,
     );
     for key in keys.iter_mut().flat_map(|row| &mut row.spans) {
-        if key.content == "[!] " {
-            key.style = theme.style(Token::Warning).add_modifier(Modifier::BOLD);
+        if key.content == " ! " {
+            key.style = theme.recessed_pill(Token::Warning);
         }
     }
     let keys_height = hint_rows_height(&keys, inner.height, 8 + status_height);
@@ -5440,7 +5440,7 @@ pub(crate) fn render_index_advisor(
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("1/2/3", "Tabs"),
             (arrows.as_str(), "Navigate"),
@@ -5917,7 +5917,7 @@ pub(crate) fn render_wal_observability(
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("1/2/3", "Tabs"),
             (arrows.as_str(), "Navigate"),
@@ -6674,7 +6674,7 @@ pub(crate) fn render_connection_pool(
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("1/2/3", "Tabs"),
             (arrows.as_str(), "Navigate"),
@@ -7280,7 +7280,7 @@ pub(crate) fn render_data_masking(
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("1/2", "Tabs"),
             (arrows.as_str(), "Navigate"),
@@ -7554,7 +7554,7 @@ pub(crate) fn render_data_sync(
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("1/2", "Tabs"),
             (arrows.as_str(), "Navigate"),
@@ -7889,7 +7889,7 @@ pub(crate) fn render_synthetic_seed(
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("1/2", "Tabs"),
             (arrows.as_str(), "Navigate"),
@@ -8285,7 +8285,7 @@ pub(crate) fn render_snippet_library(
 
     let short = inner.height < 10;
     let close = action_key_label(keymap, &Action::Dismiss);
-    let keys = hint_rows(
+    let keys = keycap_rows(
         &[
             ("Enter", "Insert at Cursor"),
             ("n", "Open in Tab"),
@@ -8803,33 +8803,22 @@ const MODAL_CHROME_ROWS: u16 = 6;
 /// The fewest body rows a fitted modal is given.
 const MODAL_MIN_BODY_ROWS: u16 = 4;
 
-/// The keys a modal names on its last rows, and how it draws them.
+/// The keys a modal names on its last rows.
 struct ModalKeys<'a> {
     hints: &'a [(&'a str, &'a str)],
-    keycaps: bool,
 }
 
 impl<'a> ModalKeys<'a> {
     const fn brackets(hints: &'a [(&'a str, &'a str)]) -> Self {
-        Self {
-            hints,
-            keycaps: false,
-        }
+        Self { hints }
     }
 
     const fn keycaps(hints: &'a [(&'a str, &'a str)]) -> Self {
-        Self {
-            hints,
-            keycaps: true,
-        }
+        Self { hints }
     }
 
     fn rows(&self, width: u16, presentation: &Presentation) -> Vec<Line<'static>> {
-        if self.keycaps {
-            keycap_rows(self.hints, width, presentation)
-        } else {
-            hint_rows(self.hints, width, presentation)
-        }
+        keycap_rows(self.hints, width, presentation)
     }
 }
 
@@ -12044,31 +12033,12 @@ const fn arrow_keys(presentation: &Presentation) -> &'static str {
     }
 }
 
-/// Lays `[key] label` hints out in as many rows as `width` needs.
+/// Lays `key label` hints out in as many rows as `width` needs, with each key
+/// on a keycap instead of in brackets.
 ///
 /// A key is never cut or parted from its label, so a narrow screen shows every
-/// key a wide one does. A hint with an empty key is a note without brackets.
-fn hint_rows(
-    hints: &[(&str, &str)],
-    width: u16,
-    presentation: &Presentation,
-) -> Vec<Line<'static>> {
-    let theme = &presentation.theme;
-    let hints = hints.iter().map(|(key, label)| {
-        let mut hint = Line::default();
-        if !key.is_empty() {
-            hint.push_span(Span::styled(
-                format!("[{key}] "),
-                theme.style(Token::Focus).add_modifier(Modifier::BOLD),
-            ));
-        }
-        hint.push_span(Span::styled((*label).to_owned(), theme.style(Token::Muted)));
-        hint
-    });
-    wrap_hints(hints, &Span::raw("  "), width)
-}
-
-/// As [`hint_rows`], with each key on a keycap instead of in brackets.
+/// key a wide one does. A hint with an empty key is prose without a keycap or
+/// a leading separator.
 fn keycap_rows(
     hints: &[(&str, &str)],
     width: u16,
@@ -12079,34 +12049,30 @@ fn keycap_rows(
     // The workbench footer's separator, so key and action still pair up when
     // the keycap fill is gone at 16 colours, colour off or ASCII. The keycap's
     // own leading pad supplies the space after it.
-    let separator = if presentation.glyphs.is_ascii() {
-        " |"
-    } else {
-        " \u{00b7}"
-    };
-    let hints = hints.iter().map(|(key, label)| {
-        Line::from(vec![
-            Span::styled(format!(" {key} "), keycap),
-            Span::styled((*label).to_owned(), theme.style(Token::Text)),
-        ])
-    });
-    wrap_hints(
-        hints,
-        &Span::styled(separator, theme.style(Token::Border)),
-        width,
-    )
-}
-
-fn wrap_hints(
-    hints: impl Iterator<Item = Line<'static>>,
-    separator: &Span<'static>,
-    width: u16,
-) -> Vec<Line<'static>> {
+    let separator = Span::styled(
+        if presentation.glyphs.is_ascii() {
+            " |"
+        } else {
+            " \u{00b7}"
+        },
+        theme.style(Token::Border),
+    );
+    let prose_gap = Span::raw(" ");
     let mut rows: Vec<Line<'static>> = Vec::new();
-    for hint in hints {
+    for (key, label) in hints {
+        let is_prose = key.is_empty();
+        let hint = if is_prose {
+            Line::from(Span::styled((*label).to_owned(), theme.style(Token::Muted)))
+        } else {
+            Line::from(vec![
+                Span::styled(format!(" {key} "), keycap),
+                Span::styled((*label).to_owned(), theme.style(Token::Text)),
+            ])
+        };
+        let sep = if is_prose { &prose_gap } else { &separator };
         match rows.last_mut() {
-            Some(row) if row.width() + separator.width() + hint.width() <= usize::from(width) => {
-                row.push_span(separator.clone());
+            Some(row) if row.width() + sep.width() + hint.width() <= usize::from(width) => {
+                row.push_span(sep.clone());
                 row.spans.extend(hint.spans);
             }
             _ => rows.push(hint),
