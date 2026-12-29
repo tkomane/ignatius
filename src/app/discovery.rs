@@ -3960,11 +3960,8 @@ fn plan_action_prerequisite(
 }
 
 fn current_statement(model: &Model) -> Option<String> {
-    let source =
-        crate::query::error_location::source_at_cursor(model.editor.text(), model.editor.cursor())?;
-    let sql = model.editor.text()[source.start..source.end]
-        .trim()
-        .to_owned();
+    let (start, end) = model.editor.statement_range()?;
+    let sql = model.editor.text()[start..end].trim().to_owned();
     (!sql.is_empty() && crate::query::statements::single_statement(&sql).is_some()).then_some(sql)
 }
 

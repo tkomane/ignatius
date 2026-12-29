@@ -7001,3 +7001,49 @@ fn a_result_frame_shows_nothing_of_an_earlier_one() {
         }
     }
 }
+
+#[test]
+fn an_editor_frame_shows_nothing_of_an_earlier_one() {
+    use crate::app::message::{Action, Direction};
+
+    let mut model = connected_model(Environment::Local);
+    model.reduced_motion = true;
+    model.size = (120, 40);
+    model.focus = Focus::Editor;
+    for action in [
+        Action::Insert('\''),
+        Action::Backspace,
+        Action::Activate,
+        Action::Insert('('),
+        Action::Insert(')'),
+        Action::Move(Direction::Left),
+        Action::Move(Direction::Up),
+        Action::Undo,
+        Action::Redo,
+        Action::ToggleLineComment,
+        Action::DuplicateLine,
+        Action::ToggleEditorSplit,
+        Action::NewEditorBuffer,
+        Action::Insert('"'),
+        Action::PrevEditorBuffer,
+        Action::Insert(';'),
+        Action::NextEditorBuffer,
+        Action::ToggleEditorSplit,
+        Action::DuplicateEditorBuffer,
+        Action::Insert('x'),
+        Action::CloseEditorBuffer,
+        Action::Undo,
+    ] {
+        act_and_check(&mut model, action);
+    }
+    let mut lost = connected_model(Environment::Local);
+    lost.editor.set_text("SELECT 'recovered'; -- one\nSELECT 2");
+    lost.sync_active_buffer_from_editor();
+    model.recovery_banner = Some(crate::recovery::RecoveryJournal::from_buffers(
+        &lost.buffers,
+        "lost",
+        false,
+    ));
+    act_and_check(&mut model, Action::RestoreSession);
+    act_and_check(&mut model, Action::NextEditorBuffer);
+}

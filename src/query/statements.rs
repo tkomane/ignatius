@@ -328,6 +328,34 @@ fn statement_span(sql: &str, start: usize, end: usize, terminated: bool) -> Opti
     })
 }
 
+/// Where every statement of a buffer begins and ends, in order.
+pub(crate) fn statement_ranges(sql: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    scan_spans(
+        sql,
+        Strings::Standard,
+        |_, _| {},
+        |span| {
+            ranges.push((span.start, span.end));
+            ControlFlow::Continue(())
+        },
+    );
+    ranges
+}
+
+/// [`statement_range_at`] over [`statement_ranges`] that were already read.
+pub(crate) fn range_at(ranges: &[(usize, usize)], byte_offset: usize) -> Option<(usize, usize)> {
+    // The first statement that does not end before the offset holds it, or lies
+    // beyond it, and then the one before wins.
+    let next = ranges.partition_point(|&(_, end)| end < byte_offset);
+    ranges
+        .get(next)
+        .filter(|&&(start, _)| start <= byte_offset)
+        .or_else(|| ranges.get(next.checked_sub(1)?))
+        .or_else(|| ranges.first())
+        .copied()
+}
+
 fn statement_span_at(sql: &str, byte_offset: usize) -> Option<StatementSpan> {
     let mut first = None;
     let mut preceding = None;
