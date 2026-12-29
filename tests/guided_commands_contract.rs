@@ -256,9 +256,15 @@ impl Workbench {
     fn quit_with_mouse(&mut self, mouse: bool) {
         self.send(b"\x11"); // Ctrl+Q
         let deadline = Instant::now() + STEP_LIMIT;
+        let mut answered = false;
         let status = loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 break status;
+            }
+            // Many journeys leave SQL that they never ran.
+            if !answered && pty_screen::asks_about_a_draft(&self.transcript()) {
+                self.send(b"\x11");
+                answered = true;
             }
             if Instant::now() >= deadline {
                 let transcript = self.transcript();

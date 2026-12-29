@@ -15,7 +15,7 @@ Part of the [README](../../README.md). The complete keymap with every binding is
 | `Ctrl+K`, then `Space` | Show schema completion (`Ctrl+Space` also works when forwarded by the terminal) |
 | `Ctrl+K`, then `q` | Format the SQL buffer locally (`Ctrl+Shift+F` also works when the terminal sends it) |
 | `F1` | Show or hide help (`Ctrl+G` where `F1` is unavailable) |
-| `Ctrl+Q` | Quit. While your statement still runs, it asks first, and pressing it again leaves |
+| `Ctrl+Q` | Quit. While your statement still runs, or while a tab holds changed SQL that was neither saved nor run, it asks first, and pressing it again leaves |
 
 Every action has a configurable name under `[keys]`, every chord appears in help, and the complete reference lives below in [the chord menu](#two-key-chord-menu-ctrlk) and [the keymap](../design/keymap.md).
 

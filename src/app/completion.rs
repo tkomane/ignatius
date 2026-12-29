@@ -69,6 +69,13 @@ pub struct CachedCatalogue {
     loaded_at: String,
 }
 
+impl CachedCatalogue {
+    /// When it was read, as a label.
+    pub(crate) fn loaded_at(&self) -> &str {
+        &self.loaded_at
+    }
+}
+
 /// The state of the catalogue snapshot used for local completion.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum CatalogStatus {
@@ -168,7 +175,7 @@ impl CatalogStatus {
         }
     }
 
-    fn into_snapshot(self) -> Option<CachedCatalogue> {
+    pub(crate) fn into_snapshot(self) -> Option<CachedCatalogue> {
         match self {
             Self::Ready { catalog, loaded_at } => Some(CachedCatalogue { catalog, loaded_at }),
             Self::Loading { previous, .. } | Self::Deferred { previous, .. } => previous,

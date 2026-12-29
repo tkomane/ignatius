@@ -154,6 +154,8 @@ void renderer_run_archive(const std::wstring& archive, const std::wstring& pipe,
                 && WaitForSingleObject(client.process.value, 0) == WAIT_TIMEOUT,
                 "owned archived client still has the authenticated console before Ctrl+Q");
         renderer_product_quit(input);
+        // The shell journey types SQL without a history, so the first quit asks.
+        if (shell && WaitForSingleObject(client.process.value, 2000) == WAIT_TIMEOUT) renderer_product_quit(input);
         DWORD exit_code{};
         require(WaitForSingleObject(client.process.value, remaining(deadline, 20000)) == WAIT_OBJECT_0
                 && GetExitCodeProcess(client.process.value, &exit_code), "bounded archived client wait");

@@ -2080,6 +2080,32 @@ fn the_completion_list_says_that_its_snapshot_was_cut() {
         assert!(!whole.contains("partial"), "{width}\n{whole}");
         let cut = shown(&mut model, true);
         assert!(cut.contains("partial snapshot"), "{width}\n{cut}");
+
+        // A reload over the cut snapshot still offers its names.
+        for deferred in [false, true] {
+            let previous = std::mem::take(&mut model.completion.catalog).into_snapshot();
+            model.completion.catalog = if deferred {
+                crate::app::completion::CatalogStatus::Deferred {
+                    reason: crate::postgres::session::CatalogueDeferral::Busy,
+                    previous,
+                }
+            } else {
+                crate::app::completion::CatalogStatus::Loading {
+                    request: 2,
+                    previous,
+                }
+            };
+            let area = Rect::new(0, 0, width, 24);
+            let mut buf = Buffer::empty(area);
+            render_completion(&model, &presentation(ColorDepth::TrueColor), area, &mut buf);
+            let text = buffer_to_string(&buf);
+            let line = text
+                .lines()
+                .find_map(|line| line.split_once("partial snapshot 09:45"))
+                .unwrap_or_else(|| panic!("{width}\n{text}"));
+            assert!(!line.0.contains("shown"), "{width}\n{text}");
+            assert_eq!(line.1.starts_with(", reloading"), !deferred, "{text}");
+        }
     }
 }
 

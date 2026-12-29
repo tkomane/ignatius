@@ -168,7 +168,7 @@ pub struct ObjectSummary {
     pub name: String,
     /// Whether the current role can read it. Listed objects may be unreadable.
     pub readable: bool,
-    /// A short detail: a function's return type, an extension's version.
+    /// A short detail: a routine's kind and return type, an extension's version.
     pub detail: Option<String>,
 }
 
@@ -181,6 +181,23 @@ impl ObjectSummary {
             quote_identifier(&self.schema),
             quote_identifier(&self.name)
         )
+    }
+
+    /// What the tree says beside the name. A routine that may not be run is still
+    /// named as a procedure or an aggregate.
+    pub(crate) fn tree_detail(&self) -> Option<std::borrow::Cow<'_, str>> {
+        if self.readable {
+            return self.detail.as_deref().map(Into::into);
+        }
+        let kind = self
+            .detail
+            .as_deref()
+            .filter(|_| self.kind == ObjectKind::Function)
+            .and_then(|detail| detail.split(", ").next())
+            .filter(|kind| !kind.starts_with("returns "));
+        Some(kind.map_or("not readable".into(), |kind| {
+            format!("{kind}, not readable").into()
+        }))
     }
 }
 
@@ -320,7 +337,7 @@ pub async fn objects(
          WHERE n.nspname = $1 AND c.relkind::text = $2 \
          ORDER BY c.relname";
 
-    const FUNCTIONS: &str = "SELECT p.proname::text AS name, \
+    const FUNCTIONS: &str = "SELECT p.proname::text AS name, p.prokind::text AS prokind, \
          pg_get_function_result(p.oid)::text AS returns, \
          COALESCE(has_function_privilege(p.oid, 'EXECUTE'), false) AS readable \
          FROM pg_catalog.pg_proc p \
@@ -352,15 +369,30 @@ pub async fn objects(
                 schema: schema.to_owned(),
                 name: row.get::<_, String>("name"),
                 readable: row.get::<_, Option<bool>>("readable").unwrap_or(false),
-                detail: row
-                    .get::<_, Option<String>>("returns")
-                    .map(|r| format!("returns {r}")),
+                detail: routine_detail(
+                    row.get::<_, &str>("prokind"),
+                    row.get::<_, Option<&str>>("returns"),
+                ),
             })
             .collect(),
         None => Vec::new(),
     };
 
     Ok(rows)
+}
+
+/// What the tree says beside a routine. The group is called functions, so every
+/// other kind is named, and a procedure returns nothing.
+fn routine_detail(prokind: &str, returns: Option<&str>) -> Option<String> {
+    let kind = match prokind {
+        "p" => Some("procedure".to_owned()),
+        "a" => Some("aggregate".to_owned()),
+        "w" => Some("window function".to_owned()),
+        _ => None,
+    };
+    let returns = returns.map(|returns| format!("returns {returns}"));
+    let parts: Vec<String> = kind.into_iter().chain(returns).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// Lists the columns of a relation, in catalogue order.

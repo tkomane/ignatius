@@ -2572,7 +2572,7 @@ fn workbench_showcase_scenes_preserve_elevated_chrome_and_overlays() {
         "plan explorer shows KPI strip:\n{text}"
     );
     assert!(
-        text.contains("Attention: Sort (measured time)"),
+        text.contains("Hotspot Sort (measured time)"),
         "plan explorer identifies non-root exclusive-time bottleneck:\n{text}"
     );
     assert!(
@@ -3544,7 +3544,7 @@ fn motion_format_and_plan() -> MotionSequence {
     sequence.mark_poster();
     let settled_text = buffer_to_string(&settled);
     assert!(
-        settled_text.contains("Attention: Sort (measured time)")
+        settled_text.contains("Hotspot Sort (measured time)")
             && settled_text.contains("Nodes")
             && settled_text.contains('\u{2501}'),
         "settled plan explorer shows KPI strip, bottleneck, and micro-bars:\n{settled_text}"
