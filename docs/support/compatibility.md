@@ -1941,9 +1941,10 @@ The fixture report still describes the generated rows, and SQL export
 includes its own `BEGIN` and `COMMIT`.
 
 With `--insert`, integer keys and identity columns start after the highest value
-in the table. The rendered script always starts at 1. Generated columns are left
-to PostgreSQL. Values fit the length of `varchar(n)` and the precision of
-`numeric(p,s)`.
+in the table. Tables that a foreign key of several columns connects go on from the
+highest of their values together, so their numbers can have a gap. The rendered script
+always starts at 1. Generated columns are left to PostgreSQL. Values fit the length of
+`varchar(n)` and the precision of `numeric(p,s)`.
 
 `seed` has values for integer, `numeric`, `real`, `double precision`, `money`,
 `boolean`, `uuid`, date, timestamp, text and enum columns, and for domains over
@@ -1953,10 +1954,33 @@ Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
 unique column that is not an integer key, a `CHECK` constraint, a partition key
 outside every partition, and a foreign key to a table that is not part of the
-run. A composite foreign key gets whole key values of a parent row, and each parent
-once when the key is part of the primary key. A primary key that holds only some of
-its columns can still repeat when the parents share those values. A key that seed
-cannot fill, such as one to its own table, is refused before anything is inserted.
+run.
+
+A foreign key of several columns gets its values from one parent row:
+
+- **Keys that share a column**, such as the tenant of a user and of a group, get parent
+  rows that agree on it. Two keys on the same columns are filled as well.
+- **When the primary key is made of parents**, each combination of parent rows is taken
+  once. If there are fewer combinations than `--rows`, the table gets fewer rows, and a
+  notice on standard error says how many before anything is inserted. A random tenant for
+  each user and each group often gives that.
+- **A key to its own table** points at a row above. The first row stays empty, or is its
+  own parent where the key cannot be empty. A row whose primary key holds the key is
+  always its own parent.
+- **A cycle**: a key to a table that is filled later stays empty where it can, with a
+  notice. Where it cannot, it works when both keys count up, and the key must be
+  `DEFERRABLE INITIALLY DEFERRED`. PostgreSQL rejects it otherwise.
+- **A parent that `--table` or `--schema` leaves out**: the key stays empty where it can.
+  Where it cannot, its columns count up, and PostgreSQL rejects the rows if the parent does
+  not hold these values. A notice says which of the two it is.
+- **No parent rows that agree**: `--insert` is refused before anything is inserted, and the
+  keys are named. The script is still written, with a notice that PostgreSQL will reject
+  it. When all columns of these keys count up, the insert is tried, because parents from
+  before the run can fit.
+
+A unique constraint beside the primary key can still be violated. So can a foreign key of
+one column, where a key of several columns gives that column its value and the parent row
+does not refer to the same table.
 
 ## Schema comparison and DDL scripts
 

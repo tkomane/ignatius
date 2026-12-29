@@ -1985,19 +1985,10 @@ impl Session {
         tables: &mut [crate::seed::TableGenerator],
     ) -> Result<(), Diagnostic> {
         crate::seed::refuse_unsupported_columns(tables)?;
-        crate::seed::refuse_unsupported_composite_fks(tables)?;
         let _guard = self.user_sql_gate.lock().await;
-        for table in tables {
+        for table in tables.iter_mut() {
             let key = table.key.clone();
-            let composite_cols: std::collections::HashSet<String> = table
-                .composite_foreign_keys
-                .iter()
-                .flat_map(|fk| fk.columns.iter().cloned())
-                .collect();
             for column in &mut table.columns {
-                if composite_cols.contains(&column.name) {
-                    continue;
-                }
                 let crate::seed::SeedStrategy::IntegerSequence { start, .. } = &mut column.strategy
                 else {
                     continue;
@@ -2017,6 +2008,7 @@ impl Session {
                 *start = (*start).max(last.unwrap_or(0).saturating_add(1));
             }
         }
+        crate::seed::share_first_numbers(tables);
         Ok(())
     }
 

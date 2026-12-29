@@ -14,6 +14,8 @@ source can generate user-facing notes.
 - Improved: While the names for completion are read again, the list still says that the snapshot it uses is partial.
 - Improved: The header of the plan explorer takes one row instead of three where there is room for the details, so two more rows of the plan are visible. It names the hotspot first. In a narrow pane it leaves out whole facts and never cuts a number, and a plan that was cut says so.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
+- Fixed: `ignatius seed` fills tables with several foreign keys that share a column, such as a membership whose user and group have the same tenant. It takes parent rows that agree. Two keys on the same columns, a key to the same row or table, and a deferred cycle work too. In 0.1.0-rc.4 `--insert` refused all of these, although 0.1.0-rc.3 filled them when the keys were numbers. When fewer combinations of parents exist than rows were asked for, a notice says how many rows the table gets.
+- Fixed: `ignatius seed --insert --table` fills a table again whose parent is left out, when the parent already holds the values. `--rows 0` ends with exit code `0` for every kind of foreign key.
 
 ## [0.1.0-rc.4]
 

@@ -3819,7 +3819,8 @@ pub async fn analyze_seed_plan(
                 JOIN pg_catalog.pg_attribute att
                   ON att.attrelid = con.confrelid AND att.attnum = k.attnum
                 ORDER BY k.ord
-            ) AS parent_columns
+            ) AS parent_columns,
+            con.confmatchtype = 'f' AS match_full
         FROM pg_catalog.pg_constraint con
         JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid
         JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace
@@ -3840,6 +3841,7 @@ pub async fn analyze_seed_plan(
         .query(composite_fks_sql, &[&schema])
         .await
         .map_err(|e| from_query_error(&e, 0))?;
+    let mut full_keys: Vec<(TableKey, Vec<String>)> = Vec::new();
     for row in fk_rows {
         let child_key = TableKey::new(
             row.get::<_, String>("child_schema"),
@@ -3857,6 +3859,31 @@ pub async fn analyze_seed_plan(
                     ),
                     parent_columns: row.get("parent_columns"),
                 });
+            if row.get("match_full") {
+                full_keys.push((child_key, row.get("child_columns")));
+            }
+        }
+    }
+    // MATCH FULL refuses a key that is empty in part. So where one column always has a
+    // value, or gets it from another key, the others need one too.
+    for (child_key, columns) in full_keys {
+        let Some(table) = table_cols.get_mut(&child_key) else {
+            continue;
+        };
+        let holders = |name: &String| {
+            let keys = table.composite_foreign_keys.iter();
+            keys.filter(|fk| fk.columns.contains(name)).count()
+        };
+        let is_shared = columns.iter().any(|name| holders(name) > 1);
+        let mut found: Vec<&mut ColumnGenerator> = table
+            .columns
+            .iter_mut()
+            .filter(|column| columns.contains(&column.name))
+            .collect();
+        if is_shared || found.iter().any(|column| !column.is_nullable) {
+            for column in &mut found {
+                column.is_nullable = false;
+            }
         }
     }
 
