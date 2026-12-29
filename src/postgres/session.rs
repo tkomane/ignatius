@@ -2642,6 +2642,44 @@ impl Session {
         })
     }
 
+    /// Ends the transaction of a routine call that failed before any `COMMIT` was
+    /// sent, and says whether the server confirmed the rollback.
+    ///
+    /// Where the connection is gone, `diagnostic` says so instead. Nothing was
+    /// kept then either, because PostgreSQL never commits for a lost client.
+    async fn roll_back_routine_call(&self, diagnostic: &mut Diagnostic) -> bool {
+        const NOT_KEPT: &str = "the server, a proxy or the network ended the session. No COMMIT \
+                                was sent, so PostgreSQL rolls the call back";
+        const RECONNECT: &str =
+            "reconnect before calling it again. Nothing is retried automatically.";
+
+        if diagnostic.kind == DiagnosticKind::Connection {
+            diagnostic.headline =
+                "the connection closed during the routine call, so its changes were not kept"
+                    .to_owned();
+            diagnostic.likely_cause = Some(NOT_KEPT.to_owned());
+            diagnostic.next_action = Some(RECONNECT.to_owned());
+            return false;
+        }
+        if self.client.batch_execute("ROLLBACK").await.is_ok() {
+            return true;
+        }
+        let (then, next) = if self.is_closed() {
+            (
+                ". The connection then closed, and its changes were not kept",
+                RECONNECT,
+            )
+        } else {
+            (
+                ". Rollback could not be confirmed",
+                "check the connection and transaction state before continuing",
+            )
+        };
+        diagnostic.headline.push_str(then);
+        diagnostic.next_action = Some(next.to_owned());
+        false
+    }
+
     /// Calls one routine, with its changes rolled back or kept, and captures its notices.
     ///
     /// A call with an argument that no parameter takes, or one PostgreSQL could
@@ -2734,14 +2772,9 @@ impl Session {
                 Ok(messages) => messages,
                 Err(error) => {
                     let mut diagnostic = from_query_error(&error, 1);
-                    if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err() {
-                        diagnostic
-                            .headline
-                            .push_str(". Rollback could not be confirmed");
-                        diagnostic = diagnostic.next_action(
-                            "check the connection and transaction state before continuing",
-                        );
-                    } else if !options.rollback_savepoint
+                    let rolled_back = self.roll_back_routine_call(&mut diagnostic).await;
+                    if rolled_back
+                        && !options.rollback_savepoint
                         && !cancellation.is_cancelled()
                         && error.code() == Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
                     {
@@ -2749,12 +2782,6 @@ impl Session {
                         diagnostic.headline.push_str(&format!(
                             ". The call had {limit} s, and its changes were not kept"
                         ));
-                    } else if !options.rollback_savepoint
-                        && diagnostic.kind == DiagnosticKind::Connection
-                    {
-                        diagnostic.headline = "the connection closed during the routine call, so \
-                                                   whether its changes were kept is unknown"
-                            .to_owned();
                     }
                     return Err(diagnostic);
                 }
@@ -2769,14 +2796,7 @@ impl Session {
             if let Err(error) = self.client.batch_execute(finish_sql).await {
                 let mut diagnostic = from_query_error(&error, 1);
                 if options.rollback_savepoint {
-                    if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err() {
-                        diagnostic
-                            .headline
-                            .push_str(". Rollback could not be confirmed");
-                        diagnostic = diagnostic.next_action(
-                            "check the connection and transaction state before continuing",
-                        );
-                    }
+                    self.roll_back_routine_call(&mut diagnostic).await;
                 } else if diagnostic.kind == DiagnosticKind::Connection {
                     diagnostic.headline = "the connection closed during the routine call, so \
                                                whether its changes were kept is unknown"
@@ -2797,15 +2817,7 @@ impl Session {
                     if options.rollback_savepoint {
                         // An error skips the harness's own ROLLBACK, which would
                         // leave the session inside its failed transaction.
-                        if !self.is_closed() && self.client.batch_execute("ROLLBACK").await.is_err()
-                        {
-                            diagnostic
-                                .headline
-                                .push_str(". Rollback could not be confirmed");
-                            diagnostic = diagnostic.next_action(
-                                "check the connection and transaction state before continuing",
-                            );
-                        }
+                        self.roll_back_routine_call(&mut diagnostic).await;
                     } else if diagnostic.kind == DiagnosticKind::Connection {
                         diagnostic.headline = "the connection closed during the routine call, so \
                                                    whether its changes were kept is unknown"
