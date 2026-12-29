@@ -88,6 +88,16 @@ fn a_screen_that_waits_says_why_no_answer_comes() {
     let mut browser = ignatius::app::model::DataBrowserState::new("public", "orders");
     browser.loading = true;
     model.data_browser = Some(browser);
+    model.definition = Some(ignatius::app::model::Definition {
+        pending: Some(ignatius::app::tree::RequestId(1)),
+        heading: "orders".into(),
+        definition: None,
+        error: None,
+        scroll: 0,
+        include_drop: false,
+    });
+    model.pending_dependencies = Some(ignatius::app::tree::RequestId(2));
+    model.palette = Some(ignatius::app::palette::Palette::awaiting_dependencies());
     assert!(model.schema_diagram.is_none());
     let headline = stop(&mut model);
     let activity = model.server_activity.as_ref().expect("still open");
@@ -102,6 +112,13 @@ fn a_screen_that_waits_says_why_no_answer_comes() {
         "a quit asks nothing about a read that ended"
     );
     assert_eq!(browser.status_message.as_ref(), Some(&headline));
+    let definition = model.definition.as_ref().expect("still open");
+    assert_eq!(definition.pending, None);
+    assert_eq!(definition.error.as_ref(), Some(&headline));
+    assert!(
+        model.palette.is_none(),
+        "a list that never comes would hide the message"
+    );
     assert!(model.schema_diagram.is_none());
 }
 

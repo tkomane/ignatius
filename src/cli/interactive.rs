@@ -855,17 +855,17 @@ async fn event_loop(
     // Reading and writing history is disk I/O, so a dedicated FIFO worker runs
     // every history read/write on `spawn_blocking` off the UI thread while
     // preserving exact ordering between startup load, recordings, and reloads.
-    let (history_tx, history_worker) = spawn_history_worker(tx.clone());
+    let (file_error_tx, mut file_error_rx) = mpsc::unbounded_channel::<Diagnostic>();
+    let (history_tx, history_worker) = spawn_history_worker(tx.clone(), file_error_tx.clone());
     let _ = history_tx.send(HistoryWork::Load(history.clone()));
 
     // Files that the user asked for. A quit waits until each of them is written.
     let mut file_work = tokio::task::JoinSet::new();
 
-    let (recovery_error_tx, mut recovery_error_rx) = mpsc::unbounded_channel::<Diagnostic>();
-
     let result=async {
     draw(&mut terminal, &mut model, &keymap)?;
-    let mut recovery_error_reported = false;
+    // Each of these is told once, because it comes back with every write.
+    let mut file_errors_told: Vec<String> = Vec::new();
     let mut watch_next_at: Option<(u64, u64, tokio::time::Instant)> = None;
     let active_bench_cancel: ActiveBenchCancel = Arc::new(std::sync::Mutex::new(None));
     let mut active_workbench_cancel = None;
@@ -878,6 +878,7 @@ async fn event_loop(
         if let Some(panic) = crate::ui::terminal::take_worker_panic() {
             let place = panic.place;
             tracing::error!(target: "ignatius::interactive", "a background task stopped at {place}");
+            // Whoever started work on files says that it failed.
             if !panic.reported {
                 crate::app::update(&mut model, Message::WorkerStopped { place });
                 // The screen says that the connection is lost. Left open, it would
@@ -927,13 +928,15 @@ async fn event_loop(
                 }
                 continue;
             },
-            Some(error) = recovery_error_rx.recv() => {
-                if !recovery_error_reported {
-                    recovery_error_reported = true;
-                    if model.error.is_none() {
-                        model.error = Some(error);
-                        draw(&mut terminal, &mut model, &keymap)?;
-                    }
+            // Told once a connection is made or has failed, which clears what is shown.
+            Some(error) = file_error_rx.recv(), if !matches!(
+                model.connection,
+                crate::app::ConnectionState::Connecting { .. }
+            ) => {
+                if model.error.is_none() && !file_errors_told.contains(&error.headline) {
+                    file_errors_told.push(error.headline.clone());
+                    model.error = Some(error);
+                    draw(&mut terminal, &mut model, &keymap)?;
                 }
                 continue;
             },
@@ -945,7 +948,7 @@ async fn event_loop(
                 if model.recovery_banner.is_none()
                     && let Some(recovery) = recovery.as_mut()
                 {
-                    schedule_recovery_checkpoint(recovery, &model.buffers, &recovery_error_tx);
+                    schedule_recovery_checkpoint(recovery, &model.buffers, &file_error_tx);
                 }
                 continue;
             },
@@ -995,7 +998,7 @@ async fn event_loop(
         if model.recovery_banner.is_none()
             && let Some(recovery) = recovery.as_mut()
         {
-            schedule_recovery_checkpoint(recovery, &model.buffers, &recovery_error_tx);
+            schedule_recovery_checkpoint(recovery, &model.buffers, &file_error_tx);
         }
         for effect in effects {
             match effect {
@@ -1910,10 +1913,19 @@ async fn event_loop(
                         library
                     });
                     let tx = tx.clone();
+                    let error_tx = file_error_tx.clone();
                     tokio::spawn(async move {
-                        let library = listing
-                            .await
-                            .unwrap_or_else(|_| crate::snippet::SnippetLibrary::new());
+                        let library = listing.await.unwrap_or_else(|error| {
+                            let _ = error_tx.send(
+                                Diagnostic::new(
+                                    DiagnosticKind::Internal,
+                                    "Could not read your own snippets.",
+                                    "listing snippets",
+                                )
+                                .likely_cause(error.to_string()),
+                            );
+                            crate::snippet::SnippetLibrary::new()
+                        });
                         let _ = tx.send(Message::SnippetsListed {
                             request,
                             library: Box::new(library),
@@ -2173,7 +2185,7 @@ fn input_stopped(recovery: bool) -> Diagnostic {
         "the client stopped reading the keyboard, so it ended",
         "reading the keyboard",
     )
-    .likely_cause("a fault in the client")
+    .likely_cause("a fault in the client, or a terminal that can no longer be read")
     .next_action(if recovery {
         "start it again; it offers the text that was in the editor"
     } else {
@@ -2181,13 +2193,17 @@ fn input_stopped(recovery: bool) -> Diagnostic {
     })
 }
 
-/// Tells the event loop when the thread that reads the keys panics.
-struct InputWatch(mpsc::UnboundedSender<Message>);
+/// Tells the event loop when the thread that reads the keys ends without being
+/// asked to: it panicked, or the terminal gave an error instead of a key.
+struct InputWatch {
+    tx: mpsc::UnboundedSender<Message>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl Drop for InputWatch {
     fn drop(&mut self) {
-        if std::thread::panicking() {
-            let _ = self.0.send(Message::InputStopped);
+        if !self.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = self.tx.send(Message::InputStopped);
         }
     }
 }
@@ -2204,6 +2220,7 @@ enum HistoryWork {
 /// Runs history loads and recordings in FIFO order on blocking worker threads.
 fn spawn_history_worker(
     tx: mpsc::UnboundedSender<Message>,
+    error_tx: mpsc::UnboundedSender<Diagnostic>,
 ) -> (
     mpsc::UnboundedSender<HistoryWork>,
     tokio::task::JoinHandle<()>,
@@ -2213,20 +2230,28 @@ fn spawn_history_worker(
         while let Some(work) = work_rx.recv().await {
             match work {
                 HistoryWork::Load(history) => {
-                    let entries = spawn_file_work(move || {
-                        history
-                            .recent(crate::history::IN_MEMORY_LIMIT)
-                            .unwrap_or_default()
-                    })
-                    .await
-                    .unwrap_or_default();
+                    let entries =
+                        spawn_file_work(move || history.recent(crate::history::IN_MEMORY_LIMIT))
+                            .await
+                            .unwrap_or_else(|error| {
+                                Err(Diagnostic::new(
+                                    DiagnosticKind::Internal,
+                                    "Could not read the history.",
+                                    "reading the history",
+                                )
+                                .likely_cause(error.to_string()))
+                            })
+                            .unwrap_or_else(|error| {
+                                let _ = error_tx.send(error);
+                                Vec::new()
+                            });
                     let _ = tx.send(Message::HistoryLoaded(entries));
                 }
                 HistoryWork::Record { history, entry } => {
                     let (entry, recorded) =
                         spawn_file_work(move || record_history_entry(&history, entry))
                             .await
-                            .unwrap_or((None, crate::history::Recorded::Empty));
+                            .unwrap_or((None, crate::history::Recorded::Failed));
                     let _ = tx.send(Message::HistoryRecorded {
                         entry: Box::new(entry),
                         recorded,
@@ -2295,7 +2320,7 @@ fn record_history_entry(
         Ok(recorded) => (None, recorded),
         // A history that cannot be written must not stop anyone working. The
         // statement already ran; what is lost is the record of it.
-        Err(_) => (None, crate::history::Recorded::Empty),
+        Err(_) => (None, crate::history::Recorded::Failed),
     }
 }
 
@@ -2624,7 +2649,10 @@ fn spawn_input_thread(
     filter_late_osc11: bool,
 ) {
     let keymap = keymap.clone();
-    let watch = InputWatch(tx.clone());
+    let watch = InputWatch {
+        tx: tx.clone(),
+        stop: Arc::clone(&stop),
+    };
     std::thread::spawn(move || {
         let _watch = watch;
         crate::ui::terminal::reports_its_own_panic(|| {

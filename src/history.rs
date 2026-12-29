@@ -171,6 +171,8 @@ pub enum Recorded {
     LooksLikeACredential,
     /// There was nothing to write.
     Empty,
+    /// The file could not be written.
+    Failed,
 }
 
 impl Recorded {
@@ -187,6 +189,7 @@ impl Recorded {
             Self::LooksLikeACredential => {
                 Some("Not added to history: this statement mentions a credential.")
             }
+            Self::Failed => Some("Not added to history: the file could not be written."),
             Self::Written | Self::Disabled | Self::Paused | Self::Empty => None,
         }
     }
@@ -278,7 +281,7 @@ impl History {
         }
 
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| self.failure("creating", &err))?;
+            std::fs::create_dir_all(parent).map_err(|err| self.failure("create", &err))?;
         }
         let line = serde_json::to_string(entry).map_err(|err| {
             Diagnostic::new(
@@ -300,10 +303,10 @@ impl History {
         }
         let mut file = options
             .open(&self.path)
-            .map_err(|err| self.failure("opening", &err))?;
+            .map_err(|err| self.failure("open", &err))?;
         // One write for the line and its end, so that two clients cannot mix them.
         file.write_all(format!("{line}\n").as_bytes())
-            .map_err(|err| self.failure("writing to", &err))?;
+            .map_err(|err| self.failure("write to", &err))?;
 
         self.prune()?;
         Ok(Recorded::Written)
@@ -318,7 +321,7 @@ impl History {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(self.failure("reading", &err)),
+            Err(err) => return Err(self.failure("read", &err)),
         };
         Ok(text
             .lines()
@@ -331,7 +334,7 @@ impl History {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(self.failure("reading", &err)),
+            Err(err) => return Err(self.failure("read", &err)),
         };
         Ok(text
             .lines()
@@ -362,7 +365,7 @@ impl History {
         match std::fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(err) => Err(self.failure("removing", &err)),
+            Err(err) => Err(self.failure("remove", &err)),
         }
     }
 
@@ -378,7 +381,7 @@ impl History {
         let raw = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(self.failure("reading", &err)),
+            Err(err) => return Err(self.failure("read", &err)),
         };
         let raw_lines: Vec<&[u8]> = raw
             .split(|&byte| byte == b'\n')
@@ -417,7 +420,7 @@ impl History {
         // Written through a temporary file and renamed, so an interruption
         // leaves the old history rather than half of a new one.
         crate::platform::write_atomic(&self.path, &output)
-            .map_err(|err| self.failure("rewriting", &err))?;
+            .map_err(|err| self.failure("rewrite", &err))?;
         Ok(())
     }
 

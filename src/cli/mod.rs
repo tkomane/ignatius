@@ -7031,14 +7031,13 @@ fn run_sync(
                 "sync --read-only covers the source only, and this sync would write to the destination",
                 "checking whether sync can write to the destination",
             )
-            .likely_cause("sync never writes to its source, so the option was meant for the destination")
+            .likely_cause("sync never writes to its source, so the option may have been meant for the destination")
             .next_action("pass --dry-run to write nothing, or leave out --read-only"));
         }
         if !args.dry_run
             && args.connection.environment.is_some()
             && src_target.environment.is_production()
-            && args.target_environment.is_none()
-            && !tgt_str.starts_with('@')
+            && tgt_target.environment == Environment::Unclassified
         {
             return Err(Diagnostic::new(
                 DiagnosticKind::Usage,
@@ -7046,7 +7045,11 @@ fn run_sync(
                 "checking whether sync can write to the destination",
             )
             .likely_cause("the production classification may have been meant for the destination")
-            .next_action("add --target-environment, for example --target-environment staging"));
+            .next_action(if tgt_str.starts_with('@') {
+                "set environment in the profile of the destination"
+            } else {
+                "say what the destination is with --target-environment, for example production or staging"
+            }));
         }
         if !args.dry_run && tgt_target.environment.is_production() && !args.confirm_production {
             return Err(Diagnostic::new(
