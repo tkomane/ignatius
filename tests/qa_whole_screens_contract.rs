@@ -327,7 +327,7 @@ fn server_config_numbers_five_tabs_and_says_when_a_filter_hides_settings() {
                     // A badge that is off must not leave a part of itself.
                     assert_eq!(row.contains("Mod"), filtered, "{width}: {row}");
                     // The key that switches the filter is named, on or off.
-                    assert!(shown.contains("[m] Modified"), "{shown}");
+                    assert!(shown.contains(" m Modified"), "{shown}");
                     if width == 160 {
                         for name in whole {
                             assert!(row.contains(&count(name)), "{row}");

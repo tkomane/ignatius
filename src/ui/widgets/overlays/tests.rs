@@ -4227,3 +4227,189 @@ fn sending_review_rail_styles_keys_with_theme_keycap_across_depths() {
         }
     }
 }
+
+#[test]
+fn keycap_rows_renders_empty_key_prose_without_blank_pill_or_separator() {
+    let hints = [
+        ("Enter", "Keep value"),
+        ("Esc", "Discard"),
+        ("", "(empty is text, not NULL)"),
+    ];
+    for pres in [presentation(ColorDepth::TrueColor), ascii_presentation()] {
+        let rows = keycap_rows(&hints, 80, &pres);
+        assert_eq!(rows.len(), 1);
+        let text: String = rows[0].spans.iter().map(|s| s.content.as_ref()).collect();
+        let sep = if pres.glyphs.is_ascii() {
+            " |"
+        } else {
+            " \u{00b7}"
+        };
+        assert!(text.contains("(empty is text, not NULL)"), "{text}");
+        assert!(!text.contains(&format!("{sep} (empty")), "{text}");
+        assert!(!text.contains("   (empty"), "{text}");
+        let prose_span = rows[0]
+            .spans
+            .iter()
+            .find(|s| s.content.contains("(empty is text, not NULL)"))
+            .expect("prose span");
+        assert_eq!(prose_span.style, pres.theme.style(Token::Muted));
+        assert_eq!(prose_span.style.bg, None);
+
+        // Wrapped onto its own line, prose carries no leading space or separator.
+        let wrapped = keycap_rows(&hints, 36, &pres);
+        assert_eq!(wrapped.len(), 2);
+        let second: String = wrapped[1]
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(second, "(empty is text, not NULL)");
+    }
+}
+
+#[test]
+fn query_performance_styles_reset_keycap_as_warning() {
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 120, 24);
+    let mut buf = Buffer::empty(area);
+    let state = crate::app::model::QueryPerformanceState::default();
+    render_query_performance(&state, &pres, area, &mut buf);
+    let text = buffer_to_string(&buf);
+    assert!(text.contains(" ! Reset Stats"), "{text}");
+    assert!(!text.contains("[!]"), "{text}");
+    let bang_cell = cell_at(&buf, " ! ");
+    let expected = pres.theme.recessed_pill(Token::Warning);
+    assert_eq!(bang_cell.fg, expected.fg.unwrap_or(Color::Reset));
+    assert_eq!(bang_cell.bg, expected.bg.unwrap_or(Color::Reset));
+}
+
+#[test]
+fn server_activity_uses_full_row_selection_and_wraps_database_summary() {
+    use crate::activity::{BackendProcess, ServerActivitySnapshot};
+
+    let snapshot = ServerActivitySnapshot {
+        backends: vec![BackendProcess {
+            pid: 101,
+            backend_start: None,
+            query_start: None,
+            database: "ignatius_demo".into(),
+            username: "app".into(),
+            application_name: String::new(),
+            client_addr: "127.0.0.1".into(),
+            state: "active".into(),
+            wait_event_type: None,
+            wait_event: None,
+            query_age_ms: None,
+            xact_age_ms: None,
+            query: "SELECT 1".into(),
+            blocked_by: Vec::new(),
+            lock_summary: None,
+            is_self: false,
+        }],
+        ..Default::default()
+    };
+    let mut state = crate::app::model::ServerActivityState::new(snapshot, true);
+    state.rendered_lines = vec![
+        "Database: ignatius_demo | Size: 12.4 GB | Cache Hit: 99.42%".into(),
+        "Backends: 1".into(),
+        "PID   USER  STATE".into(),
+    ];
+    let pres = presentation(ColorDepth::TrueColor);
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    super::render_server_activity(&state, &pres, area, &mut buf);
+
+    let text = buffer_to_string(&buf);
+    assert!(text.contains("Cache Hit: 99.42%"), "{text}");
+
+    let sel_y = row_of(&buf, "> PID 101 (app)");
+    let sel_x = (0..area.width)
+        .find(|&x| buf[(x, sel_y)].symbol() == ">")
+        .expect("selection row start");
+    let expected_sel = pres
+        .theme
+        .style(Token::Selection)
+        .add_modifier(Modifier::BOLD);
+    // Left pane is 28 cols wide starting at the selected "> " marker.
+    for x in sel_x..sel_x + 28 {
+        let cell = &buf[(x, sel_y)];
+        assert_eq!(cell.bg, expected_sel.bg.unwrap_or(Color::Reset), "col {x}");
+    }
+}
+
+#[test]
+fn overlay_status_insets_one_cell_when_wide_enough() {
+    let pres = presentation(ColorDepth::TrueColor);
+    let wide = Rect::new(0, 0, 12, 1);
+    let mut wbuf = Buffer::empty(wide);
+    super::render_overlay_status_styled(
+        "Ready",
+        pres.theme.style(Token::Info),
+        &pres,
+        wide,
+        &mut wbuf,
+    );
+    assert_eq!(wbuf[(0, 0)].symbol(), " ");
+    assert_eq!(wbuf[(1, 0)].symbol(), "R");
+
+    let narrow = Rect::new(0, 0, 11, 1);
+    let mut nbuf = Buffer::empty(narrow);
+    super::render_overlay_status_styled(
+        "Ready",
+        pres.theme.style(Token::Info),
+        &pres,
+        narrow,
+        &mut nbuf,
+    );
+    assert_eq!(nbuf[(0, 0)].symbol(), "R");
+}
+
+#[test]
+fn qa_keycap_rows_and_activity_selection_survive_narrow_ascii_and_no_color() {
+    for pres in [
+        Presentation::new(
+            Theme::new(ThemeChoice::Dark, true).with_depth(ColorDepth::TrueColor),
+            Glyphs::new(GlyphTier::Unicode),
+            false,
+        ),
+        Presentation::new(
+            Theme::new(ThemeChoice::Dark, false).with_depth(ColorDepth::None),
+            Glyphs::new(GlyphTier::Ascii),
+            false,
+        ),
+    ] {
+        let rows = super::keycap_rows(
+            &[
+                ("Enter", "Keep"),
+                ("", "(empty is text, not NULL)"),
+                ("Esc", "Discard"),
+            ],
+            26,
+            &pres,
+        );
+        assert!(rows.len() >= 2, "{rows:?}");
+        for row in &rows {
+            let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+            // A prose-only wrapped row must not start with a stray gap; a keycap
+            // row intentionally starts with its 1-cell padded pill (` Enter `).
+            assert!(
+                !text.starts_with(" ("),
+                "leading space on prose row: {text:?}"
+            );
+            assert!(!text.contains("[Enter]"), "{text:?}");
+            assert!(!text.contains("   ("), "blank pill before prose: {text:?}");
+        }
+    }
+
+    // ASCII mode uses ` |` separator between keycaps.
+    let ascii = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false).with_depth(ColorDepth::None),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let single = super::keycap_rows(&[("a", "One"), ("b", "Two")], 40, &ascii);
+    assert_eq!(single.len(), 1);
+    let line: String = single[0].spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(line.contains(" | "), "{line:?}");
+    assert!(!line.contains('\u{00b7}'), "{line:?}");
+}

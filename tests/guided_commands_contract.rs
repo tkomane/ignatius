@@ -3114,7 +3114,7 @@ fn capture_sql_in_snippet(
     const LIBRARY: &str = "SQL SNIPPET & SCRATCHPAD LIBRARY";
     let name = format!("user-snippet-{ordinal}");
     pty.choose_action("Snippet library");
-    pty.expect_screen(&[LIBRARY, "[a] Add Buffer"], &[]);
+    pty.expect_screen(&[LIBRARY, " a Add Buffer"], &[]);
     pty.send(b"a");
     pty.expect_screen(
         &[LIBRARY, &format!("Saved buffer as snippet '{name}'")],
@@ -3663,7 +3663,7 @@ fn snippet_insertion_saves_exact_bytes_and_one_undo_restores_the_draft_and_caret
     pty.expect_screen(&[ACTIVE_TAB, ORIGINAL_CARET], &["[modified]"]);
 
     pty.choose_action("Snippet library");
-    pty.expect_screen(&[LIBRARY, "[Enter] Insert at Cursor"], &[]);
+    pty.expect_screen(&[LIBRARY, " Enter Insert at Cursor"], &[]);
     pty.send(b"\t\t\t\t");
     pty.expect_screen(
         &[LIBRARY, "> [USR] insert", "SELECT 73 AS snippet_fixture"],
@@ -3739,7 +3739,7 @@ fn compact_snippet_library_keeps_its_selection_on_empty_insert_and_at_tab_capaci
         pty.expect_screen(&[&format!("[{tab}: buffer-{tab}.sql]")], &[]);
     }
     pty.choose_action("Snippet library");
-    pty.expect_screen(&[LIBRARY, "[Enter] Insert at Cursor"], &[]);
+    pty.expect_screen(&[LIBRARY, " Enter Insert at Cursor"], &[]);
     pty.send(b"\t\t\t\t");
     pty.expect_screen(&[LIBRARY, EMPTY], &[]);
 

@@ -15880,7 +15880,7 @@ fn a_long_routine_error_wraps_and_keeps_the_keys_visible() {
             "Routine call failed: cannot execute INSERT",
             "read-only connection",
             "changes are kept",
-            "[r/Enter] Run",
+            " r/Enter Run",
         ] {
             assert!(frame.contains(part), "{size:?} {part}\n{frame}");
         }
@@ -16299,8 +16299,8 @@ fn every_key_typed_into_a_routine_value_belongs_to_it() {
         assert_eq!(typed_routine_value(&model), Some(typed));
         let frame = split_frame(&model);
         assert!(frame.contains(typed), "{frame}");
-        assert!(frame.contains("[Enter] Keep value"), "{frame}");
-        assert!(!frame.contains("[r/Enter] Run"), "{frame}");
+        assert!(frame.contains(" Enter Keep value"), "{frame}");
+        assert!(!frame.contains(" r/Enter Run"), "{frame}");
 
         press_quietly(&mut model, [Action::Activate]);
         let runner = model.routine_runner.as_ref().expect("the screen is open");
@@ -16517,13 +16517,13 @@ fn the_routine_runner_shows_every_key_and_step_at_each_size() {
                 let key = char::from(b"123"[active]);
                 press_quietly(&mut model, [Action::Insert(key)]);
                 let mut hints: Vec<String> = [
-                    "[Tab/1-3] Step",
-                    "[\u{2191}/\u{2193}] Select",
-                    "[r/Enter] Run",
-                    "[p] Profile",
-                    "[s] Rollback",
-                    "[e] Editor",
-                    "[Esc] Close",
+                    " Tab/1-3 Step",
+                    " \u{2191}/\u{2193} Select",
+                    " r/Enter Run",
+                    " p Profile",
+                    " s Rollback",
+                    " e Editor",
+                    " Esc Close",
                 ]
                 .map(str::to_owned)
                 .into();
@@ -16544,8 +16544,8 @@ fn the_routine_runner_shows_every_key_and_step_at_each_size() {
             assert_hints(
                 &model,
                 &[
-                    "[Enter] Keep value",
-                    "[Esc] Discard",
+                    " Enter Keep value",
+                    " Esc Discard",
                     "(empty is text, not NULL)",
                 ],
             );
@@ -16837,7 +16837,7 @@ fn the_routine_runner_shows_its_keys_when_no_routine_is_selected() {
     show_ascii_without_colour(&mut model, (80, 24));
     for key in ['1', '2', '3'] {
         press_quietly(&mut model, [Action::Insert(key)]);
-        assert_hints(&model, &["[Tab/1-3] Step", "[r/Enter] Run", "[Esc] Close"]);
+        assert_hints(&model, &[" Tab/1-3 Step", " r/Enter Run", " Esc Close"]);
     }
 }
 
@@ -16852,7 +16852,7 @@ fn the_routine_list_keeps_its_rows_when_the_keys_need_more() {
         Some(format!("{}end", "why ".repeat(60)));
     let frame = split_frame(&model);
     assert_eq!(listed_routines(&frame).1, "r40", "{frame}");
-    for part in ["why end", "[r/Enter] Run", "[Esc] Close"] {
+    for part in ["why end", " r/Enter Run", " Esc Close"] {
         assert!(frame.contains(part), "{part}\n{frame}");
     }
 }
@@ -17100,25 +17100,25 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             |model| model.security_audit = Some(SecurityAuditState::default()),
             "123",
             &[
-                "[\u{2191}/\u{2193}] Select",
-                "[s/1/2/3] Section (Roles/RLS/Grants)",
-                "[r] Refresh",
-                "[e/Enter] Draft Reviewed SQL",
-                "[Esc] Close",
+                " \u{2191}/\u{2193} Select",
+                " s/1/2/3 Section (Roles/RLS/Grants)",
+                " r Refresh",
+                " e/Enter Draft Reviewed SQL",
+                " Esc Close",
             ],
         ),
         (
             |model| model.schema_diff = Some(SchemaDiffState::default()),
             "123",
             &[
-                "[Tab/1/2/3] Tab",
-                "[\u{2191}/\u{2193}] Navigate",
-                "[a] Source",
-                "[b] Target",
-                "[x] Swap",
-                "[r] Refresh",
-                "[e/Enter] Load in Editor",
-                "[Esc] Close",
+                " Tab/1/2/3 Tab",
+                " \u{2191}/\u{2193} Navigate",
+                " a Source",
+                " b Target",
+                " x Swap",
+                " r Refresh",
+                " e/Enter Load in Editor",
+                " Esc Close",
             ],
         ),
         (
@@ -17130,26 +17130,26 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             },
             "3",
             &[
-                "[Tab/1/2/3] Step",
-                "[\u{2191}/\u{2193}] Navigate",
-                "[Space] Toggle Skip",
-                "[d] Dry-run",
-                "[r] Preview",
-                "[e] Load in Editor",
-                "[Enter] Run",
-                "[Esc] Close",
+                " Tab/1/2/3 Step",
+                " \u{2191}/\u{2193} Navigate",
+                " Space Toggle Skip",
+                " d Dry-run",
+                " r Preview",
+                " e Load in Editor",
+                " Enter Run",
+                " Esc Close",
             ],
         ),
         (
             |model| open_filled_report(model, "index advisor"),
             "123",
             &[
-                "[1/2/3] Tabs",
-                "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[e] Editor",
-                "[c] Copy SQL",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1/2/3 Tabs",
+                " \u{2191}/\u{2193}/j/k Navigate",
+                " e Editor",
+                " c Copy SQL",
+                " r Refresh",
+                " Esc Close",
                 "Read from the server",
             ],
         ),
@@ -17157,10 +17157,10 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             |model| open_filled_report(model, "WAL observability"),
             "123",
             &[
-                "[1/2/3] Tabs",
-                "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1/2/3 Tabs",
+                " \u{2191}/\u{2193}/j/k Navigate",
+                " r Refresh",
+                " Esc Close",
                 "Read from the server",
             ],
         ),
@@ -17168,11 +17168,11 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             |model| open_filled_report(model, "connection pool"),
             "123",
             &[
-                "[1/2/3] Tabs",
-                "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[c] Copy SQL",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1/2/3 Tabs",
+                " \u{2191}/\u{2193}/j/k Navigate",
+                " c Copy SQL",
+                " r Refresh",
+                " Esc Close",
                 "Read from the server",
             ],
         ),
@@ -17180,12 +17180,12 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             |model| open_filled_report(model, "data masking"),
             "12",
             &[
-                "[1/2] Tabs",
-                "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[Space/Enter] Cycle Rule",
-                "[c] Copy SQL",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1/2 Tabs",
+                " \u{2191}/\u{2193}/j/k Navigate",
+                " Space/Enter Cycle Rule",
+                " c Copy SQL",
+                " r Refresh",
+                " Esc Close",
                 "Read from the server",
             ],
         ),
@@ -17193,10 +17193,10 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             |model| open_filled_report(model, "data sync"),
             "12",
             &[
-                "[1/2] Tabs",
-                "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1/2 Tabs",
+                " \u{2191}/\u{2193}/j/k Navigate",
+                " r Refresh",
+                " Esc Close",
                 "Read from the server",
             ],
         ),
@@ -17204,12 +17204,12 @@ fn screens_that_name_the_arrow_keys_show_every_key_in_each_glyph_tier() {
             |model| open_filled_report(model, "synthetic seed"),
             "12",
             &[
-                "[1/2] Tabs",
-                "[\u{2191}/\u{2193}/j/k] Navigate",
-                "[s] Cycle Seed",
-                "[n] Cycle Rows",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1/2 Tabs",
+                " \u{2191}/\u{2193}/j/k Navigate",
+                " s Cycle Seed",
+                " n Cycle Rows",
+                " r Refresh",
+                " Esc Close",
                 "Read from the server",
             ],
         ),
@@ -17276,14 +17276,14 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
     };
 
     const PERFORMANCE_KEYS: &[&str] = &[
-        "[m] Mean Time",
-        "[t] Total Time",
-        "[c] Calls",
-        "[r] Rows",
-        "[h] Hit Ratio",
-        "[e] Editor",
-        "[!] Reset Stats",
-        "[Esc] Close",
+        " m Mean Time",
+        " t Total Time",
+        " c Calls",
+        " r Rows",
+        " h Hit Ratio",
+        " e Editor",
+        " ! Reset Stats",
+        " Esc Close",
     ];
 
     type Screen = (fn(&mut Model), &'static [&'static str]);
@@ -17291,23 +17291,23 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
         (
             |model| model.schema_diagram = Some(SchemaDiagramState::default()),
             &[
-                "[\u{2191}/\u{2193}] Table",
-                "[1] 1-hop",
-                "[2] 2-hop",
-                "[a] All",
-                "[m] Format",
-                "[Esc] Close",
+                " \u{2191}/\u{2193} Table",
+                " 1 1-hop",
+                " 2 2-hop",
+                " a All",
+                " m Format",
+                " Esc Close",
             ],
         ),
         (
             |model| model.server_activity = Some(ServerActivityState::default()),
             &[
-                "[\u{2191}/\u{2193}] Backend",
-                "[l] Toggle Locks Tree",
-                "[r] Refresh",
-                "[c/Enter] Draft Cancel SQL",
-                "[x] Draft Terminate SQL",
-                "[Esc] Close",
+                " \u{2191}/\u{2193} Backend",
+                " l Toggle Locks Tree",
+                " r Refresh",
+                " c/Enter Draft Cancel SQL",
+                " x Draft Terminate SQL",
+                " Esc Close",
             ],
         ),
         (
@@ -17318,12 +17318,12 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                 });
             },
             &[
-                "[Tab/1-3] Tabs",
-                "[k/j] Select",
-                "[r/Enter] Run/Poll",
-                "[l] Listen",
-                "[n] Notify",
-                "[Esc] Close",
+                " Tab/1-3 Tabs",
+                " k/j Select",
+                " r/Enter Run/Poll",
+                " l Listen",
+                " n Notify",
+                " Esc Close",
             ],
         ),
         (
@@ -17336,12 +17336,12 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
             },
             &[
                 "Read from the server",
-                "[r/Enter] Run",
-                "[t] Table",
-                "[d] Database",
-                "[v] Kind",
-                "[e] Editor",
-                "[Esc] Close",
+                " r/Enter Run",
+                " t Table",
+                " d Database",
+                " v Kind",
+                " e Editor",
+                " Esc Close",
             ],
         ),
         (
@@ -17351,7 +17351,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                     ..Default::default()
                 });
             },
-            &["[Tab/1-3] Tabs", "[r/Enter] Run/Poll", "[Esc] Close"],
+            &[" Tab/1-3 Tabs", " r/Enter Run/Poll", " Esc Close"],
         ),
         (
             |model| model.query_performance = Some(performance_state()),
@@ -17380,63 +17380,63 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                     ..performance_state()
                 });
             },
-            &["[Enter]", "to cancel.", "[Esc] Close"],
+            &["[Enter]", "to cancel.", " Esc Close"],
         ),
         (
             |model| model.snippet_library = Some(SnippetLibraryState::default()),
             &[
-                "[Enter] Insert at Cursor",
-                "[n] Open in Tab",
-                "[Tab] Cycle Category",
-                "[a] Add Buffer",
-                "[d] Review Removal",
-                "[Esc] Close",
+                " Enter Insert at Cursor",
+                " n Open in Tab",
+                " Tab Cycle Category",
+                " a Add Buffer",
+                " d Review Removal",
+                " Esc Close",
             ],
         ),
         (
             |model| model.logical_replication = Some(LogicalReplicationState::default()),
             &[
-                "[1-3] Tabs",
-                "[j/k] Select",
-                "[Enter/g] Load Reviewed SQL",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1-3 Tabs",
+                " j/k Select",
+                " Enter/g Load Reviewed SQL",
+                " r Refresh",
+                " Esc Close",
             ],
         ),
         (
             |model| model.cluster_config = Some(ClusterConfigState::default()),
             &[
-                "[1-5] Tabs",
-                "[m] Modified/Risk",
-                "[j/k] Select",
-                "[Enter/g] Load Reviewed SQL",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1-5 Tabs",
+                " m Modified/Risk",
+                " j/k Select",
+                " Enter/g Load Reviewed SQL",
+                " r Refresh",
+                " Esc Close",
             ],
         ),
         (
             |model| model.data_browser = Some(DataBrowserState::new("public", "orders")),
             &[
-                "[j/k] Row",
-                "[h/l] Col",
-                "[n/p] Next/Prev Keyset Page",
-                "[s] Sort",
-                "[Enter/g] Load CRUD SQL",
-                "[d] Load DELETE SQL",
-                "[r] Refresh",
-                "[Esc] Close",
+                " j/k Row",
+                " h/l Col",
+                " n/p Next/Prev Keyset Page",
+                " s Sort",
+                " Enter/g Load CRUD SQL",
+                " d Load DELETE SQL",
+                " r Refresh",
+                " Esc Close",
             ],
         ),
         (
             |model| model.plan_diff = Some(PlanDiffState::default()),
             &[
-                "[1-3] Tabs",
-                "[a] Capture Baseline A",
-                "[b] Capture Candidate B",
-                "[m] Toggle Analyze+Buffers+WAL",
-                "[j/k] Select",
-                "[r] Refresh",
-                "[Esc] Close",
+                " 1-3 Tabs",
+                " a Capture Baseline A",
+                " b Capture Candidate B",
+                " m Toggle Analyze+Buffers+WAL",
+                " j/k Select",
+                " r Refresh",
+                " Esc Close",
             ],
         ),
         (
@@ -17444,10 +17444,10 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                 model.result_analytics = Some(ResultAnalyticsState::from_result(&small_result()));
             },
             &[
-                "[1-2] Tabs",
-                "[j/k] Column",
-                "[e] Export CSV/HTML/Parquet",
-                "[Esc] Close",
+                " 1-2 Tabs",
+                " j/k Column",
+                " e Export CSV/HTML/Parquet",
+                " Esc Close",
             ],
         ),
         (
@@ -17463,11 +17463,11 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                 model.result_diff = Some(ResultDiffState::new(&pinned, &set));
             },
             &[
-                "[f] Filter",
-                "[k] Key col",
-                "[Up/Down] Scroll",
-                "[Left/Right] Cols",
-                "[Esc] Close",
+                " f Filter",
+                " k Key col",
+                " Up/Down Scroll",
+                " Left/Right Cols",
+                " Esc Close",
             ],
         ),
         (
@@ -17845,7 +17845,7 @@ fn the_profile_report_scrolls_to_the_end_of_a_long_routine() {
     for _ in 0..80 {
         press_quietly(&mut model, [Action::Move(Direction::Down)]);
     }
-    assert_hints(&model, &["line 60;", "[Esc] Close"]);
+    assert_hints(&model, &["line 60;", " Esc Close"]);
 }
 
 #[test]
@@ -17879,7 +17879,7 @@ fn a_second_row_of_keys_leaves_the_last_row_of_the_pool_report() {
             "Connection Saturation Bar",
             "Fastpath / Disabled Slots",
             "Read from the server",
-            "[Esc] Close",
+            " Esc Close",
         ],
     );
 }
@@ -17963,7 +17963,7 @@ fn a_long_status_leaves_the_mode_and_the_outcome_of_a_call_on_screen() {
             "Execution Succeeded",
             "ROW: '42'",
             "why end",
-            "[Esc] Close",
+            " Esc Close",
         ],
     );
 }
