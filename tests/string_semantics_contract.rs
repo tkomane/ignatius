@@ -70,7 +70,7 @@ async fn rows(session: &Session, sql: &str) -> Vec<Vec<Cell>> {
         .statements
         .last()
         .and_then(|statement| statement.result_set.as_ref())
-        .map(|set| set.rows.clone())
+        .map(|set| set.rows.to_vec())
         .unwrap_or_default()
 }
 

@@ -3984,7 +3984,7 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let Some(set) = model.visible_result() else {
                 return refuse(model, &Action::ExportRows);
             };
-            let matching = model.filtered_rows().len();
+            let matching = model.displayed_rows().len();
             if matching == 0 {
                 return refuse(model, &Action::ExportRows);
             }
@@ -10885,7 +10885,7 @@ fn result_filter_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.selected_row = model.selected_row.saturating_sub(1);
         }
         Action::Move(Direction::Down) => {
-            let rows = model.filtered_rows().len();
+            let rows = model.displayed_rows().len();
             model.selected_row = (model.selected_row + 1).min(rows.saturating_sub(1));
         }
         // Enter keeps the filter and returns to the rows; Esc clears it.
@@ -18581,7 +18581,7 @@ fn begin_export_format(model: &mut Model, format: ExportFormat) -> Vec<Effect> {
     }
     let Some(note) = (|| {
         let set = model.visible_result()?;
-        let matching = model.filtered_rows().len();
+        let matching = model.displayed_rows().len();
         (matching > 0).then(|| export_note(model, set, matching))
     })() else {
         return Vec::new();

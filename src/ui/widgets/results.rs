@@ -247,7 +247,7 @@ pub(crate) fn grid_capacity(
             let row_count = if model.result_filter.trim().is_empty() {
                 set.rows.len()
             } else {
-                model.filtered_rows().len()
+                model.displayed_rows().len()
             };
             grid_rows(model, set, spacing, inner, row_count).drawable
         })
@@ -1437,9 +1437,7 @@ fn render_grid(
     let gutter = grid_gutter(set, grid_width);
     let available =
         grid_width.saturating_sub(gutter + usize::from(presentation.spacing().grid_cell_padding));
-    let automatic_widths: Vec<usize> = (0..set.columns.len())
-        .map(|index| grid::automatic_column_width(set, index))
-        .collect();
+    let automatic_widths = model.result_grid.automatic_widths(set);
     let widths: Vec<usize> = automatic_widths
         .iter()
         .enumerate()
@@ -1457,7 +1455,7 @@ fn render_grid(
         &widths,
         available,
     );
-    let alignment = column_alignment(set);
+    let alignment = model.result_grid.numeric_columns(set);
 
     let selected_label = selected_column
         .and_then(|index| set.columns.get(index))
@@ -1888,7 +1886,8 @@ fn render_grid(
             width: area.width,
             height: 1,
         };
-        render_quick_stats_bar(set, &rows, col_idx, presentation, stats_area, buf);
+        let stats = model.result_grid.quick_stats(set, &rows, col_idx);
+        render_quick_stats_bar(set, &stats, col_idx, presentation, stats_area, buf);
     }
 
     if needs_scrollbar {
@@ -1929,7 +1928,7 @@ fn format_grouped_count(value: usize) -> String {
 
 fn render_quick_stats_bar(
     set: &crate::query::result::ResultSet,
-    visible_rows: &[usize],
+    stats: &grid::ColumnQuickStats,
     column: usize,
     presentation: &Presentation,
     area: Rect,
@@ -1940,7 +1939,6 @@ fn render_quick_stats_bar(
     }
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
-    let stats = grid::ColumnQuickStats::compute(set, visible_rows, column);
     let col_name = set
         .columns
         .get(column)
@@ -2088,27 +2086,6 @@ pub(crate) fn styled_toolbar_line(
     Line::from(spans)
 }
 
-/// Decides which columns read as numbers and should be right-aligned.
-pub(crate) fn column_alignment(set: &crate::query::result::ResultSet) -> Vec<bool> {
-    (0..set.columns.len())
-        .map(|index| {
-            let mut saw_value = false;
-            for row in &set.rows {
-                let Some(cell) = row.get(index) else { continue };
-                let Some(text) = cell.raw() else { continue };
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                saw_value = true;
-                if trimmed.parse::<f64>().is_err() {
-                    return false;
-                }
-            }
-            saw_value
-        })
-        .collect()
-}
 fn error_sql_spans(
     editor_text: &str,
     location: &crate::query::error_location::ErrorLocation,

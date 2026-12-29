@@ -159,8 +159,8 @@ fn numbers_have_the_order_smallest_largest_and_range_that_the_server_gives() {
              SELECT v, n {from} ORDER BY v DESC NULLS LAST, n; \
              SELECT min(v), max(v) {from}"
         ));
-        assert_eq!(sorted(&sets[0], 1), sets[1].rows, "{kind} ascending");
-        assert_eq!(sorted(&sets[0], 2), sets[2].rows, "{kind} descending");
+        assert_eq!(sorted(&sets[0], 1), *sets[1].rows, "{kind} ascending");
+        assert_eq!(sorted(&sets[0], 2), *sets[2].rows, "{kind} descending");
 
         let same = |shown: Option<&str>, asked: &Cell| {
             let (shown, asked) = (shown.expect("a value"), asked.raw().expect("a value"));

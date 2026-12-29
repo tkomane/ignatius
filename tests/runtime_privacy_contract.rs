@@ -234,7 +234,7 @@ fn a_successful_generated_update_keeps_bound_values_out_of_runtime_storage() {
             .as_ref()
             .expect("after row")
             .rows;
-        assert_eq!(rows, &[vec![Cell::Text(REPLACEMENT.into())]]);
+        assert_eq!(**rows, [vec![Cell::Text(REPLACEMENT.into())]]);
 
         let entry = Entry::now(
             &fixture.session.info().target,

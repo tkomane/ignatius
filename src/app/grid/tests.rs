@@ -979,3 +979,127 @@ fn prepared_sort_keys_give_the_order_of_the_plain_comparison() {
         }
     }
 }
+
+/// Asks twice, so that the second answer is a kept one, and compares both with
+/// what a grid that has kept nothing works out.
+fn assert_facts_are_current(step: &str, grid: &ResultGridState, set: &ResultSet, filter: &str) {
+    let fresh_rows = grid.sort_rows(&crate::app::result_filter::filter_rows(set, filter), set);
+    let fresh_widths: Vec<_> = (0..set.columns.len())
+        .map(|index| automatic_column_width(set, index))
+        .collect();
+    for _ in 0..2 {
+        let rows = grid.shown_rows(set, filter);
+        assert_eq!(*rows, fresh_rows, "{step}");
+        assert_eq!(*grid.automatic_widths(set), fresh_widths, "{step}");
+        assert_eq!(*grid.numeric_columns(set), column_alignment(set), "{step}");
+        for column in 0..=set.columns.len() {
+            assert_eq!(
+                grid.quick_stats(set, &rows, column),
+                ColumnQuickStats::compute(set, &fresh_rows, column),
+                "{step}, column {column}"
+            );
+        }
+    }
+}
+
+#[test]
+fn kept_facts_follow_every_input() {
+    let mut grid = ResultGridState::new();
+    let mut result = set(&[
+        &[Some("10"), Some("ten")],
+        &[Some("9"), Some("nine")],
+        &[None, Some("none")],
+    ]);
+    let mut filter = String::new();
+    let check = assert_facts_are_current;
+    check("a new result", &grid, &result, &filter);
+
+    grid.toggle_sort(0);
+    check("a sort", &grid, &result, &filter);
+    grid.toggle_sort(0);
+    check("the other direction", &grid, &result, &filter);
+    grid.toggle_sort(1);
+    check("another column", &grid, &result, &filter);
+    for typed in ["n", "ni", "n", "id:9", "id:null", "zzz", " ", ""] {
+        filter = typed.to_owned();
+        check(typed, &grid, &result, &filter);
+    }
+    filter = "id:>9".to_owned();
+    grid.toggle_column(1, 2);
+    check("a hidden column", &grid, &result, &filter);
+    grid.widths.insert(0, 30);
+    check("a chosen width", &grid, &result, &filter);
+
+    assert!(result.push(vec![
+        Cell::Text("11".into()),
+        Cell::Text("a longer value".into())
+    ]));
+    check("a fetched row", &grid, &result, &filter);
+    result.rows[0][0] = Cell::Text("8".to_owned());
+    check("a cell changed in place", &grid, &result, &filter);
+    result.rows[1][0] = Cell::Text("not a number".to_owned());
+    check(
+        "a column that is no longer numeric",
+        &grid,
+        &result,
+        &filter,
+    );
+    result.rows.pop();
+    result.rows.swap(0, 1);
+    check("fewer rows in another order", &grid, &result, &filter);
+    result.column_types = vec![Some("text".to_owned()), Some("text".to_owned())];
+    check("other types, so another sort", &grid, &result, &filter);
+    result.rows[0][0] = Cell::Text("-$3.00".to_owned());
+    result.rows[1][0] = Cell::Text("$1,200.00".to_owned());
+    result.rows[2][0] = Cell::Text("2 days".to_owned());
+    grid.sort = Some(SortSpec {
+        column: 0,
+        direction: SortDirection::Ascending,
+    });
+    for name in ["money", "interval", "integer", "text", "money"] {
+        result.column_types[0] = Some(name.to_owned());
+        check(name, &grid, &result, "");
+    }
+    result.columns[0] = "number".to_owned();
+    check(
+        "a renamed column, so another filter",
+        &grid,
+        &result,
+        &filter,
+    );
+
+    // A refresh of the same shape can be allocated where the last result was.
+    for run in 0..20 {
+        result = set(&[&[Some(&run.to_string()), Some("same")], &[Some("5"), None]]);
+        check("a refresh", &grid, &result, &filter);
+    }
+    check(
+        "a result without data",
+        &grid,
+        &ResultSet::unavailable(2, 20),
+        &filter,
+    );
+    check("no columns", &grid, &ResultSet::new(Vec::new(), 0), &filter);
+    check("back again", &grid, &result, &filter);
+    grid.reset_view();
+    check("a reset view", &grid, &result, &filter);
+}
+
+#[test]
+fn facts_are_worked_out_once() {
+    let mut grid = ResultGridState::new();
+    let result = set(&[&[Some("2"), None], &[Some("1"), None]]);
+    let rows = grid.shown_rows(&result, "");
+    assert!(Arc::ptr_eq(&rows, &grid.shown_rows(&result, "")));
+    let widths = grid.automatic_widths(&result);
+    grid.toggle_sort(0);
+    let sorted = grid.shown_rows(&result, "");
+    assert_eq!(*sorted, [1, 0]);
+    assert!(!Arc::ptr_eq(&rows, &sorted));
+    assert!(
+        Arc::ptr_eq(&widths, &grid.automatic_widths(&result)),
+        "a sort leaves the widths alone"
+    );
+    // What is kept is no part of what a grid is.
+    assert_eq!(grid, grid.clone());
+}

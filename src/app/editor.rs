@@ -12,8 +12,11 @@
 //! and correctness is worth more here than the memory a diff would save. The
 //! history is capped so a long session cannot grow without bound.
 
+use crate::query::highlight::{Token, tokens};
+use crate::query::statements::{range_at, statement_ranges};
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, OnceLock};
 
 /// How many undo steps are kept.
 ///
@@ -57,10 +60,67 @@ struct Snapshot {
     missing_recovery_tail: bool,
 }
 
+/// The SQL text, with what it says, read when that is first asked for.
+///
+/// Every frame needs the reading, and only a change of the text changes it. Every way
+/// to change the text goes through `deref_mut`, which forgets the reading. It is no part
+/// of what the text is, so a copy reads for itself and two texts are equal without it.
+#[derive(Default)]
+struct Source {
+    text: String,
+    syntax: OnceLock<Vec<Token>>,
+    statements: OnceLock<Vec<(usize, usize)>>,
+}
+
+impl From<String> for Source {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl Deref for Source {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.text
+    }
+}
+
+impl DerefMut for Source {
+    fn deref_mut(&mut self) -> &mut String {
+        self.syntax.take();
+        self.statements.take();
+        &mut self.text
+    }
+}
+
+impl Clone for Source {
+    fn clone(&self) -> Self {
+        self.text.clone().into()
+    }
+}
+
+impl PartialEq for Source {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for Source {}
+
+impl std::fmt::Debug for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.text.fmt(f)
+    }
+}
+
 /// A multi-line SQL buffer with movement, editing and undo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Editor {
-    text: String,
+    text: Source,
     /// Byte offset of the start of every line in `text` (always begins with `0`).
     line_starts: Vec<usize>,
     cursor: usize,
@@ -91,7 +151,7 @@ pub struct Editor {
 impl Default for Editor {
     fn default() -> Self {
         Self {
-            text: String::new(),
+            text: Source::default(),
             line_starts: vec![0],
             cursor: 0,
             revision: 0,
@@ -117,7 +177,7 @@ impl Editor {
         let line_starts = compute_line_starts(&text);
         let cursor = text.len();
         Self {
-            text,
+            text: text.into(),
             line_starts,
             cursor,
             ..Self::default()
@@ -128,6 +188,27 @@ impl Editor {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The coloured runs of the buffer.
+    pub(crate) fn syntax(&self) -> &[Token] {
+        self.text.syntax.get_or_init(|| tokens(&self.text))
+    }
+
+    /// The byte range of the statement at the caret, as
+    /// [`crate::query::statements::statement_at`] chooses it.
+    pub(crate) fn statement_range(&self) -> Option<(usize, usize)> {
+        let ranges = self
+            .text
+            .statements
+            .get_or_init(|| statement_ranges(&self.text));
+        range_at(ranges, self.cursor)
+    }
+
+    /// Where the one-based line begins, and where its line feed or the buffer ends.
+    pub(crate) fn line_bounds(&self, one_based_line: usize) -> (usize, usize) {
+        let start = self.start_of_line(one_based_line);
+        (start, self.line_feed_after(start))
     }
 
     /// The body of the one-based line, with an empty body outside the buffer.
@@ -320,7 +401,7 @@ impl Editor {
     /// exactly the kind of thing someone wants back.
     pub fn set_text(&mut self, text: impl Into<String>) {
         let text = text.into();
-        if text == self.text && !self.missing_recovery_tail {
+        if text == *self.text && !self.missing_recovery_tail {
             return;
         }
         self.record(EditKind::Replace, false);
@@ -476,7 +557,7 @@ impl Editor {
         }
         let mapped_cursor = new_cursor.unwrap_or_else(|| out.len() + (old_cursor - last));
         out.push_str(&self.text[last..]);
-        if out == self.text {
+        if out == *self.text {
             return 0;
         }
         self.record(EditKind::Replace, false);
@@ -895,7 +976,7 @@ impl Editor {
 
     fn replace_all_text(&mut self, text: String) {
         self.line_starts = compute_line_starts(&text);
-        self.text = text;
+        self.text = text.into();
     }
 
     fn update_line_starts_for_splice(&mut self, range: std::ops::Range<usize>, inserted: &str) {

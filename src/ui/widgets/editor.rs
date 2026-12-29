@@ -1179,19 +1179,19 @@ fn render_editor_buffer_pane(
         (inner, None)
     };
 
-    let lines: Vec<&str> = text.split('\n').collect();
-    let gutter = lines.len().to_string().len().max(2);
+    let line_count = editor.line_count();
+    let gutter = line_count.to_string().len().max(2);
     let (cursor_line, _) = editor.position();
     let capacity = usize::from(content_area.width).saturating_sub(gutter + 2);
     let cursor = editor.caret_line().1;
     let viewport = view::viewport(editor, capacity);
 
     let height = content_area.height as usize;
-    let offset = editor.scroll_row(lines.len(), height);
+    let offset = editor.scroll_row(line_count, height);
 
-    let syntax = crate::query::highlight::tokens(text);
+    let syntax = editor.syntax();
     let delimiter_pair = if focused {
-        crate::query::highlight::matching_delimiter_with_tokens(text, editor.cursor(), &syntax)
+        crate::query::highlight::matching_delimiter_with_tokens(text, editor.cursor(), syntax)
     } else {
         None
     };
@@ -1200,14 +1200,14 @@ fn render_editor_buffer_pane(
     } else {
         None
     };
-    let visible_rows = height.min(lines.len().saturating_sub(offset)).max(1);
+    let visible_rows = height.min(line_count.saturating_sub(offset)).max(1);
     let error_location = if is_active {
         model.error_location.as_ref()
     } else {
         None
     };
     let current = if is_active {
-        crate::query::statements::statement_at(text, editor.cursor())
+        editor.statement_range()
     } else {
         None
     };
@@ -1230,17 +1230,10 @@ fn render_editor_buffer_pane(
         "\u{258e}"
     };
 
-    let mut line_start = 0usize;
     let mut active_cursor_y = None;
 
-    for (index, raw_line) in lines.iter().enumerate() {
-        let number = index + 1;
-        let start = line_start;
-        let line_feed_or_end = start + raw_line.len();
-        line_start = line_feed_or_end + 1;
-        if number <= offset || number > offset + height {
-            continue;
-        }
+    for number in offset + 1..=line_count.min(offset.saturating_add(height)) {
+        let (start, line_feed_or_end) = editor.line_bounds(number);
         let source = &text[start..line_content_end(text, line_feed_or_end)];
 
         let on_cursor_line = number == cursor_line;
@@ -1252,7 +1245,7 @@ fn render_editor_buffer_pane(
 
         let in_statement = current
             .as_ref()
-            .is_some_and(|s| start < s.end.max(s.start + 1) && line_feed_or_end >= s.start);
+            .is_some_and(|&(from, to)| start < to.max(from + 1) && line_feed_or_end >= from);
         let error_line = error_location.is_some_and(|location| location.line == number);
         let line_marker = if error_line {
             "!"
@@ -1346,7 +1339,7 @@ fn render_editor_buffer_pane(
                     .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
             } else {
                 theme.style(syntax_token(crate::query::highlight::kind_at(
-                    &syntax, abs_start,
+                    syntax, abs_start,
                 )))
             };
             if let Some((cell, visible)) = unit.clipped(viewport.offset, capacity) {
