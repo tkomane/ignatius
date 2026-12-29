@@ -15,6 +15,7 @@ source can generate user-facing notes.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
 - Fixed: While the workbench asks for a password, the header and the footer say `Waiting for password`. They said `Connection failed`, which they now say only when you press `Esc` or the attempt fails.
 - Fixed: The header shows the classification from the flags or the profile, such as `[PROD]`, before the server answers. It showed `[UNCLASSIFIED]` until the connection was open. While a profile is still being resolved and nothing is known, it shows none.
+- Fixed: The results sort an `interval` column by value in all four `IntervalStyle` settings. With `postgres_verbose` and `sql_standard` they sorted it as text. The smallest and largest value of such a column in `ignatius analytics` are right too, and `infinity` counts as the largest.
 
 ## [0.1.0-rc.4]
 

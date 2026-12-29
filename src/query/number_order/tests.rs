@@ -344,7 +344,6 @@ fn qa_interval_edge_cases_overflow_styles_and_boundaries() {
         "100000000000000000000000000000 years",
         "P10000000000000000000000000000Y",
         "1000000000000000000000000000:00:00",
-        "@ 1 year 2 mons",
         "1-2 3 04:05:06",
         "P1S",
         "P1H",
@@ -362,5 +361,181 @@ fn qa_interval_edge_cases_overflow_styles_and_boundaries() {
             IntervalKey::parse(overflow_or_unsupported).is_none(),
             "{overflow_or_unsupported}"
         );
+    }
+}
+
+/// What PostgreSQL 18.7 writes for the same intervals, in the order of its own
+/// `ORDER BY`, in `postgres`, `postgres_verbose`, `sql_standard` and `iso_8601`.
+#[test]
+fn intervals_have_one_order_in_all_four_interval_styles() {
+    let styles = [
+        [
+            "-infinity",
+            "-1 years -2 mons",
+            "-10 mons -3 days +04:05:06",
+            "-1 mons -2 days -00:00:01",
+            "-1 mons +00:00:01",
+            "-299:55:00",
+            "-3 days",
+            "-3 days +04:05:00",
+            "-00:00:00.5",
+            "-00:00:00.000001",
+            "00:00:00",
+            "00:00:00.5",
+            "00:00:05",
+            "1 day",
+            "1 day 00:00:01",
+            "3 days -04:05:06.5",
+            "300:00:00",
+            "1 mon -1 days",
+            "1 mon 2 days",
+            "10 mons",
+            "1 year -01:00:00",
+            "1 year 01:00:00",
+            "1 year 1 mon",
+            "1 year 2 mons 3 days 04:05:06.789",
+            "178000000 years",
+            "infinity",
+        ],
+        [
+            "-infinity",
+            "@ 1 year 2 mons ago",
+            "@ 10 mons 3 days -4 hours -5 mins -6 secs ago",
+            "@ 1 mon 2 days 1 sec ago",
+            "@ 1 mon -1 sec ago",
+            "@ 299 hours 55 mins ago",
+            "@ 3 days ago",
+            "@ 3 days -4 hours -5 mins ago",
+            "@ 0.5 secs ago",
+            "@ 0.000001 secs ago",
+            "@ 0",
+            "@ 0.5 secs",
+            "@ 5 secs",
+            "@ 1 day",
+            "@ 1 day 1 sec",
+            "@ 3 days -4 hours -5 mins -6.5 secs",
+            "@ 300 hours",
+            "@ 1 mon -1 days",
+            "@ 1 mon 2 days",
+            "@ 10 mons",
+            "@ 1 year -1 hours",
+            "@ 1 year 1 hour",
+            "@ 1 year 1 mon",
+            "@ 1 year 2 mons 3 days 4 hours 5 mins 6.789 secs",
+            "@ 178000000 years",
+            "infinity",
+        ],
+        [
+            "-infinity",
+            "-1-2",
+            "-0-10 -3 +4:05:06",
+            "-0-1 -2 -0:00:01",
+            "-0-1 +0 +0:00:01",
+            "-299:55:00",
+            "-3 0:00:00",
+            "+0-0 -3 +4:05:00",
+            "-0:00:00.5",
+            "-0:00:00.000001",
+            "0",
+            "0:00:00.5",
+            "0:00:05",
+            "1 0:00:00",
+            "1 0:00:01",
+            "+0-0 +3 -4:05:06.5",
+            "300:00:00",
+            "+0-1 -1 +0:00:00",
+            "+0-1 +2 +0:00:00",
+            "0-10",
+            "+1-0 +0 -1:00:00",
+            "+1-0 +0 +1:00:00",
+            "1-1",
+            "+1-2 +3 +4:05:06.789",
+            "178000000-0",
+            "infinity",
+        ],
+        [
+            "-infinity",
+            "P-1Y-2M",
+            "P-10M-3DT4H5M6S",
+            "P-1M-2DT-1S",
+            "P-1MT1S",
+            "PT-299H-55M",
+            "P-3D",
+            "P-3DT4H5M",
+            "PT-0.5S",
+            "PT-0.000001S",
+            "PT0S",
+            "PT0.5S",
+            "PT5S",
+            "P1D",
+            "P1DT1S",
+            "P3DT-4H-5M-6.5S",
+            "PT300H",
+            "P1M-1D",
+            "P1M2D",
+            "P10M",
+            "P1YT-1H",
+            "P1YT1H",
+            "P1Y1M",
+            "P1Y2M3DT4H5M6.789S",
+            "P178000000Y",
+            "infinity",
+        ],
+    ];
+    for style in styles {
+        let keys: Vec<_> = style
+            .iter()
+            .map(|text| IntervalKey::parse(text).unwrap_or_else(|| panic!("{text} has no key")))
+            .collect();
+        assert!(keys.is_sorted_by(|left, right| left < right), "{style:?}");
+        for (text, usual) in style.iter().zip(styles[0]) {
+            assert_eq!(
+                IntervalKey::parse(text),
+                IntervalKey::parse(usual),
+                "{text}"
+            );
+        }
+    }
+
+    // One leading minus is the sign of the days and of the time.
+    assert_eq!(
+        IntervalKey::parse("-1 2:00:00"),
+        IntervalKey::parse("-1 days -02:00:00")
+    );
+}
+
+#[test]
+fn verbose_and_standard_intervals_that_the_server_never_writes_have_no_key() {
+    for bad in [
+        "@",
+        "@ ago",
+        "@ 1",
+        "@ 1 year 2",
+        "@ 0 ago",
+        "@ 1 day 1 year",
+        "@ 1 day 2 days",
+        "@ 1.5 days",
+        "@ 1 sec 1 min",
+        "@ 1 sec ago ago",
+        "@ 1 lightyear",
+        "@ 1-2",
+        "1 day ago",
+        "5 secs",
+        "1-12",
+        "1-",
+        "1-2-3",
+        "--1-2",
+        "+1-2",
+        "1-2 3",
+        "3 -4:05:06",
+        "-3 +4:05:06",
+        "+1-2 3 +4:05:06",
+        "+1-2 +3 +4:05:06 +1",
+        "+1-2 +3",
+        "-0",
+        "Infinity",
+        "- infinity",
+    ] {
+        assert!(IntervalKey::parse(bad).is_none(), "{bad}");
     }
 }

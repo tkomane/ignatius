@@ -4029,6 +4029,49 @@ fn a_local_sort_gives_the_order_of_the_server() {
     assert_eq!(sorted, sets[1].rows);
 }
 
+/// The server writes an interval in four ways. The grid orders all of them as the
+/// server does: every mix of signs of months, days and time, with fractions.
+#[test]
+fn a_local_sort_orders_intervals_as_the_server_does_in_every_interval_style() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    for style in ["postgres", "postgres_verbose", "sql_standard", "iso_8601"] {
+        let from = "FROM (SELECT make_interval(months => mon, days => day) + sec * interval '1 us', \
+             row_number() OVER (ORDER BY md5(concat(mon, ' ', day, ' ', sec))) \
+             FROM unnest('{-26,-12,-1,0,1,11,12,14}'::int[]) mon, \
+             unnest('{-400,-31,-30,-1,0,1,2,30}'::int[]) day, \
+             unnest('{-93784000001,-86400000000,-3600000000,-59000000,-1500000,-1,0,1,500000,\
+                      1000000,60000000,3661000001,86400000000,1080000000000}'::int8[]) sec) AS t(v, n)";
+        let done = fx.block_on(fx.session.execute(
+            &format!(
+                "SET intervalstyle = {style}; \
+                 SELECT v, n {from} ORDER BY n; \
+                 SELECT v, n {from} ORDER BY v, n; \
+                 SELECT v, n {from} ORDER BY v DESC, n;"
+            ),
+            2_000,
+            JobId(9305),
+        ));
+        let sets: Vec<_> = done
+            .statements
+            .iter()
+            .filter_map(|statement| statement.result_set.as_ref())
+            .collect();
+        assert_eq!(sets.len(), 3, "{style}: {:?}", done.error);
+        assert_eq!(sets[0].rows.len(), 8 * 8 * 14);
+        let mut grid = ResultGridState::new();
+        for ordered in &sets[1..] {
+            grid.toggle_sort(0);
+            let sorted: Vec<_> = grid
+                .sort_rows(&(0..sets[0].rows.len()).collect::<Vec<_>>(), sets[0])
+                .into_iter()
+                .map(|row| sets[0].rows[row].clone())
+                .collect();
+            assert_eq!(sorted, ordered.rows, "{style}");
+        }
+    }
+}
+
 #[test]
 fn live_postgres_schema_snapshot_and_diff_detects_tables_columns_and_synthesizes_migration() {
     let uri = target_or_skip!();

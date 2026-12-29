@@ -2103,7 +2103,8 @@ scripted output contract. With Results focused, `Ctrl+K g` opens searchable
 controls for:
 
 - stable ascending or descending sorting of retained rows, with a cycle back to
-  original server order;
+  original server order. Numbers, `money` and `interval` sort by value, an `interval`
+  in each of the four `IntervalStyle` settings;
 - source-column visibility, including duplicate names identified by position;
 - bounded per-column widths and a frozen first visible column for wide results;
 - optional server-described type labels, with `unavailable` shown when the
