@@ -9,6 +9,7 @@ source can generate user-facing notes.
 ## Unreleased
 
 - Fixed: `Ctrl+Q` no longer drops a draft without a word. While a tab holds changed SQL, or a note beside it, that was neither saved nor run, the first quit stays and says how many drafts there are. A second quit leaves. With nothing to lose, one quit leaves at once, as before.
+- Fixed: The object tree names procedures, aggregates and window functions as such beside their names. They were listed as functions.
 - Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
 
 ## [0.1.0-rc.4]

@@ -152,13 +152,7 @@ impl Node {
                 }
             }
             NodeKind::Group { .. } | NodeKind::Message(_) | NodeKind::Extensions => None,
-            NodeKind::Object(object) => {
-                if object.readable {
-                    object.detail.clone()
-                } else {
-                    Some("not readable".to_owned())
-                }
-            }
+            NodeKind::Object(object) => object.tree_detail().map(Into::into),
             NodeKind::Column(column) => {
                 let mut parts = vec![column.data_type.clone()];
                 if column.primary_key {
@@ -892,13 +886,7 @@ fn detail_matches(kind: &NodeKind, detail: Option<&str>) -> bool {
             }
         }
         NodeKind::Group { .. } | NodeKind::Message(_) | NodeKind::Extensions => detail.is_none(),
-        NodeKind::Object(object) => {
-            if object.readable {
-                detail == object.detail.as_deref()
-            } else {
-                detail == Some("not readable")
-            }
-        }
+        NodeKind::Object(object) => detail == object.tree_detail().as_deref(),
         NodeKind::Column(column) => {
             let Some(detail) = detail else {
                 return false;
