@@ -1969,6 +1969,42 @@ fn objects_are_listed_by_kind_within_a_schema() {
 }
 
 #[test]
+fn every_kind_of_routine_is_named_in_the_tree() {
+    let uri = target_or_skip!();
+    let fx = fixture(&uri);
+    use ignatius::postgres::ObjectKind;
+
+    let schema = unique_sync_database_name("routine_kinds");
+    run_setup(
+        &fx,
+        &format!(
+            "CREATE SCHEMA {schema}; \
+             CREATE FUNCTION {schema}.a_function() RETURNS int LANGUAGE sql AS 'SELECT 1'; \
+             CREATE PROCEDURE {schema}.a_procedure(INOUT n int) LANGUAGE sql AS 'SELECT n'; \
+             CREATE AGGREGATE {schema}.an_aggregate(int) (SFUNC = int4pl, STYPE = int); \
+             CREATE FUNCTION {schema}.window_function() RETURNS bigint \
+                 LANGUAGE internal WINDOW AS 'window_row_number'"
+        ),
+    );
+    let listed = fx.block_on(fx.session.objects(&schema, ObjectKind::Function));
+    run_setup(&fx, &format!("DROP SCHEMA {schema} CASCADE"));
+    let shown: Vec<_> = listed
+        .expect("routines")
+        .into_iter()
+        .map(|routine| (routine.name, routine.detail.unwrap_or_default()))
+        .collect();
+    let expected = [
+        ("a_function", "returns integer"),
+        // A procedure has no result, not even for its INOUT parameter.
+        ("a_procedure", "procedure"),
+        ("an_aggregate", "aggregate, returns integer"),
+        ("window_function", "window function, returns bigint"),
+    ]
+    .map(|(name, detail)| (name.to_owned(), detail.to_owned()));
+    assert_eq!(shown, expected);
+}
+
+#[test]
 fn a_hostile_object_name_is_listed_and_quoted_rather_than_executed() {
     let uri = target_or_skip!();
     let fx = fixture(&uri);

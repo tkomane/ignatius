@@ -120,6 +120,16 @@ impl Screen {
     }
 }
 
+/// Whether the first quit stayed, to ask about SQL that was never run or saved.
+///
+/// Larger than any fixture, because a quit can come after a resize.
+#[allow(dead_code)]
+pub fn asks_about_a_draft(transcript: &str) -> bool {
+    rendered_screen(transcript, 240, 70, false)
+        .iter()
+        .any(|line| line.contains(" Not saved  "))
+}
+
 pub fn rendered_screen(
     transcript: &str,
     width: usize,

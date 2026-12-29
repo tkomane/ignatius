@@ -640,7 +640,8 @@ fn run_live_pty(
         .spawn()
         .expect("spawn live client under a pty");
 
-    let drive = drive(&mut child, stdout.path()).and_then(|()| send_pty_input(&mut child, QUIT));
+    let drive =
+        drive(&mut child, stdout.path()).and_then(|()| quit_client(&mut child, stdout.path()));
     let (status, timed_out) = wait_for_owned_child(&mut child, limit_after(&drive));
     let stdout = std::fs::read(stdout.path()).expect("read owned PTY display");
     let stderr = captured_bytes(&mut stderr);
@@ -780,6 +781,21 @@ fn send_pty_input(child: &mut Child, keys: &[u8]) -> io::Result<()> {
         .write_all(keys)
 }
 
+/// Quits, and answers the question about SQL that was typed and never run.
+fn quit_client(child: &mut Child, display: &Path) -> io::Result<()> {
+    send_pty_input(child, QUIT)?;
+    let mut asked = false;
+    wait_for_pty_probe(child, PTY_STEP_LIMIT, || {
+        asked = std::fs::read(display)
+            .is_ok_and(|bytes| pty_screen::asks_about_a_draft(&String::from_utf8_lossy(&bytes)));
+        asked
+    });
+    if asked {
+        send_pty_input(child, QUIT)?;
+    }
+    Ok(())
+}
+
 fn run_screen_pty(
     root: &Path,
     ready: &str,
@@ -816,7 +832,7 @@ fn run_screen_pty(
 
     let drive = wait_for_pty_screen(&mut child, stdout.path(), &[ready])
         .and_then(|screen| after_ready(&mut child, stdout.path(), &screen))
-        .and_then(|()| send_pty_input(&mut child, QUIT));
+        .and_then(|()| quit_client(&mut child, stdout.path()));
     let (status, timed_out) = wait_for_owned_child(&mut child, limit_after(&drive));
     let out = std::fs::read(stdout.path()).expect("read owned PTY display");
     let transcript = String::from_utf8_lossy(&out).into_owned();
@@ -1058,7 +1074,7 @@ fn run_live_workbench(uri: &str, drive: impl FnOnce(&mut Child, &Path) -> io::Re
     let drive = drive(&mut child, display.path());
     // Try the ordinary exit even when a SQL or screen assertion failed. This
     // also closes the session and rolls back any unfinished transaction.
-    let quit = send_pty_input(&mut child, QUIT);
+    let quit = quit_client(&mut child, display.path());
     let (status, timed_out) = wait_for_owned_child(&mut child, PTY_STEP_LIMIT);
     let bytes = std::fs::read(display.path()).expect("read owned live display");
     let transcript = String::from_utf8_lossy(&bytes);

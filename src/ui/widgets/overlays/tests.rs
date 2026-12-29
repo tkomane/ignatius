@@ -195,7 +195,7 @@ fn plan_summary_and_detail_render_multi_span_semantic_tokens_preserving_words() 
     let pres = presentation(ColorDepth::TrueColor);
     let summary_area = Rect::new(0, 0, 100, 2);
     let mut summary_buf = Buffer::empty(summary_area);
-    let summary_text = plan_summary(&document);
+    let summary_text = plan_summary(&document, 100);
     render_plan_summary(
         &summary_text,
         &document,
@@ -2627,10 +2627,7 @@ fn plan_explorer_renders_surface_alt_kpi_strip_and_scales_micro_bars_with_sweep(
     ] {
         assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
     }
-    assert!(
-        text.contains("Attention: Seq Scan (measured time)"),
-        "{text}"
-    );
+    assert!(text.contains("Hotspot Seq Scan (measured time)"), "{text}");
 
     // Narrow height (< 10 inner): omits KPI strip without breaking Attention or tree rows.
     let narrow_h = Rect::new(0, 0, 96, 10);
@@ -4540,4 +4537,49 @@ fn qa_render_definition_wrapped_footer_never_collides_with_body_at_width_40() {
             .all(|&r| r < usize::from(box_area.bottom().saturating_sub(1))),
         "{screen}"
     );
+}
+
+/// At every width: the hotspot and a cut plan are named, and no number is cut.
+#[test]
+fn the_plan_header_leaves_out_whole_facts_and_never_the_hotspot() {
+    let json = r#"[{"Plan":{"Node Type":"Limit","Startup Cost":0,"Total Cost":26,"Plan Rows":10,"Plan Width":48,"Actual Startup Time":9.0,"Actual Total Time":9.1,"Actual Rows":10,"Actual Loops":1,"Plans":[{"Node Type":"Bitmap Heap Scan","Startup Cost":0,"Total Cost":25.5,"Plan Rows":10,"Plan Width":48,"Actual Startup Time":0.01,"Actual Total Time":9.0,"Actual Rows":10,"Actual Loops":1}]},"Planning Time":0.38,"Execution Time":12.9}]"#;
+    let whole = PlanDocument::parse(json, true).expect("a plan");
+    let mut cut = whole.clone();
+    cut.truncated = true;
+    let pres = presentation(ColorDepth::TrueColor);
+    let keymap = crate::ui::keymap::Keymap::new();
+    let mut two_rows = 0;
+    for (document, needed) in [(&whole, None), (&cut, Some("Nodes 2 (cut short)"))] {
+        let mut model = Model::new(100);
+        model.plan.ready(document.clone());
+        for width in 30..=110 {
+            let area = Rect::new(0, 0, width, 16);
+            let mut buf = Buffer::empty(area);
+            render_plan(&model, &keymap, &pres, area, &mut buf);
+            let text = buffer_to_string(&buf);
+            let rows = plan_header_rows(document, &pres, usize::from(width) - 2).len();
+            two_rows += usize::from(rows == 2);
+            let header: Vec<&str> = text.lines().skip(1).take(rows).collect();
+            let header = header.join("\n");
+            assert!(
+                header.contains("Hotspot Bitmap Heap Scan"),
+                "{width}\n{text}"
+            );
+            if let Some(needed) = needed {
+                assert!(header.contains(needed), "{width}\n{text}");
+            }
+            assert!(!header.contains('\u{2026}'), "{width}\n{text}");
+            for (name, whole) in [("Execution", "12.90 ms"), ("Planning", "0.38 ms")] {
+                assert!(
+                    !header.contains(name) || header.contains(&format!("{name} {whole}")),
+                    "{width}\n{text}"
+                );
+            }
+            if width == 110 {
+                assert_eq!(rows, 1, "one row where all of it fits");
+                assert!(header.contains("(measured time)"), "{text}");
+            }
+        }
+    }
+    assert!(two_rows > 0);
 }

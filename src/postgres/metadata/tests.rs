@@ -274,3 +274,41 @@ fn qa_pgbouncer_boundaries_and_deferred_truncated_completion_status() {
         completion.catalog.message()
     );
 }
+
+#[test]
+fn a_routine_row_names_every_kind_but_a_function() {
+    let detail = |prokind, returns, readable| {
+        let object = ObjectSummary {
+            kind: ObjectKind::Function,
+            schema: "public".into(),
+            name: "r".into(),
+            readable,
+            detail: routine_detail(prokind, returns),
+        };
+        object.tree_detail().map(std::borrow::Cow::into_owned)
+    };
+    for (prokind, returns, shown, denied) in [
+        (
+            "f",
+            Some("TABLE(a integer, b text)"),
+            "returns TABLE(a integer, b text)",
+            "not readable",
+        ),
+        ("p", None, "procedure", "procedure, not readable"),
+        (
+            "a",
+            Some("bigint"),
+            "aggregate, returns bigint",
+            "aggregate, not readable",
+        ),
+        (
+            "w",
+            Some("bigint"),
+            "window function, returns bigint",
+            "window function, not readable",
+        ),
+    ] {
+        assert_eq!(detail(prokind, returns, true).as_deref(), Some(shown));
+        assert_eq!(detail(prokind, returns, false).as_deref(), Some(denied));
+    }
+}

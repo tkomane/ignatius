@@ -5097,7 +5097,7 @@ pub struct LastFindQuery {
     pub case_sensitive: bool,
 }
 
-/// The question asked when the user quits while their work still runs.
+/// The question asked when quitting would leave work running or drop a draft.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum QuitQuestion {
     /// Nothing is asked.
@@ -5133,6 +5133,56 @@ pub(crate) struct UnfinishedWork {
     pub cancel: CancelRoute,
     /// What can happen to it after leaving, as a sentence.
     pub after: &'static str,
+}
+
+/// Whether everything written in a draft is in the history, or it is one command
+/// of the client, such as `\dt`, that holds no SQL.
+fn is_kept(draft: &str, history: &std::collections::HashSet<String>) -> bool {
+    use crate::metacommand::MetaCommand;
+
+    let draft = draft.trim();
+    if draft.starts_with('\\') && draft.lines().count() == 1 {
+        return true;
+    }
+    let sql = match crate::metacommand::parse_input(draft) {
+        Some(Ok(MetaCommand::StartWatch {
+            companion_sql: Some(sql),
+            ..
+        })) => sql,
+        _ => draft.to_owned(),
+    };
+    written_parts(&sql)
+        .iter()
+        .all(|part| history.contains(*part))
+}
+
+/// The statements of a text, and the comments that stand between and below them.
+/// Whitespace and the semicolons are left out.
+fn written_parts(sql: &str) -> Vec<&str> {
+    let statements = crate::query::statements::split(sql);
+    let mut parts = Vec::with_capacity(statements.len() * 2 + 1);
+    let mut end = 0;
+    for statement in &statements {
+        parts.push(&sql[end..statement.start]);
+        parts.push(&sql[statement.start..statement.end]);
+        end = statement.end;
+    }
+    parts.push(&sql[end..]);
+    parts
+        .into_iter()
+        .map(|part| part.trim_start_matches(|ch: char| ch == ';' || ch.is_whitespace()))
+        .map(str::trim_end)
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// What the user would leave behind by quitting now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct QuitStakes {
+    /// Work that the server may finish without them.
+    pub work: Option<UnfinishedWork>,
+    /// How many tabs hold changed SQL that is kept nowhere.
+    pub drafts: usize,
 }
 
 /// The complete application state.
@@ -5227,7 +5277,7 @@ pub struct Model {
     pub result_grid: ResultGridState,
     /// Set when the application should exit.
     pub should_quit: bool,
-    /// Whether the client asked about work that still runs before it leaves.
+    /// Whether the client asked about running work and drafts before it leaves.
     pub(crate) quit_question: QuitQuestion,
     /// Counter used to hand out job identities.
     pub next_job: u64,
@@ -5461,6 +5511,9 @@ pub struct Model {
     pub inspector: Option<crate::app::inspect::Inspector>,
     /// The statements that have run, newest first.
     pub history: Vec<crate::history::Entry>,
+    /// Statements on their way to the history file, oldest first. A normal quit
+    /// waits for them.
+    pub(crate) history_pending: std::collections::VecDeque<String>,
     /// Whether recording is paused for this session.
     ///
     /// Session state, never written to configuration: a private session is
@@ -5928,6 +5981,67 @@ impl Model {
             return work("A data browser read", CancelRoute::None);
         }
         None
+    }
+
+    /// What quitting now would leave behind, or `None` when nothing is at stake.
+    #[must_use]
+    pub(crate) fn quit_stakes(&self) -> Option<QuitStakes> {
+        let stakes = QuitStakes {
+            work: self.unfinished_work(),
+            drafts: self.unkept_drafts(),
+        };
+        (stakes.work.is_some() || stakes.drafts > 0).then_some(stakes)
+    }
+
+    /// How many tabs hold SQL that was changed and that a normal quit loses.
+    ///
+    /// Crash recovery does not keep it: a normal quit closes the journal.
+    fn unkept_drafts(&self) -> usize {
+        let active = self
+            .buffers
+            .active_idx
+            .min(self.buffers.count().saturating_sub(1));
+        let changed: Vec<&str> = self
+            .buffers
+            .buffers
+            .iter()
+            .enumerate()
+            .map(|(index, buffer)| {
+                // The open tab is edited here and copied into its buffer later.
+                if index == active {
+                    &self.editor
+                } else {
+                    &buffer.editor
+                }
+            })
+            .filter(|editor| editor.is_modified() && !editor.text().trim().is_empty())
+            .map(Editor::text)
+            .collect();
+        if changed.is_empty() {
+            return 0;
+        }
+        let kept = self.text_in_history();
+        changed.iter().filter(|sql| !is_kept(sql, &kept)).count()
+    }
+
+    /// Every statement and comment that can be found in the history again.
+    ///
+    /// None when the history is off, because it cannot be opened then.
+    fn text_in_history(&self) -> std::collections::HashSet<String> {
+        if self.history_disabled {
+            return std::collections::HashSet::new();
+        }
+        let pending = self
+            .history_pending
+            .iter()
+            .filter(|sql| !crate::history::refuses(sql.trim()));
+        self.history
+            .iter()
+            .map(|entry| &entry.sql)
+            .chain(pending)
+            .flat_map(|sql| written_parts(sql))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The environment classification of the current connection.

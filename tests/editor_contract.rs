@@ -247,12 +247,21 @@ fn wait_for_editor_frame_at_size(
 }
 
 #[cfg(unix)]
-fn quit_editor_in_pty(child: &mut Child) -> io::Result<ExitStatus> {
+fn quit_editor_in_pty(child: &mut Child, display: &Path) -> io::Result<ExitStatus> {
     send_editor_keys(child, b"\x11")?;
     let deadline = Instant::now() + Duration::from_secs(60);
+    let mut answered = false;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
+        }
+        // SQL that was typed and never run is asked about once.
+        if !answered {
+            let transcript = std::fs::read(display)?;
+            if pty_screen::asks_about_a_draft(&String::from_utf8_lossy(&transcript)) {
+                send_editor_keys(child, b"\x11")?;
+                answered = true;
+            }
         }
         if Instant::now() >= deadline {
             return Err(io::Error::new(
@@ -345,7 +354,7 @@ fn run_editor_in_pty(
         screen.contains("Ctrl+Q")
     })
     .and_then(|()| drive(&mut child, stdout.path(), &tty_record))
-    .and_then(|()| quit_editor_in_pty(&mut child));
+    .and_then(|()| quit_editor_in_pty(&mut child, stdout.path()));
     if result.is_err() && !matches!(child.try_wait(), Ok(Some(_))) {
         // End the still-owned PTY supervisor before leaving its private state.
         // Closing the master hangs up the foreground client exec'd above.

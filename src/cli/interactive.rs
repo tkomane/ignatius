@@ -941,6 +941,12 @@ async fn event_loop(
                 continue;
             },
             _=notice_tick.tick()=> {
+                // Nobody tells the client that its terminal has gone when a parent ignores
+                // the hangup, and the input library would read from nothing for ever.
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                if crate::ui::terminal::is_gone() {
+                    let _ = tx.send(Message::TerminalTermination);
+                }
                 let notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
                 refresh_idle_frame(&mut terminal,&mut model,&keymap,&rx,notices_changed)?;
                 // A burst of typing followed by an idle terminal still needs a

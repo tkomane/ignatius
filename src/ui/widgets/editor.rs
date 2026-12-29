@@ -354,15 +354,17 @@ pub(crate) fn render_completion(
             "{shown} of {} shown, {} in scope",
             menu.result.matching_count, menu.result.total_count,
         );
-        if !psql && deferred.is_none() {
-            let freshness =
-                sanitize_for_display(&compact_catalog_freshness(&model.completion.catalog));
+        if !psql {
+            let status = &model.completion.catalog;
+            let freshness = compact_catalog_freshness(status);
             // What is missing comes first, because a narrow popup cuts the end.
-            summary = if model.completion.catalog.is_truncated() {
-                format!("{freshness}{summary_sep}{summary}")
-            } else {
-                format!("{summary}{summary_sep}{freshness}")
-            };
+            // The title says that a read was deferred, but not that the names
+            // come from a cut one.
+            if status.is_truncated() {
+                summary = format!("{freshness}{summary_sep}{summary}");
+            } else if deferred.is_none() {
+                summary = format!("{summary}{summary_sep}{freshness}");
+            }
         }
         lines.push(Line::from(Span::styled(
             truncate_to_width(&summary, content_width, unicode),
@@ -405,6 +407,19 @@ pub(crate) fn render_completion(
 fn compact_catalog_freshness(status: &crate::app::completion::CatalogStatus) -> String {
     use crate::app::completion::CatalogStatus;
     match status {
+        // The names still come from the earlier, cut snapshot.
+        CatalogStatus::Loading { previous, .. } | CatalogStatus::Deferred { previous, .. }
+            if status.is_truncated() =>
+        {
+            let loaded_at = previous.as_ref().map_or("", |cached| cached.loaded_at());
+            let time = extract_hhmm(loaded_at).unwrap_or("ready");
+            let reloading = if status.is_loading() {
+                ", reloading"
+            } else {
+                ""
+            };
+            format!("partial snapshot {time}{reloading}")
+        }
         CatalogStatus::NotLoaded => "snapshot not loaded".to_owned(),
         CatalogStatus::Loading { .. } => "loading snapshot".to_owned(),
         CatalogStatus::Ready { catalog, loaded_at } => {

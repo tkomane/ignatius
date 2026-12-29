@@ -538,10 +538,16 @@ fn render_overlays(
     }
     // Above everything: the next key answers this question.
     if model.quit_question == crate::app::model::QuitQuestion::Asked
-        && let Some(work) = model.unfinished_work()
+        && let Some(stakes) = model.quit_stakes()
     {
         render_layer(&mut |b| {
-            crate::ui::widgets::overlays::render_quit_question(work, keymap, presentation, area, b)
+            crate::ui::widgets::overlays::render_quit_question(
+                stakes,
+                keymap,
+                presentation,
+                area,
+                b,
+            )
         });
     }
 }
@@ -766,10 +772,9 @@ pub fn results_page(model: &Model) -> usize {
         .results
         .map_or(0, |pane| {
             if model.plan.is_visible() {
-                model
-                    .plan
-                    .document()
-                    .map_or(0, |_| crate::ui::widgets::overlays::plan_capacity(pane))
+                model.plan.document().map_or(0, |document| {
+                    crate::ui::widgets::overlays::plan_capacity(document, &model.presentation, pane)
+                })
             } else if model.expanded_row
                 || model.error.is_some()
                 || model.transaction == crate::query::result::TransactionState::Failed

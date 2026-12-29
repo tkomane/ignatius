@@ -536,10 +536,10 @@ pub(crate) fn render_parameter_prompt(
     )
 }
 
-/// Says what still runs when the user quits, how to cancel it, and that
-/// quitting again leaves without waiting for the server.
+/// Says what still runs when the user quits and how to cancel it, how many
+/// drafts would be lost, and that quitting again leaves without waiting.
 pub(crate) fn render_quit_question(
-    work: crate::app::model::UnfinishedWork,
+    stakes: crate::app::model::QuitStakes,
     keymap: &Keymap,
     presentation: &Presentation,
     area: Rect,
@@ -549,31 +549,45 @@ pub(crate) fn render_quit_question(
 
     let theme = &presentation.theme;
     let key = |action| sanitize_for_display(&action_key_label(keymap, action));
-    let cancel = match work.cancel {
-        CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
-        CancelRoute::Requested => {
-            "Cancellation was requested, and the server has not confirmed it.".to_owned()
-        }
-        CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
-    };
-    let text = theme.style(Token::Text);
-    let lines = vec![
-        Line::from(Span::styled(
-            format!("{} is still running.", work.subject),
-            theme.style(Token::Warning),
+    let warning = |text: String| Line::from(Span::styled(text, theme.style(Token::Warning)));
+    let plain = |text: String| Line::styled(text, theme.style(Token::Text));
+    let mut lines = Vec::new();
+    if let Some(work) = stakes.work {
+        lines.push(warning(format!("{} is still running.", work.subject)));
+        lines.push(plain(match work.cancel {
+            CancelRoute::Available => format!("Press {} to cancel it.", key(&Action::Cancel)),
+            CancelRoute::Requested => {
+                "Cancellation was requested, and the server has not confirmed it.".to_owned()
+            }
+            CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
+        }));
+    }
+    match stakes.drafts {
+        0 => {}
+        1 => lines.push(warning(
+            "1 draft is not saved. Leaving drops it.".to_owned(),
         )),
-        Line::styled(cancel, text),
-        Line::styled(
-            format!("To leave anyway, quit again with {}.", key(&Action::Quit)),
-            text,
-        ),
-        Line::styled(work.after, text),
-    ];
+        drafts => lines.push(warning(format!(
+            "{drafts} drafts are not saved. Leaving drops them."
+        ))),
+    }
+    lines.push(plain(format!(
+        "To leave anyway, quit again with {}.",
+        key(&Action::Quit)
+    )));
+    if let Some(work) = stakes.work {
+        lines.push(plain(work.after.to_owned()));
+    }
+    let subject = if stakes.work.is_some() {
+        "Still running"
+    } else {
+        "Not saved"
+    };
     let stay = keymap.contextual_hint(&Action::Dismiss).map(|(key, _)| {
         let key = sanitize_for_display(&key);
-        format!(" Still running  {key} to stay ")
+        format!(" {subject}  {key} to stay ")
     });
-    let title = stay.unwrap_or_else(|| " Still running ".to_owned());
+    let title = stay.unwrap_or_else(|| format!(" {subject} "));
     let block = overlay_block(title, presentation);
     let widest = prompt_box(area, presentation, (72, 5));
     let rows = wrapped_line_count(&lines, block.inner(widest).width);
@@ -988,11 +1002,11 @@ fn render_ready_plan(
     area: Rect,
     buf: &mut Buffer,
 ) {
-    let summary = plan_summary(document);
+    let summary = plan_summary(document, usize::from(area.width));
     if area.height < 3 {
         Paragraph::new(Line::from(Span::styled(
             truncate_to_width(
-                &summary,
+                &summary.join("; "),
                 area.width as usize,
                 !presentation.glyphs.is_ascii(),
             ),
@@ -1002,11 +1016,12 @@ fn render_ready_plan(
         return;
     }
 
-    let (kpi_area, summary_area, tree_area, detail_area) = plan_areas(area);
+    let (kpi_area, summary_area, tree_area, detail_area) = plan_areas(document, presentation, area);
     if let Some(kpi) = kpi_area {
         render_plan_kpi_strip(document, presentation, kpi, buf);
+    } else {
+        render_plan_summary(&summary, document, presentation, summary_area, buf);
     }
-    render_plan_summary(&summary, document, presentation, summary_area, buf);
     let sweep = f64::from(plan_sweep.unwrap_or(1.0));
     render_plan_tree_with_sweep(document, view, presentation, sweep, tree_area, buf);
     if let Some(detail) = detail_area {
@@ -1015,21 +1030,26 @@ fn render_ready_plan(
 }
 
 /// Plan sections, shared with keyboard paging through the tree.
-fn plan_areas(area: Rect) -> (Option<Rect>, Rect, Rect, Option<Rect>) {
+fn plan_areas(
+    document: &crate::query::PlanDocument,
+    presentation: &Presentation,
+    area: Rect,
+) -> (Option<Rect>, Rect, Rect, Option<Rect>) {
     if area.height < 3 {
         return (None, area, Rect::default(), None);
     }
     if area.height >= 10 {
+        let kpi_height =
+            plan_header_rows(document, presentation, usize::from(area.width)).len() as u16;
         let detail_height = 5.min(area.height.saturating_sub(4));
-        let tree_height = area.height.saturating_sub(3 + detail_height);
-        let [kpi, summary, tree, detail] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(2),
+        let tree_height = area.height.saturating_sub(kpi_height + detail_height);
+        let [kpi, tree, detail] = Layout::vertical([
+            Constraint::Length(kpi_height),
             Constraint::Length(tree_height),
             Constraint::Length(detail_height),
         ])
         .areas(area);
-        (Some(kpi), summary, tree, Some(detail))
+        (Some(kpi), Rect::default(), tree, Some(detail))
     } else if area.height >= 8 {
         let detail_height = 5.min(area.height.saturating_sub(3));
         let tree_height = area.height.saturating_sub(2 + detail_height);
@@ -1047,13 +1067,109 @@ fn plan_areas(area: Rect) -> (Option<Rect>, Rect, Rect, Option<Rect>) {
     }
 }
 
-pub(crate) fn plan_capacity(pane: Rect) -> usize {
+pub(crate) fn plan_capacity(
+    document: &crate::query::PlanDocument,
+    presentation: &Presentation,
+    pane: Rect,
+) -> usize {
     let inner = super::inner_rect(pane);
     if inner.width == 0 {
         0
     } else {
-        usize::from(plan_areas(inner).2.height)
+        usize::from(plan_areas(document, presentation, inner).2.height)
     }
+}
+
+/// One fact of the plan header: its name, its value and what the value means.
+type PlanFact = (&'static str, String, Token);
+
+/// The facts of the plan header by row, the most important first.
+///
+/// What does not fit is left out as a whole, so a number is never cut. The
+/// hotspot, and that the plan is not complete, are always there: together they
+/// can take a second row.
+fn plan_header_rows(
+    document: &crate::query::PlanDocument,
+    presentation: &Presentation,
+    width: usize,
+) -> Vec<Vec<PlanFact>> {
+    let time = |value: Option<f64>| value.map_or_else(|| "n/a".to_owned(), format_ms);
+    let hotspot = document.has_attention().then(|| {
+        document
+            .root
+            .at_path(&document.attention_path)
+            .map_or_else(|| "n/a".to_owned(), |node| safe_plan_text(&node.node_type))
+    });
+    let mut needed: Vec<PlanFact> = Vec::new();
+    let mut others: Vec<PlanFact> = Vec::new();
+    if let Some(name) = &hotspot {
+        needed.push(("Hotspot", name.clone(), Token::Warning));
+    }
+    if document.truncated {
+        let nodes = format!("{} (cut short)", document.node_count);
+        needed.push(("Nodes", nodes, Token::Header));
+    }
+    let execution = if document.analyzed {
+        time(document.execution_time_ms)
+    } else {
+        "not measured".to_owned()
+    };
+    others.push(("Execution", execution, Token::Info));
+    others.push(("Planning", time(document.planning_time_ms), Token::Info));
+    if !document.truncated {
+        others.push(("Nodes", document.node_count.to_string(), Token::Header));
+    }
+    if hotspot.is_none() {
+        others.push(("Hotspot", "none".to_owned(), Token::Muted));
+    }
+
+    let fits = |row: &[PlanFact]| plan_header_width(row, presentation) <= width;
+    let mut rows: Vec<Vec<PlanFact>> = vec![Vec::new()];
+    for fact in needed {
+        let last = rows.last_mut().expect("there is a row");
+        last.push(fact);
+        if last.len() > 1 && !fits(last) {
+            let fact = last.pop().expect("just added");
+            rows.push(vec![fact]);
+        }
+    }
+    for fact in others {
+        for row in &mut rows {
+            row.push(fact.clone());
+            if row.len() == 1 || fits(row) {
+                break;
+            }
+            row.pop();
+        }
+    }
+    // What made it the hotspot, where the whole of it fits as well.
+    if let Some(name) = hotspot {
+        let mut row = rows[0].clone();
+        row[0].1 = format!("{name} ({})", document.attention_basis().label());
+        if fits(&row) {
+            rows[0] = row;
+        }
+    }
+    rows
+}
+
+fn plan_header_separator(presentation: &Presentation) -> &'static str {
+    if presentation.glyphs.is_ascii() {
+        " | "
+    } else {
+        " \u{00b7} "
+    }
+}
+
+fn plan_header_width(row: &[PlanFact], presentation: &Presentation) -> usize {
+    let separators =
+        row.len().saturating_sub(1) * display_width(plan_header_separator(presentation));
+    // A space stands in front, and one between a name and its value.
+    1 + separators
+        + row
+            .iter()
+            .map(|(name, value, _)| name.len() + 1 + display_width(value))
+            .sum::<usize>()
 }
 
 fn render_plan_kpi_strip(
@@ -1062,89 +1178,64 @@ fn render_plan_kpi_strip(
     area: Rect,
     buf: &mut Buffer,
 ) {
-    if area.width == 0 || area.height == 0 {
-        return;
-    }
     let theme = &presentation.theme;
-    let unicode = !presentation.glyphs.is_ascii();
-    let sep = if unicode { " \u{00b7} " } else { " | " };
-    let planning = document
-        .planning_time_ms
-        .map_or_else(|| "n/a".to_owned(), format_ms);
-    let execution = if document.analyzed {
-        document
-            .execution_time_ms
-            .map_or_else(|| "n/a".to_owned(), format_ms)
-    } else {
-        "estimate".to_owned()
-    };
-    let hotspot = if document.has_attention() {
-        document
-            .root
-            .at_path(&document.attention_path)
-            .map_or_else(|| "n/a".to_owned(), |node| safe_plan_text(&node.node_type))
-    } else {
-        "none".to_owned()
-    };
-    let hotspot_token = if document.has_attention() {
-        Token::Warning
-    } else {
-        Token::Muted
-    };
-    let segments = vec![
-        (" Nodes ".to_owned(), theme.on_stripe(Token::Muted)),
-        (
-            format!("{}", document.node_count),
-            theme.on_stripe(Token::Header).add_modifier(Modifier::BOLD),
-        ),
-        (sep.to_owned(), theme.on_stripe(Token::Border)),
-        ("Planning ".to_owned(), theme.on_stripe(Token::Muted)),
-        (planning, theme.on_stripe(Token::Info)),
-        (sep.to_owned(), theme.on_stripe(Token::Border)),
-        ("Execution ".to_owned(), theme.on_stripe(Token::Muted)),
-        (execution, theme.on_stripe(Token::Info)),
-        (sep.to_owned(), theme.on_stripe(Token::Border)),
-        (
-            "Hotspot ".to_owned(),
-            theme.on_stripe(hotspot_token).add_modifier(Modifier::BOLD),
-        ),
-        (hotspot, theme.on_stripe(hotspot_token)),
-    ];
-    let line = bounded_row(
-        segments,
-        usize::from(area.width),
-        unicode,
-        Some(theme.stripe()),
-    );
-    Paragraph::new(line).style(theme.stripe()).render(area, buf);
+    let width = usize::from(area.width);
+    let lines: Vec<Line<'_>> = plan_header_rows(document, presentation, width)
+        .into_iter()
+        .map(|row| {
+            let mut segments = vec![(" ".to_owned(), theme.stripe())];
+            for (index, (name, value, token)) in row.into_iter().enumerate() {
+                if index > 0 {
+                    segments.push((
+                        plan_header_separator(presentation).to_owned(),
+                        theme.on_stripe(Token::Border),
+                    ));
+                }
+                let (name_style, value_style) = match token {
+                    Token::Warning => (
+                        theme.on_stripe(token).add_modifier(Modifier::BOLD),
+                        theme.on_stripe(token),
+                    ),
+                    Token::Header => (
+                        theme.on_stripe(Token::Muted),
+                        theme.on_stripe(token).add_modifier(Modifier::BOLD),
+                    ),
+                    _ => (theme.on_stripe(Token::Muted), theme.on_stripe(token)),
+                };
+                segments.push((format!("{name} "), name_style));
+                segments.push((value, value_style));
+            }
+            bounded_row(
+                segments,
+                width,
+                !presentation.glyphs.is_ascii(),
+                Some(theme.stripe()),
+            )
+        })
+        .collect();
+    Paragraph::new(lines)
+        .style(theme.stripe())
+        .render(area, buf);
 }
 
 fn render_plan_summary(
-    summary: &str,
+    summary: &[String],
     document: &crate::query::PlanDocument,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
 ) {
-    let truncated = truncate_to_width(
-        summary,
-        area.width as usize,
-        !presentation.glyphs.is_ascii(),
-    );
     let mut first_line_spans = Vec::new();
-    let mut parts = truncated.split("; ");
-    if let Some(first) = parts.next() {
-        first_line_spans.push(Span::styled(
-            first.to_owned(),
-            presentation.theme.style(Token::Header),
-        ));
-        for segment in parts {
+    for (index, part) in summary.iter().enumerate() {
+        let token = if index == 0 {
+            Token::Header
+        } else {
+            Token::Info
+        };
+        if index > 0 {
             first_line_spans.push(Span::styled("; ", presentation.theme.style(Token::Border)));
-            first_line_spans.push(Span::styled(
-                segment.to_owned(),
-                presentation.theme.style(Token::Info),
-            ));
         }
+        first_line_spans.push(Span::styled(part.clone(), presentation.theme.style(token)));
     }
     let mut lines = vec![Line::from(first_line_spans)];
     let attention = document.has_attention().then(|| {
@@ -1153,18 +1244,24 @@ fn render_plan_summary(
             |node| safe_plan_text(&node.node_type),
         )
     });
+    let room = usize::from(area.width).saturating_sub("Attention: ".len());
     let attention_detail = attention.map_or_else(
         || "unavailable".to_owned(),
-        |node| format!("{} ({})", node, document.attention_basis().label()),
+        |node| {
+            let whole = format!("{node} ({})", document.attention_basis().label());
+            if display_width(&whole) <= room {
+                whole
+            } else {
+                truncate_to_width(&node, room, !presentation.glyphs.is_ascii())
+            }
+        },
     );
     let warning_style = presentation.theme.style(Token::Warning);
     lines.push(Line::from(vec![
         Span::styled("Attention: ", warning_style.add_modifier(Modifier::BOLD)),
         Span::styled(attention_detail, warning_style),
     ]));
-    Paragraph::new(lines)
-        .wrap(Wrap { trim: true })
-        .render(area, buf);
+    Paragraph::new(lines).render(area, buf);
 }
 
 #[cfg(test)]
@@ -1304,7 +1401,7 @@ fn render_plan_detail(
         .render(area, buf);
 }
 
-fn plan_summary(document: &crate::query::PlanDocument) -> String {
+fn plan_summary(document: &crate::query::PlanDocument, width: usize) -> Vec<String> {
     let mode = if document.analyzed {
         "EXPLAIN ANALYZE"
     } else {
@@ -1320,15 +1417,27 @@ fn plan_summary(document: &crate::query::PlanDocument) -> String {
     } else {
         "not measured".to_owned()
     };
-    let bounded = if document.truncated {
-        "; view truncated at client bound"
-    } else {
-        ""
-    };
-    format!(
-        "{mode}; {} node(s); planning {planning}; execution {execution}{bounded}",
-        document.node_count
-    )
+    let mut parts = vec![
+        mode.to_owned(),
+        format!("{} node(s)", document.node_count),
+        format!("planning {planning}"),
+        format!("execution {execution}"),
+    ];
+    if document.truncated {
+        parts.push("view truncated at client bound".to_owned());
+    }
+    // A number is shown whole or not at all, and a cut plan always says so.
+    for leaves in ["planning", "execution", "EXPLAIN"] {
+        if display_width(&parts.join("; ")) <= width {
+            break;
+        }
+        parts.retain(|part| !part.starts_with(leaves));
+    }
+    // The hotspot stands in the next row, so this one never takes a second.
+    if document.truncated && display_width(&parts.join("; ")) > width {
+        parts = vec![format!("{} node(s), truncated", document.node_count)];
+    }
+    parts
 }
 
 /// One plan tree row as styled segments.

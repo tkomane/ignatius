@@ -204,7 +204,7 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     let answers = result_answers(model);
     let effects = reduce(model, message);
     model.quit_question = match model.quit_question {
-        QuitQuestion::Asked if model.unfinished_work().is_none() => QuitQuestion::Outrun,
+        QuitQuestion::Asked if model.quit_stakes().is_none() => QuitQuestion::Outrun,
         QuitQuestion::Answering | QuitQuestion::Outrun if answers_quit => QuitQuestion::Unasked,
         unchanged => unchanged,
     };
@@ -237,10 +237,11 @@ const fn answers_quit_question(message: &Message) -> bool {
     )
 }
 
-/// Asks before the first quit while the user's own work still runs, and says
-/// whether it asked. The next quit always leaves, whatever the server does.
+/// Asks before the first quit while the user's own work still runs or a draft
+/// would be lost, and says whether it asked. The next quit always leaves,
+/// whatever the server does.
 fn asked_before_quitting(model: &mut Model) -> bool {
-    let asks = model.quit_question == QuitQuestion::Unasked && model.unfinished_work().is_some();
+    let asks = model.quit_question == QuitQuestion::Unasked && model.quit_stakes().is_some();
     if asks {
         model.quit_question = QuitQuestion::Asked;
     }
@@ -692,11 +693,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             // The statement is recorded once it has an outcome, so what the
             // history holds is what really ran rather than what was submitted.
             match completed_sql {
-                Some(sql) if model.records_history() => vec![Effect::RecordHistory {
-                    sql,
-                    outcome,
-                    elapsed,
-                }],
+                Some(sql) if model.records_history() => {
+                    model.history_pending.push_back(sql.clone());
+                    vec![Effect::RecordHistory {
+                        sql,
+                        outcome,
+                        elapsed,
+                    }]
+                }
                 _ => Vec::new(),
             }
         }
@@ -1157,6 +1161,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::HistoryRecorded { entry, recorded } => {
+            // They are answered in the order in which they were sent.
+            model.history_pending.pop_front();
             // Only what actually reached the file appears here. A statement the
             // history refused must not be offered back as though it were kept.
             model.history_note = recorded.note();

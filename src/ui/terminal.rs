@@ -730,5 +730,22 @@ impl Osc11LateReplyFilter {
     }
 }
 
+/// Whether the terminal on standard input has hung up.
+///
+/// macOS still calls such a device a terminal, and reading from it gives nothing at
+/// once, for ever. Only the hangup that a poll reports tells it from a quiet one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn is_gone() -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let stdin = io::stdin();
+    if !stdin.is_terminal() {
+        return false;
+    }
+    // macOS reports the hangup only to a poll that asks for input.
+    let mut terminal = [PollFd::new(&stdin, PollFlags::IN)];
+    poll(&mut terminal, Some(&Timespec::default())).is_ok()
+        && terminal[0].revents().contains(PollFlags::HUP)
+}
+
 #[cfg(test)]
 mod tests;
