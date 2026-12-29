@@ -403,13 +403,13 @@ pub(crate) fn render_setup(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     if layout_mode(area) == LayoutMode::TooSmall {
-        return;
+        return None;
     }
     let geom = compute_geometry(setup, area, presentation);
     if geom.box_area.width < 12 || geom.box_area.height < 6 {
-        return;
+        return None;
     }
     let keys = SetupKeys::new(keymap);
 
@@ -477,6 +477,7 @@ pub(crate) fn render_setup(
         }
         render_footer_rail(setup, &keys, presentation, &geom, buf);
     }
+    Some(geom.box_area)
 }
 
 fn render_rule(area: Rect, presentation: &Presentation, buf: &mut Buffer) {

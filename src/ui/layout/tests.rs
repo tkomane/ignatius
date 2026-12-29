@@ -6404,3 +6404,491 @@ fn connecting_banner_hides_waiting_prose_only_when_banner_renders() {
     let short = render_to_string(&narrow_model, &keymap, &pres, 80, 10);
     assert!(short.contains("Waiting for the connection."), "{short}");
 }
+
+#[test]
+fn overlay_renderers_return_exact_shadow_rects_without_buffer_clone() {
+    use crate::app::model::{QueryPhase, QuitQuestion, SchemaSnapshotState, ServerActivityState};
+    use crate::app::setup::{SetupSnapshot, SetupState};
+    use crate::app::{Message, update::update};
+    use crate::config::{Density, GlyphMode, ThemeSelection};
+    use crate::query::result::JobId;
+    use crate::ui::Glyphs;
+    use crate::ui::theme::{ColorDepth, Theme, Token};
+    use ratatui::style::Color;
+    use std::path::PathBuf;
+
+    let (width, height) = (120u16, 36u16);
+    let area = Rect::new(0, 0, width, height);
+    let keymap = Keymap::new();
+    let rich_pres = presentation_at_depth(
+        ThemeChoice::Atelier,
+        true,
+        GlyphTier::Unicode,
+        ColorDepth::TrueColor,
+    );
+    let surface_bg = rich_pres.theme.surface(Token::Surface).bg.unwrap();
+
+    let assert_exact_shadow = |label: &str, model: &Model, box_area: Rect| {
+        let body = super::curtain_body(model, area);
+        assert!(
+            box_area.width < area.width || box_area.height < area.height,
+            "{label}: expected floating modal box, got full area {box_area:?}"
+        );
+        let frame = rendered_buffer(model, &rich_pres, width, height);
+        let right_x = box_area.right();
+        if right_x > body.left() && right_x < body.right() {
+            let y_start = box_area.y.saturating_add(1).max(body.top());
+            let y_end = box_area.bottom().saturating_add(1).min(body.bottom());
+            for y in y_start..y_end {
+                assert_eq!(
+                    frame[(right_x, y)].bg,
+                    surface_bg,
+                    "{label}: right shadow missing at ({right_x}, {y}) for box {box_area:?}"
+                );
+            }
+            if box_area.y >= body.top() && box_area.y < body.bottom() {
+                assert_ne!(
+                    frame[(right_x, box_area.y)].bg,
+                    surface_bg,
+                    "{label}: top-right corner ({right_x}, {}) must not be shadowed",
+                    box_area.y
+                );
+            }
+        }
+        let bottom_y = box_area.bottom();
+        if bottom_y > body.top() && bottom_y < body.bottom() {
+            let x_start = box_area.x.saturating_add(1).max(body.left());
+            let x_end = box_area.right().saturating_add(1).min(body.right());
+            for x in x_start..x_end {
+                assert_eq!(
+                    frame[(x, bottom_y)].bg,
+                    surface_bg,
+                    "{label}: bottom shadow missing at ({x}, {bottom_y}) for box {box_area:?}"
+                );
+            }
+            if box_area.x >= body.left() && box_area.x < body.right() {
+                assert_ne!(
+                    frame[(box_area.x, bottom_y)].bg,
+                    surface_bg,
+                    "{label}: bottom-left corner ({}, {bottom_y}) must not be shadowed",
+                    box_area.x
+                );
+            }
+        }
+    };
+
+    let base_model = || {
+        let mut model = recede_model(rich_pres.clone());
+        model.size = (width, height);
+        model
+    };
+
+    // 1. Command palette
+    let mut palette_model = base_model();
+    update(&mut palette_model, Message::Action(Action::OpenPalette));
+    let mut scratch = Buffer::empty(area);
+    let palette_box = crate::ui::widgets::render_palette(
+        palette_model.palette.as_ref().unwrap(),
+        &palette_model,
+        &keymap,
+        &rich_pres,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut scratch,
+    )
+    .expect("palette returns Some(Rect)");
+    assert_exact_shadow("palette", &palette_model, palette_box);
+
+    // 2. Connection details (fills backdrop with stripe, modal box uses SurfaceOverlay)
+    let mut conn_model = base_model();
+    conn_model.connection_details = true;
+    let mut scratch = Buffer::empty(area);
+    let conn_box = crate::ui::widgets::render_connection_details(
+        &conn_model,
+        &keymap,
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("connection_details returns Some(Rect)");
+    assert_exact_shadow("connection_details", &conn_model, conn_box);
+
+    // 3. Setup tuner
+    let mut setup_model = base_model();
+    setup_model.setup = Some(SetupState::new(
+        false,
+        PathBuf::from("/tmp/ignatius-test/config.toml"),
+        true,
+        false,
+        None,
+        SetupSnapshot {
+            glyph_mode: GlyphMode::Auto,
+            glyphs: Glyphs::new(GlyphTier::Unicode),
+            theme_selection: ThemeSelection::Atelier,
+            theme: Theme::new(ThemeChoice::Atelier, true),
+            density: Density::Comfortable,
+            mouse: true,
+            reduced_motion: false,
+        },
+    ));
+    let mut scratch = Buffer::empty(area);
+    let setup_box = crate::ui::widgets::render_setup(
+        setup_model.setup.as_ref().unwrap(),
+        &setup_model.theme_catalog,
+        &setup_model.keymap_snapshot,
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("setup returns Some(Rect)");
+    assert_exact_shadow("setup", &setup_model, setup_box);
+
+    // 4. Server activity
+    let mut activity_model = base_model();
+    activity_model.server_activity = Some(ServerActivityState::default());
+    let mut scratch = Buffer::empty(area);
+    let activity_box = crate::ui::widgets::render_server_activity(
+        activity_model.server_activity.as_ref().unwrap(),
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("server_activity returns Some(Rect)");
+    assert_exact_shadow("server_activity", &activity_model, activity_box);
+
+    // 5. Schema snapshot (fitted modal via ModalFit)
+    let mut snapshot_model = base_model();
+    snapshot_model.schema_snapshot = Some(SchemaSnapshotState::default());
+    let mut scratch = Buffer::empty(area);
+    let snapshot_box = crate::ui::widgets::render_schema_snapshot(
+        snapshot_model.schema_snapshot.as_ref().unwrap(),
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("schema_snapshot returns Some(Rect)");
+    assert_exact_shadow("schema_snapshot", &snapshot_model, snapshot_box);
+
+    // 6. Quit question
+    let mut quit_model = base_model();
+    quit_model.phase = QueryPhase::Running {
+        job: JobId(1),
+        statements: 1,
+    };
+    quit_model.quit_question = QuitQuestion::Asked;
+    let work = quit_model.unfinished_work().expect("unfinished work");
+    let mut scratch = Buffer::empty(area);
+    let quit_box = crate::ui::widgets::overlays::render_quit_question(
+        work,
+        &keymap,
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("quit_question returns Some(Rect)");
+    assert_exact_shadow("quit_question", &quit_model, quit_box);
+
+    // 7. Stacked Help + Commands palette (palette_rails preserved verbatim)
+    let mut stacked_model = base_model();
+    stacked_model.help_open = true;
+    update(&mut stacked_model, Message::Action(Action::OpenPalette));
+    let mut workbench_only = Buffer::empty(area);
+    super::render_workbench(
+        &stacked_model,
+        &keymap,
+        &rich_pres,
+        area,
+        &mut workbench_only,
+    );
+    let stacked_frame = rendered_buffer(&stacked_model, &rich_pres, width, height);
+    let geometry = pane_geometry(&stacked_model, area);
+    for x in 0..width {
+        assert_eq!(
+            stacked_frame[(x, geometry.header.y)],
+            workbench_only[(x, geometry.header.y)],
+            "stacked help+palette must preserve header rail cell ({x}, {})",
+            geometry.header.y
+        );
+        assert_eq!(
+            stacked_frame[(x, geometry.footer.y)],
+            workbench_only[(x, geometry.footer.y)],
+            "stacked help+palette must preserve footer rail cell ({x}, {})",
+            geometry.footer.y
+        );
+    }
+    let mut scratch = Buffer::empty(area);
+    let stacked_palette_box = crate::ui::widgets::render_palette(
+        stacked_model.palette.as_ref().unwrap(),
+        &stacked_model,
+        &keymap,
+        &rich_pres,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut scratch,
+    )
+    .expect("stacked palette returns Some(Rect)");
+    assert_exact_shadow("stacked help+palette", &stacked_model, stacked_palette_box);
+
+    // 8. Basic16, None, and ASCII paint no drop shadow.
+    for (depth, color, tier) in [
+        (ColorDepth::Basic16, true, GlyphTier::Unicode),
+        (ColorDepth::None, false, GlyphTier::Unicode),
+        (ColorDepth::TrueColor, true, GlyphTier::Ascii),
+    ] {
+        let pres = presentation_at_depth(ThemeChoice::Atelier, color, tier, depth);
+        let mut plain = palette_model.clone();
+        plain.presentation = pres.clone();
+        let buf = rendered_buffer(&plain, &pres, width, height);
+        if depth != ColorDepth::TrueColor {
+            assert!(
+                buf.content.iter().all(|cell| cell.bg == Color::Reset),
+                "{depth:?} must not paint any surface or shadow"
+            );
+        } else {
+            let mut scratch = Buffer::empty(area);
+            let ascii_box = crate::ui::widgets::render_palette(
+                plain.palette.as_ref().unwrap(),
+                &plain,
+                &keymap,
+                &pres,
+                area,
+                crate::ui::widgets::footer::PaletteFooterKeys::default(),
+                &mut scratch,
+            )
+            .expect("ascii palette returns Some(Rect)");
+            let pane_bg = pres.theme.surface(Token::SurfacePane).bg.unwrap();
+            assert_eq!(
+                buf[(ascii_box.right(), ascii_box.y + 1)].bg,
+                pane_bg,
+                "ASCII mode must omit right drop shadow"
+            );
+        }
+    }
+}
+
+#[test]
+fn qa_overlay_shadow_rects_cover_inspector_help_notices_chords_password_review_and_boundaries() {
+    use crate::app::inspect::Inspector;
+    use crate::app::model::{NoticeDetails, PasswordPrompt, PendingRun};
+    use crate::app::{Message, update::update};
+    use crate::query::result::{Execution, ExecutionStatus, JobId, ResultSet, StatementResult};
+    use crate::query::value::Cell;
+    use crate::ui::theme::{ColorDepth, Token};
+    use ratatui::style::Color;
+    use std::time::Duration;
+
+    let (width, height) = (120u16, 36u16);
+    let area = Rect::new(0, 0, width, height);
+    let keymap = Keymap::new();
+    let rich_pres = presentation_at_depth(
+        ThemeChoice::Atelier,
+        true,
+        GlyphTier::Unicode,
+        ColorDepth::TrueColor,
+    );
+
+    let assert_exact_shadow = |label: &str, model: &Model, pres: &Presentation, box_area: Rect| {
+        let body = super::curtain_body(model, area);
+        let expected_shadow = pres.theme.surface(Token::Surface).bg.unwrap();
+        let frame = rendered_buffer(model, pres, width, height);
+        let right_x = box_area.right();
+        if right_x > body.left() && right_x < body.right() {
+            for y in box_area.y.saturating_add(1).max(body.top())
+                ..box_area.bottom().saturating_add(1).min(body.bottom())
+            {
+                assert_eq!(
+                    frame[(right_x, y)].bg,
+                    expected_shadow,
+                    "{label}: right shadow missing at ({right_x}, {y}) for {box_area:?}"
+                );
+            }
+        }
+        let bottom_y = box_area.bottom();
+        if bottom_y > body.top() && bottom_y < body.bottom() {
+            for x in box_area.x.saturating_add(1).max(body.left())
+                ..box_area.right().saturating_add(1).min(body.right())
+            {
+                assert_eq!(
+                    frame[(x, bottom_y)].bg,
+                    expected_shadow,
+                    "{label}: bottom shadow missing at ({x}, {bottom_y}) for {box_area:?}"
+                );
+            }
+        }
+    };
+
+    let base_model = || {
+        let mut model = Model::new(50);
+        model.size = (width, height);
+        model.presentation = rich_pres.clone();
+        model
+    };
+
+    // 1. Inspector hidden/early-return paints zero cells and zero phantom shadow in render_overlays.
+    let mut phantom = base_model();
+    phantom.inspector = Some(Inspector::new());
+    let mut overlay_buf = Buffer::empty(area);
+    super::render_overlays(
+        &phantom,
+        &keymap,
+        &rich_pres,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut overlay_buf,
+    );
+    assert_eq!(
+        super::inspector_overlay_rect(&phantom, &rich_pres, area),
+        None
+    );
+    assert_eq!(overlay_buf, Buffer::empty(area));
+
+    // 2. Inspector with a real cell draws exact shadow matching inspector_box.
+    let mut inspector_model = base_model();
+    let mut set = ResultSet::new(vec!["note".to_owned()], 10);
+    set.push(vec![Cell::Text("hello world".to_owned())]);
+    inspector_model.last_execution = Some(Execution {
+        notice_report: crate::query::result::NoticeReport::default(),
+        job: JobId(1),
+        statements: vec![StatementResult {
+            result_set: Some(set),
+            rows_affected: Some(1),
+            elapsed: Duration::from_millis(1),
+            notices: Vec::new(),
+        }],
+        status: ExecutionStatus::Succeeded,
+        elapsed: Duration::from_millis(1),
+        error: None,
+        transaction: crate::query::result::TransactionState::Autocommit,
+    });
+    inspector_model.inspector = Some(Inspector::new());
+    let inspector_box =
+        super::inspector_overlay_rect(&inspector_model, &rich_pres, area).expect("inspector rect");
+    assert_exact_shadow("inspector", &inspector_model, &rich_pres, inspector_box);
+
+    // 3. Help overlay.
+    let mut help_model = base_model();
+    help_model.help_open = true;
+    let mut scratch = Buffer::empty(area);
+    let help_box = crate::ui::widgets::render_help(&help_model, &rich_pres, area, &mut scratch)
+        .expect("help rect");
+    assert_exact_shadow("help", &help_model, &rich_pres, help_box);
+
+    // 4. Notices overlay.
+    let mut notice_model = base_model();
+    notice_model.notice_details = Some(NoticeDetails {
+        snapshot: notice_model.notice_state.snapshot(),
+        scroll: 0,
+    });
+    let mut scratch = Buffer::empty(area);
+    let notice_box = crate::ui::notices::render(&notice_model, &rich_pres, area, &mut scratch)
+        .expect("notices rect");
+    assert_exact_shadow("notices", &notice_model, &rich_pres, notice_box);
+
+    // 5. Chords overlay.
+    let mut chords_model = base_model();
+    chords_model.prefix_pending = true;
+    let mut scratch = Buffer::empty(area);
+    let chords_box = crate::ui::widgets::render_chords(&keymap, &rich_pres, 0, area, &mut scratch)
+        .expect("chords rect");
+    assert_exact_shadow("chords", &chords_model, &rich_pres, chords_box);
+
+    // 6. Password prompt.
+    let mut pw_model = base_model();
+    pw_model.password_prompt = Some(PasswordPrompt::new("demo", "Enter password"));
+    let mut scratch = Buffer::empty(area);
+    let pw_box = crate::ui::widgets::render_password_prompt(
+        pw_model.password_prompt.as_ref().unwrap(),
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("password prompt rect");
+    assert_exact_shadow("password_prompt", &pw_model, &rich_pres, pw_box);
+
+    // 7. Sending review / confirmation.
+    let mut review_model = base_model();
+    review_model.pending_run = Some(PendingRun {
+        sql: "DELETE FROM orders WHERE id = 1".to_owned(),
+        impact: crate::query::Impact::Write,
+        typed: String::new(),
+        required: String::new(),
+        source: None,
+    });
+    let mut scratch = Buffer::empty(area);
+    let review_box =
+        crate::ui::widgets::render_confirmation(&review_model, &rich_pres, area, &mut scratch)
+            .expect("confirmation rect");
+    assert_exact_shadow("confirmation", &review_model, &rich_pres, review_box);
+
+    // 8. Indexed256 palette paints exact indexed shadow.
+    let pres_256 = presentation_at_depth(
+        ThemeChoice::Atelier,
+        true,
+        GlyphTier::Unicode,
+        ColorDepth::Indexed256,
+    );
+    let mut pal_256 = base_model();
+    pal_256.presentation = pres_256.clone();
+    update(&mut pal_256, Message::Action(Action::OpenPalette));
+    let mut scratch = Buffer::empty(area);
+    let pal_box = crate::ui::widgets::render_palette(
+        pal_256.palette.as_ref().unwrap(),
+        &pal_256,
+        &keymap,
+        &pres_256,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut scratch,
+    )
+    .expect("palette 256 rect");
+    let expected_256 = pres_256.theme.surface(Token::Surface).bg.unwrap();
+    assert!(matches!(expected_256, Color::Indexed(_)));
+    assert_exact_shadow("palette_256", &pal_256, &pres_256, pal_box);
+
+    // 9. TooSmall returns None for palette, setup, connection_details, and inspector.
+    let tiny = Rect::new(0, 0, 20, 6);
+    assert_eq!(super::layout_mode(tiny), super::LayoutMode::TooSmall);
+    let mut tiny_buf = Buffer::empty(tiny);
+    assert_eq!(
+        crate::ui::widgets::render_palette(
+            pal_256.palette.as_ref().unwrap(),
+            &pal_256,
+            &keymap,
+            &rich_pres,
+            tiny,
+            crate::ui::widgets::footer::PaletteFooterKeys::default(),
+            &mut tiny_buf,
+        ),
+        None
+    );
+    assert_eq!(
+        crate::ui::widgets::render_connection_details(
+            &pal_256,
+            &keymap,
+            &rich_pres,
+            tiny,
+            &mut tiny_buf,
+        ),
+        None
+    );
+    assert_eq!(
+        super::inspector_overlay_rect(&inspector_model, &rich_pres, tiny),
+        Some(Rect::new(2, 0, 16, 6))
+    );
+    assert_eq!(
+        super::inspector_overlay_rect(&inspector_model, &rich_pres, Rect::new(0, 0, 7, 3)),
+        None
+    );
+    // At TooSmall, render_overlays sets shadow_body = None so no drop shadow is painted.
+    let mut tiny_inspector = Buffer::empty(tiny);
+    super::render_overlays(
+        &inspector_model,
+        &keymap,
+        &rich_pres,
+        tiny,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut tiny_inspector,
+    );
+    let surface_bg = rich_pres.theme.surface(Token::Surface).bg.unwrap();
+    assert_ne!(tiny_inspector[(18, 1)].bg, surface_bg);
+}

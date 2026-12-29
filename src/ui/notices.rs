@@ -217,10 +217,13 @@ pub(crate) fn style_notice_row(row: &str, theme: &crate::ui::theme::Theme) -> Li
     }
 }
 
-pub(crate) fn render(model: &Model, presentation: &Presentation, area: Rect, buf: &mut Buffer) {
-    let Some(view) = build(model, presentation, area) else {
-        return;
-    };
+pub(crate) fn render(
+    model: &Model,
+    presentation: &Presentation,
+    area: Rect,
+    buf: &mut Buffer,
+) -> Option<Rect> {
+    let view = build(model, presentation, area)?;
     Clear.render(view.outer, buf);
     crate::ui::widgets::overlay_block(" Server notice retention ".into(), presentation)
         .render(view.outer, buf);
@@ -246,6 +249,7 @@ pub(crate) fn render(model: &Model, presentation: &Presentation, area: Rect, buf
     )
     .style(presentation.theme.style(Token::Info))
     .render(view.rail_area, buf);
+    Some(view.outer)
 }
 
 pub(crate) fn badge(model: &Model, available: usize) -> Option<String> {
