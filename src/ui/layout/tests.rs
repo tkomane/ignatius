@@ -6404,3 +6404,264 @@ fn connecting_banner_hides_waiting_prose_only_when_banner_renders() {
     let short = render_to_string(&narrow_model, &keymap, &pres, 80, 10);
     assert!(short.contains("Waiting for the connection."), "{short}");
 }
+
+#[test]
+fn overlay_renderers_return_exact_shadow_rects_without_buffer_clone() {
+    use crate::app::model::{QueryPhase, QuitQuestion, SchemaSnapshotState, ServerActivityState};
+    use crate::app::setup::{SetupSnapshot, SetupState};
+    use crate::app::{Message, update::update};
+    use crate::config::{Density, GlyphMode, ThemeSelection};
+    use crate::query::result::JobId;
+    use crate::ui::Glyphs;
+    use crate::ui::theme::{ColorDepth, Theme, Token};
+    use ratatui::style::Color;
+    use std::path::PathBuf;
+
+    let (width, height) = (120u16, 36u16);
+    let area = Rect::new(0, 0, width, height);
+    let keymap = Keymap::new();
+    let rich_pres = presentation_at_depth(
+        ThemeChoice::Atelier,
+        true,
+        GlyphTier::Unicode,
+        ColorDepth::TrueColor,
+    );
+    let surface_bg = rich_pres.theme.surface(Token::Surface).bg.unwrap();
+
+    let assert_exact_shadow = |label: &str, model: &Model, box_area: Rect| {
+        let body = super::curtain_body(model, area);
+        assert!(
+            box_area.width < area.width || box_area.height < area.height,
+            "{label}: expected floating modal box, got full area {box_area:?}"
+        );
+        let frame = rendered_buffer(model, &rich_pres, width, height);
+        let right_x = box_area.right();
+        if right_x > body.left() && right_x < body.right() {
+            let y_start = box_area.y.saturating_add(1).max(body.top());
+            let y_end = box_area.bottom().saturating_add(1).min(body.bottom());
+            for y in y_start..y_end {
+                assert_eq!(
+                    frame[(right_x, y)].bg,
+                    surface_bg,
+                    "{label}: right shadow missing at ({right_x}, {y}) for box {box_area:?}"
+                );
+            }
+            if box_area.y >= body.top() && box_area.y < body.bottom() {
+                assert_ne!(
+                    frame[(right_x, box_area.y)].bg,
+                    surface_bg,
+                    "{label}: top-right corner ({right_x}, {}) must not be shadowed",
+                    box_area.y
+                );
+            }
+        }
+        let bottom_y = box_area.bottom();
+        if bottom_y > body.top() && bottom_y < body.bottom() {
+            let x_start = box_area.x.saturating_add(1).max(body.left());
+            let x_end = box_area.right().saturating_add(1).min(body.right());
+            for x in x_start..x_end {
+                assert_eq!(
+                    frame[(x, bottom_y)].bg,
+                    surface_bg,
+                    "{label}: bottom shadow missing at ({x}, {bottom_y}) for box {box_area:?}"
+                );
+            }
+            if box_area.x >= body.left() && box_area.x < body.right() {
+                assert_ne!(
+                    frame[(box_area.x, bottom_y)].bg,
+                    surface_bg,
+                    "{label}: bottom-left corner ({}, {bottom_y}) must not be shadowed",
+                    box_area.x
+                );
+            }
+        }
+    };
+
+    let base_model = || {
+        let mut model = recede_model(rich_pres.clone());
+        model.size = (width, height);
+        model
+    };
+
+    // 1. Command palette
+    let mut palette_model = base_model();
+    update(&mut palette_model, Message::Action(Action::OpenPalette));
+    let mut scratch = Buffer::empty(area);
+    let palette_box = crate::ui::widgets::render_palette(
+        palette_model.palette.as_ref().unwrap(),
+        &palette_model,
+        &keymap,
+        &rich_pres,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut scratch,
+    )
+    .expect("palette returns Some(Rect)");
+    assert_exact_shadow("palette", &palette_model, palette_box);
+
+    // 2. Connection details (fills backdrop with stripe, modal box uses SurfaceOverlay)
+    let mut conn_model = base_model();
+    conn_model.connection_details = true;
+    let mut scratch = Buffer::empty(area);
+    let conn_box = crate::ui::widgets::render_connection_details(
+        &conn_model,
+        &keymap,
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("connection_details returns Some(Rect)");
+    assert_exact_shadow("connection_details", &conn_model, conn_box);
+
+    // 3. Setup tuner
+    let mut setup_model = base_model();
+    setup_model.setup = Some(SetupState::new(
+        false,
+        PathBuf::from("/tmp/ignatius-test/config.toml"),
+        true,
+        false,
+        None,
+        SetupSnapshot {
+            glyph_mode: GlyphMode::Auto,
+            glyphs: Glyphs::new(GlyphTier::Unicode),
+            theme_selection: ThemeSelection::Atelier,
+            theme: Theme::new(ThemeChoice::Atelier, true),
+            density: Density::Comfortable,
+            mouse: true,
+            reduced_motion: false,
+        },
+    ));
+    let mut scratch = Buffer::empty(area);
+    let setup_box = crate::ui::widgets::render_setup(
+        setup_model.setup.as_ref().unwrap(),
+        &setup_model.theme_catalog,
+        &setup_model.keymap_snapshot,
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("setup returns Some(Rect)");
+    assert_exact_shadow("setup", &setup_model, setup_box);
+
+    // 4. Server activity
+    let mut activity_model = base_model();
+    activity_model.server_activity = Some(ServerActivityState::default());
+    let mut scratch = Buffer::empty(area);
+    let activity_box = crate::ui::widgets::render_server_activity(
+        activity_model.server_activity.as_ref().unwrap(),
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("server_activity returns Some(Rect)");
+    assert_exact_shadow("server_activity", &activity_model, activity_box);
+
+    // 5. Schema snapshot (fitted modal via ModalFit)
+    let mut snapshot_model = base_model();
+    snapshot_model.schema_snapshot = Some(SchemaSnapshotState::default());
+    let mut scratch = Buffer::empty(area);
+    let snapshot_box = crate::ui::widgets::render_schema_snapshot(
+        snapshot_model.schema_snapshot.as_ref().unwrap(),
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("schema_snapshot returns Some(Rect)");
+    assert_exact_shadow("schema_snapshot", &snapshot_model, snapshot_box);
+
+    // 6. Quit question
+    let mut quit_model = base_model();
+    quit_model.phase = QueryPhase::Running {
+        job: JobId(1),
+        statements: 1,
+    };
+    quit_model.quit_question = QuitQuestion::Asked;
+    let work = quit_model.unfinished_work().expect("unfinished work");
+    let mut scratch = Buffer::empty(area);
+    let quit_box = crate::ui::widgets::overlays::render_quit_question(
+        work,
+        &keymap,
+        &rich_pres,
+        area,
+        &mut scratch,
+    )
+    .expect("quit_question returns Some(Rect)");
+    assert_exact_shadow("quit_question", &quit_model, quit_box);
+
+    // 7. Stacked Help + Commands palette (palette_rails preserved verbatim)
+    let mut stacked_model = base_model();
+    stacked_model.help_open = true;
+    update(&mut stacked_model, Message::Action(Action::OpenPalette));
+    let mut workbench_only = Buffer::empty(area);
+    super::render_workbench(
+        &stacked_model,
+        &keymap,
+        &rich_pres,
+        area,
+        &mut workbench_only,
+    );
+    let stacked_frame = rendered_buffer(&stacked_model, &rich_pres, width, height);
+    let geometry = pane_geometry(&stacked_model, area);
+    for x in 0..width {
+        assert_eq!(
+            stacked_frame[(x, geometry.header.y)],
+            workbench_only[(x, geometry.header.y)],
+            "stacked help+palette must preserve header rail cell ({x}, {})",
+            geometry.header.y
+        );
+        assert_eq!(
+            stacked_frame[(x, geometry.footer.y)],
+            workbench_only[(x, geometry.footer.y)],
+            "stacked help+palette must preserve footer rail cell ({x}, {})",
+            geometry.footer.y
+        );
+    }
+    let mut scratch = Buffer::empty(area);
+    let stacked_palette_box = crate::ui::widgets::render_palette(
+        stacked_model.palette.as_ref().unwrap(),
+        &stacked_model,
+        &keymap,
+        &rich_pres,
+        area,
+        crate::ui::widgets::footer::PaletteFooterKeys::default(),
+        &mut scratch,
+    )
+    .expect("stacked palette returns Some(Rect)");
+    assert_exact_shadow("stacked help+palette", &stacked_model, stacked_palette_box);
+
+    // 8. Basic16, None, and ASCII paint no drop shadow.
+    for (depth, color, tier) in [
+        (ColorDepth::Basic16, true, GlyphTier::Unicode),
+        (ColorDepth::None, false, GlyphTier::Unicode),
+        (ColorDepth::TrueColor, true, GlyphTier::Ascii),
+    ] {
+        let pres = presentation_at_depth(ThemeChoice::Atelier, color, tier, depth);
+        let mut plain = palette_model.clone();
+        plain.presentation = pres.clone();
+        let buf = rendered_buffer(&plain, &pres, width, height);
+        if depth != ColorDepth::TrueColor {
+            assert!(
+                buf.content.iter().all(|cell| cell.bg == Color::Reset),
+                "{depth:?} must not paint any surface or shadow"
+            );
+        } else {
+            let mut scratch = Buffer::empty(area);
+            let ascii_box = crate::ui::widgets::render_palette(
+                plain.palette.as_ref().unwrap(),
+                &plain,
+                &keymap,
+                &pres,
+                area,
+                crate::ui::widgets::footer::PaletteFooterKeys::default(),
+                &mut scratch,
+            )
+            .expect("ascii palette returns Some(Rect)");
+            let pane_bg = pres.theme.surface(Token::SurfacePane).bg.unwrap();
+            assert_eq!(
+                buf[(ascii_box.right(), ascii_box.y + 1)].bg,
+                pane_bg,
+                "ASCII mode must omit right drop shadow"
+            );
+        }
+    }
+}

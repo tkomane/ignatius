@@ -1035,13 +1035,12 @@ pub(crate) fn render_palette(
     area: Rect,
     footer_keys: PaletteFooterKeys,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     if layout_mode(area) == LayoutMode::TooSmall {
-        return;
+        return None;
     }
     if palette.purpose == Purpose::RemovePsql {
-        render_psql_removal(palette, model, keymap, presentation, area, buf);
-        return;
+        return render_psql_removal(palette, model, keymap, presentation, area, buf);
     }
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
@@ -1077,7 +1076,7 @@ pub(crate) fn render_palette(
         height: palette_area.height.saturating_sub(2),
     };
     if inner.width == 0 || inner.height == 0 {
-        return;
+        return Some(palette_area);
     }
 
     let preparing_psql = palette.purpose == Purpose::PreparePsql;
@@ -1262,7 +1261,7 @@ pub(crate) fn render_palette(
         Paragraph::new(lines)
             .style(theme.surface(Token::SurfaceOverlay))
             .render(body_area, buf);
-        return;
+        return Some(palette_area);
     }
 
     let mut top_offset = 1u16;
@@ -1422,6 +1421,7 @@ pub(crate) fn render_palette(
             .wrap(Wrap { trim: false })
             .render(preview_area, buf);
     }
+    Some(palette_area)
 }
 
 fn render_prepare_actions(
@@ -1612,10 +1612,8 @@ fn render_psql_removal(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
-    let Some(layout) = psql_removal_layout(palette, presentation, area) else {
-        return;
-    };
+) -> Option<Rect> {
+    let layout = psql_removal_layout(palette, presentation, area)?;
     let theme = &presentation.theme;
     ratatui::widgets::Clear.render(layout.frame, buf);
     render_palette_frame(
@@ -1665,6 +1663,7 @@ fn render_psql_removal(
     Paragraph::new(keep)
         .style(theme.style(Token::Muted))
         .render(Rect::new(action.x, action.bottom(), action.width, 1), buf);
+    Some(layout.frame)
 }
 
 fn pad_line_to_width(mut spans: Vec<Span<'static>>, width: usize, fill: Style) -> Line<'static> {
@@ -1958,7 +1957,7 @@ pub(crate) fn render_connection_details(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     // A terminal has no alpha compositing. Clearing and filling the backdrop
     // gives the modal the same focus separation as a scrim without leaving
@@ -1979,7 +1978,7 @@ pub(crate) fn render_connection_details(
             presentation,
         ))
         .render(area, buf);
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(box_area, buf);
@@ -2009,6 +2008,7 @@ pub(crate) fn render_connection_details(
         .wrap(Wrap { trim: true })
         .scroll((offset, 0))
         .render(box_area, buf);
+    Some(box_area)
 }
 
 fn connection_details_area(presentation: &Presentation, area: Rect) -> Rect {

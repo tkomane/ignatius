@@ -140,11 +140,11 @@ pub(crate) fn render_name_prompt(
     area: Rect,
     mouse_enabled: bool,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     if prompt.requires_usable_geometry()
         && !crate::ui::layout::usable_terminal_size(area.width, area.height)
     {
-        return;
+        return None;
     }
     let theme = &presentation.theme;
     let box_area = prompt_box(area, presentation, NAME_PROMPT_SIZE);
@@ -235,7 +235,7 @@ pub(crate) fn render_name_prompt(
             }
             super::render_pointer_button(name_dismiss_button(prompt), presentation, cancel, buf);
         }
-        return;
+        return Some(box_area);
     }
 
     let subject = Line::from(Span::styled(
@@ -279,6 +279,7 @@ pub(crate) fn render_name_prompt(
         .wrap(Wrap { trim: true })
         .block(block)
         .render(box_area, buf);
+    Some(box_area)
 }
 
 fn name_prompt_hints(
@@ -427,10 +428,8 @@ pub(crate) fn render_sending_review(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
-    let Some(view) = crate::ui::review::build(model, kind, presentation, area) else {
-        return;
-    };
+) -> Option<Rect> {
+    let view = crate::ui::review::build(model, kind, presentation, area)?;
     let theme = &presentation.theme;
     ratatui::widgets::Clear.render(view.outer, buf);
     let title_icon = match kind {
@@ -463,7 +462,7 @@ pub(crate) fn render_sending_review(
             .style(theme.style(Token::Warning))
             .render(inner, buf);
         }
-        return;
+        return Some(view.outer);
     }
     let sql_mask = review_sql_row_mask(kind, &view.rows);
     let window_start = view.offset.min(view.rows.len());
@@ -518,6 +517,7 @@ pub(crate) fn render_sending_review(
     Paragraph::new(rail_lines)
         .style(theme.stripe())
         .render(view.rail_area, buf);
+    Some(view.outer)
 }
 
 /// Asks for one named value without changing the SQL editor underneath.
@@ -526,14 +526,14 @@ pub(crate) fn render_parameter_prompt(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_sending_review(
         model,
         crate::ui::review::Kind::Parameter,
         presentation,
         area,
         buf,
-    );
+    )
 }
 
 /// Says what still runs when the user quits, how to cancel it, and that
@@ -544,7 +544,7 @@ pub(crate) fn render_quit_question(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     use crate::app::model::CancelRoute;
 
     let theme = &presentation.theme;
@@ -591,6 +591,7 @@ pub(crate) fn render_quit_question(
         .wrap(Wrap { trim: true })
         .block(block)
         .render(box_area, buf);
+    Some(box_area)
 }
 
 /// Asks for a password the server has demanded.
@@ -603,7 +604,7 @@ pub(crate) fn render_password_prompt(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let usual = prompt_box(area, presentation, (72, 9));
     let full_title = format!(
@@ -664,6 +665,7 @@ pub(crate) fn render_password_prompt(
         .wrap(Wrap { trim: true })
         .block(block)
         .render(box_area, buf);
+    Some(box_area)
 }
 
 /// Asks before a write reaches a database the user called production.
@@ -676,14 +678,14 @@ pub(crate) fn render_confirmation(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_sending_review(
         model,
         crate::ui::review::Kind::Production,
         presentation,
         area,
         buf,
-    );
+    )
 }
 
 /// Explains the one-shot side effect before EXPLAIN ANALYZE is sent.
@@ -692,14 +694,14 @@ pub(crate) fn render_plan_confirmation(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_sending_review(
         model,
         crate::ui::review::Kind::Analyze,
         presentation,
         area,
         buf,
-    );
+    )
 }
 
 /// Asks before a result value leaves through the terminal.
@@ -712,14 +714,14 @@ pub(crate) fn render_copy_confirmation(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_sending_review(
         model,
         crate::ui::review::Kind::Copy,
         presentation,
         area,
         buf,
-    );
+    )
 }
 
 /// Collects the replacement before showing the exact generated statement.
@@ -728,7 +730,7 @@ pub(crate) fn render_update_value_prompt(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let box_area = prompt_box(area, presentation, (92, 12));
     ratatui::widgets::Clear.render(box_area, buf);
@@ -794,6 +796,7 @@ pub(crate) fn render_update_value_prompt(
         ))
         .wrap(Wrap { trim: true })
         .render(box_area, buf);
+    Some(box_area)
 }
 
 /// Shows the literal-bound statement immediately before the one write effect.
@@ -802,14 +805,14 @@ pub(crate) fn render_update_review(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_sending_review(
         model,
         crate::ui::review::Kind::Update,
         presentation,
         area,
         buf,
-    );
+    )
 }
 /// Renders the plan surface over the Results pane without changing the retained
 /// ordinary execution underneath it.
@@ -1559,11 +1562,11 @@ pub(crate) fn render_definition(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let box_area = definition_box(area, presentation);
     if box_area.width < 12 || box_area.height < 5 {
-        return;
+        return None;
     }
     let (_, height) = definition_viewport((area.width, area.height), presentation);
     ratatui::widgets::Clear.render(box_area, buf);
@@ -1646,6 +1649,7 @@ pub(crate) fn render_definition(
             presentation,
         ))
         .render(box_area, buf);
+    Some(box_area)
 }
 fn split_chord_columns<T>(items: &[T], cols: usize) -> Vec<&[T]> {
     let cols = cols.max(1);
@@ -1840,12 +1844,10 @@ pub(crate) fn render_chords(
     scroll: usize,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
-    let Some((prefix, _)) = keymap.contextual_hint(&crate::app::Action::BeginPrefix) else {
-        return;
-    };
+    let (prefix, _) = keymap.contextual_hint(&crate::app::Action::BeginPrefix)?;
     let chords: Vec<_> = keymap
         .chords()
         .map(|(key, _, description)| (crate::ui::keymap::chord_key_label(*key), *description))
@@ -1908,7 +1910,7 @@ pub(crate) fn render_chords(
 
     let chord_area = chord_guide_area(guide.window.total, max_width, presentation, area);
     if chord_area.width < 4 || chord_area.height < 3 {
-        return;
+        return None;
     }
     ratatui::widgets::Clear.render(chord_area, buf);
 
@@ -1959,13 +1961,14 @@ pub(crate) fn render_chords(
     }
 
     Paragraph::new(lines).block(block).render(chord_area, buf);
+    Some(chord_area)
 }
 pub(crate) fn render_help(
     model: &crate::app::Model,
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let view = crate::ui::help::build(model, presentation, area);
     ratatui::widgets::Clear.render(view.outer, buf);
     overlay_block(
@@ -1985,6 +1988,7 @@ pub(crate) fn render_help(
     )
     .style(presentation.theme.style(Token::Focus))
     .render(view.rail_area, buf);
+    Some(view.outer)
 }
 
 /// Shows an interactive schema entity-relationship (ER) diagram overlay.
@@ -1993,7 +1997,7 @@ pub(crate) fn render_schema_diagram(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let box_width = (area.width.saturating_mul(86) / 100)
         .max(40)
@@ -2005,7 +2009,7 @@ pub(crate) fn render_schema_diagram(
     let y = area.y + (area.height.saturating_sub(box_height)) / 2;
     let box_area = Rect::new(x, y, box_width, box_height);
     if box_area.width < 20 || box_area.height < 6 {
-        return;
+        return None;
     }
     ratatui::widgets::Clear.render(box_area, buf);
 
@@ -2037,7 +2041,7 @@ pub(crate) fn render_schema_diagram(
         box_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 2 {
-        return;
+        return Some(box_area);
     }
 
     let show_summary_pills = !diagram.loading && diagram.error.is_none() && inner.height >= 4;
@@ -2216,6 +2220,7 @@ pub(crate) fn render_schema_diagram(
     Paragraph::new(diagram_lines).render(right_area, buf);
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(box_area)
 }
 
 fn is_card_top_rule(line: &str) -> bool {
@@ -2402,7 +2407,7 @@ pub(crate) fn render_server_activity(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let box_width = (area.width.saturating_mul(86) / 100)
         .max(40)
@@ -2414,7 +2419,7 @@ pub(crate) fn render_server_activity(
     let y = area.y + (area.height.saturating_sub(box_height)) / 2;
     let box_area = Rect::new(x, y, box_width, box_height);
     if box_area.width < 20 || box_area.height < 6 {
-        return;
+        return None;
     }
     ratatui::widgets::Clear.render(box_area, buf);
 
@@ -2440,7 +2445,7 @@ pub(crate) fn render_server_activity(
         box_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 2 {
-        return;
+        return Some(box_area);
     }
 
     let show_telemetry_header = !activity.loading && activity.error.is_none() && inner.height >= 6;
@@ -2618,6 +2623,7 @@ pub(crate) fn render_server_activity(
     Paragraph::new(activity_lines).render(right_area, buf);
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(box_area)
 }
 
 /// Draws the counts and the bar below them at the top of `inner`, and returns how
@@ -2809,7 +2815,7 @@ pub(crate) fn render_security_audit(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let box_width = (area.width.saturating_mul(86) / 100)
         .max(40)
@@ -2821,7 +2827,7 @@ pub(crate) fn render_security_audit(
     let y = area.y + (area.height.saturating_sub(box_height)) / 2;
     let box_area = Rect::new(x, y, box_width, box_height);
     if box_area.width < 20 || box_area.height < 6 {
-        return;
+        return None;
     }
     ratatui::widgets::Clear.render(box_area, buf);
 
@@ -2846,7 +2852,7 @@ pub(crate) fn render_security_audit(
         box_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 2 {
-        return;
+        return Some(box_area);
     }
 
     let keys = keycap_rows(
@@ -3021,6 +3027,7 @@ pub(crate) fn render_security_audit(
     Paragraph::new(report_lines).render(right_area, buf);
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(box_area)
 }
 
 /// Shows an interactive Schema Diff, Table Designer, and Migration Generator overlay (`030-visual-schema-designer-and-migrations`).
@@ -3029,7 +3036,7 @@ pub(crate) fn render_schema_diff(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let box_width = (area.width.saturating_mul(88) / 100)
         .max(40)
@@ -3041,7 +3048,7 @@ pub(crate) fn render_schema_diff(
     let y = area.y + (area.height.saturating_sub(box_height)) / 2;
     let box_area = Rect::new(x, y, box_width, box_height);
     if box_area.width < 20 || box_area.height < 6 {
-        return;
+        return None;
     }
     ratatui::widgets::Clear.render(box_area, buf);
 
@@ -3066,7 +3073,7 @@ pub(crate) fn render_schema_diff(
         box_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 3 {
-        return;
+        return Some(box_area);
     }
 
     let keys = keycap_rows(
@@ -3305,6 +3312,7 @@ pub(crate) fn render_schema_diff(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(box_area)
 }
 
 /// Renders the interactive Bulk Data Import Wizard overlay (`028-data-import-export-and-backup`).
@@ -3314,7 +3322,7 @@ pub(crate) fn render_import_wizard(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = area
         .width
@@ -3353,7 +3361,7 @@ pub(crate) fn render_import_wizard(
     block.render(modal_area, buf);
 
     if inner.height < 6 || inner.width < 30 {
-        return;
+        return Some(modal_area);
     }
 
     let mut hints = Vec::new();
@@ -3652,6 +3660,7 @@ pub(crate) fn render_import_wizard(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 /// The first row to draw so that the selected one is among `room` rows.
@@ -3782,7 +3791,7 @@ pub(crate) fn render_routine_runner(
     buf: &mut Buffer,
     profile_last_page: &mut u16,
     outcome_window: &mut RowWindow,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(88) / 100)
         .max(64)
@@ -3796,7 +3805,7 @@ pub(crate) fn render_routine_runner(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -3819,7 +3828,7 @@ pub(crate) fn render_routine_runner(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     // Said before the call is tried, and gone once it can be sent.
@@ -4055,7 +4064,7 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Muted),
                 )))
                 .render(body_area, buf);
-                return;
+                return Some(modal_area);
             };
 
             let mut lines = Vec::new();
@@ -4302,7 +4311,7 @@ pub(crate) fn render_routine_runner(
                     theme.style(Token::Muted),
                 )))
                 .render(body_area, buf);
-                return;
+                return Some(modal_area);
             };
 
             let mut lines = Vec::new();
@@ -4471,6 +4480,7 @@ pub(crate) fn render_routine_runner(
                 .render(body_area, buf);
         }
     }
+    Some(modal_area)
 }
 
 /// Renders the Maintenance Operations & Pub/Sub Monitor overlay (`033-listen-notify-and-maintenance-ops`).
@@ -4485,7 +4495,7 @@ pub(crate) fn render_maintenance_ops(
     area: Rect,
     buf: &mut Buffer,
     window: &mut RowWindow,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(88) / 100)
         .max(64)
@@ -4499,7 +4509,7 @@ pub(crate) fn render_maintenance_ops(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -4522,7 +4532,7 @@ pub(crate) fn render_maintenance_ops(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     // The keys that act on this tab.
@@ -5008,6 +5018,7 @@ pub(crate) fn render_maintenance_ops(
         .wrap(Wrap { trim: true })
         .render(status_area, buf);
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 /// Renders the Query Performance & pg_stat_statements Forensics overlay (`034-query-performance-and-stat-statements`).
@@ -5016,7 +5027,7 @@ pub(crate) fn render_query_performance(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -5030,7 +5041,7 @@ pub(crate) fn render_query_performance(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -5053,7 +5064,7 @@ pub(crate) fn render_query_performance(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     // The key that keeps the statistics must be as readable as the one that
@@ -5416,6 +5427,7 @@ pub(crate) fn render_query_performance(
         .wrap(Wrap { trim: true })
         .render(status_area, buf);
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 /// Renders the interactive Index Advisor & Bloat Forensics overlay.
@@ -5431,7 +5443,7 @@ pub(crate) fn render_index_advisor(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -5445,7 +5457,7 @@ pub(crate) fn render_index_advisor(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -5468,7 +5480,7 @@ pub(crate) fn render_index_advisor(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
@@ -5905,6 +5917,7 @@ pub(crate) fn render_index_advisor(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 /// Renders the interactive Transaction, WAL & Checkpointer Observability overlay.
@@ -5913,7 +5926,7 @@ pub(crate) fn render_wal_observability(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -5927,7 +5940,7 @@ pub(crate) fn render_wal_observability(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -5945,7 +5958,7 @@ pub(crate) fn render_wal_observability(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
@@ -6662,6 +6675,7 @@ pub(crate) fn render_wal_observability(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 /// Renders the interactive Connection Pool & PgBouncer Telemetry overlay.
@@ -6670,7 +6684,7 @@ pub(crate) fn render_connection_pool(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -6684,7 +6698,7 @@ pub(crate) fn render_connection_pool(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -6702,7 +6716,7 @@ pub(crate) fn render_connection_pool(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
@@ -7268,6 +7282,7 @@ pub(crate) fn render_connection_pool(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 /// Renders the interactive Data Masking & Anonymization Rules overlay.
@@ -7276,7 +7291,7 @@ pub(crate) fn render_data_masking(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -7290,7 +7305,7 @@ pub(crate) fn render_data_masking(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -7308,7 +7323,7 @@ pub(crate) fn render_data_masking(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
@@ -7543,6 +7558,7 @@ pub(crate) fn render_data_masking(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 pub(crate) fn render_data_sync(
@@ -7550,7 +7566,7 @@ pub(crate) fn render_data_sync(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -7564,7 +7580,7 @@ pub(crate) fn render_data_sync(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -7582,7 +7598,7 @@ pub(crate) fn render_data_sync(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
@@ -7878,6 +7894,7 @@ pub(crate) fn render_data_sync(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 pub(crate) fn render_synthetic_seed(
@@ -7885,7 +7902,7 @@ pub(crate) fn render_synthetic_seed(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let modal_width = (area.width.saturating_mul(92) / 100)
         .max(76)
@@ -7899,7 +7916,7 @@ pub(crate) fn render_synthetic_seed(
     let modal_area = Rect::new(modal_x, modal_y, modal_width, modal_height);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -7917,7 +7934,7 @@ pub(crate) fn render_synthetic_seed(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let arrows = format!("{}/j/k", arrow_keys(presentation));
@@ -8209,6 +8226,7 @@ pub(crate) fn render_synthetic_seed(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 fn snippet_library_box(area: Rect) -> Rect {
@@ -8253,14 +8271,14 @@ pub(crate) fn render_snippet_library(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     use crate::app::Action;
 
     let theme = &presentation.theme;
     let modal_area = snippet_library_box(area);
 
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -8282,7 +8300,7 @@ pub(crate) fn render_snippet_library(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     if let Some(review) = &state.pending_remove {
@@ -8312,7 +8330,7 @@ pub(crate) fn render_snippet_library(
         Paragraph::new(lines)
             .style(theme.style(Token::Text))
             .render(inner, buf);
-        return;
+        return Some(modal_area);
     }
 
     let short = inner.height < 10;
@@ -8550,7 +8568,7 @@ pub(crate) fn render_snippet_library(
     }
 
     if state.pending_io.is_some() {
-        return;
+        return Some(modal_area);
     }
 
     Paragraph::new(keys).render(
@@ -8562,6 +8580,7 @@ pub(crate) fn render_snippet_library(
         ),
         buf,
     );
+    Some(modal_area)
 }
 
 /// Builds a single-line row bounded to `max_width`, optionally padded with a full-width selection bar.
@@ -8626,7 +8645,7 @@ pub(crate) fn render_lint_findings(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     let theme = &presentation.theme;
     let unicode = !presentation.glyphs.is_ascii();
     let modal_width = (area.width.saturating_mul(84) / 100)
@@ -8642,7 +8661,7 @@ pub(crate) fn render_lint_findings(
         modal_height,
     );
     if modal_area.width < 30 || modal_area.height < 8 {
-        return;
+        return None;
     }
 
     ratatui::widgets::Clear.render(modal_area, buf);
@@ -8655,7 +8674,7 @@ pub(crate) fn render_lint_findings(
         modal_area.height.saturating_sub(2),
     );
     if inner.width < 4 || inner.height < 4 {
-        return;
+        return Some(modal_area);
     }
 
     let errors = state
@@ -8813,6 +8832,7 @@ pub(crate) fn render_lint_findings(
     }
 
     Paragraph::new(keys).render(footer_area, buf);
+    Some(modal_area)
 }
 
 fn format_optional_wal_bytes(bytes: Option<i64>) -> String {
@@ -8865,6 +8885,8 @@ struct ModalFit {
     rows: Option<u16>,
     /// The body rectangle and its background, recorded by the layout.
     body: std::cell::Cell<Option<(Rect, Color)>>,
+    /// The painted modal box rectangle, recorded by the layout.
+    modal_area: std::cell::Cell<Option<Rect>>,
 }
 
 impl ModalFit {
@@ -8872,6 +8894,7 @@ impl ModalFit {
         Self {
             rows: None,
             body: std::cell::Cell::new(None),
+            modal_area: std::cell::Cell::new(None),
         }
     }
 
@@ -8879,6 +8902,7 @@ impl ModalFit {
         Self {
             rows: Some(rows),
             body: std::cell::Cell::new(None),
+            modal_area: std::cell::Cell::new(None),
         }
     }
 }
@@ -8920,13 +8944,14 @@ fn render_fitted_modal(
     buf: &mut Buffer,
     minimum: u16,
     render: impl Fn(&ModalFit, &mut Buffer),
-) {
+) -> Option<Rect> {
     let tallest = ModalFit::tallest();
     let mut full = Buffer::empty(area);
     render(&tallest, &mut full);
     let Some((body, background)) = tallest.body.get() else {
-        render(&tallest, buf);
-        return;
+        let chosen = ModalFit::tallest();
+        render(&chosen, buf);
+        return chosen.modal_area.get();
     };
     let used = used_body_rows(&full, body, background);
     let fitted = ModalFit::rows(used.max(minimum));
@@ -8942,7 +8967,9 @@ fn render_fitted_modal(
                     .all(|column| full[(column, row)] == trial[(column, row)])
             })
     });
-    render(if keeps_every_row { &fitted } else { &tallest }, buf);
+    let chosen = if keeps_every_row { &fitted } else { &tallest };
+    render(chosen, buf);
+    chosen.modal_area.get()
 }
 
 fn modal_title_line(title: &str, presentation: &Presentation) -> Line<'static> {
@@ -9013,6 +9040,7 @@ fn modal_inner_layout(
     ratatui::widgets::Clear.render(modal_area, buf);
     overlay_block_line(modal_title_line(&title, presentation), presentation)
         .render(modal_area, buf);
+    fit.modal_area.set(Some(modal_area));
 
     let inner = Rect::new(
         modal_area.x.saturating_add(1),
@@ -9058,10 +9086,10 @@ pub(crate) fn render_logical_replication(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_logical_replication_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_logical_replication_frame(
@@ -9524,10 +9552,10 @@ pub(crate) fn render_cluster_config(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_cluster_config_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_cluster_config_frame(
@@ -10149,10 +10177,10 @@ pub(crate) fn render_data_browser(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_data_browser_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_data_browser_frame(
@@ -10491,10 +10519,10 @@ pub(crate) fn render_plan_diff(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_plan_diff_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_plan_diff_frame(
@@ -11278,10 +11306,10 @@ pub(crate) fn render_result_analytics(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_result_analytics_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_result_analytics_frame(
@@ -12247,7 +12275,7 @@ pub(crate) fn render_query_bench_with_motion(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     // While a run is in flight, hold the box at the size its retained
     // results need, so a re-run does not shrink the modal and grow it back.
     let held = if state.loading {
@@ -12264,7 +12292,7 @@ pub(crate) fn render_query_bench_with_motion(
     };
     render_fitted_modal(area, buf, held, |fit, target| {
         render_query_bench_frame(state, frame, settle, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_query_bench_frame(
@@ -12995,10 +13023,10 @@ pub(crate) fn render_schema_snapshot(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_schema_snapshot_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_schema_snapshot_frame(
@@ -13542,10 +13570,10 @@ pub(crate) fn render_sql_runbook(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_sql_runbook_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_sql_runbook_frame(
@@ -13985,10 +14013,10 @@ pub(crate) fn render_result_diff(
     presentation: &Presentation,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Option<Rect> {
     render_fitted_modal(area, buf, 0, |fit, target| {
         render_result_diff_frame(state, presentation, area, target, fit);
-    });
+    })
 }
 
 fn render_result_diff_frame(
