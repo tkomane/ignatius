@@ -4363,3 +4363,53 @@ fn overlay_status_insets_one_cell_when_wide_enough() {
     );
     assert_eq!(nbuf[(0, 0)].symbol(), "R");
 }
+
+#[test]
+fn qa_keycap_rows_and_activity_selection_survive_narrow_ascii_and_no_color() {
+    for pres in [
+        Presentation::new(
+            Theme::new(ThemeChoice::Dark, true).with_depth(ColorDepth::TrueColor),
+            Glyphs::new(GlyphTier::Unicode),
+            false,
+        ),
+        Presentation::new(
+            Theme::new(ThemeChoice::Dark, false).with_depth(ColorDepth::None),
+            Glyphs::new(GlyphTier::Ascii),
+            false,
+        ),
+    ] {
+        let rows = super::keycap_rows(
+            &[
+                ("Enter", "Keep"),
+                ("", "(empty is text, not NULL)"),
+                ("Esc", "Discard"),
+            ],
+            26,
+            &pres,
+        );
+        assert!(rows.len() >= 2, "{rows:?}");
+        for row in &rows {
+            let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+            // A prose-only wrapped row must not start with a stray gap; a keycap
+            // row intentionally starts with its 1-cell padded pill (` Enter `).
+            assert!(
+                !text.starts_with(" ("),
+                "leading space on prose row: {text:?}"
+            );
+            assert!(!text.contains("[Enter]"), "{text:?}");
+            assert!(!text.contains("   ("), "blank pill before prose: {text:?}");
+        }
+    }
+
+    // ASCII mode uses ` |` separator between keycaps.
+    let ascii = Presentation::new(
+        Theme::new(ThemeChoice::Dark, false).with_depth(ColorDepth::None),
+        Glyphs::new(GlyphTier::Ascii),
+        false,
+    );
+    let single = super::keycap_rows(&[("a", "One"), ("b", "Two")], 40, &ascii);
+    assert_eq!(single.len(), 1);
+    let line: String = single[0].spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(line.contains(" | "), "{line:?}");
+    assert!(!line.contains('\u{00b7}'), "{line:?}");
+}

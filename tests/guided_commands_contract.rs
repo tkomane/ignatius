@@ -3114,7 +3114,7 @@ fn capture_sql_in_snippet(
     const LIBRARY: &str = "SQL SNIPPET & SCRATCHPAD LIBRARY";
     let name = format!("user-snippet-{ordinal}");
     pty.choose_action("Snippet library");
-    pty.expect_screen(&[LIBRARY, "[a] Add Buffer"], &[]);
+    pty.expect_screen(&[LIBRARY, " a Add Buffer"], &[]);
     pty.send(b"a");
     pty.expect_screen(
         &[LIBRARY, &format!("Saved buffer as snippet '{name}'")],
