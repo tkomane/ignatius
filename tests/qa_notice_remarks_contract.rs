@@ -554,16 +554,32 @@ fn the_runner_keeps_the_returned_row_and_counts_what_it_cuts() {
             .collect();
         assert!(at.is_sorted(), "the row first, then in order\n{tall}");
         assert!(!tall.contains("more lines"), "{tall}");
+        assert!(!tall.contains(" Rows "), "{tall}");
 
         for height in 22..50 {
             let screen = runner.screen(tier, 80, height);
             assert!(screen.contains(parts[0]), "{height} rows\n{screen}");
+            assert!(!screen.contains("more lines"), "{height} rows\n{screen}");
             let shown = parts.iter().filter(|part| screen.contains(*part)).count();
-            let counted = screen
-                .lines()
-                .find_map(|line| line.split_once("... ")?.1.split_once(" more lines"))
-                .map_or(0, |(count, _)| count.parse::<usize>().expect("a number"));
-            assert_eq!(shown + counted, parts.len(), "{height} rows\n{screen}");
+            let window = screen.lines().find_map(|line| {
+                let rest = line.split_once(" Rows ")?.1;
+                let (range, total) = rest.split_once(" of ")?;
+                let (start, end) = range.split_once('-')?;
+                let start: usize = start.parse().ok()?;
+                let end: usize = end.parse().ok()?;
+                let total: usize = total.split_whitespace().next()?.parse().ok()?;
+                Some((start, end, total))
+            });
+            let hidden = if let Some((start, end, total)) = window {
+                assert_eq!(start, 1, "{height} rows\n{screen}");
+                // Outcome lines are the status line plus all `parts` (no rule row).
+                assert_eq!(total, parts.len() + 1, "{height} rows\n{screen}");
+                assert_eq!(end, shown + 1, "{height} rows\n{screen}");
+                total - end
+            } else {
+                0
+            };
+            assert_eq!(shown + hidden, parts.len(), "{height} rows\n{screen}");
         }
     }
 }
