@@ -427,24 +427,195 @@ const NANOS_PER_DAY: i128 = 24 * NANOS_PER_HOUR;
 /// A PostgreSQL `interval` value compared using the server's canonical formula:
 /// `1 year = 12 months`, `1 month = 30 days`, and `1 day = 24 hours`.
 ///
-/// Accepts PostgreSQL default `postgres` style (e.g. `1 year 2 mons 3 days 04:05:06.789`)
-/// and ISO 8601 duration style (e.g. `P1Y2M3DT4H5M6.789S`). Sub-nanosecond precision
-/// or malformed inputs are refused rather than rounded or guessed.
+/// Accepts what the server writes in each of its four `IntervalStyle` settings:
+/// - `postgres`: `1 year 2 mons -3 days +04:05:06.789`
+/// - `postgres_verbose`: `@ 1 year 2 mons -3 days 4 hours 5 mins 6.789 secs ago`
+/// - `sql_standard`: `1-2`, `3 4:05:06`, `+1-2 -3 +4:05:06.789`
+/// - `iso_8601`: `P1Y2M-3DT4H5M6.789S`
+///
+/// and `infinity`, from PostgreSQL 17 on. Sub-nanosecond precision or malformed
+/// inputs are refused rather than rounded or guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct IntervalKey {
-    total_nanos: i128,
+pub(crate) enum IntervalKey {
+    /// `-infinity`.
+    NegativeInfinity,
+    /// Any other interval, in nanoseconds.
+    Finite(i128),
+    /// `infinity`.
+    Infinity,
 }
 
 impl IntervalKey {
     /// Reads a PostgreSQL `interval` string.
     pub(crate) fn parse(input: &str) -> Option<Self> {
         let trimmed = input.trim();
-        if trimmed.is_empty() {
+        match trimmed {
+            "-infinity" => return Some(Self::NegativeInfinity),
+            "infinity" => return Some(Self::Infinity),
+            _ => {}
+        }
+        parse_iso8601_interval(trimmed)
+            .or_else(|| parse_postgres_interval(trimmed))
+            .or_else(|| parse_verbose_interval(trimmed))
+            .or_else(|| parse_sql_standard_interval(trimmed))
+            .map(Self::Finite)
+    }
+}
+
+/// Adds the three parts of an interval up as the server does to compare them.
+fn interval_nanos(months: i128, days: i128, time_nanos: i128) -> Option<i128> {
+    months
+        .checked_mul(30)?
+        .checked_add(days)?
+        .checked_mul(NANOS_PER_DAY)?
+        .checked_add(time_nanos)
+}
+
+/// Reads `postgres_verbose`: `@`, then amounts from the largest unit down. A
+/// closing `ago` turns the sign of all of them, `-1 hours` among them too.
+fn parse_verbose_interval(input: &str) -> Option<i128> {
+    let body = input.strip_prefix('@')?.trim();
+    let (body, ago) = match body.strip_suffix(" ago") {
+        Some(body) => (body, true),
+        None => (body, false),
+    };
+    if body == "0" && !ago {
+        return Some(0);
+    }
+
+    let (mut months, mut days, mut time_nanos) = (0i128, 0i128, 0i128);
+    let mut last_rank = 0;
+    let mut tokens = body.split_whitespace();
+    while let Some(amount) = tokens.next() {
+        let unit = tokens.next()?;
+        if matches!(unit, "sec" | "secs") {
+            time_nanos = time_nanos.checked_add(parse_seconds_nanos(amount)?)?;
+            last_rank = 6;
+            // Seconds are the last unit, so only the end may follow.
+            if tokens.next().is_some() {
+                return None;
+            }
+            break;
+        }
+        let (rank, sum, size) = match unit {
+            "year" | "years" => (1, &mut months, 12),
+            "mon" | "mons" => (2, &mut months, 1),
+            "day" | "days" => (3, &mut days, 1),
+            "hour" | "hours" => (4, &mut time_nanos, NANOS_PER_HOUR),
+            "min" | "mins" => (5, &mut time_nanos, NANOS_PER_MINUTE),
+            _ => return None,
+        };
+        if rank <= last_rank {
             return None;
         }
-        let total_nanos =
-            parse_iso8601_interval(trimmed).or_else(|| parse_postgres_interval(trimmed))?;
-        Some(Self { total_nanos })
+        last_rank = rank;
+        *sum = sum.checked_add(amount.parse::<i128>().ok()?.checked_mul(size)?)?;
+    }
+    if last_rank == 0 {
+        return None;
+    }
+    let total = interval_nanos(months, days, time_nanos)?;
+    if ago {
+        total.checked_neg()
+    } else {
+        Some(total)
+    }
+}
+
+/// Reads `sql_standard`. One leading minus is the sign of the whole value. When
+/// the parts differ in sign, or months stand beside days or a time, the server
+/// writes all three parts, each with its own sign.
+fn parse_sql_standard_interval(input: &str) -> Option<i128> {
+    let tokens: Vec<&str> = input.split_whitespace().collect();
+    if let [year_month, day, time] = tokens[..] {
+        if [year_month, day, time]
+            .iter()
+            .any(|part| !part.starts_with(['+', '-']))
+        {
+            return None;
+        }
+        return interval_nanos(
+            parse_year_month(year_month)?,
+            day.parse::<i128>().ok()?,
+            parse_clock_time_nanos(time)?,
+        );
+    }
+
+    let (negative, body) = match input.strip_prefix('-') {
+        Some(body) => (true, body),
+        None => (false, input),
+    };
+    if !body.starts_with(|first: char| first.is_ascii_digit()) {
+        return None;
+    }
+    let total = if let Some((day, time)) = body.split_once(' ') {
+        if !time.starts_with(|first: char| first.is_ascii_digit()) {
+            return None;
+        }
+        interval_nanos(0, day.parse::<i128>().ok()?, parse_clock_time_nanos(time)?)?
+    } else if body.contains('-') {
+        interval_nanos(parse_year_month(body)?, 0, 0)?
+    } else if input == "0" {
+        0
+    } else {
+        return None;
+    };
+    if negative {
+        total.checked_neg()
+    } else {
+        Some(total)
+    }
+}
+
+/// Reads `years-months`, whose sign is that of both, as months.
+fn parse_year_month(token: &str) -> Option<i128> {
+    let (negative, body) = match token.strip_prefix('-') {
+        Some(body) => (true, body),
+        None => (false, token.strip_prefix('+').unwrap_or(token)),
+    };
+    let (years, months) = body.split_once('-')?;
+    if [years, months]
+        .iter()
+        .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        return None;
+    }
+    let months = months.parse::<i128>().ok().filter(|months| *months < 12)?;
+    let total = years
+        .parse::<i128>()
+        .ok()?
+        .checked_mul(12)?
+        .checked_add(months)?;
+    if negative {
+        total.checked_neg()
+    } else {
+        Some(total)
+    }
+}
+
+/// Reads an amount of seconds such as `-6.789`.
+fn parse_seconds_nanos(amount: &str) -> Option<i128> {
+    let (negative, unsigned) = if let Some(rest) = amount.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, amount.strip_prefix('+').unwrap_or(amount))
+    };
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (unsigned, None),
+    };
+    if whole.is_empty() || !whole.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let nanos = whole
+        .parse::<i128>()
+        .ok()?
+        .checked_mul(NANOS_PER_SECOND)?
+        .checked_add(parse_fractional_nanos(fraction)?)?;
+    if negative {
+        nanos.checked_neg()
+    } else {
+        Some(nanos)
     }
 }
 
@@ -494,10 +665,7 @@ fn parse_postgres_interval(input: &str) -> Option<i128> {
         index += 2;
     }
 
-    let total_days = months.checked_mul(30)?.checked_add(days)?;
-    total_days
-        .checked_mul(NANOS_PER_DAY)?
-        .checked_add(time_nanos)
+    interval_nanos(months, days, time_nanos)
 }
 
 fn parse_clock_time_nanos(token: &str) -> Option<i128> {
@@ -608,27 +776,7 @@ fn parse_iso8601_interval(input: &str) -> Option<i128> {
         }
 
         if unit == b'S' && in_time {
-            let (neg, unsigned) = if let Some(s) = num_str.strip_prefix('-') {
-                (true, s)
-            } else if let Some(s) = num_str.strip_prefix('+') {
-                (false, s)
-            } else {
-                (false, num_str)
-            };
-            let (int_str, frac_str) = match unsigned.split_once('.') {
-                Some((i, f)) => (i, Some(f)),
-                None => (unsigned, None),
-            };
-            if int_str.is_empty() || !int_str.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let secs = int_str.parse::<i128>().ok()?;
-            let frac = parse_fractional_nanos(frac_str)?;
-            let mut val = secs.checked_mul(NANOS_PER_SECOND)?.checked_add(frac)?;
-            if neg {
-                val = val.checked_neg()?;
-            }
-            time_nanos = time_nanos.checked_add(val)?;
+            time_nanos = time_nanos.checked_add(parse_seconds_nanos(num_str)?)?;
             seen_time_after_t = true;
             seen_any = true;
             continue;
@@ -656,10 +804,7 @@ fn parse_iso8601_interval(input: &str) -> Option<i128> {
     if !seen_any || (in_time && !seen_time_after_t) {
         return None;
     }
-    let total_days = months.checked_mul(30)?.checked_add(days)?;
-    let total = total_days
-        .checked_mul(NANOS_PER_DAY)?
-        .checked_add(time_nanos)?;
+    let total = interval_nanos(months, days, time_nanos)?;
     if overall_neg {
         total.checked_neg()
     } else {

@@ -38,7 +38,9 @@ auth = "entra"
             .collect::<Vec<_>>(),
         vec!["orders-dev", "orders-prod"]
     );
+    assert_eq!(result[0].classification, Some(Environment::Unclassified));
     let production = &result[1];
+    assert_eq!(production.classification, Some(Environment::Production));
     assert!(production.detail().contains("db.example.net:6432"));
     assert!(production.detail().contains("TLS verify-full"));
     assert!(production.detail().contains("environment production"));

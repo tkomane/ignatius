@@ -92,7 +92,7 @@ meet in use. None is known to change data in your database by itself.
 - `browse --after` refuses a text key that holds a comma.
 - `analytics` leaves `NaN` out of the mean and the percentiles.
 - `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
-  does.
+  does. This is fixed after 0.1.0-rc.4.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.
@@ -106,7 +106,8 @@ meet in use. None is known to change data in your database by itself.
 - A statement that you draft from a result row is written at the cursor, also behind other text
   on the same line.
 - The Pub/Sub screen uses only the channel `events`.
-- The object tree lists procedures and aggregates under functions.
+- The object tree keeps procedures, aggregates and window functions in the group
+  `functions`. The row of each one says what it is.
 - The preview of the test data generator starts at the first table, not at the selected one.
 - A click in the empty space after the last column of the results selects nothing.
 
@@ -1537,11 +1538,21 @@ client's own reads, such as the object tree and completion. A closed terminal wi
 without a question, and plain mode does not ask.
 
 The first quit also stays while a tab holds SQL that quitting would drop, and says how
-many tabs do. That is SQL that you changed since you opened or saved it, and that is not
-in the history. Crash recovery does not keep it, because a normal quit is no crash.
+many tabs do. That is SQL that differs from what you opened or saved last, and that is not
+in the history. Text that is back to where it started does not count. Crash recovery does not keep it, because a normal quit is no crash.
 SQL that ran counts too when the history is off or paused, when it holds a credential,
 or when it is older than the 200 newest statements. A comment beside or below SQL that ran
 counts, unless it ran with it. A `psql` command such as `\dt` does not.
+
+A quit while a named query is being saved waits for the file. It leaves once the file is
+written, and stays when it is not, with the reason on screen. Quitting again does not wait.
+Closing a tab with such SQL, or the other tabs, asks in the footer too, and the same command
+again closes them. Any other key takes the question back.
+
+When the connection ends, the header and the footer say so within a second, whichever
+screen used it last and also while nothing runs. An answer that is still on its way, and a
+prompt or review that is open for the session, come first. A server or network that goes
+silent without closing the connection is not noticed until something is sent.
 
 The query benchmark (`Ctrl+K '`) wraps each run in `BEGIN` and `ROLLBACK` by default. `m` switches
 rollback mode and never runs anything by itself. A statement that is not a read
@@ -1941,9 +1952,10 @@ The fixture report still describes the generated rows, and SQL export
 includes its own `BEGIN` and `COMMIT`.
 
 With `--insert`, integer keys and identity columns start after the highest value
-in the table. The rendered script always starts at 1. Generated columns are left
-to PostgreSQL. Values fit the length of `varchar(n)` and the precision of
-`numeric(p,s)`.
+in the table. Tables that a foreign key of several columns connects go on from the
+highest of their values together, so their numbers can have a gap. The rendered script
+always starts at 1. Generated columns are left to PostgreSQL. Values fit the length of
+`varchar(n)` and the precision of `numeric(p,s)`.
 
 `seed` has values for integer, `numeric`, `real`, `double precision`, `money`,
 `boolean`, `uuid`, date, timestamp, text and enum columns, and for domains over
@@ -1953,10 +1965,49 @@ Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
 unique column that is not an integer key, a `CHECK` constraint, a partition key
 outside every partition, and a foreign key to a table that is not part of the
-run. A composite foreign key gets whole key values of a parent row, and each parent
-once when the key is part of the primary key. A primary key that holds only some of
-its columns can still repeat when the parents share those values. A key that seed
-cannot fill, such as one to its own table, is refused before anything is inserted.
+run.
+
+**A primary key made of foreign keys of one column** can fail the same way, because each
+of these columns draws a random parent for itself:
+
+- An ordinary join table such as `user_roles (user_id, role_id)` gets the same pair twice
+  with about one `--seed` in three, at any number of rows.
+- A table that shares the primary key of its parent, such as `profile (user_id)`, nearly
+  always fails from five rows on.
+
+The insert then ends with exit code `7`, names the table, and leaves the database as it
+was. With `--verbose` it shows the SQLSTATE `23505`, a duplicate key. For a join table, try
+another `--seed`. For the other one, leave the table out: name the others with `--table`.
+
+A foreign key of several columns gets its values from one parent row:
+
+- **Keys that share a column**, such as the tenant of a user and of a group, get parent
+  rows that agree on it. Two keys on the same columns are filled as well.
+- **When the primary key is made of parents**, each combination of parent rows is taken
+  once. If `seed` finds fewer combinations than `--rows`, the table gets fewer rows, and a
+  notice on standard error says how many before anything is inserted. A random tenant for
+  each user and each group often gives that.
+- **A key to its own table** points at a row above. The first row stays empty, or is its
+  own parent where the key cannot be empty. A row whose primary key holds the key is
+  always its own parent.
+- **A cycle**: a key to a table that is filled later stays empty where it can, with a
+  notice. Where it cannot, it works when both keys count up, and the key must be
+  `DEFERRABLE INITIALLY DEFERRED`. PostgreSQL rejects it otherwise.
+- **A parent that `--table` or `--schema` leaves out**: the key stays empty where it can.
+  Where it cannot, its columns count up, and PostgreSQL rejects the rows if the parent does
+  not hold these values. A notice says which of the two it is.
+- **A generated column in the key**: PostgreSQL computes its value, so `seed` takes only the
+  other columns from one parent row. That fills a table whose parent computes the same value,
+  such as a fixed kind. Where only the parent computes the column, the key stays empty if it
+  can. PostgreSQL rejects the rows if the value does not fit. A notice says so.
+- **No parent rows that agree**: `--insert` is refused before anything is inserted, and the
+  keys are named. The script is still written, with a notice that PostgreSQL will reject
+  it. When all columns of these keys count up, the insert is tried, because parents from
+  before the run can fit.
+
+A unique constraint beside the primary key can still be violated. So can a foreign key of
+one column, where a key of several columns gives that column its value and the parent row
+does not refer to the same table.
 
 ## Schema comparison and DDL scripts
 
@@ -2105,7 +2156,8 @@ scripted output contract. With Results focused, `Ctrl+K g` opens searchable
 controls for:
 
 - stable ascending or descending sorting of retained rows, with a cycle back to
-  original server order;
+  original server order. Numbers, `money` and `interval` sort by value, an `interval`
+  in each of the four `IntervalStyle` settings;
 - source-column visibility, including duplicate names identified by position;
 - bounded per-column widths and a frozen first visible column for wide results;
 - optional server-described type labels, with `unavailable` shown when the

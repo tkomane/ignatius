@@ -603,3 +603,59 @@ async fn a_call_that_was_stopped_says_what_stopped_it() {
     value(&session, &format!("VACUUM {name}.t")).await;
     assert_eq!(rows(&uri, &format!("SELECT count(*) FROM {name}.t")), "0");
 }
+
+/// A session that ends during a call takes the call's transaction with it, so
+/// nothing is kept with rollback on or off. Only a procedure that can commit by
+/// itself leaves that open.
+#[tokio::test]
+async fn a_call_whose_connection_closed_says_what_became_of_its_changes() {
+    let Some(uri) = server() else { return };
+    let schema = Schema::new(&uri, "closed");
+    let name = &schema.name;
+    for sql in [
+        format!("CREATE TABLE {name}.t (id integer)"),
+        format!(
+            "CREATE FUNCTION {name}.fill() RETURNS void LANGUAGE plpgsql AS \
+             $$ BEGIN INSERT INTO {name}.t VALUES (1); PERFORM pg_sleep(25); END $$"
+        ),
+        format!(
+            "CREATE PROCEDURE {name}.fill_twice() LANGUAGE plpgsql AS \
+             $$ BEGIN INSERT INTO {name}.t VALUES (2); COMMIT; PERFORM pg_sleep(25); END $$"
+        ),
+    ] {
+        rows(&uri, &sql);
+    }
+    let count = format!("SELECT count(*) FROM {name}.t");
+    for (routine, rollback, words, left) in [
+        ("fill", true, "so its changes were not kept", "0"),
+        ("fill", false, "so its changes were not kept", "0"),
+        (
+            "fill_twice",
+            false,
+            "so whether its changes were kept is unknown",
+            "1",
+        ),
+    ] {
+        let session = open(&uri).await;
+        let pid = value(&session, "SELECT pg_backend_pid()").await;
+        let mut slow = kept(signature(&session, name, routine).await);
+        slow.options.rollback_savepoint = rollback;
+        let end = uri.clone();
+        let (stopped, ()) = tokio::join!(call(&session, &slow), async move {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            tokio::task::spawn_blocking(move || {
+                rows(&end, &format!("SELECT pg_terminate_backend({pid})"));
+            })
+            .await
+            .expect("the session is ended");
+        });
+        let error = stopped.expect_err("the connection closed");
+        assert_eq!(error.kind, DiagnosticKind::Connection, "{error:?}");
+        assert_eq!(
+            error.headline,
+            format!("the connection closed during the routine call, {words}"),
+            "{routine}, rollback {rollback}"
+        );
+        assert_eq!(rows(&uri, &count), left, "{routine}, rollback {rollback}");
+    }
+}

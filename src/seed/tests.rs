@@ -623,8 +623,8 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
     };
 
     let plan = [users, orders, items, line_items];
-    assert!(refuse_unsupported_composite_fks(&plan).is_ok());
-    let report = generate_fixtures(&plan, 25, 42);
+    let (report, findings) = generate_checked_fixtures(&plan, 25, 42);
+    assert_eq!(findings, SeedFindings::default());
 
     let user_tuples: std::collections::HashSet<(String, String)> = report.tables[0]
         .rows
@@ -698,8 +698,8 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
             ],
         },
     ];
-    assert!(refuse_unsupported_composite_fks(&tables).is_ok());
-    let report = generate_fixtures(&tables, 12, 7);
+    let (report, findings) = generate_checked_fixtures(&tables, 12, 7);
+    assert_eq!(findings, SeedFindings::default());
 
     let gp_tuples: std::collections::HashSet<(String, String)> = report.tables[0]
         .rows
@@ -748,8 +748,8 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
             ],
         },
     ];
-    assert!(refuse_unsupported_composite_fks(&tables).is_ok());
-    let report = generate_fixtures(&tables, 5, 19);
+    let (report, findings) = generate_checked_fixtures(&tables, 5, 19);
+    assert_eq!(findings, SeedFindings::default());
     let sql = report.render_sql();
     assert!(
         sql.contains("INSERT INTO \"My.Schema\".\"Child \"\"Rows\"\"\" (\"TenantRef\", \"Item\"\"Ref\") VALUES"),
@@ -843,156 +843,449 @@ fn composite_fk_generation_is_deterministic_across_runs() {
     assert_ne!(r1.render_sql(), r3.render_sql());
 }
 
-#[test]
-fn composite_fk_refuses_cycles_self_refs_missing_parents_and_overlaps() {
-    let p_key = TableKey::new("public", "p");
-    let c_key = TableKey::new("public", "c");
-    let make_table = |key: TableKey, cols: &[&str], fks: Vec<CompositeForeignKey>| TableGenerator {
-        key,
+/// A table of columns like `a!` in the primary key, `b?` that take NULL, or `c`, each with
+/// its type after a colon where it is not an integer.
+fn keyed(name: &str, columns: &[&str], keys: &[(&str, &str, &str)]) -> TableGenerator {
+    let names = |list: &str| list.split(' ').map(str::to_owned).collect::<Vec<_>>();
+    TableGenerator {
+        key: TableKey::new("public", name),
         has_identity: false,
-        composite_foreign_keys: fks,
-        columns: cols
+        columns: columns
             .iter()
-            .map(|name| plain_col(name, "integer", false, false))
+            .map(|column| {
+                let (column, data_type) = column.split_once(':').unwrap_or((column, "integer"));
+                let name = column.trim_end_matches(['!', '?']);
+                plain_col(
+                    name,
+                    data_type,
+                    column.ends_with('!'),
+                    column.ends_with('?'),
+                )
+            })
             .collect(),
+        composite_foreign_keys: keys
+            .iter()
+            .enumerate()
+            .map(|(at, (columns, parent, referenced))| CompositeForeignKey {
+                name: format!("{name}_key{at}"),
+                columns: names(columns),
+                parent_table: TableKey::new("public", *parent),
+                parent_columns: names(referenced),
+            })
+            .collect(),
+    }
+}
+
+/// Fails unless every composite key without a NULL has its parent, and no primary key
+/// stands twice.
+fn assert_keys_hold(tables: &[TableGenerator], report: &FixtureReport) {
+    let find = |key: &TableKey| report.tables.iter().find(|table| table.key == *key);
+    let read = |data: &GeneratedTableData, names: &[String]| -> Vec<Vec<String>> {
+        let at: Vec<usize> = names
+            .iter()
+            .map(|name| data.columns.iter().position(|other| other == name).unwrap())
+            .collect();
+        let rows = data.rows.iter();
+        rows.map(|row| at.iter().map(|&at| row[at].clone()).collect())
+            .collect()
     };
-    let fk = |name: &str, cols: &[&str], parent: &TableKey, pcols: &[&str]| CompositeForeignKey {
-        name: name.to_owned(),
-        columns: cols.iter().map(|s| (*s).to_owned()).collect(),
-        parent_table: parent.clone(),
-        parent_columns: pcols.iter().map(|s| (*s).to_owned()).collect(),
+    for table in tables {
+        let data = find(&table.key).unwrap();
+        for fk in &table.composite_foreign_keys {
+            let parents = read(find(&fk.parent_table).unwrap(), &fk.parent_columns);
+            for row in read(data, &fk.columns) {
+                assert!(
+                    row.iter().any(|value| value == "NULL") || parents.contains(&row),
+                    "{} has no parent for {row:?}",
+                    fk.name
+                );
+            }
+        }
+        let key = table.columns.iter().filter(|column| column.is_primary_key);
+        let key: Vec<String> = key.map(|column| column.name.clone()).collect();
+        let mut rows = read(data, &key);
+        rows.sort();
+        rows.dedup();
+        assert_eq!(rows.len(), data.rows.len(), "{}", table.key.table);
+    }
+}
+
+/// The shapes that 0.1.0-rc.3 filled, because every key counted up. Each of them keeps
+/// the rows of that version, so that none is filled worse than there.
+#[test]
+fn keys_made_of_numbers_get_the_rows_that_counting_gives() {
+    let pair = |name: &str| keyed(name, &["a!", "b!"], &[]);
+    let shapes = [
+        vec![
+            pair("p"),
+            pair("q"),
+            keyed(
+                "c",
+                &["t!", "u!", "g!"],
+                &[("t u", "p", "a b"), ("t g", "q", "a b")],
+            ),
+        ],
+        vec![
+            pair("p"),
+            pair("q"),
+            keyed(
+                "c",
+                &["a!", "b!"],
+                &[("a b", "p", "a b"), ("a b", "q", "a b")],
+            ),
+        ],
+        vec![
+            pair("p"),
+            keyed(
+                "c",
+                &["a!", "b!"],
+                &[("a b", "p", "a b"), ("a b", "p", "a b")],
+            ),
+        ],
+        vec![keyed("c", &["a!", "b!"], &[("a b", "c", "a b")])],
+        vec![keyed("c", &["a!", "b!"], &[("b a", "c", "a b")])],
+        vec![keyed(
+            "c",
+            &["a!", "b!", "x!", "y!"],
+            &[("x y", "c", "a b")],
+        )],
+        vec![
+            keyed("x", &["a!", "b!"], &[("a b", "y", "a b")]),
+            keyed("y", &["a!", "b!"], &[("a b", "x", "a b")]),
+        ],
+    ];
+    for tables in &shapes {
+        let (report, findings) = generate_checked_fixtures(tables, 40, 7);
+        assert_eq!(findings, SeedFindings::default());
+        for table in &report.tables {
+            assert_eq!(table.rows.len(), 40);
+            for (at, row) in table.rows.iter().enumerate() {
+                let number = (at + 1).to_string();
+                assert!(row.iter().all(|value| *value == number), "{row:?}");
+            }
+        }
+    }
+}
+
+/// An insert counts on from what each table holds. Parents of one child hold different
+/// numbers of rows then, and their new rows have to agree all the same.
+#[test]
+fn parents_that_start_at_different_numbers_count_from_the_same_one() {
+    let mut tables = [
+        keyed("alone", &["a!"], &[]),
+        keyed("usr", &["t!", "id!"], &[]),
+        keyed("grp", &["t!", "id!"], &[]),
+        keyed("project", &["t!", "u!", "id!"], &[("t u", "usr", "t id")]),
+        keyed(
+            "member",
+            &["t!", "u!", "g!"],
+            &[("t u", "project", "t id"), ("t g", "grp", "t id")],
+        ),
+    ];
+    let start = |table: &mut TableGenerator, numbers: &[i64]| {
+        for (column, number) in table.columns.iter_mut().zip(numbers) {
+            column.strategy = SeedStrategy::IntegerSequence {
+                start: *number,
+                step: 1,
+            };
+        }
     };
+    start(&mut tables[0], &[7]);
+    start(&mut tables[1], &[41, 41]);
+    start(&mut tables[2], &[4, 9]);
+    let before = tables[0].clone();
+    share_first_numbers(&mut tables);
+    assert_eq!(tables[0], before);
+    let (report, findings) = generate_checked_fixtures(&tables, 30, 1);
+    assert_eq!(findings, SeedFindings::default());
+    assert_eq!(report.tables[4].rows.len(), 30);
+    assert_eq!(report.tables[2].rows[0], ["41", "9"]);
+    assert_keys_hold(&tables, &report);
+}
 
-    // Self-reference
-    let self_ref = [make_table(
-        p_key.clone(),
-        &["a", "b"],
-        vec![fk("self_fk", &["a", "b"], &p_key, &["a", "b"])],
-    )];
-    let err = refuse_unsupported_composite_fks(&self_ref)
-        .unwrap_err()
-        .render_plain(false);
-    assert!(
-        err.contains("self_fk") && err.contains("self-referential"),
-        "{err}"
-    );
-
-    // Forward reference / multi-table cycle
-    let forward = [
-        make_table(
-            c_key.clone(),
-            &["a", "b"],
-            vec![fk("forward_fk", &["a", "b"], &p_key, &["a", "b"])],
+/// Users and groups draw their tenant, so only some of them belong together.
+fn tenants(member: &[&str]) -> [TableGenerator; 4] {
+    let tenant = TableKey::new("public", "tenant");
+    let of_tenant = |name: &str| {
+        let mut table = keyed(name, &["t!", "id!"], &[]);
+        table.columns[0].strategy = SeedStrategy::ForeignKeySample {
+            parent_table: tenant.clone(),
+            parent_column: "id".into(),
+        };
+        table
+    };
+    [
+        keyed("tenant", &["id!"], &[]),
+        of_tenant("usr"),
+        of_tenant("grp"),
+        keyed(
+            "member",
+            member,
+            &[("t u", "usr", "t id"), ("t g", "grp", "t id")],
         ),
-        make_table(p_key.clone(), &["a", "b"], Vec::new()),
-    ];
-    let err = refuse_unsupported_composite_fks(&forward)
-        .unwrap_err()
-        .render_plain(false);
-    assert!(
-        err.contains("forward_fk") && err.contains("seeded after"),
-        "{err}"
-    );
-
-    // Missing parent table
-    let missing_parent = [make_table(
-        c_key.clone(),
-        &["a", "b"],
-        vec![fk("missing_fk", &["a", "b"], &p_key, &["a", "b"])],
-    )];
-    let err = refuse_unsupported_composite_fks(&missing_parent)
-        .unwrap_err()
-        .render_plain(false);
-    assert!(err.contains("not in the seed plan"), "{err}");
-
-    // Overlapping composite FKs
-    let overlap = [
-        make_table(p_key.clone(), &["a", "b", "c"], Vec::new()),
-        make_table(
-            c_key.clone(),
-            &["a", "b", "c"],
-            vec![
-                fk("fk1", &["a", "b"], &p_key, &["a", "b"]),
-                fk("fk2", &["b", "c"], &p_key, &["b", "c"]),
-            ],
-        ),
-    ];
-    let err = refuse_unsupported_composite_fks(&overlap)
-        .unwrap_err()
-        .render_plain(false);
-    assert!(err.contains("overlaps"), "{err}");
-
-    // Arity mismatch
-    let arity = [
-        make_table(p_key.clone(), &["a", "b"], Vec::new()),
-        make_table(
-            c_key,
-            &["a", "b"],
-            vec![fk("arity_fk", &["a", "b"], &p_key, &["a"])],
-        ),
-    ];
-    let err = refuse_unsupported_composite_fks(&arity)
-        .unwrap_err()
-        .render_plain(false);
-    assert!(err.contains("must match"), "{err}");
+    ]
 }
 
 #[test]
-fn composite_fk_skips_parent_tuples_with_null_for_not_null_child_column() {
-    let p_key = TableKey::new("public", "p");
-    let c_key = TableKey::new("public", "c");
+fn keys_that_share_a_column_take_parents_that_agree_on_it() {
+    for seed in 0..50 {
+        // The primary key counts up, so parents can be used again.
+        let tables = tenants(&["id!", "t", "u", "g"]);
+        let (report, findings) = generate_checked_fixtures(&tables, 60, seed);
+        assert_eq!(findings, SeedFindings::default());
+        assert_eq!(report.tables[3].rows.len(), 60);
+        assert_keys_hold(&tables, &report);
+
+        // Each user has to be in another group here, and the number of pairs is what the
+        // tenants give. All are found, and the note says how many rows are missing.
+        let tables = tenants(&["t!", "u!", "g!"]);
+        let (report, findings) = generate_checked_fixtures(&tables, 60, seed);
+        assert_keys_hold(&tables, &report);
+        let of = |table: usize, tenant: &String| {
+            let rows = report.tables[table].rows.iter();
+            rows.filter(|row| row[0] == *tenant).count()
+        };
+        let pairs: usize = (1..=60)
+            .map(|tenant| tenant.to_string())
+            .map(|tenant| of(1, &tenant) * of(2, &tenant))
+            .sum();
+        assert_eq!(report.tables[3].rows.len(), pairs.min(60), "seed {seed}");
+        assert_eq!(findings.refused, [""; 0]);
+        assert_eq!(findings.notes.len(), usize::from(pairs < 60));
+        if let [note] = findings.notes.as_slice() {
+            assert!(
+                note.starts_with(&format!("public.member gets {pairs} of 60 rows"))
+                    && note.contains("member_key0, member_key1"),
+                "{note}"
+            );
+        }
+
+        // A group that may be missing is left out where the tenant has none.
+        let tables = tenants(&["t!", "u!", "g?"]);
+        let (report, findings) = generate_checked_fixtures(&tables, 60, seed);
+        assert_eq!(findings, SeedFindings::default());
+        assert_eq!(report.tables[3].rows.len(), 60);
+        assert_keys_hold(&tables, &report);
+    }
+}
+
+/// The first key can stay empty by itself, and the second one only through the column
+/// that both have.
+#[test]
+fn the_key_that_can_stay_empty_gives_way() {
+    let uuids = |name: &str| keyed(name, &["a!:uuid", "b!:uuid"], &[]);
     let tables = [
-        TableGenerator {
-            key: p_key.clone(),
-            has_identity: false,
-            composite_foreign_keys: Vec::new(),
-            columns: vec![
-                ColumnGenerator {
-                    name: "a".to_owned(),
-                    data_type: "integer".to_owned(),
-                    is_nullable: true,
-                    is_primary_key: false,
-                    strategy: SeedStrategy::EnumChoice {
-                        choices: vec!["1".to_owned()],
-                    },
-                },
-                ColumnGenerator {
-                    name: "b".to_owned(),
-                    data_type: "integer".to_owned(),
-                    is_nullable: false,
-                    is_primary_key: false,
-                    strategy: SeedStrategy::ConstantText {
-                        text: "ok".to_owned(),
-                    },
-                },
-            ],
-        },
-        TableGenerator {
-            key: c_key,
-            has_identity: false,
-            composite_foreign_keys: vec![CompositeForeignKey {
-                name: "c_p_fk".to_owned(),
-                columns: vec!["a".to_owned(), "b".to_owned()],
-                parent_table: p_key.clone(),
-                parent_columns: vec!["a".to_owned(), "b".to_owned()],
-            }],
-            columns: vec![
-                plain_col("a", "integer", false, false),
-                plain_col("b", "text", false, false),
-            ],
-        },
+        uuids("p"),
+        uuids("q"),
+        keyed(
+            "c",
+            &["id!", "s?:uuid", "x?:uuid", "y:uuid"],
+            &[("s x", "p", "a b"), ("s y", "q", "a b")],
+        ),
     ];
-    let mut prng = DeterministicPrng::new(1);
-    let pool = vec![
-        vec!["NULL".to_owned(), "'bad'".to_owned()],
-        vec!["42".to_owned(), "'good'".to_owned()],
+    let (report, findings) = generate_checked_fixtures(&tables, 20, 1);
+    assert_eq!(findings, SeedFindings::default());
+    assert_keys_hold(&tables, &report);
+    let rows = &report.tables[2].rows;
+    assert!(rows.iter().all(|row| row[1] != "NULL" && row[2] == "NULL"));
+}
+
+#[test]
+fn three_keys_that_share_a_column_find_every_combination() {
+    let mut tables = tenants(&["t!", "u!", "g!", "r!"]).to_vec();
+    let mut role = tables[2].clone();
+    role.key.table = "role".into();
+    let mut member = tables.pop().unwrap();
+    let mut third = member.composite_foreign_keys[1].clone();
+    third.name = "member_key2".into();
+    third.columns = vec!["t".into(), "r".into()];
+    third.parent_table = role.key.clone();
+    member.composite_foreign_keys.push(third);
+    tables.extend([role, member]);
+    for seed in 0..50 {
+        let (report, _) = generate_checked_fixtures(&tables, 40, seed);
+        assert_keys_hold(&tables, &report);
+        let of = |table: usize, tenant: &String| {
+            let rows = report.tables[table].rows.iter();
+            rows.filter(|row| row[0] == *tenant).count()
+        };
+        let found: usize = (1..=40)
+            .map(|tenant| tenant.to_string())
+            .map(|tenant| of(1, &tenant) * of(2, &tenant) * of(3, &tenant))
+            .sum();
+        assert_eq!(report.tables[4].rows.len(), found.min(40), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_key_to_its_own_table_stays_in_the_part_that_is_given() {
+    // The tenant is given, so a parent is another row of the same tenant.
+    let mut tables = tenants(&["id!"])[..2].to_vec();
+    tables[1] = TableGenerator {
+        key: TableKey::new("public", "usr"),
+        composite_foreign_keys: keyed("usr", &["t"], &[("t boss", "usr", "t id")])
+            .composite_foreign_keys,
+        ..tables[1].clone()
+    };
+    tables[1]
+        .columns
+        .push(plain_col("boss", "integer", false, true));
+    let (report, findings) = generate_checked_fixtures(&tables, 300, 7);
+    assert_eq!(findings, SeedFindings::default());
+    assert_keys_hold(&tables, &report);
+    let bosses = report.tables[1].rows.iter().filter(|row| row[2] != "NULL");
+    assert!(bosses.count() > 50);
+
+    // Without NULL a row that has nobody above it is its own parent.
+    tables[1].columns[2].is_nullable = false;
+    let (report, findings) = generate_checked_fixtures(&tables, 300, 7);
+    assert_eq!(findings, SeedFindings::default());
+    assert_keys_hold(&tables, &report);
+    assert!(report.tables[1].rows.iter().all(|row| row[2] != "NULL"));
+}
+
+/// PostgreSQL looks at the parents when the statement is done.
+#[test]
+fn a_parent_in_the_same_table_can_stand_below_its_row() {
+    let mut table = keyed("c", &["a!", "b!"], &[("b a", "c", "a b")]);
+    for (column, first) in table.columns.iter_mut().zip(["1", "2"]) {
+        let other = if first == "1" { "2" } else { "1" };
+        column.strategy = SeedStrategy::EnumChoice {
+            choices: vec![first.into(), other.into()],
+        };
+    }
+    let mut below = 0;
+    for seed in 0..40 {
+        let (report, findings) = generate_checked_fixtures(std::slice::from_ref(&table), 2, seed);
+        let rows = &report.tables[0].rows;
+        let turned = |row: &Vec<String>| vec![row[1].clone(), row[0].clone()];
+        assert_eq!(
+            findings.refused.is_empty(),
+            rows.iter().all(|row| rows.contains(&turned(row))),
+            "{rows:?}"
+        );
+        below += usize::from(rows[0] == turned(&rows[1]) && rows[0] != rows[1]);
+    }
+    assert!(below > 0);
+}
+
+/// What cannot be filled is named before anything is inserted, and nothing is named when
+/// no rows are asked for.
+#[test]
+fn a_key_that_cannot_be_filled_is_refused_and_named() {
+    let uuids = |name: &str| keyed(name, &["a!:uuid", "b!:uuid"], &[]);
+    let cases = [
+        // No row of one parent agrees with a row of the other.
+        (
+            vec![
+                uuids("p"),
+                uuids("q"),
+                keyed(
+                    "c",
+                    &["a!:uuid", "b!:uuid"],
+                    &[("a b", "p", "a b"), ("a b", "q", "a b")],
+                ),
+            ],
+            "public.c (c_key0, c_key1): the new rows in public.p, public.q do not agree on a, b",
+        ),
+        // The parent comes later, and its keys cannot be known here.
+        (
+            vec![
+                keyed("c", &["id!", "a:uuid", "b:uuid"], &[("a b", "p", "a b")]),
+                uuids("p"),
+            ],
+            "public.c (c_key0): the new rows in public.p hold no parent for some of these rows",
+        ),
+        (
+            vec![uuids("p"), keyed("c", &["a!", "b!"], &[("a b", "p", "a")])],
+            "public.c (c_key0): the columns of both tables must match",
+        ),
     ];
-    let picked = ParentDraw::new(&pool, &tables[1].columns, vec![0, 1]).next(&mut prng);
-    assert_eq!(picked, Some(vec!["42".to_owned(), "'good'".to_owned()]));
+    for (tables, reason) in cases {
+        let (_, findings) = generate_checked_fixtures(&tables, 5, 1);
+        let refusal = findings.refuse().unwrap_err().render_plain(false);
+        assert!(refusal.contains(reason), "{refusal}");
+        assert!(findings.notes.is_empty());
+        let (_, findings) = generate_checked_fixtures(&tables, 0, 1);
+        assert_eq!(findings, SeedFindings::default());
+    }
+}
+
+/// `z` is generated, so the plan does not have it. The rest of the key still comes from
+/// the parents, once each where the primary key needs that.
+#[test]
+fn the_known_part_of_a_key_with_a_generated_column_comes_from_the_parents() {
+    let computes = "public.c (c_key0): PostgreSQL computes a column of this key, and rejects the \
+                    rows if the value has no parent in public.p";
+    let parent = || keyed("p", &["a!:uuid", "b!"], &[]);
+    let in_child = [parent(), keyed("c", &["a!:uuid"], &[("a z", "p", "a b")])];
+    let (report, findings) = generate_checked_fixtures(&in_child, 4, 1);
+    assert!(findings.refuse().is_ok());
+    assert_eq!(findings.notes, [computes]);
+    let parents: Vec<&String> = report.tables[0].rows.iter().map(|row| &row[0]).collect();
+    let children: Vec<&String> = report.tables[1].rows.iter().map(|row| &row[0]).collect();
+    assert_eq!(children, parents);
+
+    let in_parent = [
+        parent(),
+        keyed("c", &["id!", "a:uuid", "b?"], &[("a b", "p", "a z")]),
+    ];
+    let (report, findings) = generate_checked_fixtures(&in_parent, 4, 1);
     assert_eq!(
-        ParentDraw::new(&pool[..1], &tables[1].columns, vec![0, 1]).next(&mut prng),
-        None
+        findings.notes,
+        [
+            "public.c (c_key0): the key stays empty, because PostgreSQL computes a column of it in public.p"
+        ]
     );
+    assert!(report.tables[1].rows.iter().all(|row| row[2] == "NULL"));
+
+    let parent_later = [
+        keyed("c", &["a!", "b!"], &[("a b", "p", "a z")]),
+        keyed("p", &["a!", "b!"], &[]),
+    ];
+    let (_, findings) = generate_checked_fixtures(&parent_later, 4, 1);
+    assert_eq!(findings.notes, [computes]);
+}
+
+/// A parent outside the run can hold what counting gives, as it could in 0.1.0-rc.3.
+#[test]
+fn a_parent_outside_the_run_is_named_and_not_refused() {
+    let numbered = [keyed("c", &["a!", "b!"], &[("a b", "p", "a b")])];
+    let (report, findings) = generate_checked_fixtures(&numbered, 3, 1);
+    assert_eq!(report.tables[0].rows, [["1", "1"], ["2", "2"], ["3", "3"]]);
+    assert!(findings.refuse().is_ok());
+    assert_eq!(
+        findings.notes,
+        [
+            "public.c (c_key0): public.p is not part of this run, so it must already hold \
+             the parents of these rows"
+        ]
+    );
+    let optional = [keyed("c", &["id!", "a?", "b?"], &[("a b", "p", "a b")])];
+    let (report, findings) = generate_checked_fixtures(&optional, 2, 1);
+    assert_eq!(
+        report.tables[0].rows,
+        [["1", "NULL", "NULL"], ["2", "NULL", "NULL"]]
+    );
+    assert_eq!(
+        findings.notes,
+        ["public.c (c_key0): the key stays empty, because public.p is not part of this run"]
+    );
+}
+
+#[test]
+fn a_parent_row_with_a_null_in_its_key_is_not_taken() {
+    let tables = [
+        // The first row points nowhere.
+        keyed("p", &["a!", "b!", "u?", "v?"], &[("u v", "p", "a b")]),
+        keyed("c", &["id!", "a", "b"], &[("a b", "p", "u v")]),
+        keyed("d", &["a!", "b!"], &[("a b", "p", "u v")]),
+    ];
+    let (report, _) = generate_checked_fixtures(&tables, 30, 1);
+    assert_eq!(report.tables[0].rows[0][2..], ["NULL", "NULL"]);
+    for child in &report.tables[1..] {
+        assert!(child.rows.iter().flatten().all(|value| value != "NULL"));
+    }
 }
 
 #[test]
@@ -1060,8 +1353,8 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
             )],
         },
     ];
-    assert!(refuse_unsupported_composite_fks(&tables).is_ok());
-    let report = generate_fixtures(&tables, 15, 99);
+    let (report, findings) = generate_checked_fixtures(&tables, 15, 99);
+    assert_eq!(findings, SeedFindings::default());
     let user_pairs: std::collections::HashSet<(String, String)> = report.tables[1]
         .rows
         .iter()

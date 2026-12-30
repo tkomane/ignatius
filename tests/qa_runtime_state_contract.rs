@@ -207,6 +207,54 @@ fn a_recovery_copy_that_failed_is_written_once_the_disk_takes_it() {
     );
 }
 
+/// A server that asks for a password has not failed yet, and a profile says what its
+/// database is before the server does.
+#[test]
+fn live_the_header_waits_for_a_password_and_shows_the_known_classification() {
+    let Some(uri) = uri_or_skip() else { return };
+    let (user, password, address, database) = uri
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('@'))
+        .and_then(|(login, place)| {
+            let (user, password) = login.split_once(':')?;
+            let (address, database) = place.split_once('/')?;
+            Some((user, password, address, database.split('?').next()?))
+        })
+        .expect("a URI with a user, a password and a database");
+    let (host, port) = address.rsplit_once(':').expect("a port");
+    let config = format!(
+        "[ui]\ncompletion = false\n[profiles.p]\nhost = \"{host}\"\nport = {port}\n\
+         user = \"{user}\"\ndbname = \"{database}\"\nenvironment = \"production\"\n"
+    );
+    let header = |screen: &str| screen.lines().next().unwrap_or_default().to_owned();
+
+    let Some(mut bench) = Workbench::open("@p", &config) else {
+        return;
+    };
+    let screen = bench.wait_for("the prompt", |screen| screen.contains("Password:"));
+    let line = header(&screen);
+    assert!(line.contains("Waiting for password"), "{screen}");
+    assert!(line.contains("[PROD]"), "{screen}");
+    assert!(!screen.contains("Connection failed"), "{screen}");
+
+    bench.send(format!("{password}\r").as_bytes());
+    bench.wait_for("a session", |screen| {
+        let line = header(screen);
+        line.contains(database) && line.contains("[PROD]")
+    });
+
+    // Without an answer the attempt has failed, and the screen says so.
+    let mut bench = Workbench::open("@p", &config).expect("a second terminal");
+    bench.wait_for("the prompt", |screen| screen.contains("Password:"));
+    bench.send(b"\x1b");
+    bench.wait_for("the failure", |screen| {
+        let line = header(screen);
+        line.contains("Connection failed")
+            && line.contains("failed during")
+            && line.contains("[PROD]")
+    });
+}
+
 /// Quitting as soon as the answer shows keeps the statement in the history.
 #[test]
 fn live_the_last_statement_before_a_quit_is_in_the_history() {

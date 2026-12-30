@@ -3304,6 +3304,73 @@ fn a_routine_answer_is_sent_once_even_when_the_task_ends_without_one() {
     assert!(rx.try_recv().is_err(), "a sent answer is not repeated");
 }
 
+/// The screen learns of a lost connection whoever used it last, and also when
+/// nobody did. An answer that is still on its way comes first.
+#[test]
+fn a_lost_connection_reaches_the_model_without_any_message_about_it() {
+    let Some(target) = fixture_target() else {
+        return;
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let connect = async |target: &ConnectionTarget| {
+            notice_installed(
+                session::connect(target, Duration::from_secs(90))
+                    .await
+                    .unwrap(),
+            )
+        };
+        let user = connect(&target).await;
+        let tree = connect(&target.for_object_tree()).await;
+        let session: SessionSlot = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&user))));
+        let metadata: SessionSlot = Arc::new(tokio::sync::RwLock::new(Some(Arc::clone(&tree))));
+        let mut model = Model::new(100);
+        model.connection_generation = 1;
+        model.connection = crate::app::ConnectionState::Connected(Box::new(user.info().clone()));
+        let lost =
+            |model: &Model| matches!(model.connection, crate::app::ConnectionState::Lost { .. });
+
+        // The object tree's own connection says nothing about the user's.
+        tree.disconnect();
+        poll_notice_sources(&mut model, &session, &metadata).await;
+        assert!(!lost(&model));
+
+        // The server ends the session, and the client only listens.
+        let pid = &user.info().backend_pid;
+        let other = connect(&target).await;
+        let sql = format!("SELECT pg_terminate_backend({pid})");
+        let ended = other.execute(&sql, 1, JobId(9_960)).await;
+        assert_eq!(ended.status, ExecutionStatus::Succeeded, "{ended:?}");
+        for _ in 0..200 {
+            if user.is_closed() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        let mut waiting = model.clone();
+        waiting.phase = crate::app::QueryPhase::Running {
+            job: JobId(1),
+            statements: 1,
+        };
+        poll_notice_sources(&mut waiting, &session, &metadata).await;
+        assert!(!lost(&waiting), "its answer says what was lost");
+        waiting.phase = crate::app::QueryPhase::Idle;
+        assert!(poll_notice_sources(&mut waiting, &session, &metadata).await);
+        assert!(lost(&waiting));
+
+        // A connection that has been replaced is not the one on screen.
+        let mut switched = model.clone();
+        switched.connection_generation = 2;
+        poll_notice_sources(&mut switched, &session, &metadata).await;
+        assert!(!lost(&switched));
+
+        assert!(poll_notice_sources(&mut model, &session, &metadata).await);
+        assert!(lost(&model));
+        assert!(!note_lost_connection(&mut model, Some(&user)), "said once");
+    });
+}
+
 /// Drives the executor's own route with both workbench connections open: the
 /// user's session, and the object tree's read-only one.
 #[test]

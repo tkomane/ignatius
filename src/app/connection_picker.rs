@@ -7,6 +7,7 @@
 //! the real target through the existing connection boundary.
 
 use crate::config::schema::Profile;
+use crate::connection::Environment;
 use crate::connection::cloud::ProviderPresentation;
 use std::collections::BTreeMap;
 
@@ -45,6 +46,9 @@ pub struct ConnectionProfileSummary {
     pub search_path: Option<String>,
     /// Configured classification, or the default unclassified state.
     pub environment: String,
+    /// The same classification for the header, or `None` where the profile holds
+    /// one that is refused.
+    pub classification: Option<Environment>,
     /// Whether the profile asks PostgreSQL to make the session read-only.
     pub read_only: bool,
     /// Provider name only, never a token or command output.
@@ -118,6 +122,12 @@ impl ConnectionProfileSummary {
                 || "environment unclassified".to_owned(),
                 |value| format!("environment {value}"),
             )),
+            classification: profile
+                .environment
+                .as_deref()
+                .map_or(Some(Environment::Unclassified), |value| {
+                    Environment::parse(value).ok()
+                }),
             read_only: profile.read_only,
             auth,
             provider_presentation,

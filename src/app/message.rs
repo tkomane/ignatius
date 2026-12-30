@@ -1720,6 +1720,8 @@ pub enum Message {
     SettingsHeldBack(Vec<&'static str>),
     /// Typed SQL left something for other clients of a proxy, as the text says.
     SharedSessionWarning(String),
+    /// The target of the next attempt is resolved, and the user classified it so.
+    TargetClassified(crate::connection::Environment),
     /// The runtime reports the connecting stage now in progress.
     ///
     /// Stages the runtime cannot honestly observe are never sent; the reducer

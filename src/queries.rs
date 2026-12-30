@@ -150,7 +150,7 @@ impl Library {
         self.prepare_write_target(collection.as_deref())?;
         self.check_entry(&path)?;
         crate::platform::write_atomic(&path, text.as_bytes())
-            .map_err(|err| self.failure("writing to", &err))?;
+            .map_err(|err| self.failure("write to", &err))?;
         Ok(path)
     }
 
@@ -211,18 +211,18 @@ impl Library {
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
                     return Ok(SavedQueryWrite::Changed);
                 }
-                Err(self.failure("writing to", &error))
+                Err(self.failure("write to", &error))
             }
-            Err(error) => Err(self.failure("writing to", &error)),
+            Err(error) => Err(self.failure("write to", &error)),
         }
     }
 
     fn prepare_write_target(&self, collection: Option<&str>) -> Result<(), Diagnostic> {
-        std::fs::create_dir_all(&self.directory).map_err(|err| self.failure("creating", &err))?;
+        std::fs::create_dir_all(&self.directory).map_err(|err| self.failure("create", &err))?;
         if let Some(col) = collection {
             let col_dir = self.directory.join(col);
             self.check_collection_dir(&col_dir)?;
-            std::fs::create_dir_all(&col_dir).map_err(|err| self.failure("creating", &err))?;
+            std::fs::create_dir_all(&col_dir).map_err(|err| self.failure("create", &err))?;
             self.check_collection_dir(&col_dir)?;
         }
         Ok(())
@@ -345,7 +345,7 @@ impl Library {
         let entries = match std::fs::read_dir(&self.directory) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(self.failure("reading", &err)),
+            Err(err) => return Err(self.failure("read", &err)),
         };
 
         let mut found = Vec::new();
@@ -494,7 +494,7 @@ impl Library {
                 Ok(())
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(self.failure("reading", &error)),
+            Err(error) => Err(self.failure("read", &error)),
             Ok(_) => Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "a saved query collection must be a real directory, not a link or file",
@@ -517,7 +517,7 @@ impl Library {
                 Ok(true)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(self.failure("reading", &error)),
+            Err(error) => Err(self.failure("read", &error)),
             Ok(_) => Err(Diagnostic::new(
                 DiagnosticKind::Usage,
                 "a saved query must be a regular file, not a link or directory",

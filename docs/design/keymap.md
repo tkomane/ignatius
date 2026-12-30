@@ -411,7 +411,7 @@ The scriptable `ignatius seed` CLI subcommand provides non-interactive parity.
 
 With the workbench active, buffer chords manage the multi-tab and split SQL editor workspace:
 - `Ctrl+K =` (`new-buffer`) creates a new SQL editor tab (capped at 16).
-- `Ctrl+K -` (`close-buffer`) closes the current buffer, focusing the adjacent tab or resetting the lone buffer.
+- `Ctrl+K -` (`close-buffer`) closes the current buffer, focusing the adjacent tab or resetting the lone buffer. It asks first when that would drop a draft, and the same keys again close it.
 - `Ctrl+K }` (`next-buffer`) cycles to the next editor buffer.
 - `Ctrl+K {` (`prev-buffer`) cycles to the previous editor buffer.
 - `Ctrl+K \` (`split-buffer`) toggles dual split-buffer editing mode between `OFF`, `VERTICAL` (side-by-side), and `HORIZONTAL` (stacked).

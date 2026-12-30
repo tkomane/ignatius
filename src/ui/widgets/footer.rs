@@ -66,8 +66,10 @@ pub(crate) fn render_footer(
     let theme = &presentation.theme;
     let idle_lost =
         model.phase == QueryPhase::Idle && matches!(model.connection, ConnectionState::Lost { .. });
-    let idle_failed =
-        model.phase == QueryPhase::Idle && matches!(model.connection, ConnectionState::Failed(_));
+    let idle_password = model.phase == QueryPhase::Idle && model.waits_for_password();
+    let idle_failed = !idle_password
+        && model.phase == QueryPhase::Idle
+        && matches!(model.connection, ConnectionState::Failed(_));
     let idle_connecting = model.phase == QueryPhase::Idle
         && matches!(model.connection, ConnectionState::Connecting { .. });
     let idle_disconnected = model.phase == QueryPhase::Idle
@@ -90,7 +92,7 @@ pub(crate) fn render_footer(
             });
     let (status_icon, status_token) = match model.phase {
         QueryPhase::Idle if idle_lost || idle_failed => (Icon::Warning, Token::Danger),
-        QueryPhase::Idle if idle_connecting => (Icon::Info, Token::Info),
+        QueryPhase::Idle if idle_connecting || idle_password => (Icon::Info, Token::Info),
         QueryPhase::Idle if idle_disconnected => (Icon::Idle, Token::Muted),
         QueryPhase::Idle if server_cancelled => (Icon::Warning, Token::Warning),
         // Idle is neither news nor success: right after an error a check mark
@@ -124,6 +126,8 @@ pub(crate) fn render_footer(
         ("Connection lost", Some("Offline"))
     } else if idle_failed {
         ("Connection failed", Some("Failed"))
+    } else if idle_password {
+        (crate::app::model::WAITS_FOR_PASSWORD, Some("Password"))
     } else if idle_connecting {
         ("Connecting", None)
     } else if idle_disconnected {

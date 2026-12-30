@@ -133,6 +133,62 @@ fn a_failed_connection_names_the_stage_it_failed_in() {
     }
 }
 
+/// The server has answered by asking, so nothing has failed yet, and the user has
+/// already said what this database is.
+#[test]
+fn a_header_that_waits_for_a_password_says_so_beside_the_known_classification() {
+    use crate::connection::Environment;
+
+    for tier in [GlyphTier::Ascii, GlyphTier::Unicode] {
+        let presentation = presentation(tier, ColorDepth::None);
+        let both = |model: &Model| {
+            let area = Rect::new(0, 0, 100, 1);
+            let mut buf = Buffer::empty(area);
+            render_compact_header(model, &presentation, area, &mut buf);
+            [
+                header_text(model, &presentation, 120),
+                buffer_to_string(&buf),
+            ]
+        };
+        for (environment, badge) in [
+            (Some(Environment::Production), Some("[PROD]")),
+            (Some(Environment::Staging), Some("[STAGING]")),
+            (Some(Environment::Development), Some("[DEV]")),
+            (Some(Environment::Unclassified), Some("[UNCLASSIFIED]")),
+            (None, None),
+        ] {
+            let mut model = connecting(ConnectingStep::ServerHandshake);
+            model.target_environment = environment;
+            let connecting = both(&model);
+            model.connection = ConnectionState::Failed(Box::new(diagnostic()));
+            model.password_prompt = Some(crate::app::model::PasswordPrompt::new("app", "asked"));
+            let waiting = both(&model);
+            // Esc closes the prompt, and then the attempt has failed.
+            model.password_prompt = None;
+            let failed = both(&model);
+
+            for text in &waiting {
+                assert!(text.contains("Waiting for password"), "{text}");
+                assert!(!text.contains("ailed"), "{text}");
+            }
+            for text in &failed {
+                assert!(text.contains("Connection failed"), "{text}");
+                assert!(text.contains("failed during server handshake"), "{text}");
+                assert!(!text.contains("Waiting"), "{text}");
+            }
+            for text in connecting.iter().chain(&waiting).chain(&failed) {
+                match badge {
+                    Some(badge) => assert!(text.contains(badge), "{badge}: {text}"),
+                    None => {
+                        let rest = text.replace("[Editor]", "");
+                        assert!(!rest.contains('['), "a guess: {text}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_failed_connection_shows_the_step_beside_the_unchanged_diagnostic() {
     let diagnostic = diagnostic();

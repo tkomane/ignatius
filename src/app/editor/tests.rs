@@ -1520,6 +1520,40 @@ fn qa_moving_steps_between_the_stacks_never_grows_the_history() {
     assert!(editor.past_bytes <= HISTORY_MAX_BYTES);
 }
 
+#[test]
+fn text_that_is_back_to_where_it_started_is_not_unsaved() {
+    let mut editor = Editor::with_text("SELECT 1;");
+    assert!(!editor.has_unsaved_text());
+    editor.insert('x');
+    assert!(editor.has_unsaved_text());
+    editor.undo();
+    assert!(!editor.has_unsaved_text(), "after undo");
+    editor.insert('x');
+    editor.backspace();
+    assert!(!editor.has_unsaved_text(), "after backspace");
+
+    // A save moves the point to come back to.
+    editor.insert('x');
+    editor.mark_saved();
+    editor.backspace();
+    assert!(editor.has_unsaved_text(), "the file holds the x");
+    editor.insert('x');
+    assert!(!editor.has_unsaved_text());
+
+    // The same length is not the same text.
+    editor.set_text("SELECT 2;");
+    editor.backspace();
+    editor.insert(',');
+    assert!(editor.has_unsaved_text());
+
+    // What a crash left behind was never saved, whatever is typed after it.
+    let mut editor = Editor::with_text("SELECT 3;");
+    editor.restore_modified(true);
+    editor.insert('x');
+    editor.undo();
+    assert!(editor.has_unsaved_text());
+}
+
 /// Compares what the editor keeps with a reading of the text it holds now.
 fn assert_reading_is_current(step: &str, editor: &Editor) {
     let text = editor.text();
