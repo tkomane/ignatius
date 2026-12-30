@@ -29,12 +29,6 @@
       <stop offset="100%" stop-color="#F5EFE3" stop-opacity="0" />
     </radialGradient>
 
-    <radialGradient id="crown-glow-light" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#F6BA84" stop-opacity="0.22" />
-      <stop offset="55%" stop-color="#E6825C" stop-opacity="0.06" />
-      <stop offset="100%" stop-color="#151310" stop-opacity="0" />
-    </radialGradient>
-
     <radialGradient id="cool-mist-light" cx="86%" cy="20%" r="46%">
       <stop offset="0%" stop-color="#25486B" stop-opacity="0.08" />
       <stop offset="100%" stop-color="#F5EFE3" stop-opacity="0" />

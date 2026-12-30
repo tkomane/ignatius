@@ -764,10 +764,18 @@ def render_banner(theme: str) -> str:
 
     # Extra crisp warm rim halo behind the emblem on dark theme
     halo_xml = ""
+    crown_glow_def = ""
     if is_dark:
         halo_xml = (
             '    <ellipse cx="278" cy="148" rx="165" ry="126" fill="url(#emblem-aura-dark)" />\n'
             '    <circle cx="278" cy="106" r="82" fill="url(#crown-glow-dark)" class="ember-glow" />'
+        )
+        crown_glow_def = (
+            '\n    <radialGradient id="crown-glow-dark" cx="50%" cy="50%" r="50%">\n'
+            '      <stop offset="0%" stop-color="#F6BA84" stop-opacity="0.22" />\n'
+            '      <stop offset="55%" stop-color="#E6825C" stop-opacity="0.06" />\n'
+            '      <stop offset="100%" stop-color="#151310" stop-opacity="0" />\n'
+            '    </radialGradient>\n'
         )
     else:
         halo_xml = (
@@ -804,13 +812,7 @@ def render_banner(theme: str) -> str:
       <stop offset="58%" stop-color="{p['glow_gold']}" stop-opacity="{p['glow_gold_op']}" />
       <stop offset="100%" stop-color="{p['bg1']}" stop-opacity="0" />
     </radialGradient>
-
-    <radialGradient id="crown-glow-{tid}" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#F6BA84" stop-opacity="0.22" />
-      <stop offset="55%" stop-color="#E6825C" stop-opacity="0.06" />
-      <stop offset="100%" stop-color="#151310" stop-opacity="0" />
-    </radialGradient>
-
+{crown_glow_def}
     <radialGradient id="cool-mist-{tid}" cx="86%" cy="20%" r="46%">
       <stop offset="0%" stop-color="{p['glow_cool']}" stop-opacity="{p['glow_cool_op']}" />
       <stop offset="100%" stop-color="{p['bg1']}" stop-opacity="0" />
