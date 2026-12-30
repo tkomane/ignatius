@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "status": "pass",
+  "evidence_level": "observed",
+  "product_version": "0.1.0-rc.5",
+  "source_revision": "427821cfcbc217e74593d488513139a16badc575",
+  "build_identity": "ci/52703208050-1",
+  "target": "x86_64-pc-windows-msvc",
+  "archive_name": "ignatius-0.1.0-rc.5-x86_64-pc-windows-msvc.zip",
+  "binary_sha256": "b39d492b945c1fad76f16fb96d5322aec6400dea46948eee1dfef318c655e680",
+  "runner": {
+    "os": "Windows",
+    "release": "2025Server",
+    "architecture": "AMD64"
+  },
+  "checks": [
+    {
+      "name": "version --verbose",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "doctor --json",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config paths",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config init",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config validate",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "non-interactive connection refusal",
+      "status": "pass",
+      "exit_code": 2
+    },
+    {
+      "name": "side-by-side candidate validation",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "malformed configuration doctor refusal",
+      "status": "pass",
+      "exit_code": 3
+    },
+    {
+      "name": "controlled invalid configuration",
+      "status": "pass",
+      "exit_code": 3
+    },
+    {
+      "name": "known-good rollback validation",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "plain loopback refusal and privacy",
+      "status": "pass",
+      "exit_code": 4
+    }
+  ],
+  "scope": "hosted runtime smoke and side-by-side rollback; no database or publication action"
+}

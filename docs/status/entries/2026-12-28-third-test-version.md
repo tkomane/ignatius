@@ -23,7 +23,7 @@
 - **Published** on 28 December 2026 at 21:36 SAST as a pre-release with 23 files,
   the first that GitHub locks
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
-  [runs and checksums](../../operations/release.md#current-candidate-review)).
+  [runs and checksums](../../operations/release.md#third-test-version---28-december-2026)).
 - **Tried from the public page**: all 23 files have the digests that GitHub gives. The Linux
   archive passed 25 spot checks on PostgreSQL 18.7 and 14.25. The macOS and
   Windows archives passed the hosted installation checks only. The attestation command of the
