@@ -150,6 +150,49 @@ fn two_keys_that_share_a_column_are_filled() {
 }
 
 #[test]
+fn a_join_table_and_a_table_that_shares_its_key_are_filled() {
+    is_filled(
+        "CREATE TABLE usr (id int PRIMARY KEY);
+         CREATE TABLE role (id serial PRIMARY KEY);
+         CREATE TABLE org (id uuid PRIMARY KEY);
+         CREATE TABLE user_role (uid int REFERENCES usr, rid int REFERENCES role,
+             n int GENERATED ALWAYS AS IDENTITY, PRIMARY KEY (uid, rid));
+         CREATE TABLE seat (oid uuid REFERENCES org, uid int REFERENCES usr,
+             rid int REFERENCES role, PRIMARY KEY (oid, uid, rid));
+         CREATE TABLE profile (uid int PRIMARY KEY REFERENCES usr, bio text);
+         CREATE TABLE badge (pid int PRIMARY KEY REFERENCES profile, friend int REFERENCES badge);
+         CREATE TABLE given (uid int, rid int, bid int REFERENCES badge,
+             PRIMARY KEY (uid, rid, bid), FOREIGN KEY (uid, rid) REFERENCES user_role);",
+        &[
+            "usr",
+            "role",
+            "org",
+            "user_role",
+            "seat",
+            "profile",
+            "badge",
+            "given",
+        ],
+    );
+}
+
+#[test]
+fn a_parent_beside_other_columns_in_the_primary_key_is_filled() {
+    is_filled(
+        "CREATE TABLE usr (id int PRIMARY KEY);
+         CREATE TABLE day (uid int REFERENCES usr, d date, PRIMARY KEY (uid, d));
+         CREATE TABLE flag (yes boolean, uid int REFERENCES usr, PRIMARY KEY (yes, uid));
+         CREATE TABLE word (uid int REFERENCES usr, lang text, PRIMARY KEY (uid, lang));
+         CREATE TABLE score (uid int REFERENCES usr, n numeric(2,0), PRIMARY KEY (uid, n));
+         CREATE TABLE line (uid int REFERENCES usr, n int GENERATED ALWAYS AS IDENTITY,
+             PRIMARY KEY (uid, n));
+         CREATE TABLE staff (tid int REFERENCES usr, name text, boss text,
+             PRIMARY KEY (tid, name), FOREIGN KEY (tid, boss) REFERENCES staff);",
+        &["usr", "day", "flag", "word", "score", "line", "staff"],
+    );
+}
+
+#[test]
 fn two_keys_on_the_same_columns_are_filled() {
     is_filled(
         "CREATE TABLE p1 (a int, b int, PRIMARY KEY (a, b));

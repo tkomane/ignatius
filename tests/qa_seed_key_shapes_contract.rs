@@ -329,11 +329,10 @@ fn a_table_with_fewer_rows_leaves_the_output_whole() {
     assert!(seen > 0, "no seed gave a table with fewer rows");
 }
 
-/// What the compatibility page says of a table that shares the primary key of its parent
-/// and of an ordinary join table: another `--seed` helps the second one, and a failed
-/// insert leaves the database as it was.
+/// An ordinary join table is filled with every `--seed`. Up to 0.1.0-rc.4 about one in three
+/// gave the same pair twice, and the insert failed.
 #[test]
-fn a_primary_key_of_single_foreign_keys_fails_whole() {
+fn a_primary_key_of_single_foreign_keys_is_filled_with_every_seed() {
     let Some(live) = Live::new(
         "single",
         "CREATE TABLE users (id int PRIMARY KEY);
@@ -343,22 +342,13 @@ fn a_primary_key_of_single_foreign_keys_fails_whole() {
     ) else {
         return;
     };
-    let (mut filled, mut failed) = (0, 0);
     for seed in 1..=20 {
         let output = live.insert("10", &seed.to_string());
         let answer = stderr(&output);
+        assert_eq!(output.status.code(), Some(0), "{answer}");
+        assert!(!answer.contains("Notice"), "{answer}");
         let made = [live.count("users"), live.count("user_roles")];
-        if output.status.success() {
-            filled += 1;
-            assert_eq!(made, [10, 10], "{answer}");
-        } else {
-            failed += 1;
-            assert_eq!(output.status.code(), Some(7), "{answer}");
-            assert!(answer.contains(".user_roles failed"), "{answer}");
-            assert!(answer.contains("rollback"), "{answer}");
-            assert_eq!(made, [0, 0], "{answer}");
-        }
+        assert_eq!(made, [10, 10], "{answer}");
         live.sql("TRUNCATE users, roles CASCADE");
     }
-    assert!(filled > 0 && failed > 0, "{filled} filled, {failed} failed");
 }

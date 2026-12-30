@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 mod parents;
+mod repeats;
 pub(crate) use parents::share_first_numbers;
 
 /// Fast, deterministic, reproducible 64-bit pseudo-random number generator.
@@ -924,6 +925,7 @@ pub fn generate_checked_fixtures(
             rows_per_table,
             &mut findings,
         );
+        let mut repeats = repeats::Repeats::new(table, &plan.fills);
         let mut table_rows: Vec<Vec<String>> = Vec::with_capacity(plan.rows);
 
         for row_idx in 0..plan.rows {
@@ -956,12 +958,22 @@ pub fn generate_checked_fixtures(
             if row_idx == 0 && linked.contains(&table.key) {
                 start_own_references(table, &plan.fills, &mut row_vals, &mut references);
             }
-            plan.settle(&row_vals, row_idx);
+            if !repeats.settle(
+                &mut row_vals,
+                &table_rows,
+                &plan,
+                &mut references,
+                &mut prng,
+            ) {
+                continue;
+            }
+            plan.settle(&row_vals, table_rows.len());
 
             table_rows.push(row_vals);
             total_rows += 1;
         }
 
+        repeats.finish(plan.rows, &table_index, &generated_tables, &mut findings);
         later.extend(plan.finish().into_iter().map(|fk| (index, fk)));
         generated_tables.push(GeneratedTableData {
             key: table.key.clone(),
