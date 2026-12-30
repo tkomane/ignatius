@@ -22,7 +22,7 @@
   of this version, side by side on PostgreSQL 18.7: nine shapes of keys in `seed`, a partitioned
   table in `docs` and `diagram`, `money` and `interval` in `analytics`, and the exit codes of
   `completion`, `audit`, `docs` and `import` whose reader has gone. The other lines were tried
-  for `0.1.0-rc.4` and not again.
+  for `0.1.0-rc.4`. QA tried most of them again, with a release build.
 - **Known faults**: the notes list the ones that can mislead someone about data or safety, or
   stop a common task. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc5).

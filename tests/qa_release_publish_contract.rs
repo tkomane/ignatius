@@ -249,6 +249,13 @@ fn sections(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// Whether the entry of a version says that this version itself was given up. The entry of
+/// the version after it may say so too, but of another one: "which was never published".
+fn gave_up(entry: &str) -> bool {
+    let words = entry.split("\n- ").next().unwrap_or_default();
+    words.contains("Tagged and built, but never published")
+}
+
 /// The version that this one replaces, which is the newest published one, and the versions
 /// between the two. Those were tagged and given up, and the changelog has to say so.
 fn replaced(changelog: &str) -> (String, Vec<String>) {
@@ -267,9 +274,8 @@ fn replaced(changelog: &str) -> (String, Vec<String>) {
         if published(&version) {
             return (version, skipped);
         }
-        let words = entry.split("\n- ").next().unwrap_or_default();
         assert!(
-            words.contains("never published"),
+            gave_up(entry),
             "{version} is not in the catalogue, and its entry does not say why"
         );
         skipped.push(version);
@@ -342,6 +348,40 @@ fn the_notes_name_only_this_version_and_the_one_that_it_replaces() {
         );
     }
     assert!(!notes.contains(['\u{2013}', '\u{2014}']), "a long dash");
+}
+
+/// Someone who finds the tag of a version that was given up looks for its files. Each page
+/// about it has to say that there are none, and where to go instead.
+#[test]
+fn a_version_that_was_given_up_says_so_wherever_it_is_named() {
+    let changelog = read("CHANGELOG.md");
+    let (_, own) = sections(&changelog)[1];
+    assert!(!gave_up(own), "{VERSION} is the one to use: {own}");
+
+    let decision = read("docs/architecture/decisions/0008-packaging-and-release.md");
+    let (_, skipped) = replaced(&changelog);
+    for version in skipped {
+        let notes = read(&format!("release-notes/{version}.md"));
+        let first = notes.split("\n\n").nth(1).unwrap_or_default();
+        assert!(
+            first.starts_with("**This version was never published.**")
+                && first.contains(&format!("]({VERSION}.md)")),
+            "the notes of {version} begin with: {first}"
+        );
+        let title = format!("{version} is skipped - ");
+        let decisions = sections(&decision)
+            .into_iter()
+            .filter(|(heading, _)| heading.starts_with(&title))
+            .count();
+        assert_eq!(decisions, 1, "ADR-0008 and {version}");
+        for page in ["README.md", "docs/status.md", "docs/operations/release.md"] {
+            let text = read(page);
+            assert!(
+                !text.contains(&format!("releases/tag/v{version}")),
+                "{page} leads to a release of {version}, which there is not"
+            );
+        }
+    }
 }
 
 /// `release-publish.yml` refuses a version without this, but only when the tag exists

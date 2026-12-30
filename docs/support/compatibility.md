@@ -80,8 +80,9 @@ meet in use. None is known to change data in your database by itself.
 
 - `audit`, `diagram`, `growth` and `partition` give an empty report for
   `--schema information_schema` and `pg_catalog`.
-- `seed --insert` fails, and rolls back, for a `CHECK` constraint, for a unique column that is
-  no integer key, and for a unique constraint on a part of a foreign key of several columns.
+- `seed --insert` can fail, and rolls back, for a `CHECK` constraint, for a text primary key or
+  another unique column that is no integer key, and for a unique constraint on foreign keys
+  beside the primary key. [Details](#synthetic-seed-writes)
 - The notices of `seed`, such as a table that gets fewer rows, do not show on its screen in the
   workbench.
 - `diagram` marks a column that a unique index only includes, or one of several columns that are
@@ -103,6 +104,9 @@ meet in use. None is known to change data in your database by itself.
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
 - An import cannot be cancelled on the import screen while it runs.
+- When only the second connection, which reads the object tree, ends, the header does not say
+  so. Screens such as Server activity then show an error, also when you open them again. Connect
+  again with `Ctrl+K n`.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
 - A statement that you draft from a result row is written at the cursor, also behind other text
   on the same line.
@@ -690,7 +694,8 @@ copied into the model or rendered.
 `--environment` and `--read-only` from the command line keep applying when the picker leads
 back to the same server and database by the same choice: the profile that the client was
 started with, or the default row when it was started without one. Another profile uses its
-own classification and read-only setting, also when it leads to the same database. Other
+own classification and read-only setting, also when it leads to the same database. `localhost` and
+`127.0.0.1` count as two servers, so look at the header after a choice. Other
 flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
 
 Reading or searching the picker performs no network call, provider command,
