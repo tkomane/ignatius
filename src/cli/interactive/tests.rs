@@ -1364,7 +1364,10 @@ fn the_starter_buffer_is_useful_and_names_the_run_key() {
 }
 
 fn picked(profile: &str) -> ConnectionOptions {
-    picked_options(Some(profile.to_owned()), None)
+    ConnectionOptions {
+        profile: Some(profile.to_owned()),
+        ..ConnectionOptions::default()
+    }
 }
 
 #[tokio::test]
@@ -1458,8 +1461,8 @@ async fn picked_after(
         crate::cli::resolve_target_and_profile(target, &flags, &config).expect("the flags");
     let started = crate::connection::resolve(requested, &args, &env, &config.connection)
         .expect("the first target");
-    let kept = kept_flags(target, &flags, &started, &config, &env);
-    let chosen = picked_options(choice.map(str::to_owned), kept.as_ref());
+    let kept = KeptFlags::new(target, &flags, &started);
+    let chosen = picked_options(choice.map(str::to_owned), Some(&kept), &config, &env);
     let target = prepare_profile_target_in(&chosen, &config, &env)
         .await
         .expect("the picked target");
