@@ -241,8 +241,16 @@ go to `0.1.0-rc.5`.
 
 - `0.1.0-rc.4` is never published, so its approval above is not used. The tag stays, because
   a ruleset forbids moving or deleting a `v*` tag. It has no release and no downloads.
-- This choice is no approval to publish `0.1.0-rc.5`. The signing rehearsal, the tag
-  `v0.1.0-rc.5` and publishing wait for the owner's yes to one exact commit on `main`.
+- This choice was no approval to publish `0.1.0-rc.5`, which got its own.
+
+## Owner approval of 0.1.0-rc.5 - 2026-12-30
+
+On 30 December 2026 at 08:15 SAST the owner approved publishing `0.1.0-rc.5` as a public
+test version that replaces `0.1.0-rc.3`, once it has passed every test. The recorded
+reference is `approval:owner-2026-12-30-v0.1.0-rc.5`. It covers the same files, destination
+and conditions as the approval of `0.1.0-rc.1`, and no other version. The signing rehearsal
+and the tag `v0.1.0-rc.5` are a separate yes of the owner, for one exact commit on `main`.
+`0.1.0` still needs its own approval.
 
 ## Trust verification and governance specification (W11 and W13)
 

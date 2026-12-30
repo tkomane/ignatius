@@ -37,9 +37,10 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 ## Current candidate review
 
 **Prepared on 30 December 2026, not tagged and not published:** `0.1.0-rc.5`
-([notes](../../release-notes/0.1.0-rc.5.md)). It is to replace `0.1.0-rc.3`, the newest
-published version. The signing rehearsal, the tag and publishing wait for the owner's yes to
-one exact commit.
+([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30),
+[notes](../../release-notes/0.1.0-rc.5.md)). It is to replace `0.1.0-rc.3`, the newest
+published version. The signing rehearsal and the tag wait for the owner's yes to one exact
+commit.
 
 **Tagged on 29 December 2026, skipped and never to be published:** `0.1.0-rc.4`, the tag
 `v0.1.0-rc.4` on `c7b42572167197327340f60ccef2d2828dcd1d89`. After the tag a fault was found:

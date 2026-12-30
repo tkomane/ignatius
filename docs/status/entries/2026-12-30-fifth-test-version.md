@@ -27,4 +27,5 @@
   stop a common task. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc5).
 - **Next**: QA, tests on Apple silicon and a rehearsal of both release workflows on one commit of
-  `main`. The signing rehearsal, the tag and publishing wait for the owner's yes to that commit.
+  `main`. The owner approved publishing on 30 December 2026. The signing
+  rehearsal and the tag wait for the owner's yes to that commit.

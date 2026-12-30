@@ -18,7 +18,8 @@ is in the [dated entries](#where-a-new-entry-goes).
 - `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
   `0.1.0-rc.5` has the fix, and no published version has it yet
   ([entry](status/entries/2026-12-28-third-test-version.md)).
-- `0.1.0-rc.5` is prepared to replace it, and is not tagged or published yet. Its
+- `0.1.0-rc.5` is prepared to replace it, and is not tagged or published yet. The owner
+  approved it on [30 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30). Its
   [notes](../release-notes/0.1.0-rc.5.md) say what changes for scripts
   ([entry](status/entries/2026-12-30-fifth-test-version.md)).
 - `0.1.0-rc.4` is skipped and never published. After its tag of 29 December 2026 a fault was
@@ -71,8 +72,8 @@ and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-o
 
 ## Waiting for the owner
 
-1. Publishing `0.1.0-rc.5`. The signing rehearsal, which writes to a public log, the tag and
-   the release need a yes for one exact commit. [Steps](operations/release.md#steps)
+1. The tag of `0.1.0-rc.5`, for one exact commit, after the rehearsal on it. The signing
+   rehearsal writes to a public log and needs a yes too. [Steps](operations/release.md#steps)
 2. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
 3. A trademark search, and whether to register a domain. The name stays, although another
