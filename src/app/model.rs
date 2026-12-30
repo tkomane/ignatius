@@ -3978,6 +3978,9 @@ impl NamePrompt {
     }
 }
 
+/// The state of a connection whose password is being typed.
+pub(crate) const WAITS_FOR_PASSWORD: &str = "Waiting for password";
+
 /// A password the user is typing because the server asked for one.
 ///
 /// The characters live here and nowhere else, for as long as it takes to try
@@ -5177,6 +5180,29 @@ fn written_parts(sql: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The tabs that a close command named when it asked about their drafts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CloseQuestion {
+    /// Whether the other tabs were to close, and not the open one.
+    pub others: bool,
+    /// The tab that was open.
+    pub buffer_id: u64,
+    /// What it held.
+    pub revision: u64,
+}
+
+/// A saved query that is on its way to its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SavingQuery {
+    /// Which answer ends it.
+    pub request: u64,
+    /// The text that is being saved.
+    pub source: SubmissionSource,
+    /// Whether the user quit meanwhile. The client leaves once the file is
+    /// written, and stays when it is not.
+    pub then_quit: bool,
+}
+
 /// What the user would leave behind by quitting now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct QuitStakes {
@@ -5222,6 +5248,11 @@ pub struct Model {
     /// Kept separately from [`ConnectionState::Connecting`] so a failure can
     /// still name the stage it happened in after the state becomes `Failed`.
     pub connecting_step: Option<ConnectingStep>,
+    /// How the user classified the target of the current or next connection.
+    ///
+    /// Flags and profiles say this before the server answers. `None` while a
+    /// target is still being resolved, so that nothing is claimed about it.
+    pub target_environment: Option<Environment>,
     /// Boot reveal state for the identity mark over the initial connecting wait.
     pub banner: crate::ui::widgets::banner::BannerState,
     /// Whether the boot reveal has already started once in this process.
@@ -5280,6 +5311,10 @@ pub struct Model {
     pub should_quit: bool,
     /// Whether the client asked about running work and drafts before it leaves.
     pub(crate) quit_question: QuitQuestion,
+    /// Whether closing tabs asked about drafts. The same command then closes them.
+    pub(crate) close_question: Option<CloseQuestion>,
+    /// The saved query that is being written.
+    pub(crate) saving_query: Option<SavingQuery>,
     /// Counter used to hand out job identities.
     pub next_job: u64,
     /// Counter used to reject late update-metadata responses.
@@ -5718,6 +5753,8 @@ impl Model {
     pub fn new(row_cap: usize) -> Self {
         Self {
             connection_generation: 1,
+            // Without a target nothing is classified.
+            target_environment: Some(Environment::Unclassified),
             row_cap,
             size: (crate::ui::MIN_COLUMNS, crate::ui::MIN_ROWS),
             sidebar_visible: true,
@@ -5984,6 +6021,23 @@ impl Model {
         None
     }
 
+    /// Whether something on screen still belongs to the open session: work whose
+    /// answer comes, or a question whose keys would reach the pane below it if it
+    /// closed by itself.
+    #[must_use]
+    pub(crate) fn holds_on_to_session(&self) -> bool {
+        self.unfinished_work().is_some()
+            || self.session_isolation_in_flight
+            || self.parameter_prompt.is_some()
+            || self.update_prompt.is_some()
+            || self.pending_update.is_some()
+            || self.pending_run.is_some()
+            || self.pending_plan.is_some()
+            || self.pending_operation.is_some()
+            || self.pending_import.is_some()
+            || self.import_wizard.is_some()
+    }
+
     /// What quitting now would leave behind, or `None` when nothing is at stake.
     #[must_use]
     pub(crate) fn quit_stakes(&self) -> Option<QuitStakes> {
@@ -5998,6 +6052,15 @@ impl Model {
     ///
     /// Crash recovery does not keep it: a normal quit closes the journal.
     fn unkept_drafts(&self) -> usize {
+        self.unkept_drafts_among(|_, _, _| true)
+    }
+
+    /// [`Self::unkept_drafts`] among the tabs that `counts` accepts. It gets each
+    /// tab, the text in it as it is now, and whether the tab is the open one.
+    pub(crate) fn unkept_drafts_among(
+        &self,
+        counts: impl Fn(&crate::buffer::EditorBuffer, &Editor, bool) -> bool,
+    ) -> usize {
         let active = self
             .buffers
             .active_idx
@@ -6007,16 +6070,12 @@ impl Model {
             .buffers
             .iter()
             .enumerate()
-            .map(|(index, buffer)| {
+            .filter_map(|(index, buffer)| {
                 // The open tab is edited here and copied into its buffer later.
-                if index == active {
-                    &self.editor
-                } else {
-                    &buffer.editor
-                }
+                let open = index == active;
+                let editor = if open { &self.editor } else { &buffer.editor };
+                (counts(buffer, editor, open) && editor.has_unsaved_text()).then(|| editor.text())
             })
-            .filter(|editor| editor.is_modified() && !editor.text().trim().is_empty())
-            .map(Editor::text)
             .collect();
         if changed.is_empty() {
             return 0;
@@ -6051,6 +6110,24 @@ impl Model {
         self.connection
             .info()
             .map_or(Environment::Unclassified, |info| info.environment.clone())
+    }
+
+    /// The classification to show: that of the session, or before there is one,
+    /// that of its target. `None` while it is not known.
+    ///
+    /// What may run is decided by [`Self::environment`].
+    #[must_use]
+    pub fn shown_environment(&self) -> Option<Environment> {
+        self.connection.info().map_or_else(
+            || self.target_environment.clone(),
+            |info| Some(info.environment.clone()),
+        )
+    }
+
+    /// Whether the connection waits for a password that is being typed.
+    #[must_use]
+    pub const fn waits_for_password(&self) -> bool {
+        self.password_prompt.is_some() && matches!(self.connection, ConnectionState::Failed(_))
     }
 
     /// Whether statements are being written to the history right now.

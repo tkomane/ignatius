@@ -8172,3 +8172,123 @@ fn a_log_that_cannot_start_says_so_and_changes_nothing_else() {
         );
     }
 }
+
+/// Runs a command whose reader has gone before it prints, as `| head -1` can do.
+fn without_a_reader(args: &[&str]) -> Output {
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    binary()
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("run without a reader")
+        .wait_with_output()
+        .expect("wait for it")
+}
+
+#[test]
+fn a_reader_that_leaves_early_does_not_make_a_printed_answer_fail() {
+    for args in [
+        &["completion", "bash"][..],
+        &["completion", "elvish"],
+        &["completion", "fish"],
+        &["completion", "powershell"],
+        &["completion", "zsh"],
+        &["--help"],
+        &["query", "--help"],
+        &["--version"],
+        &["version"],
+        &["version", "--verbose"],
+        &["config", "paths"],
+        &["config", "show"],
+        &["config", "validate"],
+        &["queries", "list", "--format", "json"],
+        &["snippet", "list"],
+        &["doctor"],
+        &["doctor", "--json"],
+    ] {
+        let read = binary().args(args).output().expect("run with a reader");
+        let left = without_a_reader(args);
+        assert_eq!(code(&read), 0, "{args:?}: {}", stderr(&read));
+        assert_eq!(code(&left), 0, "{args:?}: {}", stderr(&left));
+        assert_eq!(stderr(&left), stderr(&read), "{args:?}");
+    }
+}
+
+/// The exit code is an answer too, and `set -o pipefail` reads it.
+#[test]
+fn a_reader_that_leaves_early_does_not_hide_a_finding() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("unsafe.sql");
+    std::fs::write(&file, "DELETE FROM orders;\n").expect("write the SQL");
+    let args = [
+        "lint",
+        file.to_str().expect("a path"),
+        "--fail-on",
+        "warning",
+    ];
+    let read = binary().args(args).output().expect("run with a reader");
+    assert_ne!(code(&read), 0, "{}", stdout(&read));
+    let left = without_a_reader(&args);
+    assert_eq!(code(&left), code(&read), "{}", stderr(&left));
+}
+
+#[test]
+fn live_reports_end_quietly_when_their_reader_leaves_early() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    std::fs::write(dir.path().join("0001_a.sql"), "SELECT 1;\n").expect("a migration");
+    let migrations = dir.path().to_str().expect("a path");
+    let dump = dir.path().join("never-written.dump");
+    let dump = dump.to_str().expect("a path");
+    for args in [
+        &["ddl", uri.as_str(), "public.orders"][..],
+        &["seed", &uri, "--table", "public.orders"],
+        &["migrate", "status", &uri, "--dir", migrations],
+        &["migrate", "plan", &uri, "--dir", migrations],
+        &["backup", &uri, "-o", dump, "--dry-run"],
+        &["diagram", &uri],
+        &["docs", &uri],
+        &["activity", &uri],
+        &["audit", &uri],
+        &["growth", &uri],
+        &["partition", "status", &uri],
+        &["profile-queries", &uri],
+        &["index-advisor", &uri],
+        &["wal-stats", &uri],
+        &["pool-stats", &uri],
+        &["mask-rules", &uri],
+        &["connect", "--check", &uri],
+    ] {
+        let read = binary().args(args).output().expect("run with a reader");
+        let left = without_a_reader(args);
+        assert_eq!(code(&read), 0, "{args:?}: {}", stderr(&read));
+        assert_eq!(code(&left), 0, "{args:?}: {}", stderr(&left));
+        assert!(
+            !stderr(&left).contains("Internal error"),
+            "{args:?}: {}",
+            stderr(&left)
+        );
+    }
+}
+
+/// Every other error is still an error, and never a panic.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_still_fails_a_completion_script() {
+    for args in [&["completion", "bash"][..], &["version"]] {
+        let full = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("open /dev/full");
+        let output = binary().args(args).stdout(full).output().expect("run");
+        assert_eq!(code(&output), 70, "{args:?}: {}", stderr(&output));
+        assert!(!stderr(&output).contains("panicked"), "{}", stderr(&output));
+    }
+}

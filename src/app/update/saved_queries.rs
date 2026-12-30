@@ -1,8 +1,11 @@
 //! Saved SQL picker, editor identity and recoverable local removal.
 
-use super::{FILE_CHANGED_REVIEW_NOTE, clear_find_replace, edit_editor, guided_commands};
+use super::{
+    FILE_CHANGED_REVIEW_NOTE, asked_before_quitting, clear_find_replace, edit_editor,
+    guided_commands, quit,
+};
 use crate::app::message::Effect;
-use crate::app::model::{Focus, Model, NamePrompt, NamePurpose, SubmissionSource};
+use crate::app::model::{Focus, Model, NamePrompt, NamePurpose, SavingQuery, SubmissionSource};
 use crate::app::palette::{Palette, PaletteCommand, PaletteEntry, Purpose};
 use crate::diagnostics::{Diagnostic, DiagnosticKind, redact_text};
 use crate::platform::{FileVersion, ReviewedRemoval};
@@ -97,6 +100,11 @@ fn request_save(
     };
     prompt.note = "Saving query...".to_owned();
     model.name_prompt = Some(prompt);
+    model.saving_query = Some(SavingQuery {
+        request,
+        source,
+        then_quit: false,
+    });
     vec![Effect::SaveQuery {
         name,
         sql: model.editor.text().to_owned(),
@@ -127,7 +135,11 @@ pub(super) fn finish_save(
     source: SubmissionSource,
     request: u64,
     result: Result<SavedQueryWrite, Diagnostic>,
-) {
+) -> Vec<Effect> {
+    let then_quit = model
+        .saving_query
+        .take_if(|saving| saving.request == request)
+        .is_some_and(|saving| saving.then_quit);
     let awaiting = model
         .name_prompt
         .as_ref()
@@ -164,6 +176,9 @@ pub(super) fn finish_save(
             if model.allows_motion() {
                 model.motion.begin_notice_settle();
             }
+            if then_quit && !asked_before_quitting(model) {
+                return quit(model);
+            }
         }
         Ok(SavedQueryWrite::Review(target)) if awaiting && current_save_source(model, source) => {
             review_replacement(model, name, source, target);
@@ -176,6 +191,7 @@ pub(super) fn finish_save(
         Ok(SavedQueryWrite::Review(_) | SavedQueryWrite::Changed) => {}
         Err(error) => model.error = Some(error),
     }
+    Vec::new()
 }
 
 fn acknowledge_save(

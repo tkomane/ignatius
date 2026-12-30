@@ -1244,5 +1244,16 @@ fn non_usable_connection_states_never_claim_ready_or_autocommit() {
             assert!(!line.contains("Ready"), "{tier:?} {width}: {line}");
             assert!(!line.contains("Autocommit"), "{tier:?} {width}: {line}");
         }
+
+        // 4. The same state while the password that the server asked for is typed.
+        failed.password_prompt = Some(crate::app::model::PasswordPrompt::new("app", "asked"));
+        for width in [40u16, 80, 120] {
+            let line = draw_footer(&failed, &keymap, &moving, width);
+            assert!(
+                line.contains("Waiting for password"),
+                "{tier:?} {width}: {line}"
+            );
+            assert!(!line.contains("ailed"), "{tier:?} {width}: {line}");
+        }
     }
 }

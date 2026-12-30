@@ -7592,6 +7592,35 @@ fn guided_removal_keeps_a_long_dismiss_binding_visible_without_clipped_copy() {
     assert!(!screen.contains("Undo"), "{screen}");
 }
 
+/// What a database was classified as holds from the moment its target is known, and
+/// nothing of the earlier one is left while the next is still being resolved.
+#[test]
+fn the_classification_of_a_target_is_shown_before_the_server_answers() {
+    use crate::connection::Environment;
+
+    let mut model = Model::new(100);
+    assert_eq!(model.shown_environment(), Some(Environment::Unclassified));
+    update(
+        &mut model,
+        Message::TargetClassified(Environment::Production),
+    );
+    update(
+        &mut model,
+        Message::ConnectionFailed(Box::new(Diagnostic::new(
+            DiagnosticKind::Authentication,
+            "the server requires a password",
+            "connecting",
+        ))),
+    );
+    assert!(model.waits_for_password());
+    assert_eq!(model.shown_environment(), Some(Environment::Production));
+
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(!model.waits_for_password());
+    begin_connection(&mut model, None);
+    assert_eq!(model.shown_environment(), None);
+}
+
 #[test]
 fn a_server_asking_for_a_password_is_asked_back_rather_than_only_reported() {
     let mut model = Model::new(100);
@@ -17073,6 +17102,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         None,
                     )],
                     has_identity: false,
+                    computes_key: false,
                     composite_foreign_keys: Vec::new(),
                 }],
                 rows_per_table: 20,
@@ -23267,6 +23297,7 @@ fn switching_connections_waits_for_running_benchmark_and_cleans_up_once_finished
         idle_in_transaction_session_timeout: None,
         search_path: None,
         environment: "staging".to_owned(),
+        classification: Some(crate::connection::Environment::Staging),
         read_only: false,
         auth: None,
         provider_presentation: None,
@@ -23308,6 +23339,11 @@ fn switching_connections_waits_for_running_benchmark_and_cleans_up_once_finished
         vec![Effect::ConnectProfile {
             profile: Some("staging".to_owned()),
         }]
+    );
+    // The server has not answered, but the profile says what this database is.
+    assert_eq!(
+        model.shown_environment(),
+        Some(crate::connection::Environment::Staging)
     );
     assert!(model.query_bench.is_none());
     assert_ne!(model.query_bench_request, first_req);
@@ -23401,6 +23437,7 @@ fn pin_and_compare_result_snapshot_lifecycle_and_connection_clear() {
         idle_in_transaction_session_timeout: None,
         search_path: None,
         environment: "staging".to_owned(),
+        classification: None,
         read_only: false,
         auth: None,
         provider_presentation: None,
@@ -36809,4 +36846,174 @@ fn switching_profile_clears_connection_overlays_and_rejects_stale_responses() {
     let cluster = model.cluster_config.as_ref().unwrap();
     assert!(cluster.loading, "stale response must be ignored");
     assert!(cluster.status_message.is_none());
+}
+
+#[test]
+fn a_draft_that_is_back_to_where_it_started_does_not_hold_the_quit() {
+    for back in [Action::Undo, Action::Backspace] {
+        let mut model = connected();
+        model.editor.set_text("SELECT 1;");
+        model.sync_active_buffer_from_editor();
+        model.focus = Focus::Editor;
+        update(&mut model, Message::Action(Action::Insert('x')));
+        asked_to_quit(&mut model.clone());
+        update(&mut model, Message::Action(back));
+        leaves_at_once(model);
+    }
+}
+
+/// A tab with one draft whose save under `name` was just sent.
+fn saving(name: &str) -> (Model, SubmissionSource, u64) {
+    let mut model = typed("SELECT 1;");
+    let source = model.editor_submission(None);
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted(name.into()));
+    update(&mut model, Message::Action(Action::Activate));
+    let request = model.name_prompt.as_ref().unwrap().save_request().unwrap();
+    (model, source, request)
+}
+
+#[test]
+fn a_quit_during_a_save_leaves_once_the_file_is_written_and_stays_when_it_is_not() {
+    let quit = || Message::Action(Action::Quit);
+    let answer = |source, request, result| Message::QuerySaved {
+        name: "monthly".into(),
+        source,
+        request,
+        result: Box::new(result),
+    };
+    let written = || Ok(saved_query_receipt("/tmp/monthly.sql", "SELECT 1;\n"));
+    let failed = || {
+        Err(crate::diagnostics::Diagnostic::new(
+            crate::diagnostics::DiagnosticKind::Usage,
+            "the disk is full",
+            "saving a query",
+        ))
+    };
+
+    let (mut model, source, request) = saving("monthly");
+    assert!(update(&mut model, quit()).is_empty());
+    assert_eq!(model.quit_question, QuitQuestion::Unasked);
+    assert!(split_frame(&model).contains("Saving query, then leaving"));
+    // The answer to another save says nothing about this one.
+    let other = answer(source, request.wrapping_sub(1), failed());
+    assert!(update(&mut model.clone(), other).is_empty());
+    let effects = update(&mut model.clone(), answer(source, request, written()));
+    assert_eq!(effects, vec![Effect::Quit]);
+
+    // Not written, or not yet: the client stays and says why.
+    let mut stays = model.clone();
+    assert!(update(&mut stays, answer(source, request, failed())).is_empty());
+    assert!(!stays.should_quit);
+    assert!(split_frame(&stays).contains("the disk is full"));
+    asked_to_quit(&mut stays);
+    let mut stays = model.clone();
+    let taken = SavedQueryWrite::Review(saved_revision("/tmp/monthly.sql", "SELECT 9;\n"));
+    assert!(update(&mut stays, answer(source, request, Ok(taken))).is_empty());
+    assert!(split_frame(&stays).contains("Replace file"));
+
+    // Quitting again does not wait, and Esc takes the quit back.
+    assert_eq!(update(&mut model.clone(), quit()), vec![Effect::Quit]);
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(update(&mut model, answer(source, request, written())).is_empty());
+    assert!(!model.should_quit);
+
+    // Text that the history has is not at stake, but its file can still fail.
+    let (mut model, source, request) = saving("monthly");
+    recorded(&mut model, "SELECT 1;");
+    assert!(update(&mut model, quit()).is_empty());
+    let effects = update(&mut model, answer(source, request, written()));
+    assert_eq!(effects, vec![Effect::Quit]);
+
+    // A draft in another tab is asked about at once.
+    let mut model = typed("SELECT 2;");
+    update(&mut model, Message::Action(Action::NewEditorBuffer));
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 1;".into()));
+    update(&mut model, Message::Action(Action::SaveQuery));
+    update(&mut model, Message::Pasted("monthly".into()));
+    update(&mut model, Message::Action(Action::Activate));
+    asked_to_quit(&mut model);
+}
+
+#[test]
+fn closing_a_tab_asks_once_about_its_draft() {
+    const ASKS: &str = "1 draft is not saved. Close again to drop it.";
+    let press = |model: &mut Model, action: Action| {
+        assert!(update(model, Message::Action(action)).is_empty());
+    };
+    let close = |model: &mut Model| {
+        press(model, Action::BeginPrefix);
+        press(model, Action::Insert('-'));
+    };
+    let mut model = typed("SELECT 1;");
+    press(&mut model, Action::NewEditorBuffer);
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 2;".into()));
+
+    let mut closed = model.clone();
+    close(&mut closed);
+    assert_eq!(closed.buffer_notice.as_deref(), Some(ASKS));
+    assert!(split_frame(&closed).contains(ASKS));
+    assert_eq!(closed.buffers.count(), 2);
+    close(&mut closed);
+    assert_eq!(closed.buffers.count(), 1);
+
+    // An answer is for the text and the tab that were asked about.
+    let mut edited = model.clone();
+    close(&mut edited);
+    update(&mut edited, Message::Pasted(" -- more".into()));
+    close(&mut edited);
+    assert_eq!(edited.buffers.count(), 2);
+    let mut switched = model.clone();
+    close(&mut switched);
+    press(&mut switched, Action::PrevEditorBuffer);
+    press(&mut switched, Action::NextEditorBuffer);
+    close(&mut switched);
+    assert_eq!(switched.buffers.count(), 2);
+
+    // Closing the others is about theirs, and one answer is not the other.
+    let mut others = model.clone();
+    close(&mut others);
+    press(&mut others, Action::CloseOtherEditorBuffers);
+    assert_eq!(others.buffer_notice.as_deref(), Some(ASKS));
+    assert_eq!(others.buffers.count(), 2);
+    press(&mut others, Action::CloseOtherEditorBuffers);
+    assert_eq!(others.buffers.count(), 1);
+    assert_eq!(others.editor.text(), "SELECT 2;");
+
+    // Nothing to lose, or nothing that would close: no question.
+    recorded(&mut model, "SELECT 1; SELECT 2");
+    let mut kept = model.clone();
+    close(&mut kept);
+    assert_eq!(kept.buffers.count(), 1);
+    let mut pinned = typed("SELECT 1;");
+    pinned.buffers.active_buffer_mut().pinned = true;
+    close(&mut pinned);
+    assert!(pinned.buffer_notice.unwrap().contains("pinned"));
+}
+
+#[test]
+fn a_watch_that_ends_with_the_connection_says_so() {
+    let mut model = connected();
+    model.watch = Some(crate::app::model::WatchState {
+        sql: "SELECT 1".into(),
+        interval_secs: 60,
+        iteration: 1,
+    });
+    update(&mut model, Message::ConnectionLost);
+    assert!(model.watch.is_none());
+    assert!(split_frame(&model).contains("The watch stopped."));
+}
+
+#[test]
+fn a_question_on_screen_keeps_the_session_until_it_is_answered() {
+    // Its keys would otherwise reach the pane below it.
+    let mut model = typed("SELECT :a;");
+    assert!(!model.holds_on_to_session());
+    update(&mut model, Message::Action(Action::RunBuffer));
+    assert!(model.parameter_prompt.is_some());
+    assert!(model.holds_on_to_session());
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(!model.holds_on_to_session());
 }

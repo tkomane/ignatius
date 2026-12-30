@@ -328,6 +328,7 @@ impl BufferManager {
         let active = self.active_buffer();
         let text = active.editor.text().to_owned();
         let cursor = active.editor.cursor();
+        let unsaved = active.editor.has_unsaved_text();
         let candidate_title = format!("{} (copy)", active.title);
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
@@ -335,6 +336,8 @@ impl BufferManager {
             sanitize_buffer_title(&candidate_title).unwrap_or_else(|| format!("buffer-{id}.sql"));
         let mut duplicated = EditorBuffer::new(id, title, Some(text));
         duplicated.editor.set_cursor(cursor);
+        // A copy of a draft can outlive the draft, so it is one too.
+        duplicated.editor.restore_modified(unsaved);
         self.buffers.push(duplicated);
         self.active_idx = self.buffers.len() - 1;
         Some(self.active_idx)

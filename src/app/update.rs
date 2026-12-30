@@ -200,6 +200,7 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
     if answers_quit && model.quit_question == QuitQuestion::Asked {
         model.quit_question = QuitQuestion::Answering;
     }
+    let asked_to_close = model.close_question;
     let said = footer_words(model);
     let answers = result_answers(model);
     let effects = reduce(model, message);
@@ -208,6 +209,14 @@ pub fn update(model: &mut Model, message: Message) -> Vec<Effect> {
         QuitQuestion::Answering | QuitQuestion::Outrun if answers_quit => QuitQuestion::Unasked,
         unchanged => unchanged,
     };
+    // Only the way back to the command, by its chord or the palette, keeps the question.
+    if answers_quit
+        && model.close_question == asked_to_close
+        && !model.prefix_pending
+        && model.palette.is_none()
+    {
+        model.close_question = None;
+    }
     say_new_answers(model, &answers);
     // The footer has room for one message, and draws a paste or a format result
     // before the words of a later key. The newest one is the one to read.
@@ -246,6 +255,64 @@ fn asked_before_quitting(model: &mut Model) -> bool {
         model.quit_question = QuitQuestion::Asked;
     }
     asks
+}
+
+/// Lets a quit wait while the only thing at stake is a query being saved, and
+/// says whether it waits. If the file cannot be written the client is still there
+/// to say so. Quitting again leaves at once.
+fn quit_waits_for_save(model: &mut Model) -> bool {
+    let Some(saving) = model.saving_query else {
+        return false;
+    };
+    let saved = |buffer_id, revision| {
+        matches!(
+            saving.source,
+            crate::app::model::SubmissionSource::Editor {
+                buffer_id: id,
+                revision: at,
+                ..
+            } if id == buffer_id && at == revision
+        )
+    };
+    if saving.then_quit
+        || model.quit_question != QuitQuestion::Unasked
+        || model.unfinished_work().is_some()
+        || model.unkept_drafts_among(|tab, editor, _| !saved(tab.id, editor.revision())) > 0
+    {
+        return false;
+    }
+    model.saving_query = Some(crate::app::model::SavingQuery {
+        then_quit: true,
+        ..saving
+    });
+    if let Some(prompt) = &mut model.name_prompt {
+        prompt.note = "Saving query, then leaving...".to_owned();
+    }
+    true
+}
+
+/// Asks before tabs with drafts are closed, and says whether it asked. The same
+/// command closes them next, unless the user did something else first.
+fn asked_before_closing(model: &mut Model, others: bool) -> bool {
+    let question = crate::app::model::CloseQuestion {
+        others,
+        buffer_id: model.buffers.active_buffer().id,
+        revision: model.editor.revision(),
+    };
+    if model.close_question.take() == Some(question) {
+        return false;
+    }
+    let drafts = model.unkept_drafts_among(|tab, _, open| open != others && !tab.pinned);
+    if drafts == 0 {
+        return false;
+    }
+    model.close_question = Some(question);
+    model.buffer_notice = Some(if drafts == 1 {
+        "1 draft is not saved. Close again to drop it.".to_owned()
+    } else {
+        format!("{drafts} drafts are not saved. Close again to drop them.")
+    });
+    true
 }
 
 /// The answers that have a place in the Results pane: cell update, copy, refresh, comparison.
@@ -468,6 +535,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             model.buffer_notice = Some(warning);
             Vec::new()
         }
+        Message::TargetClassified(environment) => {
+            model.target_environment = Some(environment);
+            Vec::new()
+        }
         Message::ConnectingStep { step, target } => {
             if !model.banner_played {
                 model.banner_played = true;
@@ -507,7 +578,12 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::ConnectionLost => {
+            // Between two runs nothing else on screen says that they ended.
+            let watched = model.watch.is_some();
             connection_lost_cleanup(model);
+            if watched {
+                model.buffer_notice = Some("The watch stopped.".to_owned());
+            }
             Vec::new()
         }
         Message::WorkerStopped { place } => {
@@ -1039,10 +1115,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             source,
             request,
             result,
-        } => {
-            saved_queries::finish_save(model, name, source, request, *result);
-            Vec::new()
-        }
+        } => saved_queries::finish_save(model, name, source, request, *result),
         Message::QueryLoaded {
             name,
             source,
@@ -3571,7 +3644,15 @@ fn prepare_to_quit(model: &mut Model) {
 }
 
 fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
-    if action == Action::Quit && asked_before_quitting(model) {
+    if let Some(saving) = &mut model.saving_query {
+        if saving.then_quit && action == Action::Quit {
+            return quit(model);
+        }
+        if matches!(action, Action::Dismiss | Action::Cancel) {
+            saving.then_quit = false;
+        }
+    }
+    if action == Action::Quit && (quit_waits_for_save(model) || asked_before_quitting(model)) {
         return Vec::new();
     }
     if model.quit_question == QuitQuestion::Answering {
@@ -4045,6 +4126,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         }
         Action::CloseEditorBuffer => {
             clear_find_replace(model);
+            if asked_before_closing(model, false) {
+                return Vec::new();
+            }
             let previous_count = model.buffers.count();
             let previous_buffer_id = model.buffers.active_buffer().id;
             let nothing_to_close = previous_count == 1 && model.editor.text().is_empty();
@@ -4125,6 +4209,9 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::CloseOtherEditorBuffers => {
             clear_find_replace(model);
             model.sync_active_buffer_from_editor();
+            if asked_before_closing(model, true) {
+                return Vec::new();
+            }
             let (closed, kept_pinned) = model.buffers.close_others();
             model.buffer_notice = if closed == 0 && kept_pinned == 0 {
                 Some("Only the active editor buffer is open.".to_owned())
@@ -16533,16 +16620,7 @@ fn finish_plan(model: &mut Model, execution: crate::app::PlanExecution) -> Vec<E
     model.focus = Focus::Results;
 
     if execution.connection_lost {
-        if let Some(info) = model.connection.info() {
-            model.connection = ConnectionState::Lost {
-                info: Box::new(info.clone()),
-            };
-        }
-        model.plan.failed(
-            execution.analyzed,
-            "the connection was lost while reading the query plan",
-            "reconnect and check the session before trying again; nothing was retried",
-        );
+        connection_lost_cleanup(model);
         return Vec::new();
     }
 
@@ -18366,6 +18444,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.connection_generation = model.connection_generation.wrapping_add(1).max(1);
     model.credential_provider = summary.and_then(|item| item.auth.clone());
     model.credential_presentation = summary.and_then(|item| item.provider_presentation.clone());
+    model.target_environment = summary.and_then(|item| item.classification.clone());
     model.connection = ConnectionState::Connecting {
         step: ConnectingStep::ResolvingProfile,
         target: profile.clone().unwrap_or_default(),

@@ -182,7 +182,7 @@ fn live_seed_handles_2col_3col_reversed_mixed_case_nullable_and_partitioned_comp
 }
 
 #[test]
-fn live_seed_refuses_self_referential_composite_fk_on_insert() {
+fn live_seed_fills_self_referential_composite_fk_on_insert() {
     let setup = r#"
         CREATE TABLE self_comp (
             tenant_id int NOT NULL,
@@ -198,20 +198,22 @@ fn live_seed_refuses_self_referential_composite_fk_on_insert() {
             .runtime
             .block_on(client.session.analyze_seed_plan(Some(schema)))
             .expect("analyze_seed_plan");
-        let err = client
+        client
             .runtime
             .block_on(client.session.prepare_seed_insert(&mut plan))
-            .expect_err("self-referential composite FK must be refused before insert");
-        assert!(
-            err.to_string().contains("composite foreign key")
-                || format!("{err:?}").contains("self-referential"),
-            "{err:?}"
-        );
+            .expect("prepare_seed_insert");
+        let (report, findings) = seed::generate_checked_fixtures(&plan, 8, 42);
+        assert_eq!(findings, seed::SeedFindings::default());
+        let inserted = client
+            .runtime
+            .block_on(client.session.execute_synthetic_seed(&report))
+            .expect("execute_synthetic_seed");
+        assert_eq!(inserted, 8);
     });
 }
 
 #[test]
-fn live_seed_dry_run_never_emits_empty_sql_literal_for_unsupported_composite_fk() {
+fn live_seed_dry_run_never_emits_empty_sql_literal_for_self_referential_composite_fk() {
     let setup = r#"
         CREATE TABLE self_comp (
             tenant_id int NOT NULL,
@@ -227,7 +229,6 @@ fn live_seed_dry_run_never_emits_empty_sql_literal_for_unsupported_composite_fk(
             .runtime
             .block_on(client.session.analyze_seed_plan(Some(schema)))
             .expect("analyze_seed_plan");
-        assert!(!seed::unsupported_composite_fks(&plan).is_empty());
         let report = seed::generate_fixtures(&plan, 2, 7);
         for table in &report.tables {
             for (row_idx, row) in table.rows.iter().enumerate() {

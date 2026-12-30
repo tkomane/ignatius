@@ -1227,6 +1227,8 @@ pub async fn dependencies(
     client: &Client,
     object: &ObjectSummary,
 ) -> Result<Dependencies, Diagnostic> {
+    // A foreign key to a partitioned table has a copy for each partition, on both
+    // sides. It is listed once, as it was declared.
     const USED_BY: &str = "SELECT DISTINCT n.nspname::text AS schema, \
          c.relname::text AS name, c.relkind::text AS relkind, \
          'view rule'::text AS reason \
@@ -1243,9 +1245,11 @@ pub async fn dependencies(
          FROM pg_catalog.pg_constraint con \
          JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         JOIN pg_catalog.pg_class ref ON ref.oid = con.confrelid \
+         JOIN pg_catalog.pg_class ref ON con.confrelid = ref.oid \
+           OR con.confrelid IN (SELECT pg_catalog.pg_partition_ancestors(ref.oid)) \
          JOIN pg_catalog.pg_namespace rn ON rn.oid = ref.relnamespace \
-         WHERE con.contype = 'f' AND rn.nspname = $1 AND ref.relname = $2 \
+         WHERE con.contype = 'f' AND con.conparentid = 0 \
+           AND rn.nspname = $1 AND ref.relname = $2 \
          ORDER BY 1, 2";
 
     const DEPENDS_ON: &str = "SELECT DISTINCT n.nspname::text AS schema, \
@@ -1267,6 +1271,9 @@ pub async fn dependencies(
          JOIN pg_catalog.pg_class ref ON ref.oid = con.confrelid \
          JOIN pg_catalog.pg_namespace rn ON rn.oid = ref.relnamespace \
          WHERE con.contype = 'f' AND n.nspname = $1 AND c.relname = $2 \
+           AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint whole \
+                           WHERE whole.oid = con.conparentid \
+                             AND whole.conrelid = con.conrelid) \
          ORDER BY 1, 2";
 
     let (schema, name) = (object.schema.as_str(), object.name.as_str());
@@ -3704,6 +3711,11 @@ pub async fn analyze_seed_plan(
             NOT a.attnotnull AS is_nullable,
             a.attidentity <> '' AS is_identity,
             COALESCE(pk.is_pk, false) AS is_pk,
+            EXISTS (
+                SELECT 1 FROM pg_constraint con
+                JOIN pg_attribute g ON g.attrelid = con.conrelid AND g.attnum = ANY(con.conkey)
+                WHERE con.contype = 'p' AND con.conrelid = c.oid AND g.attgenerated <> ''
+            ) AS computes_key,
             ARRAY(
                 SELECT e.enumlabel::text FROM pg_enum e
                 WHERE e.enumtypid = COALESCE(NULLIF(t.typbasetype, 0), t.oid)
@@ -3792,6 +3804,7 @@ pub async fn analyze_seed_plan(
                 key,
                 columns: Vec::new(),
                 has_identity: false,
+                computes_key: row.get("computes_key"),
                 composite_foreign_keys: Vec::new(),
             });
         table.has_identity |= is_identity;
@@ -3819,7 +3832,8 @@ pub async fn analyze_seed_plan(
                 JOIN pg_catalog.pg_attribute att
                   ON att.attrelid = con.confrelid AND att.attnum = k.attnum
                 ORDER BY k.ord
-            ) AS parent_columns
+            ) AS parent_columns,
+            con.confmatchtype = 'f' AS match_full
         FROM pg_catalog.pg_constraint con
         JOIN pg_catalog.pg_class src_cls ON src_cls.oid = con.conrelid
         JOIN pg_catalog.pg_namespace src_ns ON src_ns.oid = src_cls.relnamespace
@@ -3840,6 +3854,7 @@ pub async fn analyze_seed_plan(
         .query(composite_fks_sql, &[&schema])
         .await
         .map_err(|e| from_query_error(&e, 0))?;
+    let mut full_keys: Vec<(TableKey, Vec<String>)> = Vec::new();
     for row in fk_rows {
         let child_key = TableKey::new(
             row.get::<_, String>("child_schema"),
@@ -3857,6 +3872,31 @@ pub async fn analyze_seed_plan(
                     ),
                     parent_columns: row.get("parent_columns"),
                 });
+            if row.get("match_full") {
+                full_keys.push((child_key, row.get("child_columns")));
+            }
+        }
+    }
+    // MATCH FULL refuses a key that is empty in part. So where one column always has a
+    // value, or gets it from another key, the others need one too.
+    for (child_key, columns) in full_keys {
+        let Some(table) = table_cols.get_mut(&child_key) else {
+            continue;
+        };
+        let holders = |name: &String| {
+            let keys = table.composite_foreign_keys.iter();
+            keys.filter(|fk| fk.columns.contains(name)).count()
+        };
+        let is_shared = columns.iter().any(|name| holders(name) > 1);
+        let mut found: Vec<&mut ColumnGenerator> = table
+            .columns
+            .iter_mut()
+            .filter(|column| columns.contains(&column.name))
+            .collect();
+        if is_shared || found.iter().any(|column| !column.is_nullable) {
+            for column in &mut found {
+                column.is_nullable = false;
+            }
         }
     }
 
@@ -3892,6 +3932,8 @@ pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
      GROUP BY n.nspname, c.relname, a.attnum, a.attname, a.atttypid, a.atttypmod, a.attnotnull \
      ORDER BY n.nspname, c.relname, a.attnum";
 
+/// A foreign key to a partitioned table has a copy in the same table for each
+/// partition, and only the declared one is an edge.
 pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
      con.conname::text AS constraint_name, \
      src_ns.nspname::text AS source_schema, \
@@ -3933,6 +3975,8 @@ pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
      JOIN pg_catalog.pg_class tgt_cls ON tgt_cls.oid = con.confrelid \
      JOIN pg_catalog.pg_namespace tgt_ns ON tgt_ns.oid = tgt_cls.relnamespace \
      WHERE con.contype = 'f' \
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint whole \
+                       WHERE whole.oid = con.conparentid AND whole.conrelid = con.conrelid) \
        AND src_ns.nspname !~ '^pg_' AND src_ns.nspname <> 'information_schema' \
        AND tgt_ns.nspname !~ '^pg_' AND tgt_ns.nspname <> 'information_schema' \
        AND ($1::text IS NULL OR src_ns.nspname = $1 OR tgt_ns.nspname = $1) \

@@ -28,6 +28,7 @@ fn table(name: &str, columns: &[&str], keys: &[(&[&str], &str, &[&str])]) -> Tab
             })
             .collect(),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: keys
             .iter()
             .map(|(columns, parent, parent_columns)| CompositeForeignKey {

@@ -1215,6 +1215,11 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
 
     let facts = crate::ui::terminal::capabilities();
     let presentation = resolve_presentation(&cli.global, &facts);
+    let out = &mut ReaderMayLeave {
+        out,
+        allowed: cli.command.as_ref().is_some_and(answers_before_it_prints),
+        left: false,
+    };
 
     let result = match &cli.command {
         Some(Command::Completion { shell }) => completion(*shell, out),
@@ -1379,6 +1384,82 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     }
 }
 
+/// Whether a command has its whole answer before it prints the first line.
+///
+/// Commands that change a database, stream, or stop early when their reader has
+/// left are not here: each of them decides about a closed pipe itself.
+fn answers_before_it_prints(command: &Command) -> bool {
+    match command {
+        Command::Connect { check, .. } => *check,
+        Command::Backup(args) => args.dry_run,
+        Command::Restore(args) => args.dry_run,
+        Command::Seed(args) => !args.insert,
+        Command::Migrate(args) => !matches!(args.action, MigrateAction::Apply { .. }),
+        Command::Completion { .. }
+        | Command::Version { .. }
+        | Command::Config { .. }
+        | Command::Doctor { .. }
+        | Command::Lint(_)
+        | Command::Queries { .. }
+        | Command::Snippet(_)
+        | Command::Recovery(_)
+        | Command::Diagram(_)
+        | Command::Ddl(_)
+        | Command::Activity(_)
+        | Command::Audit(_)
+        | Command::Diff(_)
+        | Command::Docs(_)
+        | Command::Growth(_)
+        | Command::Partition(_)
+        | Command::ProfileQueries(_)
+        | Command::IndexAdvisor(_)
+        | Command::WalStats(_)
+        | Command::PoolStats(_)
+        | Command::MaskRules(_) => true,
+        _ => false,
+    }
+}
+
+/// Standard output whose reader may stop reading, as `head -1` does.
+///
+/// Where that is `allowed`, the rest is dropped and the command ends with the
+/// exit code of its own answer. Every other error is passed on.
+struct ReaderMayLeave<'a, W: Write> {
+    out: &'a mut W,
+    allowed: bool,
+    left: bool,
+}
+
+impl<W: Write> ReaderMayLeave<'_, W> {
+    fn unless_left<T>(&mut self, done: std::io::Result<T>, dropped: T) -> std::io::Result<T> {
+        match done {
+            Err(error) if self.allowed && error.kind() == std::io::ErrorKind::BrokenPipe => {
+                self.left = true;
+                Ok(dropped)
+            }
+            done => done,
+        }
+    }
+}
+
+impl<W: Write> Write for ReaderMayLeave<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.left {
+            return Ok(bytes.len());
+        }
+        let done = self.out.write(bytes);
+        self.unless_left(done, bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.left {
+            return Ok(());
+        }
+        let done = self.out.flush();
+        self.unless_left(done, ())
+    }
+}
+
 /// Returns true when an environment variable carries an explicit truthy toggle.
 fn env_truthy(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| {
@@ -1489,7 +1570,10 @@ pub(crate) fn resolve_depth(
 
 fn completion(shell: clap_complete::Shell, out: &mut impl Write) -> Result<ExitCode, Diagnostic> {
     let mut command = Cli::command();
-    clap_complete::generate(shell, &mut command, branding::BINARY_NAME, out);
+    // The generator panics when it cannot write, so it writes to memory.
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut command, branding::BINARY_NAME, &mut script);
+    out.write_all(&script).map_err(io_diagnostic)?;
     Ok(ExitCode::Success)
 }
 
@@ -7257,17 +7341,22 @@ fn run_seed(
             )
             .map_err(io_diagnostic)?;
         }
-        let fk_issues = crate::seed::unsupported_composite_fks(&tables);
-        if !fk_issues.is_empty() {
-            writeln!(
-                err,
-                "Notice: seed cannot satisfy these composite foreign keys: {}",
-                crate::query::value::sanitize_for_display(&fk_issues.join("; "))
-            )
-            .map_err(io_diagnostic)?;
-        }
     }
-    let report = crate::seed::generate_fixtures(&tables, args.rows, args.seed);
+    let (report, findings) = crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
+    if args.insert {
+        findings.refuse()?;
+    } else if !findings.refused.is_empty() {
+        writeln!(
+            err,
+            "Notice: seed cannot satisfy these composite foreign keys: {}",
+            crate::query::value::sanitize_for_display(&findings.refused.join("; "))
+        )
+        .map_err(io_diagnostic)?;
+    }
+    for note in &findings.notes {
+        let note = crate::query::value::sanitize_for_display(note);
+        writeln!(err, "Notice: {note}").map_err(io_diagnostic)?;
+    }
 
     let rendered = match args.format {
         CliSeedFormat::Sql => report.render_sql(),

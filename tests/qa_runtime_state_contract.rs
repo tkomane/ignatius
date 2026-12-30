@@ -53,8 +53,13 @@ impl Workbench {
     }
 
     fn open_in(root: tempfile::TempDir, target: &str, config: &str) -> Option<Self> {
+        Self::open_with(root, target, "", config)
+    }
+
+    /// `flags` are split at spaces.
+    fn open_with(root: tempfile::TempDir, target: &str, flags: &str, config: &str) -> Option<Self> {
         const INNER: &str = r#"stty sane rows 30 cols 100 && printf '%s' "$$" > "$QA_PID" &&
-exec "$QA_BINARY" --ascii --color never connect "$QA_TARGET""#;
+exec "$QA_BINARY" --ascii --color never connect $QA_FLAGS "$QA_TARGET""#;
         std::fs::write(root.path().join("config.toml"), config).expect("write the config");
         let screen = std::fs::File::create(root.path().join("screen")).expect("screen capture");
         let mut command = Command::new("script");
@@ -79,6 +84,7 @@ exec "$QA_BINARY" --ascii --color never connect "$QA_TARGET""#;
             .env("QA_BINARY", env!("CARGO_BIN_EXE_ignatius"))
             .env("QA_PID", root.path().join("pid"))
             .env("QA_TARGET", target)
+            .env("QA_FLAGS", flags)
             .stdin(Stdio::piped())
             .stdout(screen)
             .spawn();
@@ -205,6 +211,124 @@ fn a_recovery_copy_that_failed_is_written_once_the_disk_takes_it() {
         Some("SELECT 'typed while the disk was full';"),
         "ten seconds after writing works again, a crash would still lose the draft"
     );
+}
+
+/// A server that asks for a password has not failed yet, and a profile says what its
+/// database is before the server does.
+#[test]
+fn live_the_header_waits_for_a_password_and_shows_the_known_classification() {
+    let Some(uri) = uri_or_skip() else { return };
+    let (user, password, address, database) = uri
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('@'))
+        .and_then(|(login, place)| {
+            let (user, password) = login.split_once(':')?;
+            let (address, database) = place.split_once('/')?;
+            Some((user, password, address, database.split('?').next()?))
+        })
+        .expect("a URI with a user, a password and a database");
+    let (host, port) = address.rsplit_once(':').expect("a port");
+    let config = format!(
+        "[ui]\ncompletion = false\n[profiles.p]\nhost = \"{host}\"\nport = {port}\n\
+         user = \"{user}\"\ndbname = \"{database}\"\nenvironment = \"production\"\n"
+    );
+    let header = |screen: &str| screen.lines().next().unwrap_or_default().to_owned();
+
+    let Some(mut bench) = Workbench::open("@p", &config) else {
+        return;
+    };
+    let screen = bench.wait_for("the prompt", |screen| screen.contains("Password:"));
+    let line = header(&screen);
+    assert!(line.contains("Waiting for password"), "{screen}");
+    assert!(line.contains("[PROD]"), "{screen}");
+    assert!(!screen.contains("Connection failed"), "{screen}");
+
+    bench.send(format!("{password}\r").as_bytes());
+    bench.wait_for("a session", |screen| {
+        let line = header(screen);
+        line.contains(database) && line.contains("[PROD]")
+    });
+
+    // Without an answer the attempt has failed, and the screen says so.
+    let mut bench = Workbench::open("@p", &config).expect("a second terminal");
+    bench.wait_for("the prompt", |screen| screen.contains("Password:"));
+    bench.send(b"\x1b");
+    bench.wait_for("the failure", |screen| {
+        let line = header(screen);
+        line.contains("Connection failed")
+            && line.contains("failed during")
+            && line.contains("[PROD]")
+    });
+}
+
+/// The picker leads back to the target that the flags were given for, and they still hold:
+/// production asks before a write, and the server refuses it.
+#[test]
+fn live_the_flags_hold_when_the_same_profile_is_picked_again() {
+    let Some(uri) = uri_or_skip() else { return };
+    let (login, place) = uri
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split_once('@'))
+        .expect("a login");
+    let (user, password) = login.split_once(':').expect("a password");
+    let (address, database) = place.split_once('/').expect("a database");
+    let database = database.split('?').next().expect("a name");
+    let (host, port) = address.rsplit_once(':').expect("a port");
+    let profile = |name: &str| {
+        format!(
+            "[profiles.{name}]\nhost = \"{host}\"\nport = {port}\nuser = \"{user}\"\n\
+             dbname = \"{database}\"\n"
+        )
+    };
+    let config = format!(
+        "[ui]\ncompletion = false\n{}{}environment = \"staging\"\n",
+        profile("first"),
+        profile("second")
+    );
+    let root = tempfile::tempdir().expect("private state");
+    let Some(mut bench) = Workbench::open_with(
+        root,
+        "@first",
+        "--environment production --read-only",
+        &config,
+    ) else {
+        return;
+    };
+    let header = |screen: &str| screen.lines().next().unwrap_or_default().to_owned();
+    let connect = |bench: &mut Workbench, mark: &str| {
+        let screen = bench.wait_for("the prompt", |screen| screen.contains("Password:"));
+        assert!(header(&screen).contains(mark), "{mark}:\n{screen}");
+        bench.send(format!("{password}\r").as_bytes());
+        bench.wait_for("a session", |screen| {
+            let line = header(screen);
+            line.contains(mark) && screen.contains("Autocommit") && !screen.contains("Password:")
+        });
+    };
+    connect(&mut bench, "[PROD]");
+    for (name, mark) in [("second", "[STAGING]"), ("first", "[PROD]")] {
+        bench.send(b"\x0bn");
+        bench.wait_for("the picker", |screen| {
+            screen.contains("Use default connection settings")
+        });
+        bench.send(name.as_bytes());
+        let screen = bench.wait_for("one profile", |screen| {
+            !screen.contains("Use default connection settings")
+        });
+        if name == "first" {
+            assert!(screen.contains("production | read-only"), "{screen}");
+        }
+        bench.send(b"\r");
+        connect(&mut bench, mark);
+    }
+    bench.type_draft("CREATE TABLE qa_never_made (n int);");
+    bench.send(b"\x12");
+    bench.wait_for("the question", |screen| {
+        screen.contains("Confirm") && screen.contains("changes structure")
+    });
+    bench.send(b"\r");
+    bench.wait_for("the refusal", |screen| {
+        screen.contains("cannot execute CREATE TABLE in a read-only transaction")
+    });
 }
 
 /// Quitting as soon as the answer shows keeps the statement in the history.

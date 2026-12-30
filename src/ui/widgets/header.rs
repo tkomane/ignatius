@@ -1,4 +1,6 @@
-use crate::app::model::{ConnectingStep, ConnectionState, Model, TimingDisplay};
+use crate::app::model::{
+    ConnectingStep, ConnectionState, Model, TimingDisplay, WAITS_FOR_PASSWORD,
+};
 use crate::connection::Environment;
 use crate::query::result::TransactionState;
 use crate::query::value::{display_width, sanitize_for_display, truncate_to_width};
@@ -48,7 +50,7 @@ pub(crate) fn render_header(
     }
 
     let theme = &presentation.theme;
-    let environment = model.environment();
+    let environment = model.shown_environment();
 
     // 1. Product badge (elevated keycap over uniform SurfaceAlt rail)
     let brand = presentation.icon(Icon::Brand);
@@ -90,7 +92,7 @@ pub(crate) fn render_header(
                 format!(
                     "{}{}",
                     presentation.icon(Icon::Database),
-                    model.connection.label()
+                    connection_label(model)
                 ),
                 theme.on_stripe(Token::Text),
             ));
@@ -148,30 +150,33 @@ pub(crate) fn render_header(
     }
 
     // 4. Safety posture capsules
-    // Environment capsule
-    let env_token = if environment.is_production() {
-        Token::EnvironmentProduction
-    } else if matches!(environment, Environment::Staging) {
-        Token::Warning
-    } else if matches!(environment, Environment::Local | Environment::Unclassified) {
-        Token::Muted
-    } else {
-        Token::EnvironmentNonProduction
-    };
+    // Environment capsule. One that is not known yet is left out: the word for
+    // "unclassified" would be a claim.
+    if let Some(environment) = environment {
+        let env_token = if environment.is_production() {
+            Token::EnvironmentProduction
+        } else if matches!(environment, Environment::Staging) {
+            Token::Warning
+        } else if matches!(environment, Environment::Local | Environment::Unclassified) {
+            Token::Muted
+        } else {
+            Token::EnvironmentNonProduction
+        };
 
-    if environment.is_production() || matches!(environment, Environment::Staging) {
-        left.push(Part::safety(vec![
-            Span::raw(" "),
-            Span::styled(
-                format!(" [{}] ", environment.label()),
-                capsule_style(presentation, env_token),
-            ),
-        ]));
-    } else {
-        // A quiet classification is bounded, so a long custom name can never
-        // push a safety capsule off the row.
-        let label = quiet_environment_label(&environment, presentation);
-        left.push(Part::quiet_label(label, theme.on_stripe(env_token)));
+        if environment.is_production() || matches!(environment, Environment::Staging) {
+            left.push(Part::safety(vec![
+                Span::raw(" "),
+                Span::styled(
+                    format!(" [{}] ", environment.label()),
+                    capsule_style(presentation, env_token),
+                ),
+            ]));
+        } else {
+            // A quiet classification is bounded, so a long custom name can never
+            // push a safety capsule off the row.
+            let label = quiet_environment_label(&environment, presentation);
+            left.push(Part::quiet_label(label, theme.on_stripe(env_token)));
+        }
     }
 
     // Read-only capsule
@@ -663,9 +668,20 @@ fn connection_state_spans(model: &Model, presentation: &Presentation) -> Vec<Spa
     spans
 }
 
+/// The state of the connection in words. A server that asks for a password has
+/// not failed while the prompt for it is open.
+fn connection_label(model: &Model) -> String {
+    if model.waits_for_password() {
+        WAITS_FOR_PASSWORD.to_owned()
+    } else {
+        model.connection.label()
+    }
+}
+
 /// The stage a failed connection stopped in, when the runtime reported one.
 fn failed_step(model: &Model) -> Option<ConnectingStep> {
     match &model.connection {
+        _ if model.waits_for_password() => None,
         ConnectionState::Failed(_) => model.connecting_step,
         _ => None,
     }
@@ -686,7 +702,7 @@ pub(crate) fn render_compact_header(
     buf: &mut Buffer,
 ) {
     let theme = &presentation.theme;
-    let environment = model.environment();
+    let environment = model.shown_environment();
     // A session has a database name to pair with its target. Without a session
     // there is no database yet, so the connection label stands alone instead of
     // claiming "not connected" beside a connecting or failed state.
@@ -695,7 +711,7 @@ pub(crate) fn render_compact_header(
     let connection = match &model.connection {
         ConnectionState::Lost { info } => format!("{prefix}{}", sanitize_for_display(&info.target)),
         connection => {
-            let label = sanitize_for_display(&connection.label());
+            let label = sanitize_for_display(&connection_label(model));
             connection.info().map_or_else(
                 || format!("{prefix}{label}"),
                 |info| format!("{prefix}{} ({label})", sanitize_for_display(&info.database)),
@@ -725,9 +741,10 @@ pub(crate) fn render_compact_header(
             spans.push(Span::raw(" "));
         }
     };
-    let capsule_environment =
-        environment.is_production() || matches!(environment, Environment::Staging);
-    if capsule_environment {
+    let capsule_environment = environment.as_ref().filter(|environment| {
+        matches!(environment, Environment::Production | Environment::Staging)
+    });
+    if let Some(environment) = capsule_environment {
         let token = if environment.is_production() {
             Token::EnvironmentProduction
         } else {
@@ -763,8 +780,10 @@ pub(crate) fn render_compact_header(
         }
     }
     let quiet_style = theme.style(Token::EnvironmentNonProduction);
-    let quiet_label =
-        (!capsule_environment).then(|| quiet_environment_label(&environment, presentation));
+    let quiet_label = environment
+        .as_ref()
+        .filter(|_| capsule_environment.is_none())
+        .map(|environment| quiet_environment_label(environment, presentation));
     if let Some(label) = quiet_label {
         let whole = format!("[{label}] ");
         if used + display_width(&whole) <= width {

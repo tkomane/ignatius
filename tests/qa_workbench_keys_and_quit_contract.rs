@@ -117,8 +117,6 @@ fn over_every_screen_a_draft_is_asked_about_once() {
     screens.extend(
         CHORDS
             .iter()
-            // This one closes the tab, and the draft with it.
-            .filter(|(key, ..)| *key != '-')
             .map(|(key, ..)| vec![Action::BeginPrefix, Action::Insert(*key)]),
     );
     for actions in screens {
