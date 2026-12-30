@@ -37,7 +37,7 @@ account for this.
 Set the version, then download the archive with both files:
 
 ```bash
-version=0.1.0-rc.3
+version=0.1.0-rc.5
 case "$(uname -s)" in
   Darwin) file="ignatius-$version-aarch64-apple-darwin.tar.gz" ;;
   Linux) file="ignatius-$version-x86_64-unknown-linux-gnu.tar.gz" ;;
@@ -77,9 +77,9 @@ The following 1 attestation matched the policy criteria
 
 - Attestation #1
   - Build repo:..... tkomane/ignatius
-  - Build workflow:. .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.3
+  - Build workflow:. .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.5
   - Signer repo:.... tkomane/ignatius
-  - Signer workflow: .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.3
+  - Signer workflow: .github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.5
 ```
 
 In a script `gh` prints nothing when all is well, and the exit code is 0.
@@ -89,7 +89,7 @@ In a script `gh` prints nothing when all is well, and the exit code is 0.
 The same in PowerShell, with the same answers:
 
 ```powershell
-$version = '0.1.0-rc.3'
+$version = '0.1.0-rc.5'
 $file = "ignatius-$version-x86_64-pc-windows-msvc.zip"
 foreach ($part in $file, "$file.sigstore.json", "$file.intoto.jsonl") {
   curl.exe -fLO "https://github.com/tkomane/ignatius/releases/download/v$version/$part"

@@ -20,7 +20,7 @@ const RC1_EVIDENCE: &str = "release-evidence/runs/0.1.0-rc.1/51764200261-1";
 /// Each version that was published, with the SHA-256 of the files that GitHub offers
 /// for it, under the names they have in the repository. They were copied from GitHub,
 /// not from the repository. The archives and licence texts are not kept here.
-const PUBLISHED: [(&str, &str); 3] = [
+const PUBLISHED: [(&str, &str); 4] = [
     (
         RC1, // As GitHub reported them on 25 December 2026.
         "\
@@ -85,6 +85,28 @@ a0ed0bd9b6d5b71e1126b9476868feee3b69a5d88e9ce8db89df8e07eb1de9c5  runtime/x86_64
 55c3c463e9fb9d4aca377e0d56097de493f7e29b92babbf829cca405474651ae  trust-verification-summary.json
 c0d333271691901f32e66c54a8e4a575bd10bdd96119adad81d95a5a87070d9c  x86_64-pc-windows-msvc.cdx.json
 e2c7b4730bfb05865d6184e951eac55b9d61466be3ed24eb76a1aef7308db4b2  x86_64-unknown-linux-gnu.cdx.json
+",
+    ),
+    (
+        "0.1.0-rc.5", // As GitHub reported them on 30 December 2026.
+        "\
+470ef07d57510e9dbc55ed245c530164efa583841cd224791b68eb5dd8cff6e6  SHA256SUMS
+75e05839c814a0866e6fda637f65561f545723bf784f4672cda16482df1a60b2  aarch64-apple-darwin.cdx.json
+56b8baba30db73f6a80c02c0f5bc34cc1afe68b0589d5e88f0ede4f8a33bdeea  ignatius-0.1.0-rc.5-aarch64-apple-darwin.tar.gz.intoto.jsonl
+50974b5a8e5de575b8cc2a0a27d5922c4050f715e0e452f2c84950ab976e166f  ignatius-0.1.0-rc.5-aarch64-apple-darwin.tar.gz.sigstore.json
+2d417ed81054d9f1911133b97ad02edacbbcc9328d904f1b264af3a958f488e5  ignatius-0.1.0-rc.5-x86_64-pc-windows-msvc.zip.intoto.jsonl
+56acfa6e0212062f54c834f965da9998a4e80b6a7a86663bf6b81320b5ea64c1  ignatius-0.1.0-rc.5-x86_64-pc-windows-msvc.zip.sigstore.json
+f0292ce30ede2f410b6a8cf4a03b1a9e29df9556f2f0e8189b9e7ff06e8a2950  ignatius-0.1.0-rc.5-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl
+8e28667cbdbe2d024c92180c88080c1f4483e247229dc958cb7c85c8a2567286  ignatius-0.1.0-rc.5-x86_64-unknown-linux-gnu.tar.gz.sigstore.json
+cb8dd967b2b6cd8c617fe65a99d37e42af5b556a78d0e3fa5de71ffc9789e996  index.json
+e8bafeb4a027dbb26347cb92fdc869a3ebba02b0976956c7bcc647a645b26f81  release-manifest.json
+45d6fbc2850b2c1a61ef8f65de41e9ac63fc88042f8b84ca0a504433e878af66  release-record.json
+839243e940d0ee38260a0acc4929325c7d67fa87bba8b8e6489f1cb80cb4ff11  runtime/aarch64-apple-darwin.json
+3377402fbe03fe372d65469c72af79ae5946beabb60a4557f728367ea24dc91f  runtime/x86_64-pc-windows-msvc.json
+6391263df4db9928b7c3335383bb0b33c591fe2a39928c0be77e0d909d5f3af4  runtime/x86_64-unknown-linux-gnu.json
+8848381cd82ccaa894ed73c94a2e069672d90df36641e99188a41f25a1ac70d5  trust-verification-summary.json
+5d06fffbbd119e7963ce82651913bb2d6386cebf661dc6fc0900cc3f3a4704b5  x86_64-pc-windows-msvc.cdx.json
+9f2f3354c23e12a35c2c8136762639432e635cac56f631d6dc19d96b05ffa00b  x86_64-unknown-linux-gnu.cdx.json
 ",
     ),
 ];

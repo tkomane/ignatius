@@ -23,9 +23,9 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
 **Current distribution is C (public source), and D for test versions only,**
-the newest `0.1.0-rc.3` since 28 December 2026
-([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
-[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28)).
+the newest `0.1.0-rc.5` since 30 December 2026
+([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.5),
+[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30)).
 [Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
@@ -36,11 +36,27 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**Prepared on 30 December 2026, not tagged and not published:** `0.1.0-rc.5`
-([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30),
-[notes](../../release-notes/0.1.0-rc.5.md)). It is to replace `0.1.0-rc.3`, the newest
-published version. The signing rehearsal and the tag wait for the owner's yes to one exact
-commit.
+**Published on 30 December 2026** at 12:43 SAST: the tag `v0.1.0-rc.5` on
+`427821cfcbc217e74593d488513139a16badc575` built `ci/52703208050-1`, which became the
+pre-release `0.1.0-rc.5` with 23 files. It replaces `0.1.0-rc.3`, and GitHub locks its
+files and its tag. The same commit was rehearsed first, build and signing.
+[Rehearsal](https://github.com/tkomane/ignatius/actions/runs/52696298723),
+[signing rehearsal](https://github.com/tkomane/ignatius/actions/runs/52702692538),
+[macOS tests](https://github.com/tkomane/ignatius/actions/runs/52696300889),
+[build](https://github.com/tkomane/ignatius/actions/runs/52703208050),
+[signing](https://github.com/tkomane/ignatius/actions/runs/52732692588),
+[check without publishing](https://github.com/tkomane/ignatius/actions/runs/52732966770),
+[publishing](https://github.com/tkomane/ignatius/actions/runs/52733201035),
+[release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.5) and
+[retained evidence](../../release-evidence/runs/0.1.0-rc.5/52703208050-1/release-record.json).
+
+| Target | Published archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `e94a05a9a05bbc3065afba58cd1a1ed9fd6df891e882aa29a11aa18b3f03836c` |
+| `x86_64-pc-windows-msvc` | `74b6c23d94e06b9b9ed7c0e8ea1bfb8ebdb7d8e07789fbb34e134a5cf54067e6` |
+| `x86_64-unknown-linux-gnu` | `65e7ea65a74cfc2fe11c0928e2a05a45c7532e4cd56161071b57cf85daf92144` |
+
+### Skipped fourth test version - 29 December 2026
 
 **Tagged on 29 December 2026, skipped and never to be published:** `0.1.0-rc.4`, the tag
 `v0.1.0-rc.4` on `c7b42572167197327340f60ccef2d2828dcd1d89`. After the tag a fault was found:
@@ -51,6 +67,8 @@ Do not sign or publish its candidate `ci/52584728016-1`. The tag cannot be moved
 and has no release. The repeat builds had matched. GitHub lost a macOS machine in the first
 attempt; **Re-run failed jobs** completed the same candidate.
 [Build](https://github.com/tkomane/ignatius/actions/runs/52584728016)
+
+### Third test version - 28 December 2026
 
 **Published on 28 December 2026** at 21:36 SAST: the tag `v0.1.0-rc.3` on
 `cb2a5a098e6b5bc86257cd650dc14f70cf02d014` built `ci/52360323229-1`, which became the
