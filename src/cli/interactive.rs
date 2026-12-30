@@ -515,6 +515,9 @@ pub fn run(
         // it on an ordinary terminal rather than underneath a full-screen app.
         Some(crate::cli::authenticate_target(resolved, &loaded.config)?)
     };
+    let kept = resolved
+        .as_ref()
+        .map(|started| KeptFlags::new(target, connection, started));
 
     // Key bindings are read before the terminal is taken, so a file that binds a
     // key this build cannot read is an ordinary configuration error on an
@@ -594,6 +597,7 @@ pub fn run(
     let recovery_enabled = !no_history && loaded.config.history.enabled;
     let result = runtime.block_on(event_loop(
         resolved,
+        kept,
         loaded,
         keymap,
         &presentation,
@@ -655,6 +659,7 @@ fn configured_presentation(
 #[allow(clippy::too_many_arguments)]
 async fn event_loop(
     target: Option<ConnectionTarget>,
+    kept: Option<KeptFlags>,
     loaded: crate::config::Loaded,
     keymap: Keymap,
     presentation: &Presentation,
@@ -724,8 +729,23 @@ async fn event_loop(
     let provider_presentations = crate::cli::auth_providers(&config)
         .map(|configured| crate::connection::cloud::presentation_registry(&configured))
         .unwrap_or_default();
+    let mut profiles = config.profiles.clone();
+    if let Some(kept) = &kept
+        && let Some(profile) = kept
+            .options
+            .profile
+            .as_ref()
+            .and_then(|name| profiles.get_mut(name))
+        && kept.lead_back(&config, &EnvSnapshot::from_process())
+    {
+        // The picker says what choosing this profile again will do.
+        profile.read_only |= kept.options.read_only;
+        if kept.options.environment.is_some() {
+            profile.environment.clone_from(&kept.options.environment);
+        }
+    }
     model.connection_profiles =
-        crate::app::connection_picker::summaries(&config.profiles, &provider_presentations);
+        crate::app::connection_picker::summaries(&profiles, &provider_presentations);
     model.connection = match target.as_ref() {
         Some(target) => {
             let step = connecting_step_for(target.sslmode);
@@ -1091,14 +1111,19 @@ async fn event_loop(
                     *current_target.write().await = None;
                     *session.write().await = None;
                     *metadata.write().await = None;
+                    let selected_kept = kept.clone();
                     let selected_config = config.clone();
                     let selected_tx = tx.clone();
                     let selected_installs = install_tx.clone();
                     let selected_target = Arc::clone(&current_target);
                     let selected_generation = Arc::clone(&connection_generation);
                     tokio::spawn(async move {
-                        let result =
-                            prepare_profile_target(profile.as_deref(), &selected_config).await;
+                        let result = prepare_profile_target(
+                            profile,
+                            selected_kept.as_ref(),
+                            &selected_config,
+                        )
+                        .await;
                         if selected_generation.load(std::sync::atomic::Ordering::SeqCst)
                             != generation
                         {
@@ -2985,14 +3010,71 @@ fn spawn_connect(
     });
 }
 
+/// The classification and `--read-only` of the command line, for when the picker leads
+/// back to the target they were given for: the same profile, or the default settings where
+/// none was named.
+#[derive(Clone)]
+struct KeptFlags {
+    options: ConnectionOptions,
+    endpoints: Vec<crate::connection::Endpoint>,
+    database: String,
+}
+
+impl KeptFlags {
+    fn new(target: Option<&str>, typed: &ConnectionOptions, started: &ConnectionTarget) -> Self {
+        let named = target.and_then(|text| text.strip_prefix('@'));
+        Self {
+            options: ConnectionOptions {
+                profile: named.map(str::to_owned).or_else(|| typed.profile.clone()),
+                environment: typed.environment.clone(),
+                read_only: typed.read_only,
+                ..ConnectionOptions::default()
+            },
+            endpoints: started.endpoints.clone(),
+            database: started.database.clone(),
+        }
+    }
+
+    /// Whether the choice alone leads to that server and database. A service file can
+    /// change while the workbench is open, so each choice asks again.
+    fn lead_back(&self, config: &Config, env: &EnvSnapshot) -> bool {
+        crate::cli::resolve_target_and_profile(None, &self.options, config)
+            .and_then(|(target, args)| {
+                crate::connection::resolve(target, &args, env, &config.connection)
+            })
+            .is_ok_and(|again| again.endpoints == self.endpoints && again.database == self.database)
+    }
+}
+
+/// What a picker choice connects with. Another profile speaks for itself.
+fn picked_options(
+    profile: Option<String>,
+    kept: Option<&KeptFlags>,
+    config: &Config,
+    env: &EnvSnapshot,
+) -> ConnectionOptions {
+    match kept {
+        Some(kept) if kept.options.profile == profile && kept.lead_back(config, env) => {
+            kept.options.clone()
+        }
+        _ => ConnectionOptions {
+            profile,
+            ..ConnectionOptions::default()
+        },
+    }
+}
+
 /// Resolves one picker choice through the same profile and credential routes as
 /// the command line. This runs in an async task because a cloud provider may
 /// need to start a process or wait for its configured timeout.
 async fn prepare_profile_target(
-    profile: Option<&str>,
+    profile: Option<String>,
+    kept: Option<&KeptFlags>,
     config: &Config,
 ) -> Result<ConnectionTarget, Diagnostic> {
-    prepare_profile_target_in(profile, config, &EnvSnapshot::from_process()).await
+    let env = EnvSnapshot::from_process();
+    let chosen = picked_options(profile, kept, config, &env);
+    prepare_profile_target_in(&chosen, config, &env).await
 }
 
 /// The body of [`prepare_profile_target`], with the environment passed in.
@@ -3002,15 +3084,11 @@ async fn prepare_profile_target(
 /// for their preinstalled PostgreSQL, which made a no-password assertion fail
 /// for reasons that had nothing to do with the profile under test.
 async fn prepare_profile_target_in(
-    profile: Option<&str>,
+    chosen: &ConnectionOptions,
     config: &Config,
     env: &EnvSnapshot,
 ) -> Result<ConnectionTarget, Diagnostic> {
-    let connection = ConnectionOptions {
-        profile: profile.map(str::to_owned),
-        ..ConnectionOptions::default()
-    };
-    let (requested, args) = crate::cli::resolve_target_and_profile(None, &connection, config)?;
+    let (requested, args) = crate::cli::resolve_target_and_profile(None, chosen, config)?;
     let target = crate::connection::resolve(requested, &args, env, &config.connection)?;
     if target.auth.is_none() {
         return Ok(target);

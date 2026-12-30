@@ -102,6 +102,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
     let authors_table = TableGenerator {
         key: TableKey::new("public", "authors"),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
@@ -134,6 +135,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
     let books_table = TableGenerator {
         key: TableKey::new("public", "books"),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
@@ -200,6 +202,7 @@ fn fixture_report_formatters() {
     let users_table = TableGenerator {
         key: TableKey::new("public", "users"),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
@@ -393,6 +396,7 @@ fn an_insert_names_the_columns_it_cannot_fill() {
     let table = |data_type: &str| TableGenerator {
         key: TableKey::new("app", "events"),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator::infer("id", "integer", true, false, None, None),
@@ -415,6 +419,7 @@ fn an_identity_column_is_overridden_and_a_table_can_refer_to_itself() {
     let table = TableGenerator {
         key: key.clone(),
         has_identity: true,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             id,
@@ -447,6 +452,7 @@ fn a_foreign_key_gets_values_of_the_column_it_references() {
         key: key.clone(),
         columns,
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
     };
     let tables = [
@@ -526,6 +532,7 @@ fn a_choice_of_two_takes_both_values_in_a_table_of_two_columns() {
         key: TableKey::new("public", "answers"),
         columns: vec![choice("first"), choice("second")],
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
     };
     let report = generate_fixtures(&[table], 100, 42);
@@ -549,6 +556,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
     let users = TableGenerator {
         key: users_key.clone(),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
@@ -573,6 +581,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
     let orders = TableGenerator {
         key: TableKey::new("public", "orders"),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: vec![CompositeForeignKey {
             name: "orders_user_fk".to_owned(),
             columns: vec!["tenant_id".to_owned(), "user_id".to_owned()],
@@ -590,6 +599,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
     let items = TableGenerator {
         key: items_key.clone(),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: Vec::new(),
         columns: vec![
             plain_col("org_id", "integer", true, false),
@@ -600,6 +610,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
     let line_items = TableGenerator {
         key: TableKey::new("public", "line_items"),
         has_identity: false,
+        computes_key: false,
         composite_foreign_keys: vec![CompositeForeignKey {
             name: "line_items_item_fk".to_owned(),
             columns: vec![
@@ -662,6 +673,7 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
         TableGenerator {
             key: gp_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![
                 plain_col("region", "uuid", true, false),
@@ -671,6 +683,7 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
         TableGenerator {
             key: p_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "projects_account_fk".to_owned(),
                 columns: vec!["acct".to_owned(), "reg".to_owned()],
@@ -686,6 +699,7 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
         TableGenerator {
             key: c_key,
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "tasks_project_fk".to_owned(),
                 columns: vec!["proj".to_owned(), "reg".to_owned()],
@@ -727,6 +741,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
         TableGenerator {
             key: parent_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![
                 plain_col("TenantId", "integer", true, false),
@@ -736,6 +751,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
         TableGenerator {
             key: child_key,
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "Child_Parent_FK".to_owned(),
                 columns: vec!["TenantRef".to_owned(), "Item\"Ref".to_owned()],
@@ -764,6 +780,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
         TableGenerator {
             key: TableKey::new("public", "p"),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![
                 ColumnGenerator {
@@ -789,6 +806,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
         TableGenerator {
             key: TableKey::new("public", "c"),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "fk_missing_pool".to_owned(),
                 columns: vec!["a".to_owned(), "b".to_owned()],
@@ -815,6 +833,7 @@ fn composite_fk_generation_is_deterministic_across_runs() {
         TableGenerator {
             key: p_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![
                 plain_col("k1", "integer", true, false),
@@ -824,6 +843,7 @@ fn composite_fk_generation_is_deterministic_across_runs() {
         TableGenerator {
             key: TableKey::new("public", "c"),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "c_p_fk".to_owned(),
                 columns: vec!["k1".to_owned(), "k2".to_owned()],
@@ -850,6 +870,7 @@ fn keyed(name: &str, columns: &[&str], keys: &[(&str, &str, &str)]) -> TableGene
     TableGenerator {
         key: TableKey::new("public", name),
         has_identity: false,
+        computes_key: false,
         columns: columns
             .iter()
             .map(|column| {
@@ -1298,12 +1319,14 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
         TableGenerator {
             key: tenants_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![plain_col("id", "integer", true, false)],
         },
         TableGenerator {
             key: users_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![
                 ColumnGenerator::infer(
@@ -1320,6 +1343,7 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
         TableGenerator {
             key: orders_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "orders_user_fk".to_owned(),
                 columns: vec!["tenant_id".to_owned(), "user_id".to_owned()],
@@ -1342,6 +1366,7 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
         TableGenerator {
             key: items_key,
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![ColumnGenerator::infer(
                 "order_tenant",
@@ -1384,6 +1409,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
         TableGenerator {
             key: self_key.clone(),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "self_fk".to_owned(),
                 columns: vec!["parent_tenant".to_owned(), "parent_id".to_owned()],
@@ -1400,6 +1426,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
         TableGenerator {
             key: TableKey::new("public", "missing_ref"),
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "missing_fk".to_owned(),
                 columns: vec!["a".to_owned(), "b".to_owned()],
@@ -1414,6 +1441,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
         TableGenerator {
             key: invalid_key,
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: vec![CompositeForeignKey {
                 name: "bad_arity_fk".to_owned(),
                 columns: vec!["a".to_owned(), "b".to_owned()],
@@ -1428,6 +1456,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
         TableGenerator {
             key: child_key,
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: Vec::new(),
             columns: vec![ColumnGenerator::infer(
                 "ref_parent_tenant",
@@ -1487,6 +1516,7 @@ fn a_composite_key_inside_the_primary_key_takes_each_parent_once() {
             key: TableKey::new("public", name),
             columns,
             has_identity: false,
+            computes_key: false,
             composite_foreign_keys: keys,
         }
     };
@@ -1541,5 +1571,153 @@ fn a_composite_key_inside_the_primary_key_takes_each_parent_once() {
     assert_eq!(
         generate_fixtures(&tables, 50, 7).tables[4].rows,
         generate_fixtures(&loose, 50, 7).tables[4].rows
+    );
+}
+
+/// A table whose columns `name>parent.column` draw a parent, and the others as in [`keyed`].
+fn drawing(name: &str, columns: &[&str]) -> TableGenerator {
+    let plain: Vec<&str> = columns
+        .iter()
+        .map(|column| column.split('>').next().unwrap())
+        .collect();
+    let mut table = keyed(name, &plain, &[]);
+    for (column, text) in table.columns.iter_mut().zip(columns) {
+        if let Some((_, parent)) = text.split_once('>') {
+            let (parent_table, parent_column) = parent.split_once('.').unwrap();
+            column.strategy = SeedStrategy::ForeignKeySample {
+                parent_table: TableKey::new("public", parent_table),
+                parent_column: parent_column.to_owned(),
+            };
+        }
+    }
+    table
+}
+
+fn has_repeated_key(table: &TableGenerator, rows: &[Vec<String>]) -> bool {
+    let mut seen = HashSet::new();
+    let key = |row: &Vec<String>| {
+        let columns = table.columns.iter().zip(row);
+        let key = columns.filter(|(column, _)| column.is_primary_key);
+        key.map(|(_, value)| value.clone()).collect::<Vec<_>>()
+    };
+    !rows.iter().all(|row| seen.insert(key(row)))
+}
+
+#[test]
+fn a_primary_key_of_single_parents_never_repeats() {
+    let users = keyed("users", &["id!"], &[]);
+    let roles = keyed("roles", &["id!"], &[]);
+    for child in [
+        drawing("user_roles", &["u!>users.id", "r!>roles.id"]),
+        drawing("profile", &["u!>users.id", "bio:text"]),
+        drawing("three", &["u!>users.id", "by!>users.id", "r!>roles.id"]),
+        drawing("day", &["u!>users.id", "d!:date"]),
+        drawing("flag", &["on!:boolean", "u!>users.id"]),
+        drawing("word", &["u!>users.id", "lang!:text"]),
+    ] {
+        let mut repaired = 0;
+        for seed in 0..40 {
+            for rows in [1, 2, 9, 60] {
+                let tables = [users.clone(), roles.clone(), child.clone()];
+                let (report, findings) = generate_checked_fixtures(&tables, rows, seed);
+                assert_eq!(findings, SeedFindings::default());
+                let made = &report.tables[2].rows;
+                assert_eq!(made.len(), rows, "{} seed {seed}", child.key.table);
+                assert_eq!(report.total_rows, 3 * rows);
+                assert!(!has_repeated_key(&child, made), "{made:?}");
+
+                // What the columns draw by themselves is kept where nothing repeats.
+                let mut loose = tables.clone();
+                for column in &mut loose[2].columns {
+                    column.is_primary_key = false;
+                }
+                let drawn = generate_fixtures(&loose, rows, seed);
+                if has_repeated_key(&child, &drawn.tables[2].rows) {
+                    repaired += 1;
+                } else {
+                    assert_eq!(drawn.render_sql(), report.render_sql());
+                }
+            }
+        }
+        assert!(repaired > 0, "{} never repeats", child.key.table);
+    }
+}
+
+#[test]
+fn a_reference_to_a_changed_key_finds_the_changed_value() {
+    let tables = [
+        keyed("users", &["id!"], &[]),
+        drawing("profile", &["u!>users.id"]),
+        drawing("badge", &["p!>profile.u", "friend?>badge.p"]),
+        // A key of two columns that shares its first one with the parent it draws.
+        {
+            let mut staff = drawing("staff", &["t!>users.id", "name!:text", "boss:text"]);
+            staff.composite_foreign_keys = vec![CompositeForeignKey {
+                name: "staff_boss".into(),
+                columns: vec!["t".into(), "boss".into()],
+                parent_table: staff.key.clone(),
+                parent_columns: vec!["t".into(), "name".into()],
+            }];
+            staff
+        },
+    ];
+    for seed in 0..40 {
+        let (report, findings) = generate_checked_fixtures(&tables, 30, seed);
+        assert_eq!(findings, SeedFindings::default());
+        assert_keys_hold(&tables, &report);
+        let [users, profile, badge, _] = &report.tables[..] else {
+            panic!("four tables");
+        };
+        let of = |table: &GeneratedTableData, at: usize| -> HashSet<String> {
+            table.rows.iter().map(|row| row[at].clone()).collect()
+        };
+        assert_eq!(of(users, 0), of(profile, 0));
+        assert_eq!(of(profile, 0), of(badge, 0));
+        assert!(of(badge, 1).is_subset(&of(badge, 0)));
+    }
+}
+
+/// `5.10` and `5.20` are one value in a column without decimals.
+#[test]
+fn numbers_that_postgresql_rounds_to_one_value_repeat() {
+    let tables = [
+        keyed("users", &["id!"], &[]),
+        drawing("m", &["u!>users.id", "n!:numeric(1,0)"]),
+    ];
+    for seed in 0..40 {
+        let report = generate_fixtures(&tables, 30, seed);
+        let mut seen = HashSet::new();
+        for row in &report.tables[1].rows {
+            let number: f64 = row[1].parse().unwrap();
+            assert!(seen.insert((row[0].clone(), number.round() as i64)));
+        }
+        assert_eq!(seen.len(), 30);
+    }
+}
+
+#[test]
+fn a_table_gets_the_rows_that_its_parents_allow_and_says_so() {
+    let link = drawing("link", &["u!>users.id", "r!>roles.id"]);
+    let next = drawing("next", &["l!>link.u"]);
+    let tables = [keyed("users", &["id!"], &[]), link, next];
+    let (report, findings) = generate_checked_fixtures(&tables, 4, 5);
+    let rows: Vec<usize> = report.tables.iter().map(|table| table.rows.len()).collect();
+    assert_eq!(rows, [4, 4, 4]);
+    assert!(findings.notes.is_empty(), "{findings:?}");
+
+    let (report, findings) = generate_checked_fixtures(&tables[1..], 4, 5);
+    let rows: Vec<usize> = report.tables.iter().map(|table| table.rows.len()).collect();
+    assert_eq!(rows, [1, 1]);
+    assert_eq!(report.total_rows, 2);
+    assert!(findings.refused.is_empty());
+    assert_eq!(
+        findings.notes,
+        [
+            "public.link gets 1 of 4 rows, because its primary key needs another combination of \
+             parent rows in public.users, public.roles for each row (u, r); public.users is not \
+             part of this run; public.roles is not part of this run",
+            "public.next gets 1 of 4 rows, because its primary key needs another combination of \
+             parent rows in public.link for each row (l)",
+        ]
     );
 }

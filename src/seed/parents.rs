@@ -633,6 +633,35 @@ impl<'a> KeyPlan<'a> {
         }
     }
 
+    /// Fills the keys to the own table again where they share one of the `changed` columns.
+    pub(super) fn follow(
+        &self,
+        changed: &[usize],
+        row: &mut [String],
+        above: &[Vec<String>],
+        child: &[ColumnGenerator],
+        prng: &mut DeterministicPrng,
+    ) {
+        for key in &self.own {
+            let shares = |at: &usize| key.columns.contains(at) || key.referenced.contains(at);
+            if !changed.iter().any(shares) {
+                continue;
+            }
+            let before = row.to_vec();
+            let open = key.open.iter().map(|&at| key.columns[at]);
+            let open: Vec<usize> = open.filter(|&column| self.fills[column]).collect();
+            for &column in &open {
+                row[column].clear();
+            }
+            key.fill(row, above, child, prng);
+            for column in open {
+                if row[column].is_empty() {
+                    row[column].clone_from(&before[column]);
+                }
+            }
+        }
+    }
+
     /// Takes note of a finished row, which the rows below it can refer to.
     pub(super) fn settle(&mut self, row: &[String], at: usize) {
         for key in &mut self.own {

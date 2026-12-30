@@ -28,6 +28,8 @@ source can generate user-facing notes.
 - Fixed: `ignatius docs` lists a foreign key to a partitioned table once, as it was declared. It listed every partition as a target too, so 365 partitions gave 732 arrows in the diagram. The same holds for `ignatius diagram`, for the dependencies of a table, and for the queries on constraints and foreign keys that the workbench drafts.
 - Improved: Moving in a large result no longer slows down with the number of rows. With 10,000 rows, sorted and filtered, a screen update took 35 ms in a release build and now takes about 0.1 ms.
 - Improved: Moving in a long SQL buffer no longer slows down with its length. With 10,000 lines, a screen update took 6.4 ms in a release build and now takes about 0.1 ms.
+- Fixed: `ignatius seed` fills an ordinary join table such as `user_roles (user_id, role_id)` with every `--seed`. About one in three gave the same pair twice, and PostgreSQL refused all rows of the run. A table that shares the primary key of its parent, which nearly always failed from five rows on, gets one row for each parent. When no combination of parents is left, a notice says how many rows the table gets.
+- Fixed: `--environment` and `--read-only` keep applying when you choose the same profile again in the connection picker. The workbench went on as `[UNCLASSIFIED]`, without the questions it asks on production, and could write. Another profile still uses its own settings.
 
 ## [0.1.0-rc.4]
 

@@ -686,6 +686,12 @@ environment, session timeouts when configured, read-only posture, provider
 name, description and configuration validation. Unknown profile fields are not
 copied into the model or rendered.
 
+`--environment` and `--read-only` from the command line keep applying when the picker leads
+back to the same server and database by the same choice: the profile that the client was
+started with, or the default row when it was started without one. Another profile uses its
+own classification and read-only setting, also when it leads to the same database. Other
+flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
+
 Reading or searching the picker performs no network call, provider command,
 metadata load, history write or configuration change. Enter sends only the
 selected profile name to the runtime, which reuses the existing profile resolver,
@@ -1967,17 +1973,24 @@ unique column that is not an integer key, a `CHECK` constraint, a partition key
 outside every partition, and a foreign key to a table that is not part of the
 run.
 
-**A primary key made of foreign keys of one column** can fail the same way, because each
-of these columns draws a random parent for itself:
+**A primary key that holds foreign keys of one column** to other tables does not repeat in a
+run:
 
-- An ordinary join table such as `user_roles (user_id, role_id)` gets the same pair twice
-  with about one `--seed` in three, at any number of rows.
-- A table that shares the primary key of its parent, such as `profile (user_id)`, nearly
-  always fails from five rows on.
+- An ordinary join table such as `user_roles (user_id, role_id)` draws each parent at
+  random. A row that draws the primary key of an earlier one takes the next combination of
+  parents that is free. The same holds with other columns in the key, such as a date.
+- A table that shares the primary key of its parent, such as `profile (user_id)`, gets one
+  row for each parent.
+- If no combination is left, the table gets fewer rows, and a notice on standard error says
+  how many. That happens when the parents have few rows, or are not part of the run: `seed`
+  does not read the rows of a parent that `--table` leaves out, and uses the value `1` for
+  it. An insert then still fails if the table already holds that key, so name the parent
+  with `--table` as well.
+- `seed` does not know the value of a generated column in the key. Where no combination is
+  left, the row stays as it was drawn, because that value can still make it another one.
 
-The insert then ends with exit code `7`, names the table, and leaves the database as it
-was. With `--verbose` it shows the SQLSTATE `23505`, a duplicate key. For a join table, try
-another `--seed`. For the other one, leave the table out: name the others with `--table`.
+This does not cover a primary key column that refers to its own table, or a `UNIQUE`
+constraint on the foreign keys next to another primary key. Both can still get a value twice.
 
 A foreign key of several columns gets its values from one parent row:
 

@@ -17102,6 +17102,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                         None,
                     )],
                     has_identity: false,
+                    computes_key: false,
                     composite_foreign_keys: Vec::new(),
                 }],
                 rows_per_table: 20,
