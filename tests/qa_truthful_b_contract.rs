@@ -744,6 +744,7 @@ fn screen_with(which: &str, count: usize) -> Model {
                 key: key.clone(),
                 columns: Vec::new(),
                 has_identity: false,
+                computes_key: false,
                 composite_foreign_keys: Vec::new(),
             });
             model.synthetic_seed = Some(SyntheticSeedState {

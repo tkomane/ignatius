@@ -3711,6 +3711,11 @@ pub async fn analyze_seed_plan(
             NOT a.attnotnull AS is_nullable,
             a.attidentity <> '' AS is_identity,
             COALESCE(pk.is_pk, false) AS is_pk,
+            EXISTS (
+                SELECT 1 FROM pg_constraint con
+                JOIN pg_attribute g ON g.attrelid = con.conrelid AND g.attnum = ANY(con.conkey)
+                WHERE con.contype = 'p' AND con.conrelid = c.oid AND g.attgenerated <> ''
+            ) AS computes_key,
             ARRAY(
                 SELECT e.enumlabel::text FROM pg_enum e
                 WHERE e.enumtypid = COALESCE(NULLIF(t.typbasetype, 0), t.oid)
@@ -3799,6 +3804,7 @@ pub async fn analyze_seed_plan(
                 key,
                 columns: Vec::new(),
                 has_identity: false,
+                computes_key: row.get("computes_key"),
                 composite_foreign_keys: Vec::new(),
             });
         table.has_identity |= is_identity;

@@ -96,11 +96,18 @@ impl<'a> Repeats<'a> {
         if self.parents.is_empty() {
             self.parents = self.pools(references);
         }
+        // Two rows with the same known values can still differ in a column that PostgreSQL
+        // computes. Such a row stays as it was drawn where nothing else is left.
+        let drawn = self.table.computes_key.then(|| row.to_vec());
         let stays = self.take_next(row) && {
             let changed: Vec<usize> = self.drawn.iter().map(|(at, _)| *at).collect();
             plan.follow(&changed, row, above, &self.table.columns, prng);
             self.taken.insert(self.key_of(row))
         };
+        if let Some(drawn) = drawn.filter(|_| !stays) {
+            row.clone_from_slice(&drawn);
+            return true;
+        }
         self.left_out += usize::from(!stays);
         // The row is in the pools already, with the parents it drew first.
         for (column, value) in self.table.columns.iter().zip(row) {

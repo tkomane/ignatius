@@ -671,6 +671,9 @@ pub struct TableGenerator {
     pub columns: Vec<ColumnGenerator>,
     /// Whether one of the columns is an identity column.
     pub has_identity: bool,
+    /// Whether PostgreSQL computes a column of the primary key, which is not in `columns`.
+    #[serde(default)]
+    pub computes_key: bool,
     /// Multi-column foreign keys whose values are sampled as complete parent tuples.
     #[serde(default)]
     pub composite_foreign_keys: Vec<CompositeForeignKey>,

@@ -1973,7 +1973,8 @@ unique column that is not an integer key, a `CHECK` constraint, a partition key
 outside every partition, and a foreign key to a table that is not part of the
 run.
 
-**A primary key that holds foreign keys of one column** never repeats in a run:
+**A primary key that holds foreign keys of one column** to other tables does not repeat in a
+run:
 
 - An ordinary join table such as `user_roles (user_id, role_id)` draws each parent at
   random. A row that draws the primary key of an earlier one takes the next combination of
@@ -1985,6 +1986,11 @@ run.
   does not read the rows of a parent that `--table` leaves out, and uses the value `1` for
   it. An insert then still fails if the table already holds that key, so name the parent
   with `--table` as well.
+- `seed` does not know the value of a generated column in the key. Where no combination is
+  left, the row stays as it was drawn, because that value can still make it another one.
+
+This does not cover a primary key column that refers to its own table, or a `UNIQUE`
+constraint on the foreign keys next to another primary key. Both can still get a value twice.
 
 A foreign key of several columns gets its values from one parent row:
 
