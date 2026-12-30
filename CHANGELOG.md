@@ -8,6 +8,10 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+## [0.1.0-rc.5]
+
+30 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.5.md) first. It also holds everything under 0.1.0-rc.4 below, which was never published.
+
 - Fixed: `ignatius seed` fills a table whose primary key is, or holds, a foreign key of several columns, such as a note for each order line. In 0.1.0-rc.4 two rows could get the same parent. When that repeated the primary key, PostgreSQL refused all rows of the run. It is also faster with many rows.
 - Fixed: `Ctrl+Q` no longer drops a draft without a word. While a tab holds changed SQL, or a note beside it, that was neither saved nor run, the first quit stays and says how many drafts there are. A second quit leaves. With nothing to lose, one quit leaves at once, as before.
 - Fixed: The object tree names procedures, aggregates and window functions as such beside their names. They were listed as functions.
@@ -33,7 +37,7 @@ source can generate user-facing notes.
 
 ## [0.1.0-rc.4]
 
-29 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.4.md) first. They say why, what changes for scripts and which faults are known.
+29 December 2026. Tagged and built, but never published: `seed --insert` failed on a table whose whole primary key is a foreign key of several columns, which 0.1.0-rc.3 filled. Use 0.1.0-rc.5, which holds all of this too. The [release notes](release-notes/0.1.0-rc.4.md) are kept as they were tagged.
 
 - Fixed: The maintenance runner says that the session is read-only and starts nothing there.
 - Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.

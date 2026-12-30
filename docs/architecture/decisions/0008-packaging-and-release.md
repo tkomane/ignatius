@@ -231,6 +231,19 @@ destination and conditions as the approval of `0.1.0-rc.1`, and no other version
 the tag `v0.1.0-rc.4` is a separate yes of the owner, for one exact commit on `main`.
 `0.1.0` still needs its own approval.
 
+## 0.1.0-rc.4 is skipped - 2026-12-29
+
+The tag `v0.1.0-rc.4` was made on 29 December 2026 on
+`c7b42572167197327340f60ccef2d2828dcd1d89`, and its candidate was built. Then a fault was
+found: `seed --insert` failed on a table whose whole primary key is a foreign key of several
+columns, which `0.1.0-rc.3` filled. The same day the owner chose to skip `0.1.0-rc.4` and to
+go to `0.1.0-rc.5`.
+
+- `0.1.0-rc.4` is never published, so its approval above is not used. The tag stays, because
+  a ruleset forbids moving or deleting a `v*` tag. It has no release and no downloads.
+- This choice is no approval to publish `0.1.0-rc.5`. The signing rehearsal, the tag
+  `v0.1.0-rc.5` and publishing wait for the owner's yes to one exact commit on `main`.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,

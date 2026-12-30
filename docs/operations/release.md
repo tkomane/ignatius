@@ -36,14 +36,20 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**Tagged on 29 December 2026, not published:** `0.1.0-rc.4`, the tag `v0.1.0-rc.4` on
-`c7b42572167197327340f60ccef2d2828dcd1d89`
-([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28),
-[notes](../../release-notes/0.1.0-rc.4.md)). It built
-`ci/52584728016-1`, and the repeat builds matched. GitHub lost a macOS machine in the first
+**Prepared on 30 December 2026, not tagged and not published:** `0.1.0-rc.5`
+([notes](../../release-notes/0.1.0-rc.5.md)). It is to replace `0.1.0-rc.3`, the newest
+published version. The signing rehearsal, the tag and publishing wait for the owner's yes to
+one exact commit.
+
+**Tagged on 29 December 2026, skipped and never to be published:** `0.1.0-rc.4`, the tag
+`v0.1.0-rc.4` on `c7b42572167197327340f60ccef2d2828dcd1d89`. After the tag a fault was found:
+`seed --insert` failed on a table whose whole primary key is a foreign key of several columns,
+which `0.1.0-rc.3` filled. The owner
+[chose to go to `0.1.0-rc.5`](../architecture/decisions/0008-packaging-and-release.md#010-rc4-is-skipped---2026-12-29).
+Do not sign or publish its candidate `ci/52584728016-1`. The tag cannot be moved or deleted,
+and has no release. The repeat builds had matched. GitHub lost a macOS machine in the first
 attempt; **Re-run failed jobs** completed the same candidate.
-[Build](https://github.com/tkomane/ignatius/actions/runs/52584728016). The newest published
-version is the next one.
+[Build](https://github.com/tkomane/ignatius/actions/runs/52584728016)
 
 **Published on 28 December 2026** at 21:36 SAST: the tag `v0.1.0-rc.3` on
 `cb2a5a098e6b5bc86257cd650dc14f70cf02d014` built `ci/52360323229-1`, which became the

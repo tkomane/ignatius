@@ -249,6 +249,34 @@ fn sections(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// The version that this one replaces, which is the newest published one, and the versions
+/// between the two. Those were tagged and given up, and the changelog has to say so.
+fn replaced(changelog: &str) -> (String, Vec<String>) {
+    let catalogue: serde_json::Value =
+        serde_json::from_str(&read("release-notes/catalog.json")).expect("the catalogue");
+    let records = catalogue["records"].as_array().expect("records");
+    let published = |version: &str| {
+        records.iter().any(|record| {
+            record["product_version"] == version
+                && (record["status"] == "published" || record["status"] == "withdrawn")
+        })
+    };
+    let mut skipped = Vec::new();
+    for (title, entry) in sections(changelog).into_iter().skip(2) {
+        let version = title.trim_matches(['[', ']']).to_owned();
+        if published(&version) {
+            return (version, skipped);
+        }
+        let words = entry.split("\n- ").next().unwrap_or_default();
+        assert!(
+            words.contains("never published"),
+            "{version} is not in the catalogue, and its entry does not say why"
+        );
+        skipped.push(version);
+    }
+    panic!("no published version before {VERSION}");
+}
+
 /// The workflows look for the heading only. A new version could take over the heading
 /// of an old one, as `[0.1.0]` is of the first candidates, or have a second one with a
 /// date, which `validate.sh` sees only after the version has been published.
@@ -272,7 +300,7 @@ fn the_newest_entry_of_the_changelog_is_the_one_of_this_version() {
     let notes = read(&format!("release-notes/{VERSION}.md"));
     if let Some((_, rest)) = notes.split_once("\n## Fixed since ") {
         let (since, text) = rest.split_once('\n').expect("a text");
-        assert_eq!(titles.get(2), Some(&format!("[{since}]").as_str()));
+        assert_eq!(since, replaced(&changelog).0);
         let advice = text.trim_start().split("\n\n").next().unwrap_or_default();
         assert!(advice.contains(since), "who should replace what? {advice}");
     }
@@ -301,14 +329,15 @@ fn the_notes_name_only_this_version_and_the_one_that_it_replaces() {
     let found: Vec<&str> = test_versions(sample).into_iter().collect();
     assert_eq!(found, ["0.1.0-rc.12", "0.1.0-rc.2", "0.1.0-rc.3"]);
 
-    let changelog = read("CHANGELOG.md");
-    let titles = sections(&changelog);
-    let (before, _) = titles.get(2).expect("a version before this one");
-    let before = before.trim_matches(['[', ']']);
+    let (before, skipped) = replaced(&read("CHANGELOG.md"));
     let notes = read(&format!("release-notes/{VERSION}.md"));
     for version in test_versions(&notes) {
+        // One sentence may say what became of a version that was given up.
+        let explained = skipped.iter().any(|skipped| skipped == version)
+            && notes.matches(version).count() == 1
+            && notes.contains(&format!("\n{version} was never published, "));
         assert!(
-            version == VERSION || version == before,
+            version == VERSION || version == before || explained,
             "the notes of {VERSION} name {version}, and {before} came before it"
         );
     }

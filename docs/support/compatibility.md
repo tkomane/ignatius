@@ -46,9 +46,9 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
-## Known faults of 0.1.0-rc.4
+## Known faults of 0.1.0-rc.5
 
-The [release notes](../../release-notes/0.1.0-rc.4.md#known-limitations) list the faults that
+The [release notes](../../release-notes/0.1.0-rc.5.md#known-limitations) list the faults that
 can mislead you or stop a common task. These are the others that we know of and that you can
 meet in use. None is known to change data in your database by itself.
 
@@ -80,8 +80,10 @@ meet in use. None is known to change data in your database by itself.
 
 - `audit`, `diagram`, `growth` and `partition` give an empty report for
   `--schema information_schema` and `pg_catalog`.
-- `seed --insert` fails, and rolls back, for a `CHECK` constraint and for a unique column that is
-  no integer key. A foreign key of several columns to its own table is refused.
+- `seed --insert` fails, and rolls back, for a `CHECK` constraint, for a unique column that is
+  no integer key, and for a unique constraint on a part of a foreign key of several columns.
+- The notices of `seed`, such as a table that gets fewer rows, do not show on its screen in the
+  workbench.
 - `diagram` marks a column that a unique index only includes, or one of several columns that are
   unique together, with `UQ`.
 - `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
@@ -89,10 +91,9 @@ meet in use. None is known to change data in your database by itself.
 - `docs` in Mermaid draws a foreign key with a unique index as "many".
 - `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
+- `snapshot` lists a foreign key to a partitioned table again for each of its partitions.
 - `browse --after` refuses a text key that holds a comma.
 - `analytics` leaves `NaN` out of the mean and the percentiles.
-- `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
-  does. This is fixed after 0.1.0-rc.4.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.
