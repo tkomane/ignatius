@@ -1,9 +1,9 @@
 # A hung test may take a moment to leave - 30 December 2026
 
 - **What was wrong**: `a_test_that_hangs_is_a_failure_and_ends_with_the_time_limit` in
-  `tests/qa_mac_check_contract.rs` failed in two of three full runs on 29 December and
-  passed when it was repeated. The script it tests, `scripts/mac-check/guest.sh`, did its
-  work.
+  `tests/qa_mac_check_contract.rs` failed in two of the three full runs of `5083499e` on
+  29 December, and passed in the six other full runs of that day. The script it tests,
+  `scripts/mac-check/guest.sh`, did its work.
 - **Why**: the test asked `ps` once whether the killed program was gone. `ps` answered `?E`,
   which on macOS is a program that is already exiting. The test took it for a survivor.
 - **What changed**: the test asks again every 10 ms, for 10 seconds at most, until the
