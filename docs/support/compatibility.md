@@ -46,9 +46,9 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
-## Known faults of 0.1.0-rc.4
+## Known faults of 0.1.0-rc.5
 
-The [release notes](../../release-notes/0.1.0-rc.4.md#known-limitations) list the faults that
+The [release notes](../../release-notes/0.1.0-rc.5.md#known-limitations) list the faults that
 can mislead you or stop a common task. These are the others that we know of and that you can
 meet in use. None is known to change data in your database by itself.
 
@@ -80,8 +80,11 @@ meet in use. None is known to change data in your database by itself.
 
 - `audit`, `diagram`, `growth` and `partition` give an empty report for
   `--schema information_schema` and `pg_catalog`.
-- `seed --insert` fails, and rolls back, for a `CHECK` constraint and for a unique column that is
-  no integer key. A foreign key of several columns to its own table is refused.
+- `seed --insert` can fail, and rolls back, for a `CHECK` constraint, for a text primary key or
+  another unique column that is no integer key, and for a unique constraint on foreign keys
+  beside the primary key. [Details](#synthetic-seed-writes)
+- The notices of `seed`, such as a table that gets fewer rows, do not show on its screen in the
+  workbench.
 - `diagram` marks a column that a unique index only includes, or one of several columns that are
   unique together, with `UQ`.
 - `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
@@ -89,10 +92,9 @@ meet in use. None is known to change data in your database by itself.
 - `docs` in Mermaid draws a foreign key with a unique index as "many".
 - `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
+- `snapshot` lists a foreign key to a partitioned table again for each of its partitions.
 - `browse --after` refuses a text key that holds a comma.
 - `analytics` leaves `NaN` out of the mean and the percentiles.
-- `ddl` and `docs` can exit with `70` when the program that reads them stops early, as `head`
-  does. This is fixed after 0.1.0-rc.4.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.
@@ -102,6 +104,9 @@ meet in use. None is known to change data in your database by itself.
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
 - An import cannot be cancelled on the import screen while it runs.
+- When only the second connection, which reads the object tree, ends, the header does not say
+  so. Screens such as Server activity then show an error, also when you open them again. Connect
+  again with `Ctrl+K n`.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
 - A statement that you draft from a result row is written at the cursor, also behind other text
   on the same line.
@@ -689,7 +694,8 @@ copied into the model or rendered.
 `--environment` and `--read-only` from the command line keep applying when the picker leads
 back to the same server and database by the same choice: the profile that the client was
 started with, or the default row when it was started without one. Another profile uses its
-own classification and read-only setting, also when it leads to the same database. Other
+own classification and read-only setting, also when it leads to the same database. `localhost` and
+`127.0.0.1` count as two servers, so look at the header after a choice. Other
 flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
 
 Reading or searching the picker performs no network call, provider command,

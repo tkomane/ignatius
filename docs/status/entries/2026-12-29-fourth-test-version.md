@@ -19,10 +19,12 @@
   databases, 51 pools, 55 waiting clients and 501 foreign servers.
 - **Known faults**: the notes list the 20 that can mislead someone about data or safety, or stop
   a common task. The others are in
-  [compatibility](../../support/compatibility.md#known-faults-of-010-rc4). Each was looked for in
+  [compatibility](https://github.com/tkomane/ignatius/blob/v0.1.0-rc.4/docs/support/compatibility.md#known-faults-of-010-rc4). Each was looked for in
   this version first, except these, which come from the documents or the code: the Azure and
   Google Cloud command-line tools on Windows, the console of PgBouncer, a killed export,
   a table dropped while a report runs, a comment inside a continued text, dim text, and a fault
   in the part of plain mode that reads its input.
 - **Next**: tests on Apple silicon and a rehearsal of both release workflows on this commit. The
   signing rehearsal and the tag each need the owner's yes.
+- **Later the same day**: tagged and built, then skipped and never published
+  ([entry](2026-12-30-fifth-test-version.md)).

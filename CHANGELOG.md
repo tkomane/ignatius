@@ -8,12 +8,16 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+## [0.1.0-rc.5]
+
+30 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.5.md) first. It also holds everything under 0.1.0-rc.4 below, which was never published.
+
 - Fixed: `ignatius seed` fills a table whose primary key is, or holds, a foreign key of several columns, such as a note for each order line. In 0.1.0-rc.4 two rows could get the same parent. When that repeated the primary key, PostgreSQL refused all rows of the run. It is also faster with many rows.
 - Fixed: `Ctrl+Q` no longer drops a draft without a word. While a tab holds changed SQL, or a note beside it, that was neither saved nor run, the first quit stays and says how many drafts there are. A second quit leaves. With nothing to lose, one quit leaves at once, as before.
 - Fixed: The object tree names procedures, aggregates and window functions as such beside their names. They were listed as functions.
 - Improved: While the names for completion are read again, the list still says that the snapshot it uses is partial.
 - Improved: The header of the plan explorer takes one row instead of three where there is room for the details, so two more rows of the plan are visible. It names the hotspot first. In a narrow pane it leaves out whole facts and never cuts a number, and a plan that was cut says so.
-- Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It ran on without a screen and used a whole processor core. Your drafts are kept for recovery.
+- Fixed: On macOS and Linux, the workbench ends when its terminal is gone, also when it was started by a program that ignores the hangup signal. It could run on without a screen and use a whole processor core. Your drafts are kept for recovery.
 - Fixed: While the workbench asks for a password, the header and the footer say `Waiting for password`. They said `Connection failed`, which they now say only when you press `Esc` or the attempt fails.
 - Fixed: The header shows the classification from the flags or the profile, such as `[PROD]`, before the server answers. It showed `[UNCLASSIFIED]` until the connection was open. While a profile is still being resolved and nothing is known, it shows none.
 - Fixed: The results sort an `interval` column by value in all four `IntervalStyle` settings. With `postgres_verbose` and `sql_standard` they sorted it as text. The smallest and largest value of such a column in `ignatius analytics` are right too, and `infinity` counts as the largest.
@@ -23,7 +27,7 @@ source can generate user-facing notes.
 - Fixed: `Ctrl+Q` does not ask about a draft whose text is the same again as when you opened or saved it.
 - Fixed: `Ctrl+Q` right after the name of a query to save leaves once the file is written. The client stayed open. If the file cannot be written, the client stays and says why.
 - Fixed: `Ctrl+K -` asks before it closes a tab with a draft that was neither saved nor run, and so does closing the other tabs. The same command again closes them. Any other key takes the question back. A copy of a draft counts as a draft too.
-- Fixed: `ignatius seed` fills tables with several foreign keys that share a column, such as a membership whose user and group have the same tenant. It takes parent rows that agree. Two keys on the same columns, a key to the same row or table, and a deferred cycle work too. In 0.1.0-rc.4 `--insert` refused all of these, although 0.1.0-rc.3 filled them when the keys were numbers. When fewer combinations of parents exist than rows were asked for, a notice says how many rows the table gets.
+- Fixed: `ignatius seed` fills tables with several foreign keys that share a column, such as a membership whose user and group have the same tenant. It takes parent rows that agree. Two keys on the same columns, a key to the same row or table, and a deferred cycle work too. In 0.1.0-rc.4 `--insert` refused all of these, although 0.1.0-rc.3 filled some of them. When fewer combinations of parents exist than rows were asked for, a notice says how many rows the table gets.
 - Fixed: `ignatius seed --insert --table` fills a table again whose parent is left out, when the parent already holds the values. A foreign key of several columns with a generated column among them, which both tables compute alike, is filled again as well. `--rows 0` ends with exit code `0` for every kind of foreign key.
 - Fixed: `ignatius docs` lists a foreign key to a partitioned table once, as it was declared. It listed every partition as a target too, so 365 partitions gave 732 arrows in the diagram. The same holds for `ignatius diagram`, for the dependencies of a table, and for the queries on constraints and foreign keys that the workbench drafts.
 - Improved: Moving in a large result no longer slows down with the number of rows. With 10,000 rows, sorted and filtered, a screen update took 35 ms in a release build and now takes about 0.1 ms.
@@ -33,7 +37,7 @@ source can generate user-facing notes.
 
 ## [0.1.0-rc.4]
 
-29 December 2026. A test version that replaces 0.1.0-rc.3: read its [release notes](release-notes/0.1.0-rc.4.md) first. They say why, what changes for scripts and which faults are known.
+29 December 2026. Tagged and built, but never published: `seed --insert` failed on a table whose whole primary key is a foreign key of several columns, which 0.1.0-rc.3 filled. Use 0.1.0-rc.5, which holds all of this too. The [release notes](release-notes/0.1.0-rc.4.md) are kept as they were tagged.
 
 - Fixed: The maintenance runner says that the session is read-only and starts nothing there.
 - Fixed: When the connection was lost while the maintenance runner worked, that screen could stay "running" after a reconnect. A new connection now closes the screens that belonged to the old one and ignores late answers from it. Your SQL drafts stay.

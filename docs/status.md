@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-29.** This file is the resumption point. Read it, then check
+**Updated: 2026-12-30.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -9,22 +9,23 @@ is in the [dated entries](#where-a-new-entry-goes).
 
 ## In short
 
-- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.4`.
+- The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.5`.
 - `0.1.0-rc.3` has been a public test version since 28 December 2026
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.3),
   [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc3---2026-12-28)).
   It replaces `0.1.0-rc.2` of 27 December, which has faults that could change or remove the
   wrong rows. Its [notes](../release-notes/0.1.0-rc.3.md) say what changes for scripts.
 - `0.1.0-rc.3` hangs in the workbench on a statement that ends in one unclosed double quote.
-  `0.1.0-rc.4` has the fix, and no published version has it yet
+  `0.1.0-rc.5` has the fix, and no published version has it yet
   ([entry](status/entries/2026-12-28-third-test-version.md)).
-- `0.1.0-rc.4` is to replace it. The tag `v0.1.0-rc.4` exists since 29 December 2026, and
-  the version is not published yet. The owner approved it on
-  [28 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc4---2026-12-28).
-  Its [notes](../release-notes/0.1.0-rc.4.md) say what changes for scripts.
-- `main` has fixes that `0.1.0-rc.4` lacks, `seed` and the question about drafts among them.
-  All gates passed on it on 29 December 2026
-  ([entry](status/entries/2026-12-29-checks-on-main.md)).
+- `0.1.0-rc.5` is prepared to replace it, and is not tagged or published yet. The owner
+  approved it on [30 December 2026](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30). Its
+  [notes](../release-notes/0.1.0-rc.5.md) say what changes for scripts
+  ([entry](status/entries/2026-12-30-fifth-test-version.md)).
+- `0.1.0-rc.4` is skipped and never published. After its tag of 29 December 2026 a fault was
+  found: `seed --insert` failed on tables that `0.1.0-rc.3` filled. The owner chose the same
+  day to
+  [go to `0.1.0-rc.5`](architecture/decisions/0008-packaging-and-release.md#010-rc4-is-skipped---2026-12-29).
 - What stands between `main` and `0.1.0` is use by hand on real terminals and decisions
   that only the owner can make. It is not missing code.
 - The [roadmap](product/roadmap.md) lists what was delivered, milestone by milestone.
@@ -66,14 +67,13 @@ Also missing, without a task of their own:
 
 What PostgreSQL features, settings and platforms are supported is in
 [compatibility](support/compatibility.md), with the limits of each command. The faults that
-a user can meet are in the [notes of 0.1.0-rc.4](../release-notes/0.1.0-rc.4.md#known-limitations)
-and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-of-010-rc4).
+a user can meet are in the [notes of 0.1.0-rc.5](../release-notes/0.1.0-rc.5.md#known-limitations)
+and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-of-010-rc5).
 
 ## Waiting for the owner
 
-1. Whether another test version is made from `main` before the use by hand, because
-   `0.1.0-rc.4` lacks the fixes since. Its tag needs a yes for one exact commit, and so does
-   the signing rehearsal, which writes to a public log. [Steps](operations/release.md#steps)
+1. The tag of `0.1.0-rc.5`, for one exact commit, after the rehearsal on it. The signing
+   rehearsal writes to a public log and needs a yes too. [Steps](operations/release.md#steps)
 2. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
 3. A trademark search, and whether to register a domain. The name stays, although another
@@ -91,8 +91,8 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Sign and publish `0.1.0-rc.4`. Its build passed on 29 December 2026, and GitHub keeps
-   the files until 5 January 2027. [Steps](operations/release.md#steps)
+1. Rehearse `0.1.0-rc.5` on `main`, then tag, sign and publish it once the owner has said yes.
+   [Steps](operations/release.md#steps)
 2. Use the newest test version by hand in Warp, Windows Terminal and a Linux desktop, and
    plain mode with a screen reader. Record each in `docs/support/compatibility.md`.
 3. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
