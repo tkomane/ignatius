@@ -341,16 +341,19 @@ fn live_the_last_statement_before_a_quit_is_in_the_history() {
     bench.wait_for("a connection", |screen| {
         screen.contains("SELECT current_database()") && !screen.contains("Connecting")
     });
-    bench.type_draft("SELECT 40 + 2 AS qa_last_words;");
+    const SQL: &str = "SELECT 'qa_' || 'answered' AS qa_last_words;";
+    bench.type_draft(SQL);
     bench.send(b"\x12");
-    bench.wait_for("the answer", |screen| screen.contains("42"));
+    bench.wait_for("the answer", |screen| {
+        screen.contains("Completed  1 row") && screen.contains("qa_answered")
+    });
     bench.send(b"\x11");
     bench.wait_for_end();
     let entries = History::at(&bench.path("data/history.jsonl"), 1_000)
         .entries()
         .expect("read the history");
     assert_eq!(entries.len(), 1, "{entries:?}");
-    assert_eq!(entries[0].sql, "SELECT 40 + 2 AS qa_last_words;");
+    assert_eq!(entries[0].sql, SQL);
     assert_eq!(entries[0].outcome, Outcome::Succeeded);
 }
 
