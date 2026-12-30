@@ -1363,6 +1363,10 @@ fn the_starter_buffer_is_useful_and_names_the_run_key() {
     );
 }
 
+fn picked(profile: &str) -> ConnectionOptions {
+    picked_options(Some(profile.to_owned()), None)
+}
+
 #[tokio::test]
 async fn a_picker_profile_is_resolved_by_the_existing_connection_boundary() {
     let config: Config = toml::from_str(
@@ -1377,7 +1381,7 @@ async fn a_picker_profile_is_resolved_by_the_existing_connection_boundary() {
     )
     .expect("profile config");
 
-    let target = prepare_profile_target_in(Some("orders-dev"), &config, &EnvSnapshot::default())
+    let target = prepare_profile_target_in(&picked("orders-dev"), &config, &EnvSnapshot::default())
         .await
         .expect("resolve without opening a database");
     assert_eq!(
@@ -1398,7 +1402,7 @@ async fn a_picker_unknown_profile_refuses_without_falling_back_to_defaults() {
     let config: Config =
         toml::from_str("[profiles.orders-dev]\nhost = \"127.0.0.1\"\n").expect("profile config");
 
-    let error = prepare_profile_target_in(Some("orders-prod"), &config, &EnvSnapshot::default())
+    let error = prepare_profile_target_in(&picked("orders-prod"), &config, &EnvSnapshot::default())
         .await
         .expect_err("unknown selection must not silently use defaults");
     assert_eq!(error.kind, DiagnosticKind::Config);
@@ -1422,9 +1426,10 @@ async fn a_picker_cloud_route_keeps_the_existing_encryption_gate_before_provider
     )
     .expect("profile config");
 
-    let error = prepare_profile_target_in(Some("orders-local"), &config, &EnvSnapshot::default())
-        .await
-        .expect_err("cloud credentials may not cross an unencrypted route");
+    let error =
+        prepare_profile_target_in(&picked("orders-local"), &config, &EnvSnapshot::default())
+            .await
+            .expect_err("cloud credentials may not cross an unencrypted route");
     assert!(
         error.headline.contains("encrypted") || error.headline.contains("TLS"),
         "the existing encryption gate should explain the refusal: {error:?}"
@@ -1433,6 +1438,84 @@ async fn a_picker_cloud_route_keeps_the_existing_encryption_gate_before_provider
         !format!("{error:?}").contains("az account"),
         "the provider command is not exposed by the refusal: {error:?}"
     );
+}
+
+/// What the picker connects with after a start with `target` and these flags: the
+/// classification and whether the session is read-only.
+async fn picked_after(
+    target: Option<&str>,
+    flags: ConnectionOptions,
+    choice: Option<&str>,
+) -> (String, bool) {
+    let config: Config = toml::from_str(
+        "[profiles.a]\nhost = \"db-a\"\ndbname = \"app\"\n\
+         [profiles.b]\nhost = \"db-b\"\ndbname = \"app\"\nenvironment = \"staging\"\n\
+         [profiles.same]\nhost = \"db-a\"\ndbname = \"app\"\nenvironment = \"test\"\n",
+    )
+    .expect("profile config");
+    let env = EnvSnapshot::default();
+    let (requested, args) =
+        crate::cli::resolve_target_and_profile(target, &flags, &config).expect("the flags");
+    let started = crate::connection::resolve(requested, &args, &env, &config.connection)
+        .expect("the first target");
+    let kept = kept_flags(target, &flags, &started, &config, &env);
+    let chosen = picked_options(choice.map(str::to_owned), kept.as_ref());
+    let target = prepare_profile_target_in(&chosen, &config, &env)
+        .await
+        .expect("the picked target");
+    (target.environment.label(), target.read_only)
+}
+
+#[tokio::test]
+async fn the_picker_keeps_the_flags_for_the_target_they_were_given_for() {
+    use crate::connection::Environment;
+    let flags = |profile: Option<&str>| ConnectionOptions {
+        profile: profile.map(str::to_owned),
+        environment: Some("production".into()),
+        read_only: true,
+        ..ConnectionOptions::default()
+    };
+    let production = (Environment::Production.label(), true);
+    assert_eq!(
+        picked_after(Some("@a"), flags(None), Some("a")).await,
+        production
+    );
+    assert_eq!(
+        picked_after(None, flags(Some("a")), Some("a")).await,
+        production
+    );
+    assert_eq!(
+        picked_after(Some("@b"), flags(None), Some("b")).await,
+        production
+    );
+    assert_eq!(picked_after(None, flags(None), None).await, production);
+
+    // Another choice speaks for itself.
+    let staging = (Environment::Staging.label(), false);
+    assert_eq!(
+        picked_after(Some("@a"), flags(None), Some("b")).await,
+        staging
+    );
+    let test = (Environment::Test.label(), false);
+    assert_eq!(
+        picked_after(Some("@a"), flags(None), Some("same")).await,
+        test
+    );
+    let nothing = (Environment::Unclassified.label(), false);
+    assert_eq!(picked_after(Some("@a"), flags(None), None).await, nothing);
+
+    // So does the same choice where another flag led to another database.
+    let elsewhere = ConnectionOptions {
+        dbname: Some("other".into()),
+        ..flags(None)
+    };
+    assert_eq!(
+        picked_after(Some("@a"), elsewhere.clone(), Some("a")).await,
+        nothing
+    );
+    assert_eq!(picked_after(None, elsewhere, None).await, nothing);
+    let url = Some("postgres://db-c/app");
+    assert_eq!(picked_after(url, flags(None), None).await, nothing);
 }
 
 /// A model holding two rows, as if a query had just returned them.

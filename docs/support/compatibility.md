@@ -686,6 +686,12 @@ environment, session timeouts when configured, read-only posture, provider
 name, description and configuration validation. Unknown profile fields are not
 copied into the model or rendered.
 
+`--environment` and `--read-only` from the command line keep applying when the picker leads
+back to the same server and database by the same choice: the profile that the client was
+started with, or the default row when it was started without one. Another profile uses its
+own classification and read-only setting, also when it leads to the same database. Other
+flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
+
 Reading or searching the picker performs no network call, provider command,
 metadata load, history write or configuration change. Enter sends only the
 selected profile name to the runtime, which reuses the existing profile resolver,
