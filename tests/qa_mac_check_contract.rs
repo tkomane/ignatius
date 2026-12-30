@@ -1845,13 +1845,21 @@ fn a_test_that_hangs_is_a_failure_and_ends_with_the_time_limit() {
         }
     }
     assert!(!hung.is_empty(), "the test did not start");
-    // A killed program can stay in the list for a moment until its parent notices.
-    let state = Command::new("ps")
-        .args(["-o", "stat=", "-p", &hung])
-        .output()
-        .expect("ps");
-    let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
-    let survived = !state.is_empty() && !state.starts_with('Z');
+    // A killed program can stay in the list for a moment, until the system has cleared it
+    // away and its parent has noticed. One that survived is still there at the deadline.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (state, survived) = loop {
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &hung])
+            .output()
+            .expect("ps");
+        let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+        let running = !state.is_empty() && !state.starts_with('Z');
+        if !running || std::time::Instant::now() >= deadline {
+            break (state, running);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     if survived {
         let _ = Command::new("kill").arg(&hung).status();
     }
