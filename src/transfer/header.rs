@@ -177,11 +177,12 @@ pub fn field_order(
         );
     }
     for (name, here) in names.iter().zip(&loaded) {
+        // The exact name of a column always means that column, also when the one at
+        // this place differs from it only in case.
+        let exact = columns.iter().find(|column| &column.name == name);
         let same = |column: &&TargetColumn| alike(name, &column.name);
-        if name != &here.name
-            && !same(here)
-            && let Some(meant) = columns.iter().find(same)
-        {
+        let meant = exact.or_else(|| (!same(here)).then(|| columns.iter().find(same)).flatten());
+        if let Some(meant) = meant.filter(|meant| meant.name != here.name) {
             return refuse(
                 format!("the header does not name the columns of {table} clearly"),
                 format!(
