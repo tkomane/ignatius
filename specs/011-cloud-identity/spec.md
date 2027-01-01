@@ -9,7 +9,8 @@ The Windows x64 automatic Azure CLI MSI launch is verified with a hosted
 version-only probe and recorded in
 [compatibility](../../docs/support/compatibility.md#cloud-identity-providers).
 The Google Cloud CLI package launch on Windows is verified with the whole built-in
-command and a synthetic token. Other Windows package layouts and live Entra/AWS/GCP acceptance remain open.
+command and a synthetic token. The Azure CLI from the ZIP package and from `pip` is found and started
+in tests with made-up packages. Real ones on Windows and live Entra/AWS/GCP acceptance remain open.
 
 **Input**: The owner's requirement of 2026-08-16 - connect to a production
 application's Azure Database for PostgreSQL, which authenticates with Microsoft
@@ -176,13 +177,19 @@ sentences, each naming what to do.
 - **FR-1108**: `{host}`, `{port}`, `{user}` and `{database}` MUST be substituted
   into argument elements whole. No shell is involved at any point.
 
-- **FR-1109**: On the Windows x64 build, the built-in `entra` provider tries
-  its native `az` command first. Only a missing program at process start may
-  select the standard Azure CLI x64 MSI under the Windows Program Files
-  known folder, with that installation's `wbin` on PATH. Launch its bundled
-  interpreter directly with the documented fixed module arguments and the
-  original argument elements. A configured provider always uses its configured
-  program. A process that starts has one outcome under the existing timeout.
+- **FR-1109**: On Windows, the built-in `entra` provider tries its native `az`
+  command first. Only a missing program at process start may select an installed
+  Azure CLI: the first absolute PATH entry that holds `az.bat` or `az.cmd` and
+  whose interpreter is known. For `az.cmd` (MSI and ZIP) that is `python.exe` one
+  directory up, started with `-IBm azure.cli`. For `az.bat` (`pip`) it is
+  `python.exe` in the same directory, or one directory up, or, when `site-packages`
+  beside that directory holds the module, the first `python.exe` in an absolute
+  PATH entry. It runs the module `azure.cli` with `-E` and without the current
+  directory in Python's search. Set `AZ_INSTALLER` as the launcher does and keep
+  the original argument elements. No shell and no batch file takes part. A launcher
+  without an interpreter is passed over, and gets its own message when nothing else
+  is found. A configured provider always uses its configured program. A process that
+  starts has one outcome under the existing timeout.
 
 - **FR-1110**: Built-in and configured providers share a 1 MiB raw standard
   output limit and a 64 KiB standard error retention limit. Apply the

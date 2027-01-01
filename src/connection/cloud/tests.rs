@@ -895,121 +895,105 @@ async fn a_missing_configured_program_keeps_its_diagnostic_at_zero_timeout() {
     );
 }
 
-#[test]
-fn package_command_prefix_and_child_environment_preserve_the_argument_elements() {
-    use std::ffi::OsStr;
+/// A virtual environment made by `pip`, and the environment that finds it.
+fn az_environment(
+    directory: &std::path::Path,
+    python: Option<&std::path::Path>,
+) -> impl Fn(&str) -> Option<std::ffi::OsString> + use<> {
+    let scripts = directory.join("venv").join("Scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(scripts.join("az.bat"), b"marker only").unwrap();
+    if let Some(python) = python {
+        let program = scripts.join("python.exe");
+        // A program that was just written can be busy for another test's child on Linux.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(python, program).unwrap();
+        #[cfg(not(unix))]
+        std::fs::copy(python, program).unwrap();
+    }
+    move |name| (name == "PATH").then(|| scripts.clone().into_os_string())
+}
 
-    let python = PathBuf::from("fixture directory").join("python.exe");
-    let arguments = ["version", "--output", "one & literal % argument"].map(str::to_owned);
-    let command = package_command(python.clone(), &arguments);
-    let command = command.as_std();
-    assert_eq!(command.get_program(), python.as_os_str());
-    assert!(
-        command.get_args().eq([
-            "-IBm",
-            "azure.cli",
-            "version",
-            "--output",
-            "one & literal % argument"
-        ]
-        .map(OsStr::new))
-    );
-    assert!(
-        command
-            .get_envs()
-            .eq([(OsStr::new("AZ_INSTALLER"), Some(OsStr::new("MSI")))])
-    );
+fn stock_entra() -> Provider {
+    find(&registry(&BTreeMap::new()), "entra").unwrap()
 }
 
 #[tokio::test]
-async fn missing_native_builtin_can_start_exactly_one_package_child() {
-    let directory = tempfile::tempdir().expect("test directory");
-    let missing = directory.path().join("absent-native.exe");
-    let mut lookups = 0;
-    let child = spawn_provider(
-        missing.to_str().expect("fixture path"),
-        &[],
-        Launch::BuiltInEntra,
-        || false,
-        || {
-            lookups += 1;
-            std::env::current_exe().map(Some)
-        },
-    )
-    .expect("the built-in should start the supplied package executable");
-    // The substitute interpreter is this test binary; libtest rejects Python's
-    // flags. Its nonzero exit is the final outcome of a successfully started child.
-    assert!(
-        !collect_provider_output(child)
-            .await
-            .expect("child output")
-            .status
-            .success()
-    );
-    assert_eq!(lookups, 1);
-}
-
-#[tokio::test]
-async fn an_expired_budget_never_starts_the_package() {
+async fn a_missing_az_starts_the_package_on_path() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("absent-native.exe");
-    let missing = missing.to_str().unwrap();
-    let expired = std::cell::Cell::new(false);
-    let result = spawn_provider(
-        missing,
+    let variable = az_environment(directory.path(), Some(&std::env::current_exe().unwrap()));
+    let child = spawn_az(
+        &stock_entra(),
+        missing.to_str().unwrap(),
         &[],
-        Launch::BuiltInEntra,
-        || expired.get(),
-        || {
-            expired.set(true);
-            std::env::current_exe().map(Some)
-        },
-    );
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert!(expired.get(), "the simulated lookup must have run");
-    let result = spawn_provider(
-        missing,
-        &[],
-        Launch::BuiltInEntra,
-        || true,
-        || panic!("a budget already exhausted at native spawn needs no lookup"),
-    );
-    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        || false,
+        variable,
+    )
+    .expect("the package's interpreter should start");
+    // The interpreter is this test binary, and libtest rejects Python's `-E`.
+    let output = collect_provider_output(child).await.unwrap();
+    assert!(!output.status.success());
 }
 
 #[tokio::test]
-async fn started_denied_and_configured_commands_never_consult_the_msi() {
-    let never = || panic!("the package lookup must not run");
+async fn a_native_az_that_starts_or_is_refused_is_the_only_one_tried() {
+    let provider = stock_entra();
+    let in_time = || panic!("nothing was looked up, so nothing took time");
+    let never = |_: &str| panic!("the package lookup must not run");
     let executable = std::env::current_exe().unwrap();
-    for (args, success) in [("--list", true), ("--invalid-libtest-option", false)] {
-        let child = spawn_provider(
+    for (argument, success) in [("--list", true), ("--invalid-libtest-option", false)] {
+        let child = spawn_az(
+            &provider,
             executable.to_str().unwrap(),
-            &[args.to_owned()],
-            Launch::BuiltInEntra,
-            || false,
+            &[argument.to_owned()],
+            in_time,
             never,
         )
         .unwrap();
-        assert_eq!(
-            child.wait_with_output().await.unwrap().status.success(),
-            success
-        );
+        let output = collect_provider_output(child).await.unwrap();
+        assert_eq!(output.status.success(), success);
     }
+
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("invalid-native.exe");
-    let absent =
-        spawn_provider(path.to_str().unwrap(), &[], Launch::Direct, || false, never).unwrap_err();
-    assert_eq!(absent.kind(), io::ErrorKind::NotFound);
     std::fs::write(&path, b"not an executable").unwrap();
-    let denied = spawn_provider(
-        path.to_str().unwrap(),
-        &[],
-        Launch::BuiltInEntra,
-        || false,
-        never,
-    )
-    .unwrap_err();
-    assert_ne!(denied.kind(), io::ErrorKind::NotFound);
+    let denied = spawn_az(&provider, path.to_str().unwrap(), &[], in_time, never).unwrap_err();
+    assert!(denied.headline.ends_with("could not be run"));
+}
+
+#[tokio::test]
+async fn each_az_that_cannot_start_says_what_is_missing() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("absent-native.exe");
+    let missing = missing.to_str().unwrap();
+    let provider = stock_entra();
+
+    let absent = spawn_az(&provider, missing, &[], || false, |_| None).unwrap_err();
+    assert_eq!(absent.kind, DiagnosticKind::Config);
+    assert!(
+        absent
+            .headline
+            .ends_with("is not installed, or is not on the path")
+    );
+    let cause = absent.likely_cause.as_deref().unwrap();
+    for looked_for in ["az.exe", "az.cmd", "az.bat"] {
+        assert!(cause.contains(looked_for), "{cause}");
+    }
+
+    let variable = az_environment(directory.path(), None);
+    let broken = spawn_az(&provider, missing, &[], || false, &variable).unwrap_err();
+    assert_eq!(broken.kind, DiagnosticKind::Config);
+    assert!(
+        broken
+            .headline
+            .ends_with("is on the path, but the Python that runs it was not found")
+    );
+    assert!(broken.likely_cause.as_deref().unwrap().contains("az.bat"));
+
+    let late = spawn_az(&provider, missing, &[], || true, &variable).unwrap_err();
+    assert_eq!(late.kind, DiagnosticKind::Connection);
+    assert!(late.headline.contains("did not answer within"));
 }
 
 /// A package whose interpreter is `python`, and the environment that finds it.

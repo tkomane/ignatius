@@ -20,6 +20,9 @@ evidence remain independent of the launch probe.
 
 ## Windows x64 built-in Entra MSI launcher
 
+Replaced on 1 January 2027 by the search that FR-1109 describes, which covers the ZIP
+package and `pip` too. The rest of this section is the plan as it was carried out.
+
 Preserve exact registry provenance at provider selection and TLS enforcement
 before process creation. Try one native spawn. A missing-program result for the
 built-in Entra route permits discovery under the x64 Program Files known folder.

@@ -17,21 +17,8 @@ mod reviewed;
 pub use reviewed::{FileVersion, ReviewedRemoval};
 pub(crate) use reviewed::{ReviewedWrite, move_reviewed_file, write_reviewed};
 
-#[cfg(all(windows, target_arch = "x86_64"))]
-mod azure_cli;
+pub(crate) mod azure_cli;
 pub(crate) mod google_cloud_cli;
-
-/// Discover the supported MSI package only after native Entra launch is missing.
-pub(crate) fn azure_cli_msi_python() -> io::Result<Option<std::path::PathBuf>> {
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    {
-        azure_cli::installed_python()
-    }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
-    {
-        Ok(None)
-    }
-}
 
 /// Restricts a file to its owner where the platform supports it.
 ///

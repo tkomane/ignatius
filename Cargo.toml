@@ -95,11 +95,6 @@ renamore = { version = "0.3.2", features = ["always-supported"] }
 # Keep the existing backend for architectures outside the supported Windows build.
 tempfile = "3.27.0"
 
-[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-# Use the existing safe known-folder wrapper and its matching SDK constants.
-dirs-sys = "0.5.0"
-windows-sys = { version = "0.101.0", features = ["Win32_UI_Shell", "Win32_Storage_FileSystem"] }
-
 [dev-dependencies]
 tempfile = "3.24.0"
 # Integration tests drive the async API directly.
