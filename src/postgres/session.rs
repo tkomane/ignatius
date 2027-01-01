@@ -4277,14 +4277,15 @@ impl Session {
         privacy: QueryPrivacy,
         statement_number: usize,
     ) -> Result<(), Diagnostic> {
-        let Some(command) = crate::query::runs_despite_read_only(sql) else {
+        if crate::query::runs_despite_read_only(sql, None).is_none() {
             return Ok(());
-        };
+        }
         let attempted = "checking whether the session is read-only";
         let row = single_row(
             &self.client,
             "SELECT pg_catalog.current_setting('default_transaction_read_only'), \
-             pg_catalog.current_setting('transaction_read_only')",
+             pg_catalog.current_setting('transaction_read_only'), \
+             pg_catalog.current_setting('standard_conforming_strings')",
         )
         .await
         .map_err(|error| {
@@ -4295,9 +4296,12 @@ impl Session {
         let writable = row
             .as_ref()
             .is_some_and(|row| row.get(0) == Some("off") || row.get(1) == Some("off"));
-        if writable {
+        // What stands inside a string for this server is no command.
+        let strings = row.as_ref().and_then(|row| row.get(2)).map(|on| on == "on");
+        let command = crate::query::runs_despite_read_only(sql, strings);
+        let Some(command) = command.filter(|_| !writable) else {
             return Ok(());
-        }
+        };
         Err(Diagnostic::new(
             DiagnosticKind::Usage,
             format!("refusing {command} on a read-only session; it was not sent"),
@@ -4383,7 +4387,7 @@ impl Session {
                 .await
             {
                 return self
-                    .failed_execution(job, started, results, diagnostic)
+                    .failed_execution(job, started, results, diagnostic.in_statement(index + 1))
                     .await;
             }
             operation.hold_unattributed();
