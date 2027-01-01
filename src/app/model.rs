@@ -178,6 +178,8 @@ pub enum MetadataLink {
     Dedicated,
     /// A second connection could not be opened, and why.
     Unavailable(String),
+    /// The second connection ended while the session went on.
+    Ended,
 }
 
 impl MetadataLink {
@@ -189,6 +191,7 @@ impl MetadataLink {
             Self::Opening => "opening its own connection",
             Self::Dedicated => "own connection",
             Self::Unavailable(_) => "shared connection, its own was refused",
+            Self::Ended => "shared connection, its own ended",
         }
     }
 }

@@ -37,6 +37,10 @@ mod namespace;
 /// How often the input thread checks whether it should stop.
 const INPUT_POLL: Duration = Duration::from_millis(100);
 
+/// How long the object tree's connection must have lasted for a new one to follow it. A
+/// server or proxy that ends it each time would otherwise get a new one each time.
+const METADATA_REOPEN_AFTER: Duration = Duration::from_secs(60);
+
 /// How often the interface redraws while something is happening.
 ///
 /// Animation ticks pause while idle. Notice accounting has its own bounded
@@ -441,6 +445,38 @@ fn note_lost_connection(model: &mut Model, user: Option<&InstalledSession>) -> b
         update(model, Message::ConnectionLost);
     }
     lost
+}
+
+/// Empties the slot of the object tree's connection when that one alone has ended, so that
+/// reads go to the session, and returns where a new one has to lead.
+async fn retire_ended_metadata(
+    model: &mut Model,
+    user: &SessionSlot,
+    metadata: &SessionSlot,
+) -> Option<crate::connection::Endpoint> {
+    let current = |opened: &Arc<InstalledSession>| {
+        opened.generation == model.connection_generation
+            && !opened.retired.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let user = { user.read().await.clone() }.filter(current)?;
+    // When the session ends too, the person connects again, and that opens both.
+    if user.is_closed() || !model.connection.is_usable() {
+        return None;
+    }
+    let mut held = metadata.try_write().ok()?;
+    let ended = held
+        .as_ref()
+        .filter(|opened| current(opened) && opened.is_closed())
+        .cloned()?;
+    *held = None;
+    drop(held);
+    retire_notice_source(model, &ended);
+    update(model, Message::NoticeRetirementFinished(ended.generation));
+    update(
+        model,
+        Message::MetadataConnection(crate::app::model::MetadataLink::Ended),
+    );
+    Some(user.connected_endpoint().clone())
 }
 
 fn send_operation_notice(
@@ -916,6 +952,7 @@ async fn event_loop(
     let mut active_workbench_cancel = None;
     let mut active_maintenance_cancel: Option<(u64, StatementCancellation)> = None;
     let mut active_routine_cancel: Option<(u64, StatementCancellation)> = None;
+    let mut metadata_reopened: Option<std::time::Instant> = None;
     let mut namespace_observer: Option<namespace::NamespaceObserver> = None;
 
     loop {
@@ -992,7 +1029,24 @@ async fn event_loop(
                 if crate::ui::terminal::is_gone() {
                     let _ = tx.send(Message::TerminalTermination);
                 }
-                let notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
+                let mut notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
+                if let Some(endpoint) = retire_ended_metadata(&mut model,&session,&metadata).await {
+                    notices_changed = true;
+                    let target = current_target.read().await.clone();
+                    if let Some(target) = target
+                        && metadata_reopened.is_none_or(|at| at.elapsed() >= METADATA_REOPEN_AFTER)
+                    {
+                        metadata_reopened = Some(std::time::Instant::now());
+                        spawn_metadata_connect(
+                            tx.clone(),
+                            install_tx.clone(),
+                            Arc::new(target.for_endpoint(&endpoint)),
+                            Duration::from_millis(config.query.statement_timeout_ms),
+                            Arc::clone(&connection_generation),
+                            connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        );
+                    }
+                }
                 refresh_idle_frame(&mut terminal,&mut model,&keymap,&rx,notices_changed)?;
                 // A burst of typing followed by an idle terminal still needs a
                 // checkpoint; this tick is the only wakeup guaranteed to run.
@@ -3005,6 +3059,10 @@ fn spawn_connect(
                 if !held_back.is_empty() {
                     send_connection_message(&tx, request, Message::SettingsHeldBack(held_back));
                 }
+                let _ = tx.send(connection_message(
+                    request,
+                    Message::MetadataConnection(crate::app::model::MetadataLink::Opening),
+                ));
                 spawn_metadata_connect(
                     tx,
                     install_tx,
@@ -3251,6 +3309,10 @@ impl ConnectionScope {
 /// the connection that is already there and says which one it is using, because
 /// a server with a connection limit is a real place and this is a second
 /// connection to it.
+///
+/// The caller says [`crate::app::model::MetadataLink::Opening`] when the tree waits for it
+/// to be read for the first time. A new one in place of one that ended leaves the tree as
+/// the person arranged it.
 fn spawn_metadata_connect(
     tx: mpsc::UnboundedSender<Message>,
     install_tx: mpsc::Sender<SessionInstall>,
@@ -3259,13 +3321,6 @@ fn spawn_metadata_connect(
     generation: Arc<std::sync::atomic::AtomicU64>,
     request: u64,
 ) {
-    if !connection_generation_is_current(&generation, request) {
-        return;
-    }
-    let _ = tx.send(connection_message(
-        request,
-        Message::MetadataConnection(crate::app::model::MetadataLink::Opening),
-    ));
     tokio::spawn(async move {
         let target = target.for_object_tree();
         // It only reads the catalogue, so its settings are worth nothing to it
@@ -3510,7 +3565,9 @@ impl CatalogueRoute {
             return None;
         }
         let dedicated = self.dedicated.read().await.clone();
-        if let Some(session) = dedicated.filter(|session| self.owns(session)) {
+        if let Some(session) =
+            dedicated.filter(|session| self.owns(session) && !session.is_closed())
+        {
             return Some(Ok(read(&session).await));
         }
         let shared = self.query.read().await.clone()?;
@@ -3673,7 +3730,10 @@ fn reader(
     session: &Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     metadata: &Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
 ) -> Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>> {
-    if metadata.try_read().is_ok_and(|held| held.is_some()) {
+    if metadata
+        .try_read()
+        .is_ok_and(|held| held.as_ref().is_some_and(|opened| !opened.is_closed()))
+    {
         Arc::clone(metadata)
     } else {
         Arc::clone(session)

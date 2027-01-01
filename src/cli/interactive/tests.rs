@@ -3498,10 +3498,42 @@ fn a_lost_connection_reaches_the_model_without_any_message_about_it() {
         let lost =
             |model: &Model| matches!(model.connection, crate::app::ConnectionState::Lost { .. });
 
-        // The object tree's own connection says nothing about the user's.
+        // The object tree's own connection says nothing about the user's. Its slot is
+        // emptied once, so that reads go to the session and a new one can follow.
+        assert!(
+            retire_ended_metadata(&mut model, &session, &metadata)
+                .await
+                .is_none(),
+            "it is still there"
+        );
         tree.disconnect();
+        assert!(Arc::ptr_eq(&reader(&session, &metadata), &session));
         poll_notice_sources(&mut model, &session, &metadata).await;
         assert!(!lost(&model));
+        assert_eq!(
+            retire_ended_metadata(&mut model, &session, &metadata).await,
+            Some(user.connected_endpoint().clone())
+        );
+        assert_eq!(
+            model.metadata_link,
+            crate::app::model::MetadataLink::Ended,
+            "the screen says so"
+        );
+        assert!(metadata.read().await.is_none());
+        assert!(
+            retire_ended_metadata(&mut model, &session, &metadata)
+                .await
+                .is_none(),
+            "once"
+        );
+        // A new one in its place reads nothing again, so the tree stays as it is.
+        assert!(
+            update(
+                &mut model,
+                Message::MetadataConnection(crate::app::model::MetadataLink::Dedicated)
+            )
+            .is_empty()
+        );
 
         // The server ends the session, and the client only listens.
         let pid = &user.info().backend_pid;
@@ -3536,6 +3568,16 @@ fn a_lost_connection_reaches_the_model_without_any_message_about_it() {
         assert!(poll_notice_sources(&mut model, &session, &metadata).await);
         assert!(lost(&model));
         assert!(!note_lost_connection(&mut model, Some(&user)), "said once");
+
+        // When both have ended, the person connects again, and that opens both.
+        let tree = connect(&target.for_object_tree()).await;
+        tree.disconnect();
+        *metadata.write().await = Some(tree);
+        assert!(
+            retire_ended_metadata(&mut model, &session, &metadata)
+                .await
+                .is_none()
+        );
     });
 }
 

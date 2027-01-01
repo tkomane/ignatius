@@ -209,7 +209,7 @@ pub(crate) fn render_header(
 
     if matches!(
         model.metadata_link,
-        crate::app::model::MetadataLink::Unavailable(_)
+        crate::app::model::MetadataLink::Unavailable(_) | crate::app::model::MetadataLink::Ended
     ) {
         left.push(Part::yielding(
             1,

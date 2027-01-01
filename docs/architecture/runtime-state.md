@@ -130,6 +130,12 @@ completion snapshot available. Reload or retry the node when the query
 connection is idle. The dedicated connection can refresh during a transaction
 on the query connection. History status occupies a separate part of the header.
 
+When the second connection alone ends, the client opens a new one within a second and leaves
+the tree as it is. Until that is there, the tree and the screens read on the query
+connection. If the new one is refused, for example because the password was typed and so is
+not kept, or ends again within a minute, they stay on the query connection and the header
+says so.
+
 `ignatius connect --check` states that the interactive client opens this second
 connection, since a second connection is a real cost on a constrained server.
 
