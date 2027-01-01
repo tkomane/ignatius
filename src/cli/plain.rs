@@ -81,6 +81,17 @@ pub enum Input {
     Blank,
 }
 
+/// What remains in the buffer when a piped input ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EofInput {
+    /// Only whitespace or closed comments remained.
+    Empty,
+    /// A trailing statement with closed quoting and comments, ready to run.
+    Statement(String),
+    /// An unclosed quote, identifier, dollar-quoted body, or block comment.
+    Unterminated,
+}
+
 /// Accumulates typed lines into statements.
 ///
 /// A statement is complete when it ends with a semicolon that the lexer agrees
@@ -156,14 +167,35 @@ impl Reader {
         self.buffer.push_str(line);
         self.buffer.push('\n');
 
-        // Complete when the lexer agrees the last statement was terminated.
-        let statements = statements::split(&self.buffer);
-        let complete = statements.last().is_some_and(|last| last.terminated);
-        if complete && !statements.is_empty() {
+        // Complete when the lexer agrees the last statement was terminated and
+        // no quote, identifier, dollar body, or block comment is still open.
+        let scan = statements::scan(&self.buffer, statements::Strings::Standard);
+        let complete = scan.closed && scan.statements.last().is_some_and(|last| last.terminated);
+        if complete && !scan.statements.is_empty() {
             let sql = std::mem::take(&mut self.buffer);
             return Input::Statement(sql);
         }
         Input::Incomplete
+    }
+
+    /// Flushes any SQL left in the buffer when a piped input ends.
+    ///
+    /// Whitespace and closed comments are skipped. An unclosed literal,
+    /// quoted identifier, dollar-quoted body, or block comment is reported
+    /// rather than dropped or sent half-finished.
+    pub fn finish(&mut self) -> EofInput {
+        let sql = std::mem::take(&mut self.buffer);
+        if sql.trim().is_empty() {
+            return EofInput::Empty;
+        }
+        let scan = statements::scan(&sql, statements::Strings::Standard);
+        if !scan.closed {
+            return EofInput::Unterminated;
+        }
+        if scan.statements.is_empty() {
+            return EofInput::Empty;
+        }
+        EofInput::Statement(sql)
     }
 }
 
@@ -359,7 +391,11 @@ pub fn run(
         typed::Lines::open()?
     };
 
+    let mut at_eof = false;
     loop {
+        if at_eof {
+            break;
+        }
         write_plain_idle(err, &session)?;
         write!(
             err,
@@ -374,104 +410,127 @@ pub fn run(
         .ok();
         err.flush().ok();
 
-        let line = match runtime.block_on(input.next()) {
-            Typed::Line(line) => line,
+        let (line, trailing_sql) = match runtime.block_on(input.next()) {
+            Typed::Line(line) => (Some(line), None),
             Typed::End => {
-                // Leaving quietly is the right answer to Ctrl+D.
                 writeln!(err).ok();
-                write_plain_idle(err, &session)?;
-                return Ok(crate::ExitCode::Success);
+                if matches!(input, typed::Lines::Stream(_)) {
+                    match reader.finish() {
+                        EofInput::Empty => {
+                            write_plain_idle(err, &session)?;
+                            return Ok(crate::ExitCode::Success);
+                        }
+                        EofInput::Statement(sql) => {
+                            at_eof = true;
+                            (None, Some(sql))
+                        }
+                        EofInput::Unterminated => {
+                            write_plain_idle(err, &session).ok();
+                            return Err(unterminated_eof_diagnostic());
+                        }
+                    }
+                } else {
+                    // Leaving quietly is the right answer to Ctrl+D.
+                    write_plain_idle(err, &session)?;
+                    return Ok(crate::ExitCode::Success);
+                }
             }
             Typed::Interrupted => {
                 drop_typed(err, &mut reader);
                 pending_completion = None;
                 continue;
             }
+            Typed::Failed => {
+                write_plain_idle(err, &session).ok();
+                return Err(reader_stopped_diagnostic());
+            }
         };
-        let line = line.map_err(|error| {
-            crate::diagnostics::Diagnostic::new(
-                crate::diagnostics::DiagnosticKind::Internal,
-                "could not read input",
-                "reading a line",
-            )
-            .likely_cause(error.to_string())
-        })?;
 
-        let sql = match reader.feed(&line) {
-            Input::Blank => continue,
-            Input::Incomplete => {
-                // A numbered list belongs to the exact buffer it was computed
-                // from. Any new SQL input invalidates it before another `\use`
-                // can apply a stale range.
-                pending_completion = None;
-                continue;
-            }
-            Input::Command(Command::Quit) => {
-                write_plain_idle(err, &session)?;
-                return Ok(crate::ExitCode::Success);
-            }
-            Input::Command(Command::Help) => {
-                writeln!(err, "{}", help_text()).ok();
-                continue;
-            }
-            Input::Command(Command::Connection) => {
-                writeln!(err, "{}", connection_summary(&info)).ok();
-                continue;
-            }
-            Input::Command(Command::Format) => {
-                let source = reader.buffer().to_owned();
-                if source.trim().is_empty() || crate::query::format::is_comment_only(&source) {
-                    writeln!(err, "There is no SQL to format.").ok();
+        let sql = if let Some(sql) = trailing_sql {
+            sql
+        } else {
+            let line = line
+                .expect("non-EOF input carries a line")
+                .map_err(read_input_diagnostic)?;
+
+            match reader.feed(&line) {
+                Input::Blank => continue,
+                Input::Incomplete => {
+                    // A numbered list belongs to the exact buffer it was computed
+                    // from. Any new SQL input invalidates it before another `\use`
+                    // can apply a stale range.
                     pending_completion = None;
                     continue;
                 }
-                match crate::query::format_sql(&source, reader.completion_cursor()) {
-                    Ok(formatted) if formatted.text != source => {
-                        reader.replace_buffer(formatted.text.clone());
-                        let preview = crate::query::value::sanitize_for_display(&formatted.text);
-                        writeln!(err, "Formatted SQL buffer:").ok();
-                        write!(err, "{preview}").ok();
-                        if !formatted.text.ends_with('\n') {
-                            writeln!(err).ok();
-                        }
-                    }
-                    Ok(_) => {
-                        writeln!(err, "SQL buffer is already formatted.").ok();
-                    }
-                    Err(error) => {
-                        writeln!(err, "{}", error.message(&source)).ok();
-                    }
+                Input::Command(Command::Quit) => {
+                    write_plain_idle(err, &session)?;
+                    return Ok(crate::ExitCode::Success);
                 }
-                pending_completion = None;
-                continue;
-            }
-            Input::Command(Command::Complete { prefix }) => {
-                if completion_catalog.is_none() && transaction == TransactionState::Autocommit {
-                    writeln!(err, "Loading schema snapshot for completion...").ok();
-                    let (loaded, interrupted) = runtime.block_on(cancel_when_interrupted(
-                        &session,
-                        &mut input,
-                        session.completion_catalog(),
-                    ));
-                    if interrupted {
-                        drop_typed(err, &mut reader);
+                Input::Command(Command::Help) => {
+                    writeln!(err, "{}", help_text()).ok();
+                    continue;
+                }
+                Input::Command(Command::Connection) => {
+                    writeln!(err, "{}", connection_summary(&info)).ok();
+                    continue;
+                }
+                Input::Command(Command::Format) => {
+                    let source = reader.buffer().to_owned();
+                    if source.trim().is_empty() || crate::query::format::is_comment_only(&source) {
+                        writeln!(err, "There is no SQL to format.").ok();
                         pending_completion = None;
                         continue;
                     }
-                    match loaded {
-                        Ok(catalog) => {
-                            namespace_names = crate::app::completion::namespace_names(&catalog);
-                            completion_catalog = Some(Some(catalog));
+                    match crate::query::format_sql(&source, reader.completion_cursor()) {
+                        Ok(formatted) if formatted.text != source => {
+                            reader.replace_buffer(formatted.text.clone());
+                            let preview =
+                                crate::query::value::sanitize_for_display(&formatted.text);
+                            writeln!(err, "Formatted SQL buffer:").ok();
+                            write!(err, "{preview}").ok();
+                            if !formatted.text.ends_with('\n') {
+                                writeln!(err).ok();
+                            }
+                        }
+                        Ok(_) => {
+                            writeln!(err, "SQL buffer is already formatted.").ok();
                         }
                         Err(error) => {
-                            writeln!(err, "Schema completion unavailable: {}", error.headline).ok();
-                            completion_catalog = Some(None);
+                            writeln!(err, "{}", error.message(&source)).ok();
                         }
                     }
+                    pending_completion = None;
+                    continue;
                 }
-                let catalog = completion_catalog.as_ref().and_then(Option::as_ref);
-                let effective_namespace =
-                    if transaction == TransactionState::Autocommit && catalog.is_some() {
+                Input::Command(Command::Complete { prefix }) => {
+                    if completion_catalog.is_none() && transaction == TransactionState::Autocommit {
+                        writeln!(err, "Loading schema snapshot for completion...").ok();
+                        let (loaded, interrupted) = runtime.block_on(cancel_when_interrupted(
+                            &session,
+                            &mut input,
+                            session.completion_catalog(),
+                        ));
+                        if interrupted {
+                            drop_typed(err, &mut reader);
+                            pending_completion = None;
+                            continue;
+                        }
+                        match loaded {
+                            Ok(catalog) => {
+                                namespace_names = crate::app::completion::namespace_names(&catalog);
+                                completion_catalog = Some(Some(catalog));
+                            }
+                            Err(error) => {
+                                writeln!(err, "Schema completion unavailable: {}", error.headline)
+                                    .ok();
+                                completion_catalog = Some(None);
+                            }
+                        }
+                    }
+                    let catalog = completion_catalog.as_ref().and_then(Option::as_ref);
+                    let effective_namespace = if transaction == TransactionState::Autocommit
+                        && catalog.is_some()
+                    {
                         let epoch = session.user_sql_epoch();
                         if namespace
                             .as_ref()
@@ -499,71 +558,72 @@ pub fn run(
                     } else {
                         None
                     };
-                let result = crate::query::completion::complete_with_namespace(
-                    reader.buffer(),
-                    reader.completion_cursor(),
-                    catalog,
-                    prefix.as_deref(),
-                    effective_namespace,
-                );
-                write_plain_completion(err, &result, catalog, completion_catalog.is_none());
-                pending_completion = Some(result);
-                continue;
-            }
-            Input::Command(Command::Use(choice)) => {
-                let Some(result) = pending_completion.as_ref() else {
-                    writeln!(err, "No completion list is open. Type \\complete first.").ok();
+                    let result = crate::query::completion::complete_with_namespace(
+                        reader.buffer(),
+                        reader.completion_cursor(),
+                        catalog,
+                        prefix.as_deref(),
+                        effective_namespace,
+                    );
+                    write_plain_completion(err, &result, catalog, completion_catalog.is_none());
+                    pending_completion = Some(result);
                     continue;
-                };
-                let candidate = match choose_plain_completion(result, &choice) {
-                    PlainChoice::Selected(candidate) => candidate,
-                    PlainChoice::Ambiguous => {
-                        writeln!(
+                }
+                Input::Command(Command::Use(choice)) => {
+                    let Some(result) = pending_completion.as_ref() else {
+                        writeln!(err, "No completion list is open. Type \\complete first.").ok();
+                        continue;
+                    };
+                    let candidate = match choose_plain_completion(result, &choice) {
+                        PlainChoice::Selected(candidate) => candidate,
+                        PlainChoice::Ambiguous => {
+                            writeln!(
                             err,
                             "More than one completion candidate has that name. Use its printed number."
                         )
                         .ok();
-                        continue;
-                    }
-                    PlainChoice::Invalid => {
-                        writeln!(
+                            continue;
+                        }
+                        PlainChoice::Invalid => {
+                            writeln!(
                             err,
                             "There is no completion candidate {:?}. Use a printed number or unique name.",
                             plain_ascii(&choice)
                         )
                         .ok();
-                        continue;
+                            continue;
+                        }
+                    };
+                    let accepted =
+                        reader.apply_completion(result.replacement.clone(), &candidate.insert_text);
+                    if accepted {
+                        writeln!(
+                            err,
+                            "Completion inserted: {}",
+                            plain_ascii(candidate.display_label())
+                        )
+                        .ok();
+                        pending_completion = None;
+                    } else {
+                        writeln!(
+                            err,
+                            "Completion could not replace the current word; nothing changed."
+                        )
+                        .ok();
                     }
-                };
-                let accepted =
-                    reader.apply_completion(result.replacement.clone(), &candidate.insert_text);
-                if accepted {
-                    writeln!(
-                        err,
-                        "Completion inserted: {}",
-                        plain_ascii(candidate.display_label())
-                    )
-                    .ok();
-                    pending_completion = None;
-                } else {
-                    writeln!(
-                        err,
-                        "Completion could not replace the current word; nothing changed."
-                    )
-                    .ok();
+                    continue;
                 }
-                continue;
+                Input::Command(Command::Unknown(name)) => {
+                    writeln!(
+                        err,
+                        "There is no \\{} command. \\? lists the ones there are.",
+                        crate::query::sanitize_for_display(&name)
+                    )
+                    .ok();
+                    continue;
+                }
+                Input::Statement(sql) => sql,
             }
-            Input::Command(Command::Unknown(name)) => {
-                writeln!(
-                    err,
-                    "There is no \\{} command. \\? lists the ones there are.",
-                    crate::query::sanitize_for_display(&name)
-                )
-                .ok();
-                continue;
-            }
-            Input::Statement(sql) => sql,
         };
         pending_completion = None;
 
@@ -579,12 +639,20 @@ pub fn run(
             };
             write!(err, "{}", confirmation_question(&pending)).ok();
             err.flush().ok();
-            let answer = match runtime.block_on(input.next()) {
-                Typed::Line(answer) => answer.unwrap_or_default(),
-                Typed::End => String::new(),
-                Typed::Interrupted => {
-                    writeln!(err).ok();
-                    String::new()
+            let answer = if at_eof {
+                String::new()
+            } else {
+                match runtime.block_on(input.next()) {
+                    Typed::Line(answer) => answer.map_err(read_input_diagnostic)?,
+                    Typed::End => String::new(),
+                    Typed::Interrupted => {
+                        writeln!(err).ok();
+                        String::new()
+                    }
+                    Typed::Failed => {
+                        write_plain_idle(err, &session).ok();
+                        return Err(reader_stopped_diagnostic());
+                    }
                 }
             };
             if !confirmation_accepted(&pending, &answer) {
@@ -696,6 +764,40 @@ pub fn run(
             }
         }
     }
+    write_plain_idle(err, &session)?;
+    Ok(crate::ExitCode::Success)
+}
+
+fn read_input_diagnostic(error: std::io::Error) -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Internal,
+        "could not read input",
+        "reading a line",
+    )
+    .likely_cause(error.to_string())
+}
+
+fn reader_stopped_diagnostic() -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Internal,
+        "the client stopped reading input, so it ended",
+        "reading input",
+    )
+    .likely_cause("a fault in the client, or a terminal that can no longer be read")
+}
+
+fn unterminated_eof_diagnostic() -> crate::diagnostics::Diagnostic {
+    crate::diagnostics::Diagnostic::new(
+        crate::diagnostics::DiagnosticKind::Query,
+        "the input ended inside an unclosed literal, identifier, dollar-quoted body, or comment",
+        "finishing plain-mode input",
+    )
+    .likely_cause(
+        "a closing quote, dollar tag, or comment marker is missing at the end of the input",
+    )
+    .next_action(
+        "close the literal or comment, or end the statement with a semicolon, and run it again",
+    )
 }
 
 /// Drops the typed statement after Ctrl+C and says so.

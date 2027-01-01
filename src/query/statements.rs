@@ -84,7 +84,7 @@ pub(crate) enum Strings {
 }
 
 pub(crate) struct Scan {
-    statements: Vec<Statement>,
+    pub(crate) statements: Vec<Statement>,
     /// Every quoted segment, from its opening quote to past its closing one.
     pub(crate) segments: Vec<(usize, usize)>,
     /// Whether every string, quoted name, dollar body and comment was closed.

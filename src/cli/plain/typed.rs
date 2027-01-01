@@ -24,6 +24,8 @@ pub(super) enum Typed {
     End,
     /// Ctrl+C at a terminal. Nothing that was typed before it is kept.
     Interrupted,
+    /// The reading thread stopped without reporting the end of input.
+    Failed,
 }
 
 /// Where the lines come from.
@@ -132,8 +134,10 @@ impl Terminal {
     async fn next(&mut self) -> Typed {
         loop {
             if !self.owed {
-                // A thread that is gone has closed `lines` too, which reads as the end.
-                self.owed = self.ask.send(()).is_ok();
+                if self.ask.send(()).is_err() {
+                    return Typed::Failed;
+                }
+                self.owed = true;
             }
             tokio::select! {
                 biased;
@@ -149,7 +153,8 @@ impl Terminal {
                         Some((drops, Some(Ok(_))))
                             if drops != self.drops.load(Ordering::SeqCst) => {}
                         Some((_, Some(line))) => return Typed::Line(line),
-                        Some((_, None)) | None => return Typed::End,
+                        Some((_, None)) => return Typed::End,
+                        None => return Typed::Failed,
                     }
                 }
             }
