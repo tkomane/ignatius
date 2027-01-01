@@ -224,14 +224,15 @@ pub fn hint_actions_for(
             Action::ToggleHelp,
             Action::Quit,
         ],
+        // Without a connection, the way to one and the way out come before the editor.
         Focus::Editor => vec![
             Action::RunBuffer,
             Action::OpenConnectionPicker,
-            Action::FormatBuffer,
             Action::FocusNext,
             Action::OpenPalette,
             Action::ToggleHelp,
             Action::Quit,
+            Action::FormatBuffer,
         ],
         Focus::Results if model.phase.is_busy() => vec![
             Action::Cancel,

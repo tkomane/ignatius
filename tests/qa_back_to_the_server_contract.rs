@@ -61,6 +61,42 @@ fn the_picker_says_that_it_ends_an_open_transaction() {
     }
 }
 
+/// The way back to the server is in the footer, and does not push the way out from it.
+#[test]
+fn a_failed_first_connection_names_the_picker_and_the_way_out() {
+    let mut model = Model::new(100);
+    model.started_connection = Some(StartedConnection {
+        target: "ada@127.0.0.1:1/shop".into(),
+        transport: "prefer".into(),
+        environment: Environment::Unclassified,
+        read_only: false,
+        auth: None,
+        provider_presentation: None,
+    });
+    update(&mut model, Message::Pasted("SELECT version();".into()));
+    update(
+        &mut model,
+        Message::ConnectionFailed(Box::new(ignatius::diagnostics::Diagnostic::new(
+            ignatius::diagnostics::DiagnosticKind::Connection,
+            "could not reach 127.0.0.1",
+            "connecting",
+        ))),
+    );
+    for width in [100, 120, 160] {
+        let screen = ignatius::ui::layout::render_to_string(
+            &model,
+            &ignatius::ui::Keymap::new(),
+            &model.presentation,
+            width,
+            30,
+        );
+        let footer = screen.trim_end().lines().last().expect("a footer");
+        for key in ["Connections", "Palette", "Help", "Quit"] {
+            assert!(footer.contains(key), "{width} columns: {footer}");
+        }
+    }
+}
+
 #[cfg(unix)]
 mod live {
     use super::pty_screen;
