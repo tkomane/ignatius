@@ -1282,13 +1282,20 @@ async fn event_loop(
                         query,
                     );
                 }
-                Effect::LoadUpdateTarget { request, relation } => {
+                effect @ (Effect::LoadUpdateTarget { .. } | Effect::LoadRowKey { .. }) => {
+                    let only_drafted = matches!(effect, Effect::LoadRowKey { .. });
+                    let (Effect::LoadUpdateTarget { request, relation }
+                    | Effect::LoadRowKey { request, relation }) = effect
+                    else {
+                        continue;
+                    };
                     // Use the backend that returned the row, including its temporary schema.
                     spawn_load_update_target(
                         tx.clone(),
                         Arc::clone(&session),
                         request,
                         relation,
+                        only_drafted,
                         ConnectionScope {
                             generation: Arc::clone(&connection_generation),
                             request: connection_generation
@@ -3610,6 +3617,7 @@ fn spawn_load_update_target(
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
     relation: crate::query::RelationReference,
+    only_drafted: bool,
     scope: ConnectionScope,
 ) {
     tokio::spawn(async move {
@@ -3624,6 +3632,11 @@ fn spawn_load_update_target(
             return;
         }
         let (result, transaction) = match opened {
+            Some(session) if only_drafted => {
+                session
+                    .relation_for_draft(relation.schema.as_deref(), &relation.relation)
+                    .await
+            }
             Some(session) => {
                 session
                     .update_relation_for_workbench(relation.schema.as_deref(), &relation.relation)

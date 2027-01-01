@@ -18,9 +18,9 @@ use crate::app::palette::Purpose;
 mod guided_commands;
 mod saved_queries;
 use crate::app::model::{
-    ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, MetadataLink, Model,
-    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, QuitQuestion, ScreenOperation,
-    SubmissionSource, UpdateCandidate, UpdateLookup, UpdatePrompt,
+    ConnectingStep, ConnectionState, ExportFormat, Focus, KeyedRowSqlKind, LayoutNotice,
+    MetadataLink, Model, ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, QuitQuestion,
+    RowDraft, ScreenOperation, SubmissionSource, UpdateCandidate, UpdateLookup, UpdatePrompt,
 };
 use crate::platform::ReviewedRemoval;
 use crate::query::completion::CompletionScope;
@@ -1087,7 +1087,13 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             request,
             result,
             transaction,
-        } => finish_update_target(model, request, *result, transaction),
+        } => {
+            if let Some(draft) = model.row_draft.take_if(|draft| draft.request == request) {
+                finish_row_draft(model, &draft, *result, transaction);
+                return Vec::new();
+            }
+            finish_update_target(model, request, *result, transaction)
+        }
         Message::QueriesListed { request, result } => {
             saved_queries::finish_listing(model, request, *result);
             Vec::new()
@@ -13205,25 +13211,17 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
     Vec::new()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyedRowSqlKind {
-    Update,
-    Delete,
-    Upsert,
-}
-
-impl KeyedRowSqlKind {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Update => "UPDATE",
-            Self::Delete => "DELETE",
-            Self::Upsert => "UPSERT",
-        }
-    }
-}
+/// What the draft says when its `WHERE` is not known to fit one row only. It names
+/// nothing, because a name can hold a line break.
+const MAY_MATCH_SEVERAL: &str = "\
+-- May match several rows, because the primary key is not in the
+-- result or not known. Check the WHERE before you run this.";
 
 /// Drafts a keyed `UPDATE`, `DELETE`, or `ON CONFLICT` upsert statement for the
-/// selected retained row over visible columns keyed by the selected visible column.
+/// selected retained row over visible columns.
+///
+/// An upsert is keyed by the selected column. The other two ask the server for the
+/// primary key first, and use the selected column where that key cannot be had.
 fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect> {
     let label = kind.label();
     if refuse_unavailable_result(model) {
@@ -13243,81 +13241,191 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
         model.buffer_notice = Some(format!("Select a retained result row to draft an {label}."));
         return Vec::new();
     };
-    let built = model.visible_result().and_then(|set| {
-        if !set.is_available() || set.columns.is_empty() {
-            return None;
-        }
-        let row = set.rows.get(source_row)?;
-        let visible = model.result_grid.visible_columns(set.columns.len());
-        let key_col_index = visible
+    // What cannot be written at all needs no question to the server.
+    let relation = match keyed_row_sql(model, kind, source_row, None) {
+        Some((relation, Ok(_))) => relation,
+        _ => None,
+    };
+    if kind != KeyedRowSqlKind::Upsert
+        && let Some(relation) = relation
+        && model.connection.is_usable()
+        && model.transaction != crate::query::result::TransactionState::Failed
+        && let (Some(result_job), Some(source_sql)) = (
+            model.last_execution.as_ref().map(|execution| execution.job),
+            model.last_sql.clone(),
+        )
+    {
+        let request = model.allocate_update_request();
+        model.row_draft = Some(RowDraft {
+            request,
+            kind,
+            candidate: UpdateCandidate {
+                result_job,
+                source_row,
+                result_column: model.selected_column,
+                source_sql,
+            },
+        });
+        model.buffer_notice = Some(format!(
+            "Reading the primary key of the table for the {label}."
+        ));
+        return vec![Effect::LoadRowKey { request, relation }];
+    }
+    write_row_draft(model, kind, source_row, None);
+    Vec::new()
+}
+
+/// Drafts the statement once the primary key is known, or known not to be had.
+fn finish_row_draft(
+    model: &mut Model,
+    draft: &RowDraft,
+    result: Result<crate::postgres::metadata::UpdateRelation, crate::diagnostics::Diagnostic>,
+    transaction: Option<crate::query::result::TransactionState>,
+) {
+    if let Some(transaction) = transaction {
+        model.transaction = transaction;
+    }
+    if update_lookup_has_newer_owner(model) || !update_candidate_is_current(model, &draft.candidate)
+    {
+        model.buffer_notice = Some(format!(
+            "No {} was drafted, because you went on before the primary key was read.",
+            draft.kind.label()
+        ));
+        return;
+    }
+    let keys = result.ok().and_then(|relation| {
+        let names: Vec<&str> = relation
+            .columns
             .iter()
-            .position(|&col| col == model.selected_column)?;
-        // DELETE names only its key; UPDATE and UPSERT write every visible column.
-        let (positions, key_col_index) = match kind {
-            KeyedRowSqlKind::Delete => (vec![model.selected_column], 0),
-            KeyedRowSqlKind::Update | KeyedRowSqlKind::Upsert => (visible, key_col_index),
-        };
-        let cells: Vec<crate::query::value::Cell> = positions
-            .iter()
-            .map(|&idx| {
-                row.get(idx)
-                    .cloned()
-                    .unwrap_or(crate::query::value::Cell::Null)
-            })
+            .filter(|column| column.primary_key)
+            .map(|column| column.name.as_str())
             .collect();
-        // `positions` is what gets written or matched: the key alone for DELETE.
-        if model.floats_rounded(&positions) {
-            return Some((false, Err(ROUNDED_FLOAT_REASON.to_owned())));
-        }
-        let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
-            Ok(inferred) => inferred,
-            Err(refusal) => return Some((false, Err(refusal.to_string()))),
-        };
-        let target = relation
-            .as_ref()
-            .map(|source| (source.schema.as_deref(), source.relation.as_str()));
-        let build = match kind {
-            KeyedRowSqlKind::Update => crate::query::copy_sql::build_row_update_sql,
-            KeyedRowSqlKind::Delete => crate::query::copy_sql::build_row_delete_sql,
-            KeyedRowSqlKind::Upsert => crate::query::copy_sql::build_row_upsert_sql,
-        };
-        Some((
-            target.is_some(),
-            build(target, &names, &cells, key_col_index).map_err(str::to_owned),
-        ))
+        let set = model.visible_result()?;
+        crate::query::update::positions_of(&draft.candidate.source_sql, &set.columns, &names)
+            .filter(|positions| !positions.is_empty())
     });
-    let Some((inferred_table, result)) = built else {
+    write_row_draft(
+        model,
+        draft.kind,
+        draft.candidate.source_row,
+        keys.as_deref(),
+    );
+}
+
+/// The keyed statement for a row and the table that it names, or `None` where the row
+/// or the selected column is not shown. `keys` are result positions; without them the
+/// selected column is the key.
+#[allow(clippy::type_complexity)]
+fn keyed_row_sql(
+    model: &Model,
+    kind: KeyedRowSqlKind,
+    source_row: usize,
+    keys: Option<&[usize]>,
+) -> Option<(
+    Option<crate::query::RelationReference>,
+    Result<String, String>,
+)> {
+    let set = model.visible_result()?;
+    if !set.is_available() || set.columns.is_empty() {
+        return None;
+    }
+    let row = set.rows.get(source_row)?;
+    let visible = model.result_grid.visible_columns(set.columns.len());
+    if !visible.contains(&model.selected_column) {
+        return None;
+    }
+    let keys = keys.unwrap_or(std::slice::from_ref(&model.selected_column));
+    // DELETE names only its key; UPDATE and UPSERT write every visible column. A key
+    // that is hidden still says which row it is.
+    let positions: Vec<usize> = if kind == KeyedRowSqlKind::Delete {
+        keys.to_vec()
+    } else {
+        let hidden = keys.iter().filter(|key| !visible.contains(key));
+        hidden.chain(&visible).copied().collect()
+    };
+    let key_columns: Vec<usize> = keys
+        .iter()
+        .filter_map(|key| positions.iter().position(|col| col == key))
+        .collect();
+    let cells: Vec<crate::query::value::Cell> = positions
+        .iter()
+        .map(|&idx| {
+            row.get(idx)
+                .cloned()
+                .unwrap_or(crate::query::value::Cell::Null)
+        })
+        .collect();
+    // `positions` is what gets written or matched: the key alone for DELETE.
+    if model.floats_rounded(&positions) {
+        return Some((None, Err(ROUNDED_FLOAT_REASON.to_owned())));
+    }
+    let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
+        Ok(inferred) => inferred,
+        Err(refusal) => return Some((None, Err(refusal.to_string()))),
+    };
+    let target = relation
+        .as_ref()
+        .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+    let built = match (kind, key_columns.as_slice()) {
+        (KeyedRowSqlKind::Update, keys) => {
+            crate::query::copy_sql::build_row_update_sql(target, &names, &cells, keys)
+        }
+        (KeyedRowSqlKind::Delete, keys) => {
+            crate::query::copy_sql::build_row_delete_sql(target, &names, &cells, keys)
+        }
+        (KeyedRowSqlKind::Upsert, &[key]) => {
+            crate::query::copy_sql::build_row_upsert_sql(target, &names, &cells, key)
+        }
+        (KeyedRowSqlKind::Upsert, _) => Err("selected key column is unavailable"),
+    };
+    Some((relation, built.map_err(str::to_owned)))
+}
+
+/// Writes the keyed statement into the editor, and says so when it may fit several rows.
+fn write_row_draft(
+    model: &mut Model,
+    kind: KeyedRowSqlKind,
+    source_row: usize,
+    keys: Option<&[usize]>,
+) {
+    let label = kind.label();
+    let Some((relation, result)) = keyed_row_sql(model, kind, source_row, keys) else {
         model.buffer_notice = Some(format!(
             "Select a retained result row with a visible key column to draft an {label}."
         ));
-        return Vec::new();
+        return;
     };
     let sql = match result {
         Ok(sql) => sql,
         Err(reason) => {
             model.buffer_notice = Some(format!("Cannot draft {label} statement: {reason}."));
-            return Vec::new();
+            return;
         }
+    };
+    let unsure = keys.is_none() && kind != KeyedRowSqlKind::Upsert;
+    let sql = if unsure {
+        format!("{MAY_MATCH_SEVERAL}\n{sql}")
+    } else {
+        sql
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
         inserted = editor.insert_statement(&sql);
     });
+    model.buffer_notice = Some(if !inserted {
+        format!("Cannot draft {label} statement: generated SQL exceeds editor paste limit.")
+    } else if relation.is_none() {
+        format!(
+            "Drafted {label} statement for selected row with placeholder table \"table_name\" (not executed)."
+        )
+    } else if unsure {
+        format!("Drafted {label} statement (not executed). It may match several rows.")
+    } else {
+        format!("Drafted {label} statement for selected row into SQL editor (not executed).")
+    });
     if inserted {
         model.focus = Focus::Editor;
-        model.buffer_notice = Some(if inferred_table {
-            format!("Drafted {label} statement for selected row into SQL editor (not executed).")
-        } else {
-            format!(
-                "Drafted {label} statement for selected row with placeholder table \"table_name\" (not executed)."
-            )
-        });
-    } else {
-        model.buffer_notice = Some(format!(
-            "Cannot draft {label} statement: generated SQL exceeds editor paste limit."
-        ));
     }
-    Vec::new()
 }
 
 /// Inserts a query-ready `"col" IN (...)` predicate over distinct non-NULL
@@ -18596,6 +18704,7 @@ fn leave_connection(model: &mut Model) -> bool {
     model.pending_plan = None;
     model.pending_copy = None;
     model.update_lookup = None;
+    model.row_draft = None;
     model.update_prompt = None;
     model.pending_update = None;
     model.cell_update_notice = None;
@@ -19271,7 +19380,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         ),
         (
             Action::InsertRowDeleteSql,
-            "Draft DELETE statement for the selected Results row keyed by the selected column",
+            "Draft DELETE statement for the selected Results row by its primary key",
         ),
         (
             Action::InsertRowUpsertSql,

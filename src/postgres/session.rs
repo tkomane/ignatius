@@ -1405,6 +1405,28 @@ impl Session {
         (result, transaction)
     }
 
+    /// Reads the key of a result's source for a statement that is only drafted.
+    ///
+    /// Like [`Self::update_relation_for_workbench`], without the question whether the
+    /// session may write.
+    pub(crate) async fn relation_for_draft(
+        &self,
+        schema: Option<&str>,
+        relation: &str,
+    ) -> (
+        Result<crate::postgres::metadata::UpdateRelation, Diagnostic>,
+        Option<crate::query::result::TransactionState>,
+    ) {
+        let _gate = self.user_sql_gate.lock().await;
+        let result = self.update_relation(schema, relation).await;
+        let transaction = if result.is_err() {
+            Some(self.transaction_state().await)
+        } else {
+            None
+        };
+        (result, transaction)
+    }
+
     /// Reads the one catalogue snapshot used for local completion.
     pub async fn completion_catalog(
         &self,

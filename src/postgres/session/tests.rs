@@ -294,6 +294,68 @@ async fn cell_update_metadata_errors_report_the_query_transaction_state() {
 }
 
 #[tokio::test]
+async fn a_row_draft_gets_the_whole_primary_key_also_on_a_read_only_session() {
+    use crate::app::model::{ConnectionState, Focus};
+    use crate::app::{Action, Effect, Message, Model, update};
+    use crate::query::result::TransactionState;
+
+    let Some(session) = live_session(None).await else {
+        return;
+    };
+    session
+        .client
+        .batch_execute(
+            "CREATE TEMP TABLE row_draft_probe (area text, no integer, state text, \
+             PRIMARY KEY (area, no)); \
+             INSERT INTO row_draft_probe VALUES ('a', 1, 'open'), ('a', 2, 'open'); \
+             SET default_transaction_read_only = on",
+        )
+        .await
+        .unwrap();
+    for (source, expected) in [
+        (
+            "SELECT state, no, area FROM row_draft_probe ORDER BY no",
+            "DELETE FROM \"row_draft_probe\"\nWHERE \"area\" = 'a'\n  AND \"no\" = '1';",
+        ),
+        (
+            "SELECT state, no FROM row_draft_probe ORDER BY no",
+            "-- May match several rows, because the primary key is not in the\n\
+             -- result or not known. Check the WHERE before you run this.\n\
+             DELETE FROM \"row_draft_probe\"\nWHERE \"state\" = 'open';",
+        ),
+    ] {
+        let execution = session
+            .execute_for_workbench(source, None, 10, JobId(824))
+            .await;
+        let mut model = Model::new(10);
+        model.connection = ConnectionState::Connected(Box::new(session.info().clone()));
+        model.focus = Focus::Results;
+        model.last_sql = Some(source.to_owned());
+        model.last_execution = Some(execution);
+        let effects = update(&mut model, Message::Action(Action::InsertRowDeleteSql));
+        let [Effect::LoadRowKey { request, relation }] = effects.as_slice() else {
+            panic!("the key is asked for: {effects:?}");
+        };
+        let (result, transaction) = session
+            .relation_for_draft(relation.schema.as_deref(), &relation.relation)
+            .await;
+        assert_eq!(transaction, None);
+        update(
+            &mut model,
+            Message::UpdateTargetLoaded {
+                request: *request,
+                result: Box::new(result),
+                transaction,
+            },
+        );
+        assert_eq!(model.editor.text(), expected);
+    }
+    let (missing, transaction) = session.relation_for_draft(None, "row_draft_absent").await;
+    assert!(missing.is_err());
+    assert_eq!(transaction, Some(TransactionState::Autocommit));
+}
+
+#[tokio::test]
 async fn set_search_path_readback_preserves_transaction_setup_boundary() {
     use crate::query::result::TransactionState;
 

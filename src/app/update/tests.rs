@@ -28815,7 +28815,7 @@ fn results_ndjson_table_insert_array_literal_and_row_update_work_cleanly() {
     // 2. InsertRowUpdateSql uses selected visible column "id" as WHERE key and infers target table.
     model.focus = Focus::Results;
     model.selected_row = 1;
-    assert!(update(&mut model, Message::Action(Action::InsertRowUpdateSql)).is_empty());
+    draft_with_key(&mut model, Action::InsertRowUpdateSql, &["id"]);
     assert_eq!(model.focus, Focus::Editor);
     assert_eq!(
         model.editor.text(),
@@ -28917,7 +28917,7 @@ fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_cleanly() {
     // 1. InsertRowDeleteSql drafts single-undo DELETE keyed on visible column "id".
     model.focus = Focus::Results;
     model.editor.set_text("");
-    assert!(update(&mut model, Message::Action(Action::InsertRowDeleteSql)).is_empty());
+    draft_with_key(&mut model, Action::InsertRowDeleteSql, &["id"]);
     assert_eq!(model.focus, Focus::Editor);
     assert_eq!(
         model.editor.text(),
@@ -34547,16 +34547,51 @@ fn generated_copy_and_insert_refuse_columns_that_are_not_source_columns() {
     );
 }
 
+/// Drafts a keyed statement, and answers the question for the key with these columns.
+fn draft_with_key(model: &mut Model, action: Action, key: &[&str]) {
+    let effects = update(model, Message::Action(action));
+    let request = match effects.as_slice() {
+        [] => return,
+        [Effect::LoadRowKey { request, .. }] => *request,
+        other => panic!("a draft only asks for the key: {other:?}"),
+    };
+    assert!(model.row_draft.is_some());
+    let mut relation = update_relation();
+    let column = relation.columns.remove(1);
+    relation.columns = vec![column.clone()];
+    relation.columns.extend(
+        key.iter()
+            .map(|name| crate::postgres::metadata::ColumnInfo {
+                name: (*name).to_owned(),
+                primary_key: true,
+                ..column.clone()
+            }),
+    );
+    assert!(
+        update(
+            model,
+            Message::UpdateTargetLoaded {
+                request,
+                result: Box::new(Ok(relation)),
+                transaction: None,
+            },
+        )
+        .is_empty()
+    );
+    assert!(model.row_draft.is_none());
+}
+
 fn drafted_keyed_sql(
     sql: &str,
     columns: &[&str],
     row: &[&str],
     selected: usize,
     action: Action,
+    key: &[&str],
 ) -> (String, String) {
     let mut model = aliased_copy_model(sql, columns, row);
     model.selected_column = selected;
-    assert!(update(&mut model, Message::Action(action)).is_empty());
+    draft_with_key(&mut model, action, key);
     (
         model.editor.text().to_owned(),
         model.buffer_notice.clone().unwrap_or_default(),
@@ -34586,16 +34621,118 @@ fn keyed_row_drafts_key_and_set_source_columns_not_result_aliases() {
             &["Lovelace", "Ada"],
             0,
             action.clone(),
+            &["last_name"],
         );
         assert_eq!(text, expected, "{action:?}");
     }
 }
 
 #[test]
+fn a_row_update_and_delete_use_the_primary_key_and_not_the_selected_column() {
+    let sql = "SELECT region AS r, id, status FROM orders";
+    let drafted = |action, key: &[&str]| {
+        drafted_keyed_sql(
+            sql,
+            &["r", "id", "status"],
+            &["eu", "7", "open"],
+            2,
+            action,
+            key,
+        )
+    };
+    let (text, notice) = drafted(Action::InsertRowDeleteSql, &["id"]);
+    assert_eq!(text, "DELETE FROM \"orders\"\nWHERE \"id\" = '7';");
+    assert!(!notice.contains("several"), "{notice}");
+    let (text, _) = drafted(Action::InsertRowUpdateSql, &["region", "id"]);
+    assert_eq!(
+        text,
+        "UPDATE \"orders\"\nSET \"status\" = 'open'\nWHERE \"region\" = 'eu'\n  AND \"id\" = '7';"
+    );
+
+    // No key, or a part of it that the result lacks.
+    for key in [&[][..], &["id", "line"][..]] {
+        let (text, notice) = drafted(Action::InsertRowDeleteSql, key);
+        assert!(
+            text.starts_with("-- May match several rows")
+                && text.ends_with("\nDELETE FROM \"orders\"\nWHERE \"status\" = 'open';"),
+            "{text}"
+        );
+        assert!(notice.contains("It may match several rows"), "{notice}");
+        let (text, _) = drafted(Action::InsertRowUpdateSql, key);
+        assert!(
+            text.starts_with("-- May match several rows")
+                && text.ends_with("WHERE \"status\" = 'open';"),
+            "{text}"
+        );
+    }
+
+    // An upsert is keyed by the column that is selected, as before.
+    let (text, _) = drafted(Action::InsertRowUpsertSql, &[]);
+    assert!(text.contains("ON CONFLICT (\"status\")"), "{text}");
+}
+
+#[test]
+fn a_row_draft_finds_a_hidden_key_and_writes_nothing_over_what_came_later() {
+    let model = || {
+        let mut model = aliased_copy_model(
+            "SELECT id, status FROM orders",
+            &["id", "status"],
+            &["7", "open"],
+        );
+        model.selected_column = 0;
+        assert!(model.result_grid.toggle_column(0, 2));
+        model.selected_column = 1;
+        model
+    };
+    let mut hidden = model();
+    draft_with_key(&mut hidden, Action::InsertRowUpdateSql, &["id"]);
+    assert_eq!(
+        hidden.editor.text(),
+        "UPDATE \"orders\"\nSET \"status\" = 'open'\nWHERE \"id\" = '7';"
+    );
+
+    let mut left = model();
+    let effects = update(&mut left, Message::Action(Action::InsertRowDeleteSql));
+    let [Effect::LoadRowKey { request, .. }] = effects.as_slice() else {
+        panic!("the key is asked for: {effects:?}");
+    };
+    left.focus = Focus::Editor;
+    update(
+        &mut left,
+        Message::UpdateTargetLoaded {
+            request: *request,
+            result: Box::new(Ok(update_relation())),
+            transaction: None,
+        },
+    );
+    assert_eq!(left.editor.text(), "");
+    let notice = left.buffer_notice.as_deref().unwrap_or_default();
+    assert!(notice.starts_with("No DELETE was drafted"), "{notice}");
+
+    // Without a connection there is nobody to ask, and the draft says so.
+    let mut lost = model();
+    update(&mut lost, Message::ConnectionLost);
+    lost.focus = Focus::Results;
+    assert!(update(&mut lost, Message::Action(Action::InsertRowDeleteSql)).is_empty());
+    assert!(
+        lost.editor.text().starts_with("-- May match several rows"),
+        "{}",
+        lost.editor.text()
+    );
+}
+
+#[test]
 fn keyed_row_drafts_refuse_a_key_or_set_column_that_is_not_a_source_column() {
     let sql = "SELECT id, upper(name) AS shout FROM people";
     let draft = |selected: usize, action: Action| {
-        drafted_keyed_sql(sql, &["id", "shout"], &["1", "ADA"], selected, action)
+        drafted_keyed_sql(
+            sql,
+            &["id", "shout"],
+            &["1", "ADA"],
+            selected,
+            action,
+            &["id"],
+        )
     };
 
     // DELETE writes only the key column, so another column cannot block it.
@@ -35447,7 +35584,7 @@ fn keyed_row_drafts_refuse_rounded_float_text() {
         let mut model = typed_copy_model(sql, &["id", "v"], &types, &["1", "3"]);
         model.selected_column = selected;
         model.session_extra_float_digits = digits.map(str::to_owned);
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        draft_with_key(&mut model, action, &["id"]);
         (
             model.editor.text().to_owned(),
             model.buffer_notice.clone().unwrap_or_default(),

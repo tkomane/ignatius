@@ -2251,7 +2251,12 @@ ASCII separators when colour or Unicode styling is unavailable.
   `insert-row-delete-sql` and `insert-row-upsert-sql` drafts name the source
   table's columns, not result aliases, and refuse when a named column is not
   one plain column of that table or would be named twice. A keyed `DELETE`
-  names only its key column. With no single source relation (such as a
+  names only its key column. The `UPDATE` and the `DELETE` are keyed by the whole
+  primary key, which they read from the server first. Where the table has none,
+  the result lacks a part of it, other tables inherit from the table or the
+  server cannot be asked, they are keyed by the selected column and start with a
+  comment that they may match several rows. A unique key that is no primary key
+  is not used. With no single source relation (such as a
   join, set operation, CTE or no `FROM`) they keep the `"table_name"`
   placeholder beside the result labels. Feature 172 adds
   `copy-table-upsert-sql` (keyed by the cursor column, same source column rule),

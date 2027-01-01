@@ -2340,7 +2340,7 @@ pub(crate) fn description_of(action: &Action) -> &'static str {
         return "Draft a PostgreSQL UPDATE statement for the selected result row";
     }
     if matches!(action, Action::InsertRowDeleteSql) {
-        return "Draft DELETE statement for the selected Results row keyed by the selected column";
+        return "Draft DELETE statement for the selected Results row by its primary key";
     }
     if matches!(action, Action::InsertRowUpsertSql) {
         return "Draft PostgreSQL ON CONFLICT upsert for the selected Results row";

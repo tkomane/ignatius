@@ -4401,6 +4401,38 @@ pub struct UpdateLookup {
     pub source: crate::query::UpdateSource,
 }
 
+/// What a keyed draft from a result row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyedRowSqlKind {
+    /// `UPDATE ... SET ... WHERE`.
+    Update,
+    /// `DELETE FROM ... WHERE`.
+    Delete,
+    /// `INSERT ... ON CONFLICT`.
+    Upsert,
+}
+
+impl KeyedRowSqlKind {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Update => "UPDATE",
+            Self::Delete => "DELETE",
+            Self::Upsert => "UPSERT",
+        }
+    }
+}
+
+/// A draft from a result row that waits for the primary key of its table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowDraft {
+    /// Monotonic request identity, shared with the cell update lookups.
+    pub request: u64,
+    /// The statement to draft.
+    pub kind: KeyedRowSqlKind,
+    /// Result identity to revalidate when the response returns.
+    pub candidate: UpdateCandidate,
+}
+
 /// A replacement value prompt for one update candidate.
 #[derive(Clone)]
 pub struct UpdatePrompt {
@@ -5355,6 +5387,8 @@ pub struct Model {
     pub pending_copy_kind: CopyKind,
     /// A result-cell update waiting for live relation metadata.
     pub update_lookup: Option<UpdateLookup>,
+    /// The row `UPDATE` or `DELETE` that waits for the key of its table.
+    pub row_draft: Option<RowDraft>,
     /// A replacement value being typed for a result-cell update.
     pub update_prompt: Option<UpdatePrompt>,
     /// A generated update waiting for its final review confirmation.

@@ -860,6 +860,10 @@ without executing SQL automatically:
   ambiguous star mix, or would be named twice. Hiding that column lets the copy
   actions and keyed `UPDATE` and upsert drafts proceed; a keyed `DELETE` names
   only its key column.
+- `insert-row-update-sql` and `insert-row-delete-sql` read the primary key of the table and
+  put all of it in the `WHERE`, whichever column you selected, also when you hid it. Without
+  a primary key, or when the result lacks a part of it, they use the selected column, and a
+  comment above the statement says that it may match several rows.
 - `copy-table-upsert-sql` writes the visible rows as one `INSERT ... ON
   CONFLICT` statement keyed by the cursor column, whose uniqueness is not
   checked. It follows the source column rule above and also refuses a NULL or

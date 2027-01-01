@@ -360,6 +360,22 @@ pub fn map_insert_columns(
     }))
 }
 
+/// The result position that holds each of these columns of the one relation that the
+/// statement reads, or `None` when one of them is not in the result.
+#[must_use]
+pub fn positions_of(sql: &str, result_columns: &[String], wanted: &[&str]) -> Option<Vec<usize>> {
+    let (tokens, from, parsed_relation) = source_relation(sql).ok()?;
+    let sources = column_sources(&tokens[1..from], &parsed_relation, result_columns);
+    wanted
+        .iter()
+        .map(|name| {
+            sources
+                .iter()
+                .position(|source| source.as_deref() == Some(name))
+        })
+        .collect()
+}
+
 /// The source column behind each result position, where there is exactly one.
 fn column_sources(
     mut list: &[Token],

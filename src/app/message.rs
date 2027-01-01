@@ -2526,6 +2526,14 @@ pub enum Effect {
         /// The source relation named by the retained SELECT.
         relation: crate::query::RelationReference,
     },
+    /// Read the same metadata for a statement that is only drafted, so a read-only
+    /// session may ask too. Answered by [`Message::UpdateTargetLoaded`].
+    LoadRowKey {
+        /// Identity used to reject a late response.
+        request: u64,
+        /// The source relation named by the retained SELECT.
+        relation: crate::query::RelationReference,
+    },
     /// Read the schema entity-relationship diagram graph from pg_catalog.
     LoadSchemaDiagram {
         /// Identity used to reject a late response.
