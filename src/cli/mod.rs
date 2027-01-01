@@ -9472,11 +9472,16 @@ fn split_row_address(raw: &str) -> Option<(&str, &str, &str)> {
         || item.is_empty()
         || !block.bytes().all(|b| b.is_ascii_digit())
         || !item.bytes().all(|b| b.is_ascii_digit())
+        || block.parse::<u32>().is_err()
+        || item.parse::<u16>().is_err()
     {
         return None;
     }
     let (key, tableoid) = before_ctid.rsplit_once(',')?;
-    if tableoid.is_empty() || !tableoid.bytes().all(|b| b.is_ascii_digit()) {
+    if tableoid.is_empty()
+        || !tableoid.bytes().all(|b| b.is_ascii_digit())
+        || tableoid.parse::<u32>().is_err()
+    {
         return None;
     }
     let ctid = &raw[before_ctid.len() + 1..];

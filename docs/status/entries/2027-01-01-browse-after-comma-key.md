@@ -16,4 +16,4 @@ Fixes the known fault listed in `docs/support/compatibility.md` where `ignatius 
     - `crud_contract`: 2/2 passed (including `browse_command_paginates_text_keys_containing_commas`).
     - `complete_answers_contract browse`: 2 passed, 1 skipped (pre-PG18 nullable child PK).
     - `qa_shared_keys_and_drops_contract`: 6 passed, 3 skipped (pre-PG18 nullable child PK).
-- **Not verified**: full `cargo xtask verify` suite, PostgreSQL 14–17 (including pre-18 nullable child PK tests), Linux, and Windows.
+- **Not verified**: full `cargo xtask verify` suite, PostgreSQL 14-17 (including pre-18 nullable child PK tests), Linux, and Windows.

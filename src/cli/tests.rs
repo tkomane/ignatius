@@ -1557,6 +1557,10 @@ fn browse_cursor_keeps_commas_in_single_and_repeated_values() {
         ("[null],16400,(0,1)", &["[null]", "16400", "(0,1)"][..]),
         (",16400,(0,1)", &["", "16400", "(0,1)"][..]),
         ("a,(0,1),16400,(0,2)", &["a,(0,1)", "16400", "(0,2)"][..]),
+        (
+            "a,4294967295,(4294967295,65535)",
+            &["a", "4294967295", "(4294967295,65535)"][..],
+        ),
     ] {
         let cursor = browse_cursor(single(), shared_addressed, &args(&[raw]));
         assert_eq!(cursor.pk_columns, vec!["id", "tableoid", "ctid"], "{raw}");
@@ -1570,6 +1574,13 @@ fn browse_cursor_keeps_commas_in_single_and_repeated_values() {
         "a,notanoid,(1,2)",
         "a,16400,(1,2,3)",
         "a,16400,()",
+        "m,99999999999,(0,1)",
+        "m,4294967296,(0,1)",
+        "m,16400,(4294967296,1)",
+        "m,16400,(0,65536)",
+        "m,+16400,(0,1)",
+        "m,16400,(+0,1)",
+        "m,16400,(0,+1)",
     ] {
         let cursor = browse_cursor(single(), shared_addressed, &args(&[raw]));
         assert_eq!(cursor.pk_columns, vec!["id"], "{raw}");
