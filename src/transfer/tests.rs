@@ -660,3 +660,122 @@ fn a_directory_backup_never_replaces_a_directory_with_contents() {
     }
     assert!(destination.join("toc.dat").exists());
 }
+
+#[test]
+fn a_header_line_is_read_as_copy_reads_the_format() {
+    use super::header::header_names;
+
+    let csv = |text: &str| header_names(text.as_bytes(), TransferFormat::Csv, b',');
+    assert_eq!(csv("a,b\n1,2\n"), ["a", "b"]);
+    assert_eq!(csv("a,b"), ["a", "b"]);
+    assert_eq!(csv("a,b\r1,2"), ["a", "b"]);
+    assert_eq!(csv("\u{feff}\"a\",b\r\n"), ["a", "b"]);
+    assert_eq!(
+        csv("\"x,\"\"y\"\"\",\"two\nlines\"\n"),
+        ["x,\"y\"", "two\nlines"]
+    );
+    assert_eq!(
+        csv(" a, b \n"),
+        [" a", " b "],
+        "spaces belong to a CSV field"
+    );
+    assert_eq!(csv("\na,b\n"), [""], "COPY skips the blank line");
+    assert_eq!(csv("a,b,\n"), ["a", "b", ""]);
+    assert!(csv("").is_empty());
+
+    let tsv = |text: &str| header_names(text.as_bytes(), TransferFormat::Tsv, b'\t');
+    assert_eq!(tsv("a\tb\n1\t2\n"), ["a", "b"]);
+    assert_eq!(tsv("\u{feff}a\tb\r\n"), ["a", "b"]);
+    assert_eq!(
+        tsv("x\\ty\tback\\\\slash\tl\\nf\n"),
+        ["x\ty", "back\\slash", "l\nf"]
+    );
+    assert_eq!(
+        tsv("\"a\"\tb\n"),
+        ["\"a\"", "b"],
+        "this format has no quotes"
+    );
+    assert!(header_names(b"PGCOPY\n", TransferFormat::Binary, b',').is_empty());
+}
+
+#[test]
+fn clear_header_names_choose_the_columns_and_doubtful_ones_never_cross() {
+    use super::header::{FieldOrder, TargetColumn, field_order};
+
+    let column = |name: &str, generated| TargetColumn {
+        name: name.to_owned(),
+        generated,
+    };
+    let columns = [
+        column("id", false),
+        column("first_name", false),
+        column("twice", true),
+        column("Name", false),
+    ];
+    let order = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+        field_order(&names, &columns, "s.t")
+    };
+    let notice = |names: &[&str]| order(names).expect("loads").notice("s.t");
+
+    assert_eq!(notice(&["id", "first_name", "Name"]), None);
+    assert_eq!(
+        order(&["Name", "id", "first_name"]).expect("loads"),
+        FieldOrder::Names {
+            reordered: true,
+            left_out: Vec::new()
+        }
+    );
+    assert_eq!(
+        notice(&["Name", "id"]).expect("a notice"),
+        "The header has another order than the table, so each field goes to the column that it \
+         names. Not in the header, so left to the default: \"first_name\"."
+    );
+    // PostgreSQL refuses a value for a generated column, and says so itself.
+    assert!(matches!(
+        order(&["id", "first_name", "twice", "Name"]),
+        Ok(FieldOrder::Names { .. })
+    ));
+
+    // In the order of the table, and nothing in the names speaks against it.
+    for (names, reason) in [
+        (
+            ["ID", "First Name", "name"],
+            "none of them is a column of s.t",
+        ),
+        (
+            ["4711", "secret value", "x"],
+            "none of them is a column of s.t",
+        ),
+        (["id", "given", "Name"], "s.t has no column \"given\""),
+    ] {
+        assert_eq!(
+            notice(&names).expect("a notice"),
+            format!(
+                "The header names were not used, because {reason}. The fields are loaded in the \
+                 order of the table."
+            )
+        );
+    }
+
+    // By the order of the table these would load into the wrong column, or not at all.
+    for names in [
+        &["first_name", "ID", "Name"][..],
+        &["first_name", "x", "y"],
+        &["id", "name", "First Name"],
+        &["id", "id", "Name"],
+        &["\"Name\"", "x", "y"],
+        &["a", "b"],
+        &["id", "first_name", "Name", ""],
+        &["id", "id"],
+    ] {
+        let refused = order(names).expect_err("a header that does not fit");
+        assert_eq!(refused.kind, DiagnosticKind::Usage, "{names:?}");
+        assert!(
+            refused.headline.ends_with("nothing was imported"),
+            "{refused:?}"
+        );
+    }
+    let data = format!("{:?}", order(&["4711", "secret value"]).expect_err("count"));
+    assert!(!data.contains("secret"), "{data}");
+}

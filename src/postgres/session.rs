@@ -3369,6 +3369,17 @@ impl Session {
             .map_err(|e| from_query_error(&e, 1))
     }
 
+    /// The columns of the table that an import can name, in the order of the table.
+    /// None when there is no such table.
+    pub async fn import_columns(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<crate::transfer::header::TargetColumn>, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        crate::postgres::metadata::import_columns(&self.client, schema, table).await
+    }
+
     /// Executes a bulk data import using `COPY ... FROM STDIN`.
     ///
     /// A transactional import owns its transaction and must start in autocommit.
@@ -3487,7 +3498,7 @@ impl Session {
         use futures_util::SinkExt;
         use std::io::BufRead;
 
-        let refused = |error| TransferOperation::Import.error(&error, "COPY import");
+        let refused = |error: &_| TransferOperation::Import.error(error, "COPY import");
         let unreadable = |error: std::io::Error| {
             Diagnostic::new(
                 DiagnosticKind::Usage,
@@ -3503,7 +3514,20 @@ impl Session {
             bytes += crate::transfer::skip_text_header(&mut source).map_err(unreadable)?;
         }
         let copy_sql = crate::transfer::build_copy_from_sql(options);
-        let sink = self.client.copy_in(&copy_sql).await.map_err(refused)?;
+        let sink = self.client.copy_in(&copy_sql).await.map_err(|error| {
+            let mut diagnostic = refused(&error);
+            // No part of the file was sent yet, so this message holds none of it. It
+            // names the table or column that is missing.
+            if let Some(db) = error.as_db_error()
+                && diagnostic.kind == DiagnosticKind::Query
+            {
+                diagnostic.headline = format!("COPY import failed: {}", db.message());
+                diagnostic
+                    .technical
+                    .retain(|field| field.label != "Privacy");
+            }
+            diagnostic
+        })?;
         let mut sink = std::pin::pin!(sink.with_completion());
         loop {
             // Returning drops the sink, which makes PostgreSQL discard the COPY.
@@ -3513,11 +3537,14 @@ impl Session {
                 break;
             }
             let chunk = bytes::Bytes::copy_from_slice(chunk);
-            sink.as_mut().send(chunk).await.map_err(refused)?;
+            sink.as_mut()
+                .send(chunk)
+                .await
+                .map_err(|error| refused(&error))?;
             source.consume(length);
             bytes += length as u64;
         }
-        let rows = sink.finish().await.map_err(refused)?;
+        let rows = sink.finish().await.map_err(|error| refused(&error))?;
         Ok((rows, bytes))
     }
 

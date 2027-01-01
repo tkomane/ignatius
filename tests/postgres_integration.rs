@@ -4189,7 +4189,10 @@ fn an_import_refused_before_it_starts_keeps_the_session() {
             .block_on(fx.session.execute_import(&options, b"1\n"))
             .expect_err("a read-only session cannot import");
         assert_eq!(sqlstate(&refused), "25006");
-        assert_eq!(refused.headline, "COPY import failed");
+        assert_eq!(
+            refused.headline,
+            "COPY import failed: cannot execute COPY FROM in a read-only transaction"
+        );
         run("SELECT 1");
     }
 

@@ -1790,7 +1790,8 @@ transaction, its rows remain subject to the caller's commit or rollback.
 `--dry-run` requires the wrapper and conflicts with `--no-transaction`. Its
 row count is reported after PostgreSQL acknowledges rollback. COPY and commit
 errors retain SQLSTATE when available and omit diagnostic text that could
-contain input values.
+contain input values. When PostgreSQL refuses the `COPY` before any of the file is
+sent, as for a table that does not exist, its message is shown.
 
 `ignatius import` and `ignatius export` read and write CSV, TSV and PostgreSQL
 binary COPY data. `--format jsonl` and `--format sql` are refused with exit `2`
@@ -1799,7 +1800,20 @@ For JSON lines or `INSERT` output use `ignatius query --format ndjson` or
 `--format insert`. To run a file of `INSERT` statements use
 `ignatius query --file`. There is no JSON lines import.
 
-CSV and TSV files have a header line unless `--no-header` is given. A TSV import
+CSV and TSV files have a header line unless `--no-header` is given. When every name
+in it is exactly the name of one column of the table, and none comes twice, the names
+are the column list of the `COPY`. So the order of the fields does not matter, and a
+column that is not in the header gets its default. stderr says when the order differs
+and which columns are left out. Otherwise the fields are loaded in the order of the
+table, as `psql` does, and stderr says which names matched no column, or that none did. That is refused
+with exit `2`, before `COPY` starts, when the number of names is not the number of
+columns, or when a name belongs to another column than the one at its place, also if it
+differs only in case, quotes, spaces or punctuation. PostgreSQL refuses a header that
+names a generated column; without one, generated columns do not count. Values for an
+identity column are taken from the file, as `COPY` does. `--no-header` always loads in
+the order of the table. A byte order mark before the first name is ignored. The
+import wizard always loads by the names in the header, and PostgreSQL refuses one that
+is no column. A TSV import
 skips the first line on every supported version and reports that on stderr. A
 TSV export with a header needs PostgreSQL 15, where `COPY` gained `HEADER` for
 the text format; on 14 it is refused with exit `2` before `COPY` starts

@@ -2075,6 +2075,9 @@ async fn import_file_preview_distinguishes_read_errors_and_readable_zero_rows() 
             Err("valid UTF-8"),
         ),
         (Some(&b"id,note\n"[..]), Ok(&["id", "note"][..])),
+        (Some(&b"\xEF\xBB\xBFid,note\n"[..]), Ok(&["id", "note"][..])),
+        // COPY skips this line as the header, so it is the header here too.
+        (Some(&b"\n"[..]), Ok(&[""][..])),
         (Some(&b""[..]), Ok(&[][..])),
     ] {
         if let Some(contents) = contents {

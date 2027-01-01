@@ -395,6 +395,36 @@ fn routine_detail(prokind: &str, returns: Option<&str>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
+/// The columns that an import can name, in catalogue order. None when there is no
+/// such table, which is for `COPY` to say.
+pub(super) async fn import_columns(
+    client: &Client,
+    schema: &str,
+    table: &str,
+) -> Result<Vec<crate::transfer::header::TargetColumn>, Diagnostic> {
+    let rows = client
+        .query(
+            "SELECT a.attname::text, a.attgenerated <> '' \
+             FROM pg_catalog.pg_attribute a \
+             JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relname = $2 \
+               AND c.relkind IN ('r','p','f','v') \
+               AND a.attnum > 0 AND NOT a.attisdropped \
+             ORDER BY a.attnum",
+            &[&schema, &table],
+        )
+        .await
+        .map_err(|err| from_query_error(&err, 1))?;
+    Ok(rows
+        .iter()
+        .map(|row| crate::transfer::header::TargetColumn {
+            name: row.get(0),
+            generated: row.get(1),
+        })
+        .collect())
+}
+
 /// Lists the columns of a relation, in catalogue order.
 pub async fn columns(
     client: &Client,

@@ -4107,9 +4107,10 @@ fn spawn_load_import_preview(
         let result = std::fs::read_to_string(expand_home(&file_path))
             .map_err(|error| import_file_error(&error, "previewing the import file"))
             .map(|content| {
-                let delim = crate::transfer::detect_csv_delimiter(&content);
+                let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+                let delim = crate::transfer::detect_csv_delimiter(content);
                 let (headers, sample) =
-                    crate::transfer::parse_csv_header_and_sample(&content, delim, 10);
+                    crate::transfer::parse_csv_header_and_sample(content, delim, 10);
                 let mut mappings = Vec::new();
                 for (col_idx, header) in headers.iter().enumerate() {
                     let col_samples: Vec<&str> = sample

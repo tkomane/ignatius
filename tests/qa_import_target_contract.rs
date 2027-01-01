@@ -538,7 +538,10 @@ fn import_routes_live_qualified_quoted_and_colliding_names_to_the_exact_table() 
     );
     assert_ne!(code(&missing), 0, "expected missing table to fail");
     let err = stderr(&missing);
-    assert!(err.contains("COPY import failed"), "{err}");
+    assert!(
+        err.contains(r#"COPY import failed: relation "alt.does_not_exist" does not exist"#),
+        "{err}"
+    );
     assert!(!err.contains(secret_marker), "{err}");
     assert!(
         !stdout(&missing).contains(secret_marker),
@@ -567,4 +570,53 @@ fn import_routes_live_qualified_quoted_and_colliding_names_to_the_exact_table() 
         "{}",
         stdout(&missing_verbose)
     );
+}
+
+#[test]
+fn the_names_in_the_header_decide_where_each_field_goes() {
+    let Some(uri) = server() else { return };
+    let scratch = Scratch::new(&uri, "header");
+    scratch.sql("CREATE TABLE t (a text, b text DEFAULT 'kept')");
+    let load = |content: &str, more: &[&str]| {
+        let path = scratch.path("header.txt");
+        std::fs::write(&path, content).expect("write the file");
+        scratch.sql("TRUNCATE t");
+        let mut args = vec!["import", scratch.uri.as_str(), "-t", "t", "-f", &path];
+        args.extend(more);
+        let output = run(scratch.root(), &args);
+        (code(&output), scratch.sql("TABLE t"), stderr(&output))
+    };
+
+    for (content, more) in [
+        ("b,a\nB,A\n", &[][..]),
+        ("\u{feff}\"b\",\"a\"\r\nB,A\r\n", &[]),
+        ("b\ta\nB\tA\n", &["--format", "tsv"]),
+        ("a,b\nA,B\n", &[]),
+    ] {
+        let (code, rows, err) = load(content, more);
+        assert_eq!(
+            (code, rows.as_str()),
+            (0, "a,b\nA,B\n"),
+            "{content:?}: {err}"
+        );
+    }
+    let (code, rows, err) = load("a\nA\n", &[]);
+    assert_eq!((code, rows.as_str()), (0, "a,b\nA,kept\n"), "{err}");
+    assert!(err.contains("left to the default: \"b\""), "{err}");
+
+    let (code, rows, err) = load("a,other\n1,2\n", &[]);
+    assert_eq!((code, rows.as_str()), (0, "a,b\n1,2\n"), "{err}");
+    assert!(err.contains("has no column \"other\""), "{err}");
+
+    for content in ["B,A\nB,A\n", "b,other\n1,2\n", "a,b,c\n1,2,3\n"] {
+        let (code, rows, err) = load(content, &[]);
+        assert_eq!((code, rows.as_str()), (2, "a,b\n"), "{content:?}: {err}");
+        assert!(err.contains("nothing was imported"), "{err}");
+    }
+    let (code, rows, err) = load("b,a\n", &["--no-header"]);
+    assert_eq!((code, rows.as_str()), (0, "a,b\nb,a\n"), "{err}");
+
+    let (code, _, err) = load("a\nA\n", &["--schema", "nowhere"]);
+    assert_eq!(code, 7, "{err}");
+    assert!(err.contains("schema \"nowhere\" does not exist"), "{err}");
 }

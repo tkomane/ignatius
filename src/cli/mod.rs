@@ -3184,8 +3184,11 @@ pub struct ImportArgs {
     /// semicolons or pipes instead.
     #[arg(long, value_name = "CHAR")]
     pub delimiter: Option<String>,
-    /// The input file does not contain a header row. Without this, the first
-    /// line of a CSV or TSV file is skipped.
+    /// The input file does not contain a header row, so its fields are loaded in
+    /// the order of the table. Without this, the first line of a CSV or TSV file
+    /// is the header. When every name in it is exactly a column of the table, each
+    /// field goes to the column it names, in any order, and the other columns get
+    /// their default. Other names are not used, which stderr then says.
     #[arg(long)]
     pub no_header: bool,
     /// Text representing NULL values. By default an empty field in CSV and \N in
@@ -3465,7 +3468,7 @@ fn run_import(
     // The start is read first and put back, so that a pipe works too.
     let mut start = Vec::new();
     std::io::Read::by_ref(&mut file)
-        .take(64 * 1024)
+        .take(crate::transfer::header::HEADER_BYTES)
         .read_to_end(&mut start)
         .map_err(unreadable)?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
@@ -3495,7 +3498,13 @@ fn run_import(
         (None, _) => b',',
     };
 
-    let options = crate::transfer::ImportOptions {
+    let names = if args.no_header {
+        Vec::new()
+    } else {
+        crate::transfer::header::header_names(&start, format, delimiter)
+    };
+
+    let mut options = crate::transfer::ImportOptions {
         schema,
         table,
         file_path: args.file.display().to_string(),
@@ -3520,6 +3529,24 @@ fn run_import(
         )
         .await
         .value?;
+        if !names.is_empty() {
+            let columns = session.import_columns(&options.schema, &options.table);
+            let columns = until_answered(&session, err, columns).await?;
+            // Without a table, COPY says what is missing.
+            if !columns.is_empty() {
+                let table = crate::query::sanitize_for_display(&format!(
+                    "{}.{}",
+                    options.schema, options.table
+                ));
+                let order = crate::transfer::header::field_order(&names, &columns, &table)?;
+                if let Some(notice) = order.notice(&table) {
+                    writeln!(err, "{notice}").map_err(io_diagnostic)?;
+                }
+                if matches!(order, crate::transfer::header::FieldOrder::Names { .. }) {
+                    options.columns = names;
+                }
+            }
+        }
         let source = std::io::Cursor::new(start).chain(file);
         let import = session.execute_import_from(&options, source);
         let res = until_answered(&session, err, import).await;
