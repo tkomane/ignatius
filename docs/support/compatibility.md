@@ -2762,6 +2762,12 @@ read/write safety contract:
   can look dropped or added. For a larger database, make a baseline for each schema
   with `snapshot capture --schema` and check against that. The workbench overlay has
   no schema filter.
+- **Foreign keys to a partitioned table.** PostgreSQL keeps a copy of such a key for each
+  partition. A snapshot holds the key that was declared, and not the copies. A file from
+  `0.1.0-rc.5` or earlier holds them too, without a mark. `snapshot check` leaves out of such
+  a file each key that looks like a copy and that the database does not list. A `Note` in the
+  report (`note` in `plain` and `json`) names them. Capture the file again to compare
+  everything.
 
 ## Structured values, plan history and fleet health
 
