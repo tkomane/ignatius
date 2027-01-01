@@ -8736,6 +8736,27 @@ fn live_reports_refuse_the_schemas_that_they_leave_out() {
     }
 }
 
+/// `psql` refuses it, and a limit that nobody chose is no better for a script.
+#[test]
+fn an_empty_connect_timeout_in_the_environment_is_refused() {
+    let output = binary()
+        .env("PGCONNECT_TIMEOUT", "")
+        .args([
+            "query",
+            "postgres://someone@127.0.0.1:1/nothing",
+            "-c",
+            "SELECT 1",
+        ])
+        .output()
+        .expect("run a query");
+    assert_eq!(code(&output), 3, "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("invalid connect_timeout \"\""),
+        "{}",
+        stderr(&output)
+    );
+}
+
 /// Every other error is still an error, and never a panic.
 #[cfg(target_os = "linux")]
 #[test]

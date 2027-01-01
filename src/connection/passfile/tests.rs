@@ -77,6 +77,28 @@ fn colons_and_backslashes_in_a_password_are_escaped() {
     );
 }
 
+/// Each was given to `psql` of PostgreSQL 18 with a role that has that password.
+#[test]
+fn a_password_ends_where_libpq_ends_it() {
+    for (written, password) in [
+        (r"pa\:ss", "pa:ss"),
+        ("pa:ss", "pa"),
+        ("pa:", "pa"),
+        (r"pa\", r"pa\"),
+        (r"pa\\", r"pa\"),
+    ] {
+        let (_dir, path) = write_passfile(&format!("*:*:*:*:{written}\n"));
+        assert_eq!(
+            lookup(&path, "db", 5432, "orders", "app")
+                .password()
+                .expect("matched")
+                .expose_secret(),
+            password,
+            "{written}"
+        );
+    }
+}
+
 #[test]
 fn a_socket_path_is_matched_as_localhost_the_way_libpq_does_it() {
     let (_dir, path) = write_passfile("localhost:5432:orders:app:socket-password\n");

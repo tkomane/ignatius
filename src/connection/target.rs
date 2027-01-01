@@ -286,8 +286,9 @@ impl EnvSnapshot {
         let mut values = BTreeMap::new();
         let refusable = REFUSED_PARAMETERS.iter().map(|known| &known.variable);
         for key in KEYS.iter().chain(refusable.filter(|name| !name.is_empty())) {
+            // An empty one counts as not set, except for libpq with this one.
             if let Ok(value) = std::env::var(key)
-                && !value.is_empty()
+                && (!value.is_empty() || *key == "PGCONNECT_TIMEOUT")
             {
                 values.insert((*key).to_owned(), value);
             }

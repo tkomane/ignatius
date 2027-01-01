@@ -40,16 +40,16 @@ fn manual_theme_refusals_are_exact_before_terminal_connection_or_migration_write
         ),
         (
             "[ui]\ntheme = \"Dark\"\n",
-            "ui.theme = \"Dark\" is not a theme. Use \"dark\", \"light\", \"high-contrast\" or \"custom\".",
+            "ui.theme = \"Dark\" is not a theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\".",
         ),
         (
             "[ui]\ntheme = 7\n",
-            "ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\" or \"custom\".",
+            "ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\".",
         ),
         ("theme = 7\n", "theme must be a table."),
         (
             "[theme]\nextends = \"custom\"\n",
-            "[theme] extends = \"custom\" is not a built-in theme. Use \"dark\", \"light\" or \"high-contrast\".",
+            "[theme] extends = \"custom\" is not a built-in theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
         ),
         (
             "[theme]\nunknown = \"#FFFFFF\"\n",
@@ -199,6 +199,6 @@ fn manual_theme_reflection_is_redacted_escaped_and_bounded_in_the_actual_cli() {
     assert!(!stderr.contains(&marker));
     assert!(!stderr.contains('\u{1b}'));
     assert!(stderr.contains("[truncated]"));
-    assert!(stderr.len() < 250);
+    assert!(stderr.len() < 320, "{}", stderr.len());
     assert!(stderr.starts_with("configuration error: ui.theme = \""));
 }

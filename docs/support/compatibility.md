@@ -370,7 +370,7 @@ that ends TLS the group describes the leg to the proxy.
 
 `connect_timeout` is a whole number of seconds, as in libpq. `0` or a negative number
 waits without a limit, and anything else, such as `10s`, is refused. The same goes for
-`PGCONNECT_TIMEOUT`.
+`PGCONNECT_TIMEOUT`, also when it is set but empty.
 
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
@@ -599,7 +599,8 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows. A space at the end of a `.pgpass` line belongs to the password, as in libpq.
+Windows. A space at the end of a `.pgpass` line belongs to the password, and a colon in
+the password needs a backslash before it, as in libpq: the password ends at a bare one.
 Where a service file has a service or a parameter twice, the first one counts,
 as in libpq.
 

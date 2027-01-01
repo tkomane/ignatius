@@ -194,8 +194,11 @@ fn matches(field: &str, value: &str) -> bool {
 /// Splits a line into its five fields on unescaped colons.
 ///
 /// A backslash escapes the next character, which is how a password containing a
-/// colon or a backslash is written. Returns `None` for a line that does not have
-/// five fields, which is how a malformed line is skipped rather than guessed at.
+/// colon or a backslash is written. As in libpq, the password ends at a colon
+/// that is not escaped, and a backslash at the end stands for itself.
+///
+/// Returns `None` for a line that does not have five fields, which is how a
+/// malformed line is skipped rather than guessed at.
 fn split_fields(line: &str) -> Option<[String; 5]> {
     let mut fields: Vec<String> = Vec::with_capacity(5);
     let mut current = String::new();
@@ -205,13 +208,10 @@ fn split_fields(line: &str) -> Option<[String; 5]> {
         match ch {
             '\\' => {
                 // Whatever follows is literal, including a colon or a backslash.
-                if let Some(escaped) = chars.next() {
-                    current.push(escaped);
-                }
+                current.push(chars.next().unwrap_or('\\'));
             }
-            ':' if fields.len() < 4 => {
-                fields.push(std::mem::take(&mut current));
-            }
+            ':' if fields.len() == 4 => break,
+            ':' => fields.push(std::mem::take(&mut current)),
             other => current.push(other),
         }
     }

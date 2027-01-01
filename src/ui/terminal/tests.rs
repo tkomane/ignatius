@@ -11,6 +11,32 @@ fn sequences(options: TerminalOptions) -> (String, String) {
     )
 }
 
+/// POSIX: `LC_ALL`, then `LC_CTYPE`, then `LANG`, and an empty one is not set.
+#[test]
+fn the_first_locale_variable_that_counts_decides_about_unicode() {
+    for (all, ctype, lang, unicode) in [
+        (None, None, None, false),
+        (None, None, Some("en_ZA.UTF-8"), true),
+        (None, Some("C.utf8"), Some("C"), true),
+        (Some("C"), None, Some("en_ZA.UTF-8"), false),
+        (None, Some("POSIX"), Some("en_ZA.UTF-8"), false),
+        (Some("C.UTF-8"), Some("C"), Some("C"), true),
+        (Some(""), Some(""), Some("en_ZA.UTF-8"), true),
+        (Some(""), Some("C"), Some("en_ZA.UTF-8"), false),
+    ] {
+        let read = |name: &str| {
+            match name {
+                "LC_ALL" => all,
+                "LC_CTYPE" => ctype,
+                "LANG" => lang,
+                other => panic!("{other} is no locale variable for characters"),
+            }
+            .map(str::to_owned)
+        };
+        assert_eq!(locale_is_utf8(read), unicode, "{all:?} {ctype:?} {lang:?}");
+    }
+}
+
 #[test]
 fn defaults_take_the_alternate_screen_and_leave_the_mouse_alone() {
     let options = TerminalOptions::default();

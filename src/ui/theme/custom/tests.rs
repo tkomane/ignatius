@@ -9,6 +9,21 @@ fn lower(text: &str) -> Result<(ThemeSelection, Option<ThemeDefinition>), ThemeR
     )
 }
 
+/// A message that leaves one out makes it look refused.
+#[test]
+fn the_refusals_name_every_theme_that_is_accepted() {
+    let other = toml::Value::String("other".into());
+    let message = lower_theme_inputs(Some(&other), None).unwrap_err();
+    for name in ThemeChoice::ACCEPTED.iter().chain(&["auto", "custom"]) {
+        assert!(message.line().contains(&format!("\"{name}\"")), "{name}");
+    }
+    let table = toml::Value::Table(toml::Table::from_iter([("extends".to_owned(), other)]));
+    let message = lower_theme_inputs(None, Some(&table)).unwrap_err();
+    for name in ThemeChoice::ACCEPTED {
+        assert!(message.line().contains(&format!("\"{name}\"")), "{name}");
+    }
+}
+
 #[test]
 fn canonical_tokens_and_hex_are_exact_and_exhaustive() {
     assert_eq!(Token::ALL.len(), 24);
@@ -66,7 +81,7 @@ fn exact_refusal_examples_and_wrong_types_are_safe_lines() {
         ),
         (
             "[theme]\nextends=\"solarized\"",
-            "configuration error: [theme] extends = \"solarized\" is not a built-in theme. Use \"dark\", \"light\" or \"high-contrast\".",
+            "configuration error: [theme] extends = \"solarized\" is not a built-in theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
         ),
         (
             "[ui]\ntheme=\"custom\"",
@@ -74,12 +89,12 @@ fn exact_refusal_examples_and_wrong_types_are_safe_lines() {
         ),
         (
             "[ui]\ntheme=1",
-            "configuration error: ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\" or \"custom\".",
+            "configuration error: ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\".",
         ),
         ("theme=1", "configuration error: theme must be a table."),
         (
             "[theme]\nextends=1",
-            "configuration error: [theme] extends must be a string. Use \"dark\", \"light\" or \"high-contrast\".",
+            "configuration error: [theme] extends must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
         ),
         (
             "[theme]\ndanger=1",
@@ -427,7 +442,7 @@ fn lower_grammar_does_not_trim_alias_or_echo_nonstrings_and_covers_all_wrong_sha
     ] {
         assert_eq!(
             lower_theme_inputs(Some(&value), None).unwrap_err().line(),
-            "configuration error: ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\" or \"custom\"."
+            "configuration error: ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\"."
         );
     }
     for bad in ["DARK", " dark", "dark ", "high_contrast", ""] {
@@ -491,7 +506,7 @@ fn selection_refusals_have_the_exact_manual_unknown_line_and_auto_is_accepted() 
         lower_theme_inputs(Some(&toml::Value::String("other".into())), None)
             .unwrap_err()
             .line(),
-        "configuration error: ui.theme = \"other\" is not a theme. Use \"dark\", \"light\", \"high-contrast\" or \"custom\"."
+        "configuration error: ui.theme = \"other\" is not a theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\"."
     );
     assert_eq!(
         lower_theme_inputs(Some(&toml::Value::String("auto".into())), None).unwrap(),

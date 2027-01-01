@@ -69,8 +69,9 @@ admitted uncertainty:
 
 - **Is it a terminal**: asked of stdout directly.
 - **Size**: read from the terminal, and absent when there is none.
-- **Unicode**: inferred from `LC_ALL`, `LC_CTYPE` or `LANG` containing UTF-8, and
-  assumed on Windows where UTF-8 is the modern default.
+- **Unicode**: inferred from the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is not
+  empty, as POSIX orders them: does it say UTF-8? On Windows it is
+  assumed, where UTF-8 is the modern default.
 - **Colour**: `NO_COLOR` and `TERM=dumb` always win over configuration.
 
 Every one of these can be overridden: `--ascii`, `--plain`, `--color`, and the

@@ -68,7 +68,7 @@ one line each, on standard error:
 - Malformed colour:
   `configuration error: [theme] danger = "red" is not a colour. Use "#RRGGBB" hex, for example "#F38BA8".`
 - Unknown base:
-  `configuration error: [theme] extends = "solarized" is not a built-in theme. Use "dark", "light" or "high-contrast".`
+  `configuration error: [theme] extends = "solarized" is not a built-in theme. Use "dark", "light", "high-contrast", "field-industrial", "material", "atelier" or "paper".`
 - Contrast failure:
   `configuration error: [theme] muted on surface-pane is 2.1:1; this pair must reach 4.5:1.`
 
@@ -138,10 +138,10 @@ display one decimal. A rejected ratio below 4.5 must not print 4.5 as its measur
 Additional exact lines (quoted placeholders are already safe):
 
 - `configuration error: ui.theme = "custom" requires a [theme] table.`
-- `configuration error: ui.theme = "{selection}" is not a theme. Use "dark", "light", "high-contrast" or "custom".`
-- `configuration error: ui.theme must be a string. Use "dark", "light", "high-contrast" or "custom".`
+- `configuration error: ui.theme = "{selection}" is not a theme. Use "dark", "light", "high-contrast", "field-industrial", "material", "atelier", "paper", "auto" or "custom".`
+- `configuration error: ui.theme must be a string. Use "dark", "light", "high-contrast", "field-industrial", "material", "atelier", "paper", "auto" or "custom".`
 - `configuration error: theme must be a table.`
-- `configuration error: [theme] extends must be a string. Use "dark", "light" or "high-contrast".`
+- `configuration error: [theme] extends must be a string. Use "dark", "light", "high-contrast", "field-industrial", "material", "atelier" or "paper".`
 - `configuration error: [theme] {token} must be a colour string. Use "#RRGGBB" hex, for example "#F38BA8".`
 - `configuration error: [theme] border must differ from surface.`
 
