@@ -308,11 +308,11 @@ fn live_the_flags_hold_when_the_same_profile_is_picked_again() {
     for (name, mark) in [("second", "[STAGING]"), ("first", "[PROD]")] {
         bench.send(b"\x0bn");
         bench.wait_for("the picker", |screen| {
-            screen.contains("Use default connection settings")
+            screen.contains("Profile: Connect again as started")
         });
         bench.send(name.as_bytes());
-        let screen = bench.wait_for("one profile", |screen| {
-            !screen.contains("Use default connection settings")
+        let screen = bench.wait_for("that profile", |screen| {
+            screen.contains(&format!("Profile: {name}"))
         });
         if name == "first" {
             assert!(screen.contains("production | read-only"), "{screen}");
