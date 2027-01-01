@@ -246,6 +246,7 @@ fn index(name: &str, keys: &[&str]) -> IndexFacts {
         predicate: None,
         storage_options: Vec::new(),
         enforces: false,
+        foreign_keys: Vec::new(),
         usable: true,
         size_bytes: 8192,
         scans: 1,
@@ -321,6 +322,43 @@ fn an_index_that_covers_another_is_not_called_unused() {
             ("narrow".to_owned(), Some("wide".to_owned())),
             ("alone".to_owned(), None)
         ]
+    );
+}
+
+#[test]
+fn an_index_without_scans_stays_when_a_foreign_key_has_no_other() {
+    let unused = |name: &str, keys: &[&str], foreign_keys: &[u32]| {
+        let mut index = index(name, keys);
+        index.scans = 0;
+        index.foreign_keys = foreign_keys.to_vec();
+        index
+    };
+    // The only one for the key 7.
+    assert_eq!(covers(&[unused("fk", &["a"], &[7])]), []);
+    // Each of two could go, but not both.
+    let other = unused("other", &["a", "c"], &[7]);
+    assert_eq!(
+        covers(&[unused("fk", &["a", "b"], &[7]), other.clone()]),
+        []
+    );
+    // One that stays supports it too, so this one is only unused.
+    let mut scanned = other.clone();
+    scanned.scans = 1;
+    assert_eq!(
+        covers(&[unused("fk", &["a", "b"], &[7]), scanned.clone()]),
+        [("fk".to_owned(), None)]
+    );
+    // But not for the key 8, and an index that is being built supports nothing.
+    assert_eq!(
+        covers(&[unused("fk", &["a", "b"], &[7, 8]), scanned.clone()]),
+        []
+    );
+    scanned.usable = false;
+    assert_eq!(covers(&[unused("fk", &["a", "b"], &[7]), scanned]), []);
+    // A duplicate goes whether or not a foreign key needs one of the two.
+    assert_eq!(
+        covers(&[unused("one", &["a"], &[7]), unused("two", &["a"], &[7])]),
+        [("two".to_owned(), Some("one".to_owned()))]
     );
 }
 

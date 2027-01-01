@@ -346,8 +346,8 @@ fn the_policy_script_runs_for_every_kind_of_policy_and_brings_back_what_it_shows
 }
 
 /// The script gives back exactly what was there: the grant option for the privileges
-/// that had it and for no other, to everyone where everyone had it, and it leaves the
-/// grants on single columns alone.
+/// that had it and for no other, to everyone where everyone had it, and on single columns
+/// where it was on those.
 #[test]
 fn the_grant_scripts_give_back_the_same_grants_and_no_more() {
     let Some(server) = Server::or_skip() else {
@@ -387,10 +387,9 @@ fn the_grant_scripts_give_back_the_same_grants_and_no_more() {
         .collect();
     server.sets(&scripts);
     let unchanged = grants();
-    // A column grant would go with those of the table, so it is made again.
+    // The column grant goes with those of the table.
     server.sets(&format!(
-        "REVOKE ALL ON {schema}.\"T x\" FROM PUBLIC, {some}, {all}; \
-         GRANT SELECT (b) ON {schema}.\"T x\" TO {all} WITH GRANT OPTION"
+        "REVOKE ALL ON {schema}.\"T x\" FROM PUBLIC, {some}, {all}"
     ));
     let revoked = grants();
     server.sets(&scripts);

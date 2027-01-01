@@ -167,7 +167,8 @@ then, and `null` in JSON, never zero.
   Only a B-tree can cover a shorter one. An index that is unique, backs a
   constraint, is the replica identity or belongs to a partitioned index is never
   in the list, used or not. `UNUSED` counts scans on this server since its
-  statistics began. A standby counts its own.
+  statistics began. A standby counts its own. An index that a foreign key needs is
+  not listed as `UNUSED`, unless another one that stays supports the key.
 - **`index-advisor`, bloat.** The estimate compares the size of a B-tree with that
   of a fresh one, from the row count, the fillfactor and the column widths that
   `ANALYZE` measured. Without those widths there is no estimate, and the report
@@ -175,6 +176,14 @@ then, and `null` in JSON, never zero.
 - **`index-advisor`, foreign keys.** An index supports a foreign key when it
   begins with its columns in any order. A partial index does only when it leaves
   out nothing but `NULL`. Partitions are listed one by one.
+- **`audit`.** It lists the grants on tables, partitioned and foreign tables, views and
+  materialized views, with `MAINTAIN` from PostgreSQL 17 on. A grant on single columns
+  stands beside them as `SELECT (email, phone)`, in the text, in JSON and in the script
+  that the screen drafts. Grants on schemas, sequences, functions and the rest are not
+  in it.
+- **`audit`, `diagram`, `growth` and `partition`** leave out the schemas that belong to
+  PostgreSQL. `--schema` with `information_schema` or a name that begins with `pg_` is
+  refused with exit code `2`.
 - **`profile-queries`.** PostgreSQL picks the first `--limit` statements, at most
   200, by the chosen order and after `--min-calls`. The totals are those of the
   statements shown.

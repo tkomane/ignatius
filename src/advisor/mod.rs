@@ -54,6 +54,8 @@ pub struct IndexFacts {
     /// primary, backs a constraint, is the replica identity, or belongs to the
     /// index of a partitioned table.
     pub enforces: bool,
+    /// The foreign keys (`pg_constraint.oid`) of this table whose rows it finds.
+    pub foreign_keys: Vec<u32>,
     /// Whether queries can use it. False while it is being built and after a
     /// concurrent build that failed.
     pub usable: bool,
@@ -101,7 +103,8 @@ impl IndexFacts {
 /// Finds the indexes that could be dropped without losing a rule or a plan.
 ///
 /// An index that enforces something is never in the result, whatever else covers
-/// it. Of two equal indexes only one is.
+/// it. Of two equal indexes only one is. An index without scans is not in it when
+/// a foreign key would be left without one.
 #[must_use]
 pub fn redundant_indexes(indexes: &[IndexFacts], min_size_bytes: u64) -> Vec<RedundantIndex> {
     let mut found = Vec::new();
@@ -142,6 +145,34 @@ pub fn redundant_indexes(indexes: &[IndexFacts], min_size_bytes: u64) -> Vec<Red
             scans: current.scans,
         });
     }
+    // Without an index on its columns, a foreign key has each change of the parent
+    // read the whole table. That it was not scanned yet only means that no parent
+    // row was deleted or got another key.
+    let stays = |index: &IndexFacts| {
+        index.usable
+            && !found
+                .iter()
+                .any(|gone| (&gone.schema, &gone.index_name) == (&index.schema, &index.index_name))
+    };
+    let supported: Vec<u32> = indexes
+        .iter()
+        .filter(|index| stays(index))
+        .flat_map(|index| index.foreign_keys.iter().copied())
+        .collect();
+    let needed: Vec<(&String, &String)> = indexes
+        .iter()
+        .filter(|index| {
+            index
+                .foreign_keys
+                .iter()
+                .any(|key| !supported.contains(key))
+        })
+        .map(|index| (&index.schema, &index.index_name))
+        .collect();
+    found.retain(|index| {
+        index.reason != RedundantReason::Unused
+            || !needed.contains(&(&index.schema, &index.index_name))
+    });
     // An index named as the cover of another is needed once that one is gone.
     let covers: Vec<_> = found
         .iter()
@@ -226,8 +257,8 @@ pub fn expected_btree_pages(
 }
 
 /// What the scan counter does and does not show.
-pub const UNUSED_NOTE: &str =
-    "UNUSED: no scan on this server since its statistics began. A standby counts its own scans.";
+pub const UNUSED_NOTE: &str = "UNUSED: no scan on this server since its statistics began. A standby counts its own scans. \
+     An index that a foreign key needs is not listed.";
 
 /// Reason an index was flagged as redundant or sub-optimal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

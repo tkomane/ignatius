@@ -905,6 +905,16 @@ fn the_audit_shows_every_role_the_same_grants() {
          GRANT INSERT ON {schema}.t TO {member};
          GRANT DELETE, INSERT ON {schema}.t TO \"{odd}\" WITH GRANT OPTION;
          GRANT UPDATE (b) ON {schema}.t TO {owner};
+         GRANT SELECT (a), UPDATE (b, a) ON {schema}.t TO {member};
+         GRANT SELECT (b) ON {schema}.t TO {member} WITH GRANT OPTION;
+         CREATE MATERIALIZED VIEW {schema}.m AS SELECT 1 AS a, 2 AS \"B c\";
+         GRANT SELECT ON {schema}.m TO {member};
+         GRANT SELECT (\"B c\", a) ON {schema}.m TO PUBLIC;
+         DO $$ BEGIN
+             IF current_setting('server_version_num')::int >= 170000 THEN
+                 GRANT MAINTAIN ON {schema}.m TO {member};
+             END IF;
+         END $$;
          CREATE VIEW {schema}.v AS SELECT 1 AS a;
          GRANT SELECT ON {schema}.v TO \"{odd}\";
          CREATE TABLE {schema}.p (a int) PARTITION BY RANGE (a);
@@ -920,6 +930,8 @@ fn the_audit_shows_every_role_the_same_grants() {
         client.runtime.block_on(read).expect("an audit").grants
     };
     let (all, seen) = (audit(&uri), audit(&outsider.uri));
+    let maintains =
+        admin.text("SELECT (current_setting('server_version_num')::int >= 170000)::text") == "true";
     // The standard view answers a superuser in full.
     let standard = admin.text(&format!(
         "SELECT string_agg(line, E'\\n' ORDER BY line COLLATE \"C\") FROM (
@@ -948,7 +960,27 @@ fn the_audit_shows_every_role_the_same_grants() {
         })
         .collect();
     lines.sort();
-    assert_eq!(lines.join("\n"), standard);
+    // The standard view leaves these out, and only these.
+    let (table_wide, rest): (Vec<String>, Vec<String>) = lines.iter().cloned().partition(|line| {
+        !line.starts_with("m|") && !line.contains(" (") && !line.contains("|MAINTAIN|")
+    });
+    assert_eq!(table_wide.join("\n"), standard);
+    let has = |line: &str| rest.iter().any(|known| known == line);
+    for line in [
+        format!("m|{member}|SELECT|NO"),
+        "m|PUBLIC|SELECT (a, \"B c\")|NO".to_owned(),
+        format!("t|{member}|SELECT (a)|NO"),
+        format!("t|{member}|SELECT (b)|YES"),
+        format!("t|{member}|UPDATE (a, b)|NO"),
+        format!("t|{owner}|UPDATE (b)|YES"),
+    ] {
+        assert!(has(&line), "{line} is missing: {rest:?}");
+    }
+    assert_eq!(
+        rest.iter().any(|line| line.contains("|MAINTAIN|")),
+        maintains
+    );
+    assert_eq!(has(&format!("m|{member}|MAINTAIN|NO")), maintains);
     assert!(
         lines.contains(&"t|PUBLIC|SELECT|NO".to_owned()),
         "{lines:?}"

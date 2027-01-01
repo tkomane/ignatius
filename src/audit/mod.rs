@@ -179,6 +179,7 @@ pub struct TableGrantEntry {
     /// Role receiving the grant (`grantee`).
     pub grantee: String,
     /// Sorted list of granted privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, etc.).
+    /// One that holds for some columns only names them: `SELECT (email, phone)`.
     pub privileges: Vec<String>,
     /// Those of `privileges` that were granted `WITH GRANT OPTION`, sorted.
     pub grantable: Vec<String>,
@@ -380,7 +381,6 @@ impl SecurityAuditSnapshot {
         } else {
             quote_identifier(&grant.grantee)
         };
-        let privs = grant.privileges.join(", ");
         let plain: Vec<&str> = grant
             .privileges
             .iter()
@@ -406,9 +406,10 @@ impl SecurityAuditSnapshot {
             "-- Reviewed Privilege Grant Script for {}.{}\n\
              {grants}\
              -- To revoke instead:\n\
-             -- REVOKE {privs} ON TABLE {} FROM {};\n",
+             -- REVOKE {} ON TABLE {} FROM {};\n",
             sanitize_for_display(&grant.schema),
             sanitize_for_display(&grant.table),
+            sanitize_for_display(&grant.privileges.join(", ")),
             sanitize_for_display(&fq),
             sanitize_for_display(&grantee)
         )

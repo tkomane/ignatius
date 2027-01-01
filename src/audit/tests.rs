@@ -151,7 +151,7 @@ fn the_report_and_the_comments_of_reviewed_scripts_escape_every_server_text() {
         schema: name("s"),
         table: name("t"),
         grantee: name("grantee"),
-        privileges: vec!["SELECT".to_owned()],
+        privileges: vec![format!("SELECT ({})", name("column"))],
         grantable: Vec::new(),
     };
     assert_report_is_safe(|name| {
@@ -268,6 +268,31 @@ fn only_the_privileges_that_have_the_grant_option_are_granted_with_it() {
     assert_eq!(
         json["grants"][0]["grantable_privileges"],
         serde_json::json!(["SELECT"])
+    );
+}
+
+#[test]
+fn a_grant_on_columns_is_written_as_grant_takes_it() {
+    let mut snapshot = sample_snapshot();
+    let grant = &mut snapshot.grants[0];
+    grant.privileges = vec![
+        "INSERT".into(),
+        "SELECT (\"E mail\", phone)".into(),
+        "UPDATE (phone)".into(),
+    ];
+    grant.grantable = vec!["UPDATE (phone)".into()];
+    let sql = SecurityAuditSnapshot::reviewed_grant_sql(&snapshot.grants[0]);
+    assert!(
+        sql.contains(
+            "GRANT INSERT, SELECT (\"E mail\", phone) ON TABLE \"public\".\"orders\" TO \"analyst_readonly\";\n\
+             GRANT UPDATE (phone) ON TABLE \"public\".\"orders\" TO \"analyst_readonly\" WITH GRANT OPTION;\n"
+        ),
+        "{sql}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&snapshot.render_json()).expect("JSON");
+    assert_eq!(
+        json["grants"][0]["privileges"][1],
+        "SELECT (\"E mail\", phone)"
     );
 }
 

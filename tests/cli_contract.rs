@@ -8700,6 +8700,42 @@ fn live_read_only_refuses_the_commands_that_postgresql_runs_all_the_same() {
     );
 }
 
+/// An empty report would say that PostgreSQL's own schemas were looked at.
+#[test]
+fn live_reports_refuse_the_schemas_that_they_leave_out() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    for report in [
+        &["audit"][..],
+        &["diagram"],
+        &["growth"],
+        &["partition", "status"],
+    ] {
+        for schema in ["information_schema", "pg_catalog", "pg_toast"] {
+            let refused = binary()
+                .args(report)
+                .args([&uri, "--schema", schema])
+                .output()
+                .expect("run a report");
+            assert_eq!(
+                code(&refused),
+                2,
+                "{report:?} {schema}: {}",
+                stdout(&refused)
+            );
+            assert_eq!(stdout(&refused), "", "{report:?} {schema}");
+            assert!(
+                stderr(&refused).contains("this report does not cover it"),
+                "{report:?} {schema}: {}",
+                stderr(&refused)
+            );
+        }
+    }
+}
+
 /// Every other error is still an error, and never a panic.
 #[cfg(target_os = "linux")]
 #[test]

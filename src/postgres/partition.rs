@@ -70,7 +70,8 @@ pub async fn partition_snapshot(
     table: Option<&str>,
 ) -> Result<PartitionSnapshot, Diagnostic> {
     if let Some(name) = schema {
-        super::metadata::require_schema(client, name, "reading the partitions of a schema").await?;
+        super::metadata::require_user_schema(client, name, "reading the partitions of a schema")
+            .await?;
     }
     let parent_limit = (MAX_PARENTS + 1) as i64;
     let parent_rows = client

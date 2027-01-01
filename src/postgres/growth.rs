@@ -95,7 +95,8 @@ pub async fn growth_snapshot(
 ) -> Result<GrowthSnapshot, Diagnostic> {
     let schema = options.schema.as_deref();
     if let Some(name) = schema {
-        super::metadata::require_schema(client, name, "reading the growth of a schema").await?;
+        super::metadata::require_user_schema(client, name, "reading the growth of a schema")
+            .await?;
     }
     let fetch_limit = (MAX_RELATIONS + 1) as i64;
     let rows = client

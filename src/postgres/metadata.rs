@@ -1341,7 +1341,7 @@ pub async fn schema_graph(
     schema: Option<&str>,
 ) -> Result<crate::diagram::SchemaGraph, Diagnostic> {
     if let Some(name) = schema {
-        require_schema(client, name, "reading a schema for its diagram").await?;
+        require_user_schema(client, name, "reading a schema for its diagram").await?;
     }
     use crate::diagram::{Cardinality, DiagramColumn, DiagramTable, ForeignKeyEdge, SchemaGraph};
 
@@ -1595,15 +1595,15 @@ pub async fn server_activity(
 }
 
 /// Reads the live roles (`pg_roles`, `pg_auth_members`), table Row-Level Security
-/// posture and policies (`pg_class`, `pg_policy`), and table privilege grants
-/// (`pg_class.relacl`) for the Roles, Privileges, & RLS Auditor
+/// posture and policies (`pg_class`, `pg_policy`), and table and column privilege
+/// grants (`pg_class.relacl`, `pg_attribute.attacl`) for the Roles, Privileges, & RLS Auditor
 /// (`031-roles-privileges-and-rls-auditor`).
 pub async fn security_audit(
     client: &Client,
     schema: Option<&str>,
 ) -> Result<crate::audit::SecurityAuditSnapshot, Diagnostic> {
     if let Some(name) = schema {
-        require_schema(client, name, "auditing a schema").await?;
+        require_user_schema(client, name, "auditing a schema").await?;
     }
     use crate::audit::{
         RlsPolicyEntry, RoleAuditEntry, SecurityAuditSnapshot, TableGrantEntry, TableRlsAudit,
@@ -1751,6 +1751,28 @@ pub(super) async fn require_schema(
     )
     .likely_cause("the name is misspelled, or it is in another database")
     .next_action("check the name; upper and lower case matter"))
+}
+
+/// [`require_schema`] for a report that leaves PostgreSQL's own schemas out. Their
+/// names are reserved, so an empty report on one would only look like a clean one.
+pub(super) async fn require_user_schema(
+    client: &Client,
+    schema: &str,
+    attempted: &str,
+) -> Result<(), Diagnostic> {
+    require_schema(client, schema, attempted).await?;
+    if schema != "information_schema" && !schema.starts_with("pg_") {
+        return Ok(());
+    }
+    Err(Diagnostic::new(
+        DiagnosticKind::Usage,
+        format!(
+            "schema {} belongs to PostgreSQL, and this report does not cover it",
+            quote_identifier(schema)
+        ),
+        attempted,
+    )
+    .next_action("name one of your own schemas, or leave the schema out to cover all of them"))
 }
 
 /// Limits name lookup to `path` until the transaction ends, so that the server
@@ -2469,9 +2491,30 @@ pub async fn reset_performance_stats(client: &Client) -> Result<(), Diagnostic> 
     Ok(())
 }
 
+/// Whether the index `idx`, of the access method `am`, finds the rows of its table
+/// that the foreign key `c` is about.
+///
+/// It compares column numbers, so quoting plays no part, and the order of the
+/// columns among themselves does not matter for equality. A partial index counts
+/// only when it leaves out nothing but NULL, which no foreign key check looks for.
+macro_rules! index_supports_foreign_key {
+    () => {
+        r#"(am.amname <> 'brin'
+        AND idx.indnkeyatts >= pg_catalog.cardinality(c.conkey)
+        AND c.conkey <@ (idx.indkey::int2[])[0:pg_catalog.cardinality(c.conkey) - 1]
+        AND (idx.indpred IS NULL
+             OR pg_catalog.pg_get_expr(idx.indpred, idx.indrelid) IN (
+                 SELECT pg_catalog.format('(%I IS NOT NULL)', a.attname)
+                 FROM pg_catalog.pg_attribute a
+                 WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+             )))"#
+    };
+}
+
 /// Every index of the user's tables, with what decides whether another index can
 /// replace it. Arrays keep the order of the key columns.
-const ADVISOR_INDEXES_SQL: &str = r#"
+const ADVISOR_INDEXES_SQL: &str = concat!(
+    r#"
 SELECT
     n.nspname::text AS schema_name,
     t.relname::text AS table_name,
@@ -2487,6 +2530,14 @@ SELECT
         OR EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conindid = i.oid)
     ) AS enforces,
     (idx.indisvalid AND idx.indisready AND idx.indislive) AS usable,
+    ARRAY(
+        SELECT c.oid
+        FROM pg_catalog.pg_constraint c
+        WHERE c.contype = 'f' AND c.conrelid = idx.indrelid
+          AND "#,
+    index_supports_foreign_key!(),
+    r#"
+    ) AS foreign_keys,
     ARRAY(
         SELECT pg_catalog.pg_get_indexdef(i.oid, k, true)
         FROM pg_catalog.generate_series(1, idx.indnkeyatts::integer) AS k ORDER BY k
@@ -2522,7 +2573,8 @@ LEFT JOIN pg_catalog.pg_stat_user_indexes stat ON stat.indexrelid = idx.indexrel
 WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
   AND t.relkind = 'r'
 ORDER BY n.nspname, t.relname, pg_catalog.pg_relation_size(i.oid) DESC, i.relname
-"#;
+"#
+);
 
 /// Size and row count of each B-tree, with the measured width of its columns. A
 /// width is NULL when the table was never analyzed or when `pg_stats` hides it.
@@ -2579,13 +2631,10 @@ ORDER BY pg_catalog.pg_relation_size(i.oid) DESC, i.relname
 "#;
 
 /// Foreign keys whose columns do not lead a usable index of the child table.
-///
-/// It compares column numbers, so quoting plays no part, and the order of the
-/// columns among themselves does not matter for equality. A partial index counts
-/// only when it leaves out nothing but NULL, which no foreign key check looks for.
 /// Partitions are listed one by one, because that is where an index can be built
 /// without blocking.
-const ADVISOR_FOREIGN_KEYS_SQL: &str = r#"
+const ADVISOR_FOREIGN_KEYS_SQL: &str = concat!(
+    r#"
 SELECT
     c.conname::text AS constraint_name,
     n.nspname::text AS schema_name,
@@ -2616,18 +2665,13 @@ WHERE c.contype = 'f'
       JOIN pg_catalog.pg_am am ON am.oid = i.relam
       WHERE idx.indrelid = c.conrelid
         AND idx.indisvalid AND idx.indisready AND idx.indislive
-        AND am.amname <> 'brin'
-        AND idx.indnkeyatts >= pg_catalog.cardinality(c.conkey)
-        AND c.conkey <@ (idx.indkey::int2[])[0:pg_catalog.cardinality(c.conkey) - 1]
-        AND (idx.indpred IS NULL
-             OR pg_catalog.pg_get_expr(idx.indpred, idx.indrelid) IN (
-                 SELECT pg_catalog.format('(%I IS NOT NULL)', a.attname)
-                 FROM pg_catalog.pg_attribute a
-                 WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
-             ))
+        AND "#,
+    index_supports_foreign_key!(),
+    r#"
   )
 ORDER BY n.nspname, child.relname, c.conname
-"#;
+"#
+);
 
 /// Reads one index, or `None` when it was dropped while the query ran.
 fn index_facts(row: &tokio_postgres::Row) -> Option<crate::advisor::IndexFacts> {
@@ -2670,6 +2714,7 @@ fn index_facts(row: &tokio_postgres::Row) -> Option<crate::advisor::IndexFacts> 
         predicate,
         storage_options: row.get("storage_options"),
         enforces: row.get("enforces"),
+        foreign_keys: row.get("foreign_keys"),
         usable: row.get("usable"),
         size_bytes: row.get::<_, Option<i64>>("size_bytes")?.max(0) as u64,
         scans: row.get::<_, i64>("scans").max(0) as u64,
@@ -4026,30 +4071,55 @@ pub(crate) const AUDIT_POLICIES_QUERY: &str = "SELECT \
        AND ($1::text IS NULL OR n.nspname = $1) \
      ORDER BY n.nspname, c.relname, p.polname";
 
-// What `information_schema.role_table_grants` shows a superuser. To any other
-// role that view shows only the grants which the role gave or got.
-pub(crate) const AUDIT_GRANTS_QUERY: &str = "SELECT \
-     n.nspname::text AS schema, \
-     c.relname::text AS table_name, \
+// What `information_schema.role_table_grants` and `role_column_grants` show a
+// superuser, and the materialized views and `MAINTAIN` that those views leave out.
+// To any other role they show only the grants which the role gave or got. A grant
+// on columns is written as GRANT takes it: `SELECT (email, phone)`.
+pub(crate) const AUDIT_GRANTS_QUERY: &str = "WITH relations AS ( \
+         SELECT c.oid, n.nspname, c.relname, c.relowner, \
+             COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner)) AS acl \
+         FROM pg_catalog.pg_class c \
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+         WHERE c.relkind IN ('r', 'v', 'm', 'f', 'p') \
+           AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
+           AND ($1::text IS NULL OR n.nspname = $1) \
+     ), column_grants AS ( \
+         SELECT t.oid, t.nspname, t.relname, t.relowner, a.grantee, a.privilege_type, \
+             att.attnum, att.attname, bool_or(a.is_grantable) AS is_grantable \
+         FROM relations t \
+         JOIN pg_catalog.pg_attribute att ON att.attrelid = t.oid AND NOT att.attisdropped \
+         CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) a \
+         GROUP BY t.oid, t.nspname, t.relname, t.relowner, a.grantee, a.privilege_type, \
+             att.attnum, att.attname \
+     ), grants AS ( \
+         SELECT t.oid, t.nspname, t.relname, t.relowner, a.grantee, \
+             a.privilege_type COLLATE \"C\" AS privilege, a.is_grantable \
+         FROM relations t \
+         CROSS JOIN LATERAL pg_catalog.aclexplode(t.acl) a \
+         UNION ALL \
+         SELECT g.oid, g.nspname, g.relname, g.relowner, g.grantee, \
+             pg_catalog.format('%s (%s)', g.privilege_type, \
+                 pg_catalog.string_agg(pg_catalog.quote_ident(g.attname), ', ' \
+                     ORDER BY g.attnum)) COLLATE \"C\", \
+             g.is_grantable \
+         FROM column_grants g \
+         GROUP BY g.oid, g.nspname, g.relname, g.relowner, g.grantee, g.privilege_type, \
+             g.is_grantable \
+     ) \
+     SELECT \
+     g.nspname::text AS schema, \
+     g.relname::text AS table_name, \
      COALESCE(r.rolname, 'PUBLIC')::text AS grantee, \
-     ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) AS privileges, \
-     COALESCE(ARRAY_AGG(DISTINCT a.privilege_type ORDER BY a.privilege_type) \
-         FILTER (WHERE a.is_grantable \
-                    OR pg_catalog.pg_has_role(a.grantee, c.relowner, 'USAGE')), \
+     ARRAY_AGG(DISTINCT g.privilege ORDER BY g.privilege) AS privileges, \
+     COALESCE(ARRAY_AGG(DISTINCT g.privilege ORDER BY g.privilege) \
+         FILTER (WHERE g.is_grantable \
+                    OR pg_catalog.pg_has_role(g.grantee, g.relowner, 'USAGE')), \
          ARRAY[]::text[]) AS grantable \
-     FROM pg_catalog.pg_class c \
-     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-     CROSS JOIN LATERAL pg_catalog.aclexplode( \
-         COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) a \
-     LEFT JOIN pg_catalog.pg_roles r ON r.oid = a.grantee \
-     WHERE c.relkind IN ('r', 'v', 'f', 'p') \
-       AND (a.grantee = 0 OR r.oid IS NOT NULL) \
-       AND a.privilege_type IN ('INSERT', 'SELECT', 'UPDATE', 'DELETE', 'TRUNCATE', \
-                                'REFERENCES', 'TRIGGER') \
-       AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
-       AND ($1::text IS NULL OR n.nspname = $1) \
-     GROUP BY n.nspname, c.relname, a.grantee, r.rolname \
-     ORDER BY n.nspname, c.relname, COALESCE(r.rolname, 'PUBLIC')";
+     FROM grants g \
+     LEFT JOIN pg_catalog.pg_roles r ON r.oid = g.grantee \
+     WHERE g.grantee = 0 OR r.oid IS NOT NULL \
+     GROUP BY g.oid, g.nspname, g.relname, g.grantee, r.rolname \
+     ORDER BY g.nspname, g.relname, COALESCE(r.rolname, 'PUBLIC')";
 
 pub(crate) const TELEMETRY_DATABASES_SQL: &str = "SELECT datname::text, xact_commit::bigint, xact_rollback::bigint, \
      deadlocks::bigint, conflicts::bigint, temp_files::bigint, \
