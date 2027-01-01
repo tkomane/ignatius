@@ -293,6 +293,20 @@ async fn cell_update_metadata_errors_report_the_query_transaction_state() {
     );
 }
 
+#[test]
+fn an_idle_connection_is_asked_within_minutes_whether_the_server_is_there() {
+    let config = build_config(&target("postgres://ada@db.example.net/shop"));
+    assert!(config.get_keepalives());
+    let interval = config.get_keepalives_interval().expect("an interval");
+    let tries = config.get_keepalives_retries().expect("a limit");
+    let noticed = config.get_keepalives_idle() + interval * tries;
+    // An idle connection is often dropped on the way after four minutes, and a short
+    // interruption must not end a session that is in a transaction.
+    assert!(config.get_keepalives_idle() < Duration::from_secs(240));
+    assert!(interval * tries >= Duration::from_secs(120));
+    assert!(noticed <= Duration::from_secs(300), "{noticed:?}");
+}
+
 #[tokio::test]
 async fn a_row_draft_gets_the_whole_primary_key_also_on_a_read_only_session() {
     use crate::app::model::{ConnectionState, Focus};
