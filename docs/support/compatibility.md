@@ -1770,6 +1770,13 @@ header are never used to guess, and with `--no-header` it is always a comma.
 The import wizard chooses in the same way and imports with the delimiter of its
 preview.
 
+`ignatius import` takes `--table name` or `--table schema.name`, with double
+quotes around a part that contains a dot or spaces. When `--schema` is omitted,
+an unqualified table defaults to `public`. Passing an empty `--schema` or a
+`--schema` that disagrees with a qualified `--table` (including `--schema
+public --table other.name`) is refused with exit `2` before reading the file or
+connecting. Malformed names are refused in the same way.
+
 `ignatius import` reads a file as it sends it, so the size of the file is not
 limited by memory. Two reads do hold everything in memory: an import from a pipe,
 and the preview of the import wizard. `ignatius export --output` writes as it

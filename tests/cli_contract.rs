@@ -134,6 +134,101 @@ fn import_rejects_dry_run_without_transaction_before_reading_input() {
 }
 
 #[test]
+fn import_validates_schema_and_table_before_reading_or_connecting() {
+    // Nothing listens on port 1 and the file does not exist, so exit 4 or a file
+    // read error would mean validation ran too late.
+    let uri = "postgres://synthetic@127.0.0.1:1/synthetic";
+    let missing_file = "/definitely/not/a/readable/import.csv";
+
+    for name in [
+        "",
+        "   ",
+        ".t",
+        "s.",
+        r#""open.t"#,
+        r#""s"."t"x"#,
+        r#""a"."b"."c""#,
+    ] {
+        let output = binary()
+            .args(["import", uri, "--table", name, "--file", missing_file])
+            .output()
+            .expect("run import with malformed table");
+        assert_eq!(code(&output), 2, "{name:?}: {}", stderr(&output));
+        assert!(stdout(&output).is_empty(), "{name:?}");
+        assert!(
+            stderr(&output).contains("cannot read the name"),
+            "{name:?}: {}",
+            stderr(&output)
+        );
+        assert!(
+            !stderr(&output).contains("could not read import file"),
+            "{name:?}: {}",
+            stderr(&output)
+        );
+    }
+
+    for (schema, table) in [
+        ("public", "analytics.orders"),
+        ("other", "analytics.orders"),
+        ("Analytics", "analytics.orders"),
+    ] {
+        let output = binary()
+            .args([
+                "import",
+                uri,
+                "--schema",
+                schema,
+                "--table",
+                table,
+                "--file",
+                missing_file,
+            ])
+            .output()
+            .expect("run import with conflicting schema");
+        assert_eq!(code(&output), 2, "{schema}/{table}: {}", stderr(&output));
+        assert!(stdout(&output).is_empty(), "{schema}/{table}");
+        assert!(
+            stderr(&output).contains("conflicts with schema"),
+            "{schema}/{table}: {}",
+            stderr(&output)
+        );
+        assert!(
+            !stderr(&output).contains("could not read import file"),
+            "{schema}/{table}: {}",
+            stderr(&output)
+        );
+    }
+
+    for empty in ["", "   "] {
+        let output = binary()
+            .args([
+                "import",
+                uri,
+                "--schema",
+                empty,
+                "--table",
+                "orders",
+                "--file",
+                missing_file,
+            ])
+            .output()
+            .expect("run import with empty schema");
+        assert_eq!(code(&output), 2, "{empty:?}: {}", stderr(&output));
+        assert!(stdout(&output).is_empty(), "{empty:?}");
+        assert!(
+            stderr(&output).contains("empty schema"),
+            "{empty:?}: {}",
+            stderr(&output)
+        );
+        assert!(
+            !stderr(&output).contains("could not read import file"),
+            "{empty:?}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
 fn an_invalid_sslmode_is_a_usage_error_and_names_the_alternatives() {
     let output = binary()
         .args(["query", "-c", "SELECT 1", "--sslmode", "sort-of"])

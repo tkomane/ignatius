@@ -3195,15 +3195,15 @@ impl CliBackupFormat {
 pub struct ImportArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name.
     pub target: Option<String>,
-    /// Destination table name.
+    /// Destination table name, or schema.table (quote parts containing a dot).
     #[arg(short = 't', long, value_name = "TABLE")]
     pub table: String,
     /// Source file path to import.
     #[arg(short = 'f', long, value_name = "FILE")]
     pub file: PathBuf,
-    /// Destination schema.
-    #[arg(short = 's', long, value_name = "SCHEMA", default_value = "public")]
-    pub schema: String,
+    /// Destination schema (defaults to public when --table is unqualified).
+    #[arg(short = 's', long, value_name = "SCHEMA")]
+    pub schema: Option<String>,
     /// Input file format.
     #[arg(long, value_enum, default_value_t = CliTransferFormat::Csv)]
     pub format: CliTransferFormat,
@@ -3394,6 +3394,48 @@ fn typed_delimiter(
         .transpose()
 }
 
+/// Resolves `--schema` and `--table` for `ignatius import`.
+///
+/// Accepts `table` or `schema.table` (including double-quoted identifiers with
+/// dots or spaces) through [`parse_typed_object_name`]. When `--schema` is
+/// omitted, an unqualified table defaults to `public`. An empty or conflicting
+/// `--schema` is refused before reading input or connecting.
+fn resolve_import_target(
+    schema_arg: Option<&str>,
+    table_arg: &str,
+) -> Result<(String, String), Diagnostic> {
+    let operation = "importing data with ignatius import";
+    let explicit_schema = match schema_arg {
+        Some(raw) if raw.trim().is_empty() => {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                "cannot use an empty schema name for --schema",
+                operation,
+            )
+            .next_action("pass a non-empty schema name, or omit --schema"));
+        }
+        Some(raw) => Some(raw),
+        None => None,
+    };
+    let (named_schema, table) = parse_typed_object_name(table_arg, operation)?;
+    let schema = match (explicit_schema, named_schema) {
+        (Some(explicit), Some(named)) if explicit != named => {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!("--schema {explicit} conflicts with schema {named} in --table {table_arg}"),
+                operation,
+            )
+            .next_action(
+                "pass either --schema and an unqualified --table, or a qualified --table without --schema",
+            ));
+        }
+        (Some(explicit), _) => explicit.to_owned(),
+        (None, Some(named)) => named,
+        (None, None) => "public".to_owned(),
+    };
+    Ok((schema, table))
+}
+
 fn run_import(
     args: &ImportArgs,
     paths: &Paths,
@@ -3415,6 +3457,7 @@ fn run_import(
     };
 
     let delimiter = typed_delimiter(args.delimiter.as_deref(), format)?;
+    let (schema, table) = resolve_import_target(args.schema.as_deref(), &args.table)?;
 
     let loaded = config::load(paths)?;
     let (requested, conn_args) =
@@ -3481,8 +3524,8 @@ fn run_import(
     };
 
     let options = crate::transfer::ImportOptions {
-        schema: args.schema.clone(),
-        table: args.table.clone(),
+        schema,
+        table,
         file_path: args.file.display().to_string(),
         format,
         delimiter,

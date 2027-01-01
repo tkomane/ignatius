@@ -550,3 +550,136 @@ fn an_export_ends_quietly_when_its_reader_has_enough() {
     assert_eq!(child.wait().expect("exit").code(), Some(0), "{errors}");
     assert_eq!(errors, "");
 }
+
+#[test]
+fn an_import_accepts_qualified_and_quoted_table_names() {
+    let Some(admin) = live("IGNATIUS_TEST_PG_URI") else {
+        return;
+    };
+    let scratch = Scratch::new(&admin, "qualified");
+    scratch.sql(
+        r#"
+        CREATE SCHEMA sales;
+        CREATE TABLE sales.orders (id int, note text);
+        CREATE TABLE sales."odd.table" (id int, note text);
+        CREATE SCHEMA "my.schema";
+        CREATE TABLE "my.schema"."my table" (id int, note text);
+        "#,
+    );
+    let file = scratch.path("rows.csv");
+    std::fs::write(&file, "id,note\n1,alpha\n2,beta\n").expect("write");
+
+    let dry_run = succeeds(
+        scratch.root(),
+        &[
+            "import",
+            &scratch.uri,
+            "--table",
+            "sales.orders",
+            "--file",
+            &file,
+            "--dry-run",
+        ],
+    );
+    assert!(
+        stdout(&dry_run).contains("Dry-run successful"),
+        "{}",
+        stdout(&dry_run)
+    );
+    assert_eq!(
+        scratch.sql("SELECT count(*) AS n FROM sales.orders"),
+        "n\n0\n"
+    );
+
+    succeeds(
+        scratch.root(),
+        &[
+            "import",
+            &scratch.uri,
+            "--table",
+            "sales.orders",
+            "--file",
+            &file,
+        ],
+    );
+    assert_eq!(
+        scratch.sql("SELECT count(*) AS n FROM sales.orders"),
+        "n\n2\n"
+    );
+
+    succeeds(
+        scratch.root(),
+        &[
+            "import",
+            &scratch.uri,
+            "--schema",
+            "sales",
+            "--table",
+            "sales.orders",
+            "--file",
+            &file,
+        ],
+    );
+    assert_eq!(
+        scratch.sql("SELECT count(*) AS n FROM sales.orders"),
+        "n\n4\n"
+    );
+
+    succeeds(
+        scratch.root(),
+        &[
+            "import",
+            &scratch.uri,
+            "--table",
+            r#""my.schema"."my table""#,
+            "--file",
+            &file,
+        ],
+    );
+    assert_eq!(
+        scratch.sql(r#"SELECT count(*) AS n FROM "my.schema"."my table""#),
+        "n\n2\n"
+    );
+
+    succeeds(
+        scratch.root(),
+        &[
+            "import",
+            &scratch.uri,
+            "--schema",
+            "sales",
+            "--table",
+            r#""odd.table""#,
+            "--file",
+            &file,
+        ],
+    );
+    assert_eq!(
+        scratch.sql(r#"SELECT count(*) AS n FROM sales."odd.table""#),
+        "n\n2\n"
+    );
+
+    let conflict = run(
+        scratch.root(),
+        &[
+            "import",
+            &scratch.uri,
+            "--schema",
+            "public",
+            "--table",
+            "sales.orders",
+            "--file",
+            &file,
+        ],
+    );
+    assert_eq!(code(&conflict), 2, "{}", stderr(&conflict));
+    assert!(
+        stderr(&conflict).contains("conflicts with schema"),
+        "{}",
+        stderr(&conflict)
+    );
+    assert_eq!(
+        scratch.sql("SELECT count(*) AS n FROM sales.orders"),
+        "n\n4\n"
+    );
+}
