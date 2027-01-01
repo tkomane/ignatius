@@ -95,6 +95,7 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         } => "Replace: ",
         NamePurpose::EditPsqlArguments { .. } => "Value: ",
         NamePurpose::MaintenanceTarget { .. } => "Table: ",
+        NamePurpose::ImportFile => "File: ",
     }
 }
 
@@ -186,6 +187,7 @@ pub(crate) fn render_name_prompt(
         }
         NamePurpose::EditPsqlArguments { .. } => ("Edit arguments", "Apply"),
         NamePurpose::MaintenanceTarget { .. } => ("Maintenance target", "Apply"),
+        NamePurpose::ImportFile => ("File to import", "Apply"),
     };
 
     let mut title = Line::from(Span::styled(
@@ -3511,6 +3513,7 @@ pub(crate) fn render_import_wizard(
             (arrow_keys(presentation), "Navigate"),
             ("Space", "Toggle Skip"),
             ("d", "Dry-run"),
+            ("f", "File"),
             ("r", "Preview"),
         ]);
     }
@@ -3578,7 +3581,7 @@ pub(crate) fn render_import_wizard(
             lines.push(Line::from(vec![
                 Span::styled("File path: ", theme.style(Token::Muted)),
                 Span::styled(
-                    &state.file_path,
+                    sanitize_for_display(&state.file_path),
                     theme.style(Token::Text).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(

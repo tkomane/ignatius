@@ -280,6 +280,8 @@ without one. Inside the overlay:
 - `Up` / `Down` or `k` / `j` navigates columns in the mapping grid.
 - `Space` toggles whether a column is imported or skipped.
 - `d` toggles dry-run mode (runs inside a transaction followed by immediate rollback).
+- `f` takes the path of another file and previews it. It starts with `<table>.csv` in the
+  folder where you started Ignatius. `~` is your home folder.
 - `r` reloads the file preview and sample rows.
 - `e` loads the generated `COPY` SQL statement directly into the SQL editor buffer.
 - `Enter` executes the import in Step 3 or advances to the next step.

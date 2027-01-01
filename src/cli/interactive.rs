@@ -4104,7 +4104,7 @@ fn spawn_load_import_preview(
     request_generation: u64,
 ) {
     tokio::spawn(async move {
-        let result = std::fs::read_to_string(&file_path)
+        let result = std::fs::read_to_string(expand_home(&file_path))
             .map_err(|error| import_file_error(&error, "previewing the import file"))
             .map(|content| {
                 let delim = crate::transfer::detect_csv_delimiter(&content);
@@ -4178,7 +4178,7 @@ fn spawn_execute_import(
                 && installed.info().environment == connection.environment
         }) {
             let source: std::io::Result<Box<dyn std::io::Read + Send>> = if data.is_empty() {
-                std::fs::File::open(&options.file_path).map(|file| Box::new(file) as _)
+                std::fs::File::open(expand_home(&options.file_path)).map(|file| Box::new(file) as _)
             } else {
                 Ok(Box::new(std::io::Cursor::new(data)))
             };

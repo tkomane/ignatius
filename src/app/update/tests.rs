@@ -14518,6 +14518,51 @@ fn schema_diff_multi_schema_selection_and_swap() {
 }
 
 #[test]
+fn the_import_screen_takes_a_typed_path_and_previews_that_file() {
+    let mut model = with_selected_table();
+    update(&mut model, Message::Action(Action::ImportData));
+    model.import_wizard.as_mut().unwrap().step = crate::app::model::ImportWizardStep::Execute;
+
+    // Leaving the prompt changes nothing.
+    assert!(update(&mut model, Message::Action(Action::Insert('f'))).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "orders.csv");
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.import_wizard.as_ref().unwrap().file_path,
+        "orders.csv"
+    );
+
+    update(&mut model, Message::Action(Action::Insert('f')));
+    for _ in 0.."orders.csv".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    assert!(
+        update(&mut model, Message::Action(Action::Activate)).is_empty(),
+        "an empty path is no file"
+    );
+    assert!(model.name_prompt.is_some());
+    update(
+        &mut model,
+        Message::Pasted("~/data/new orders.csv\n".into()),
+    );
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::LoadImportPreview {
+            request: model.import_wizard_request,
+            file_path: "~/data/new orders.csv".to_owned(),
+            schema: "public".to_owned(),
+            table: "orders".to_owned(),
+        }]
+    );
+    assert!(model.name_prompt.is_none());
+    let wizard = model.import_wizard.as_ref().unwrap();
+    assert!(wizard.loading && !wizard.can_run());
+    assert_eq!(wizard.step, crate::app::model::ImportWizardStep::SourceFile);
+    assert_eq!(wizard.options().file_path, "~/data/new orders.csv");
+}
+
+#[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     let mut model = with_selected_table();
 

@@ -3186,6 +3186,8 @@ pub enum NamePurpose {
         /// Why the latest name could not be read.
         error: Option<&'static str>,
     },
+    /// Choosing the file the import screen reads.
+    ImportFile,
     /// Editing a reviewed directive in the active editor buffer.
     EditPsqlArguments {
         /// Identity and revision of the editor when the prompt opened.
@@ -3345,7 +3347,11 @@ impl NamePrompt {
 
     /// Whether the name is edited at a caret, rather than only at its end.
     pub(crate) fn edits_name_at_caret(&self) -> bool {
-        self.saves_query() || matches!(self.purpose, NamePurpose::MaintenanceTarget { .. })
+        self.saves_query()
+            || matches!(
+                self.purpose,
+                NamePurpose::MaintenanceTarget { .. } | NamePurpose::ImportFile
+            )
     }
 
     pub(crate) fn set_name_error(&mut self, message: Option<&'static str>) {
@@ -3515,6 +3521,20 @@ impl NamePrompt {
             subject: "Table to maintain, as name or schema.name".to_owned(),
             purpose: NamePurpose::MaintenanceTarget { error: None },
             note: "Taken as typed, so case matters. Empty clears the target.".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for the file to import, starting from the one that it has.
+    #[must_use]
+    pub fn for_import_file(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "File to import".to_owned(),
+            purpose: NamePurpose::ImportFile,
+            note: "From the folder where you started, or a whole path. ~ is your home.".to_owned(),
             export_format: None,
             prepare_picker: None,
         }

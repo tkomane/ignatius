@@ -6912,20 +6912,13 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') | Action::ReloadObjects | Action::RefreshResult => {
-            if model.connection.is_ready() {
-                model.import_wizard_request = model.import_wizard_request.wrapping_add(1);
-                let request = model.import_wizard_request;
-                if let Some(wizard) = &mut model.import_wizard {
-                    wizard.invalidate_preview();
-                    wizard.loading = true;
-                    wizard.error = None;
-                    return vec![Effect::LoadImportPreview {
-                        request,
-                        file_path: wizard.file_path.clone(),
-                        schema: wizard.schema.clone(),
-                        table: wizard.table.clone(),
-                    }];
-                }
+            return preview_import_file(model);
+        }
+        Action::Insert('f' | 'F') => {
+            if let Some(wizard) = &model.import_wizard {
+                model.name_prompt = Some(crate::app::model::NamePrompt::for_import_file(
+                    wizard.file_path.clone(),
+                ));
             }
         }
         Action::Insert('e' | 'E') => {
@@ -6971,6 +6964,46 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
         _ => {}
     }
     Vec::new()
+}
+
+/// Reads the file of the import screen for a new preview.
+fn preview_import_file(model: &mut Model) -> Vec<Effect> {
+    if !model.connection.is_ready() {
+        return Vec::new();
+    }
+    let Some(wizard) = &mut model.import_wizard else {
+        return Vec::new();
+    };
+    wizard.invalidate_preview();
+    wizard.loading = true;
+    wizard.error = None;
+    model.import_wizard_request = model.import_wizard_request.wrapping_add(1);
+    vec![Effect::LoadImportPreview {
+        request: model.import_wizard_request,
+        file_path: wizard.file_path.clone(),
+        schema: wizard.schema.clone(),
+        table: wizard.table.clone(),
+    }]
+}
+
+/// Takes the path in the prompt as the file to import and previews it.
+fn submit_import_file(model: &mut Model) -> Vec<Effect> {
+    let Some(path) = model
+        .name_prompt
+        .as_ref()
+        .map(|prompt| prompt.typed.trim().to_owned())
+        .filter(|path| !path.is_empty())
+    else {
+        return Vec::new();
+    };
+    model.name_prompt = None;
+    if let Some(wizard) = &mut model.import_wizard {
+        wizard.file_path = path;
+        wizard.step = crate::app::model::ImportWizardStep::SourceFile;
+        // What was previewed is another file, also when this one cannot be read now.
+        wizard.invalidate_preview();
+    }
+    preview_import_file(model)
 }
 
 fn import_confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -11362,6 +11395,9 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ) {
                 return submit_maintenance_target(model);
             }
+            if purpose == crate::app::model::NamePurpose::ImportFile {
+                return submit_import_file(model);
+            }
             let name = prompt.typed.trim().to_owned();
             if let crate::app::model::NamePurpose::SaveQuery { source, .. } = purpose {
                 return saved_queries::submit_save(model, name, source);
@@ -11527,6 +11563,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 | crate::app::model::NamePurpose::JumpToResultRow
                 | crate::app::model::NamePurpose::SaveQuery { .. }
                 | crate::app::model::NamePurpose::MaintenanceTarget { .. }
+                | crate::app::model::NamePurpose::ImportFile
                 | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
         }
