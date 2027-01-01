@@ -443,9 +443,23 @@ impl Editor {
     /// This is undoable like any other change: text arriving from elsewhere is
     /// exactly the kind of thing someone wants back.
     pub fn set_text(&mut self, text: impl Into<String>) {
-        let text = text.into();
+        if self.replace_buffer(text.into()) {
+            // Loading is not editing: the buffer matches what it was loaded from.
+            self.mark_saved();
+        }
+    }
+
+    /// Replaces the whole buffer as an edit rather than a file load, keeping
+    /// the saved baseline so unsaved-draft checks still count the replacement.
+    pub fn replace_text(&mut self, text: impl Into<String>) {
+        if self.replace_buffer(text.into()) {
+            self.modified = true;
+        }
+    }
+
+    fn replace_buffer(&mut self, text: String) -> bool {
         if text == *self.text && !self.missing_recovery_tail {
-            return;
+            return false;
         }
         self.record(EditKind::Replace, false);
         self.replace_all_text(text);
@@ -453,11 +467,10 @@ impl Editor {
         self.cursor = self.text.len();
         self.goal_column = None;
         self.last_edit = Some(EditKind::Replace);
-        // Loading is not editing: the buffer matches what it was loaded from.
-        self.mark_saved();
         self.revision = self.revision.wrapping_add(1);
         self.window = crate::app::list_window::ListWindow::default();
         self.held_column = None;
+        true
     }
 
     /// Replaces one UTF-8-safe range, for example the word accepted from a

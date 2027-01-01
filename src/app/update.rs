@@ -6212,7 +6212,7 @@ fn definition_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 if let Some(definition) = open.definition {
                     let script = definition.full_script(open.include_drop);
                     edit_editor(model, |editor| {
-                        editor.set_text(script);
+                        editor.replace_text(script);
                     });
                     model.focus = Focus::Editor;
                 }
@@ -6433,7 +6433,7 @@ fn server_activity_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 });
             if let Some(sql) = sql {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.server_activity = None;
                 model.focus = Focus::Editor;
@@ -6449,7 +6449,7 @@ fn server_activity_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 });
             if let Some(sql) = sql {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.server_activity = None;
                 model.focus = Focus::Editor;
@@ -6556,7 +6556,7 @@ fn security_audit_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 .and_then(crate::app::model::SecurityAuditState::drafted_sql);
             if let Some(sql) = sql {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.security_audit = None;
                 model.focus = Focus::Editor;
@@ -6780,7 +6780,7 @@ fn schema_diff_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 .map(crate::app::model::SchemaDiffState::drafted_sql);
             if let Some(sql) = sql {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.schema_diff = None;
                 model.focus = Focus::Editor;
@@ -6925,7 +6925,7 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 .map(|wizard| wizard.copy_sql.clone());
             if let Some(sql) = sql {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.import_wizard = None;
                 model.focus = Focus::Editor;
@@ -7650,7 +7650,7 @@ fn routine_runner_action(model: &mut Model, action: Action) -> Vec<Effect> {
                     .map(|routine| crate::routine::build_routine_call_sql(routine, &runner.args))
             }) {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.routine_runner = None;
                 model.focus = Focus::Editor;
@@ -7967,7 +7967,7 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             match model.maintenance_ops.as_ref().map(|ops| ops.command()) {
                 Some(Ok((_, sql))) => {
                     edit_editor(model, |editor| {
-                        editor.set_text(sql);
+                        editor.replace_text(sql);
                     });
                     model.maintenance_ops = None;
                     model.focus = Focus::Editor;
@@ -8124,7 +8124,7 @@ fn query_performance_action(model: &mut Model, action: Action) -> Vec<Effect> {
             {
                 let query = entry.query.clone();
                 edit_editor(model, |editor| {
-                    editor.set_text(query);
+                    editor.replace_text(query);
                 });
                 model.query_performance = None;
                 model.focus = Focus::Editor;
@@ -8211,7 +8211,7 @@ fn index_advisor_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 && let Some(sql) = advisor.selected_sql()
             {
                 edit_editor(model, |editor| {
-                    editor.set_text(sql);
+                    editor.replace_text(sql);
                 });
                 model.index_advisor = None;
                 model.focus = Focus::Editor;
@@ -8522,7 +8522,7 @@ fn cluster_config_action(model: &mut Model, action: Action) -> Vec<Effect> {
 fn load_reviewed_sql_into_editor(model: &mut Model, sql: &str) {
     edit_editor(model, |editor| {
         if editor.text().trim().is_empty() {
-            editor.set_text(sql.to_owned());
+            editor.replace_text(sql.to_owned());
         } else {
             editor.insert_paste(&format!("\n\n{sql}"));
         }
