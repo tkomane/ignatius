@@ -1607,7 +1607,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 ops.status_message = Some(match *result {
                     Ok(()) => {
                         if let Some(channels) = &mut ops.channels {
-                            channels.retain(|c| c != &channel);
+                            // `UNLISTEN *` ends every subscription.
+                            channels.retain(|c| channel != "*" && c != &channel);
                         }
                         format!("Unsubscribed from \"{channel}\"")
                     }
@@ -7896,6 +7897,17 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 current,
             ));
         }
+        Action::Insert('t' | 'T') => {
+            if let Some(ops) = model
+                .maintenance_ops
+                .as_ref()
+                .filter(|ops| ops.step == MaintenanceOpsStep::PubSub)
+            {
+                model.name_prompt = Some(crate::app::model::NamePrompt::for_notify_channel(
+                    ops.channel_input.clone(),
+                ));
+            }
+        }
         Action::Insert('d' | 'D') if maintaining => {
             if let Some(ops) = &mut model.maintenance_ops {
                 ops.target = crate::ops::MaintenanceTarget::Database;
@@ -11395,6 +11407,17 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ) {
                 return submit_maintenance_target(model);
             }
+            if purpose == crate::app::model::NamePurpose::NotifyChannel {
+                let channel = prompt.typed.trim().to_owned();
+                if !channel.is_empty() {
+                    model.name_prompt = None;
+                    if let Some(ops) = &mut model.maintenance_ops {
+                        ops.channel_input = channel;
+                        ops.status_message = None;
+                    }
+                }
+                return Vec::new();
+            }
             if purpose == crate::app::model::NamePurpose::ImportFile {
                 return submit_import_file(model);
             }
@@ -11564,6 +11587,7 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 | crate::app::model::NamePurpose::SaveQuery { .. }
                 | crate::app::model::NamePurpose::MaintenanceTarget { .. }
                 | crate::app::model::NamePurpose::ImportFile
+                | crate::app::model::NamePurpose::NotifyChannel
                 | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
         }

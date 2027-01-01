@@ -15642,7 +15642,12 @@ fn the_whole_database_is_maintained_only_when_it_is_chosen() {
         update(&mut model, Message::Action(Action::Insert(tab)));
         update(&mut model, Message::Action(Action::Insert('d')));
         update(&mut model, Message::Action(Action::Insert('t')));
-        assert!(model.name_prompt.is_none(), "tab {tab}");
+        // On the first tab it names the channel.
+        assert_eq!(
+            model.name_prompt.take().map(|prompt| prompt.purpose),
+            (tab == '1').then_some(crate::app::model::NamePurpose::NotifyChannel),
+            "tab {tab}"
+        );
     }
     update(&mut model, Message::Action(Action::Insert('2')));
     assert!(run_maintenance(&mut model).target.is_some());
@@ -17501,6 +17506,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                 " Tab/1-3 Tabs",
                 " k/j Select",
                 " r/Enter Run/Poll",
+                " t Channel",
                 " l Listen",
                 " n Notify",
                 " Esc Close",
@@ -36851,6 +36857,53 @@ fn connection_lost_clears_maintenance_state_and_rejects_late_replies() {
             .is_some_and(|status| status.contains("connection ended")),
         "stale progress reply must not overwrite disconnect status"
     );
+}
+
+#[test]
+fn the_pubsub_screen_listens_on_and_notifies_the_channel_that_was_typed() {
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    assert!(update(&mut model, Message::Action(Action::Insert('t'))).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "events");
+    for _ in 0.."events".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    update(&mut model, Message::Action(Action::Activate));
+    assert!(model.name_prompt.is_some(), "a channel needs a name");
+    for ch in "Jobs".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(
+        update(&mut model, Message::Action(Action::Activate)).is_empty(),
+        "nothing is sent yet"
+    );
+    assert!(model.name_prompt.is_none());
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Insert('l'))).as_slice(),
+        [Effect::SubscribeChannel { channel, .. }] if channel == "Jobs"
+    ));
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Insert('n'))).as_slice(),
+        [Effect::DispatchNotification { channel, .. }] if channel == "Jobs"
+    ));
+
+    // `*` stands for all of them in UNLISTEN.
+    let ops = model.maintenance_ops.as_mut().unwrap();
+    ops.channel_input = "*".into();
+    ops.channels = Some(vec!["Jobs".into(), "events".into()]);
+    let effects = update(&mut model, Message::Action(Action::Insert('u')));
+    let [Effect::UnsubscribeChannel { request, channel }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    update(
+        &mut model,
+        Message::ChannelUnsubscribed {
+            request: *request,
+            channel: channel.clone(),
+            result: Box::new(Ok(())),
+        },
+    );
+    assert_eq!(model.maintenance_ops.unwrap().channels, Some(Vec::new()));
 }
 
 #[test]

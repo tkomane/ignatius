@@ -318,10 +318,11 @@ a review before a locking operation on production, and real-time progress teleme
 Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between Pub/Sub Monitor (`1`), Maintenance Runner (`2`), and Live Progress Telemetry (`3`).
 - `Up` / `Down` or `k` / `j` navigates notification stream records or active telemetry rows. In the Maintenance Runner they scroll, as `PageUp`, `PageDown`, `Home` and `End` do. When rows are hidden, the bottom border says which are shown, such as `Rows 1-13 of 640`.
-- `t` opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
+- `t` in the Maintenance Runner opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
 - `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
-- `l` issues `LISTEN` on the channel `events`, the only one that this screen uses. For another channel, use `ignatius listen` and `ignatius notify`.
+- `t` on the Pub/Sub Monitor opens a prompt for the channel, which starts as `events`. It is taken as typed, so case matters. You can listen on one channel, then name another.
+- `l` issues `LISTEN` on that channel.
 - `u` issues `UNLISTEN` on it and says when that fails. `Active Channels` is what the server says the connection listens on, a `LISTEN` typed in the editor included. `r` reads it again.
 - `n` dispatches `NOTIFY` on that channel, with an empty payload. On a production connection it sends nothing and says so: run `NOTIFY` in the editor, which asks first.
 - `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.

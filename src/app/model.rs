@@ -3186,6 +3186,8 @@ pub enum NamePurpose {
         /// Why the latest name could not be read.
         error: Option<&'static str>,
     },
+    /// Choosing the channel the Pub/Sub monitor works on.
+    NotifyChannel,
     /// Choosing the file the import screen reads.
     ImportFile,
     /// Editing a reviewed directive in the active editor buffer.
@@ -3350,7 +3352,9 @@ impl NamePrompt {
         self.saves_query()
             || matches!(
                 self.purpose,
-                NamePurpose::MaintenanceTarget { .. } | NamePurpose::ImportFile
+                NamePurpose::MaintenanceTarget { .. }
+                    | NamePurpose::ImportFile
+                    | NamePurpose::NotifyChannel
             )
     }
 
@@ -3521,6 +3525,20 @@ impl NamePrompt {
             subject: "Table to maintain, as name or schema.name".to_owned(),
             purpose: NamePurpose::MaintenanceTarget { error: None },
             note: "Taken as typed, so case matters. Empty clears the target.".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for a notification channel, starting from the one in use.
+    #[must_use]
+    pub fn for_notify_channel(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "Channel to listen on and to notify".to_owned(),
+            purpose: NamePurpose::NotifyChannel,
+            note: "Taken as typed, so case matters. Nothing is sent yet.".to_owned(),
             export_format: None,
             prepare_picker: None,
         }
