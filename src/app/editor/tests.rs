@@ -1554,6 +1554,61 @@ fn text_that_is_back_to_where_it_started_is_not_unsaved() {
     assert!(editor.has_unsaved_text());
 }
 
+#[test]
+fn replace_text_keeps_the_saved_baseline_and_supports_undo() {
+    // Replacing an empty buffer counts as unsaved; undo returns to empty.
+    let mut editor = Editor::default();
+    editor.replace_text("CREATE TABLE orders (id int);");
+    assert!(editor.is_modified());
+    assert!(editor.has_unsaved_text());
+    editor.undo();
+    assert_eq!(editor.text(), "");
+    assert!(!editor.has_unsaved_text());
+
+    // Replacing saved text counts as unsaved; undo returns to the saved baseline.
+    let mut editor = Editor::with_text("SELECT 1;");
+    editor.replace_text("CREATE TABLE orders (id int);");
+    assert!(editor.is_modified());
+    assert!(editor.has_unsaved_text());
+    editor.undo();
+    assert_eq!(editor.text(), "SELECT 1;");
+    assert!(!editor.has_unsaved_text());
+
+    // Replacing an unsaved draft keeps both the replacement and the undone draft unsaved.
+    let mut editor = Editor::default();
+    editor.insert('x');
+    assert!(editor.has_unsaved_text());
+    editor.replace_text("CREATE TABLE orders (id int);");
+    assert!(editor.is_modified());
+    assert!(editor.has_unsaved_text());
+    editor.undo();
+    assert_eq!(editor.text(), "x");
+    assert!(editor.has_unsaved_text());
+
+    // Identical replacement is a no-op without changing revision or history.
+    let mut editor = Editor::with_text("SELECT 1;");
+    let revision = editor.revision();
+    editor.replace_text("SELECT 1;");
+    assert_eq!(editor.revision(), revision);
+    assert!(!editor.is_modified());
+    assert!(!editor.can_undo());
+
+    // Saving after replacement moves the baseline to the new text.
+    editor.replace_text("SELECT 2;");
+    assert!(editor.has_unsaved_text());
+    editor.mark_saved();
+    assert!(!editor.has_unsaved_text());
+
+    // Crash-recovered drafts keep an unknown baseline across replace_text and undo.
+    let mut editor = Editor::with_text("SELECT 3;");
+    editor.restore_modified(true);
+    editor.replace_text("SELECT 4;");
+    assert!(editor.has_unsaved_text());
+    editor.undo();
+    assert_eq!(editor.text(), "SELECT 3;");
+    assert!(editor.has_unsaved_text());
+}
+
 /// Compares what the editor keeps with a reading of the text it holds now.
 fn assert_reading_is_current(step: &str, editor: &Editor) {
     let text = editor.text();

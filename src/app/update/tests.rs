@@ -37017,3 +37017,314 @@ fn a_question_on_screen_keeps_the_session_until_it_is_answered() {
     update(&mut model, Message::Action(Action::Dismiss));
     assert!(!model.holds_on_to_session());
 }
+
+#[test]
+fn quitting_asks_after_a_generated_script_replaces_editor_text() {
+    let assert_replaced_asks_and_undo_keeps_baseline = |model: &mut Model, prior: &str| {
+        assert_ne!(model.editor.text(), prior);
+        assert!(model.editor.is_modified());
+        assert!(model.editor.has_unsaved_text());
+        asked_to_quit(&mut model.clone());
+        // Undoing back to an unsaved draft still asks; undoing back to clean leaves.
+        update(model, Message::Action(Action::Undo));
+        assert_eq!(model.editor.text(), prior);
+    };
+
+    // 1. Object definition replacing an unsaved draft keeps asking before and after undo.
+    let mut model = with_selected_table();
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 'keep me';".into()));
+    let effects = update(&mut model, Message::Action(Action::ShowDefinition));
+    let Effect::LoadDefinition { request, .. } = &effects[0] else {
+        panic!("expected LoadDefinition, got {effects:?}");
+    };
+    let request = *request;
+    update(
+        &mut model,
+        Message::DefinitionLoaded {
+            request,
+            result: Box::new(Ok(definition_of("orders"))),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert!(model.editor.text().contains("column_1 text"));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'keep me';");
+    asked_to_quit(&mut model.clone());
+
+    // Saving after replacement lets quit leave at once.
+    let mut saved = with_selected_table();
+    let effects = update(&mut saved, Message::Action(Action::ShowDefinition));
+    let Effect::LoadDefinition { request, .. } = &effects[0] else {
+        panic!("expected LoadDefinition, got {effects:?}");
+    };
+    let request = *request;
+    update(
+        &mut saved,
+        Message::DefinitionLoaded {
+            request,
+            result: Box::new(Ok(definition_of("orders"))),
+        },
+    );
+    update(&mut saved, Message::Action(Action::Insert('e')));
+    asked_to_quit(&mut saved.clone());
+    saved.editor.mark_saved();
+    saved.sync_active_buffer_from_editor();
+    leaves_at_once(saved);
+
+    // Replacing a clean saved buffer asks until undone back to the saved baseline.
+    let mut clean = with_selected_table();
+    clean.editor.set_text("SELECT 1;");
+    clean.sync_active_buffer_from_editor();
+    let effects = update(&mut clean, Message::Action(Action::ShowDefinition));
+    let Effect::LoadDefinition { request, .. } = &effects[0] else {
+        panic!("expected LoadDefinition, got {effects:?}");
+    };
+    let request = *request;
+    update(
+        &mut clean,
+        Message::DefinitionLoaded {
+            request,
+            result: Box::new(Ok(definition_of("orders"))),
+        },
+    );
+    update(&mut clean, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut clean, "SELECT 1;");
+    leaves_at_once(clean);
+
+    // 2. Server activity cancel ('c') and terminate ('x') scripts.
+    for key in ['c', 'x'] {
+        let mut model = typed("SELECT 'draft';");
+        update(&mut model, Message::Action(Action::ServerActivity));
+        let request = model.server_activity_request;
+        update(
+            &mut model,
+            Message::ServerActivityLoaded {
+                request,
+                result: Box::new(Ok(sample_activity_snapshot())),
+            },
+        );
+        update(&mut model, Message::Action(Action::Insert(key)));
+        assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+        asked_to_quit(&mut model);
+    }
+
+    // 3. Security audit reviewed SQL ('e').
+    let mut model = typed("SELECT 'draft';");
+    update(&mut model, Message::Action(Action::SecurityAudit));
+    let request = model.security_audit_request;
+    update(
+        &mut model,
+        Message::SecurityAuditLoaded {
+            request,
+            result: Box::new(Ok(sample_audit_snapshot())),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 4. Schema diff migration SQL ('e').
+    let mut model = typed("SELECT 'draft';");
+    update(&mut model, Message::Action(Action::SchemaDiff));
+    let request = model.schema_diff_request;
+    let diff = crate::migration::SchemaDiff {
+        source_schema: "public".to_owned(),
+        target_schema: "public".to_owned(),
+        added_tables: vec![crate::migration::TableDef {
+            schema: "public".to_owned(),
+            name: "audit_logs".to_owned(),
+            columns: vec![crate::migration::ColumnDef {
+                name: "id".to_owned(),
+                data_type: "bigint".to_owned(),
+                is_nullable: false,
+                default_expr: None,
+                identity: None,
+                generated: None,
+                is_pk: true,
+            }],
+            constraints: Vec::new(),
+            indexes: Vec::new(),
+            partition_key: None,
+            partitions: Vec::new(),
+        }],
+        ..crate::migration::SchemaDiff::default()
+    };
+    update(
+        &mut model,
+        Message::SchemaDiffLoaded {
+            request,
+            result: Box::new(Ok(diff)),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 5. Import wizard COPY SQL ('e').
+    let mut model = with_selected_table();
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 'draft';".into()));
+    update(&mut model, Message::Action(Action::ImportData));
+    let request = model.import_wizard_request;
+    let preview = crate::transfer::ImportPreview {
+        headers: vec!["id".to_owned()],
+        sample_rows: vec![vec!["1".to_owned()]],
+        column_mappings: vec![crate::transfer::ImportColumnMapping {
+            source_column: "id".to_owned(),
+            target_column: "id".to_owned(),
+            target_type: "bigint".to_owned(),
+            is_nullable: false,
+            skip: false,
+        }],
+        estimated_rows: 1,
+        delimiter: b',',
+    };
+    update(
+        &mut model,
+        Message::ImportPreviewLoaded {
+            request,
+            result: Box::new(Ok(preview)),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 6. Routine runner call SQL ('e').
+    let mut model = typed("SELECT 'draft';");
+    update(&mut model, Message::Action(Action::RoutineRunner));
+    let request = model.routine_runner_request;
+    let routines = vec![crate::routine::RoutineSignature {
+        oid: 0,
+        schema: "public".to_owned(),
+        name: "ping".to_owned(),
+        identity: "public.ping()".to_owned(),
+        kind: crate::routine::RoutineKind::Function,
+        language: "sql".to_owned(),
+        return_type: Some("int4".to_owned()),
+        is_set_returning: false,
+        params: Vec::new(),
+        source: "SELECT 1".to_owned(),
+        volatility: "immutable".to_owned(),
+        security_definer: false,
+    }];
+    update(
+        &mut model,
+        Message::RoutinesLoaded {
+            request,
+            result: Box::new(Ok(routines)),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 7. Maintenance ops SQL ('e').
+    let mut model = with_selected_table();
+    model.focus = Focus::Editor;
+    update(&mut model, Message::Pasted("SELECT 'draft';".into()));
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 8. Query performance SQL ('e').
+    let mut model = typed("SELECT 'draft';");
+    model.query_performance = Some(crate::app::model::QueryPerformanceState {
+        snapshot: Some(crate::perf::QueryPerformanceSnapshot {
+            extension_available: true,
+            missing_reason: None,
+            queries: vec![crate::perf::StatStatementEntry {
+                query_id: Some(7),
+                query: "SELECT id FROM orders WHERE total > $1".to_owned(),
+                calls: 3,
+                total_exec_time_ms: 12.0,
+                min_exec_time_ms: 2.0,
+                max_exec_time_ms: 6.0,
+                mean_exec_time_ms: 4.0,
+                stddev_exec_time_ms: 1.0,
+                rows: 9,
+                shared_blks_hit: 10,
+                shared_blks_read: 0,
+                shared_blks_dirtied: 0,
+                shared_blks_written: 0,
+            }],
+            total_calls: 3,
+            total_time_ms: 12.0,
+            global_hit_ratio: 100.0,
+            sort_order: crate::perf::PerformanceSortOrder::MeanTime,
+        }),
+        ..crate::app::model::QueryPerformanceState::default()
+    });
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 9. Index advisor remediation SQL ('e').
+    let mut model = typed("SELECT 'draft';");
+    model.index_advisor = Some(crate::app::model::IndexAdvisorState {
+        report: Some(crate::advisor::AdvisorReport {
+            redundant_indexes: vec![crate::advisor::RedundantIndex {
+                schema: "public".to_owned(),
+                table: "orders".to_owned(),
+                index_name: "orders_dup_idx".to_owned(),
+                covering_index: Some("orders_pkey".to_owned()),
+                reason: crate::advisor::RedundantReason::ExactDuplicate,
+                columns: vec!["id".to_owned()],
+                size_bytes: 8192,
+                scans: 0,
+            }],
+            ..crate::advisor::AdvisorReport::default()
+        }),
+        ..crate::app::model::IndexAdvisorState::default()
+    });
+    update(&mut model, Message::Action(Action::Insert('e')));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "SELECT 'draft';");
+    asked_to_quit(&mut model);
+
+    // 10. load_reviewed_sql_into_editor into an empty buffer (via logical replication).
+    let mut model = connected();
+    assert!(model.editor.text().is_empty());
+    update(&mut model, Message::Action(Action::LogicalReplication));
+    let request = model.logical_replication_request;
+    let report = crate::replication::ReplicationReport {
+        publications: vec![crate::replication::PublicationSummary {
+            name: "orders_pub".into(),
+            owner: "postgres".into(),
+            all_tables: true,
+            insert: true,
+            update: true,
+            delete: true,
+            truncate: false,
+            tables: Vec::new(),
+            tables_truncated: false,
+        }],
+        subscriptions: Vec::new(),
+        slots: vec![crate::replication::ReplicationSlotSummary {
+            slot_name: "stale_slot".into(),
+            plugin: Some("pgoutput".into()),
+            slot_type: "logical".into(),
+            database: Some("orders".into()),
+            temporary: false,
+            active: false,
+            active_pid: None,
+            wal_status: "extended".into(),
+            retained_bytes: Some(200 * 1024 * 1024),
+            safe_wal_size: None,
+            risk: crate::replication::SlotRiskSeverity::Warning,
+            finding: Some("inactive slot retains 200 MiB of WAL".into()),
+        }],
+        ..Default::default()
+    };
+    update(
+        &mut model,
+        Message::LogicalReplicationLoaded {
+            request,
+            result: Box::new(Ok(report)),
+        },
+    );
+    update(&mut model, Message::Action(Action::Insert('2')));
+    update(&mut model, Message::Action(Action::Activate));
+    assert_replaced_asks_and_undo_keeps_baseline(&mut model, "");
+    leaves_at_once(model);
+}
