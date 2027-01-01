@@ -83,6 +83,8 @@ A table trigger function is checked against each table whose trigger uses it, be
 
 Against a production-classified target, `ignatius query`, `export`, `analytics`, `bench` and `plan-diff --analyze` refuse any non-read statement unless `--allow-write` is passed, and so does `profile-queries --reset`. In `query`, `export`, `analytics` and `plan-diff`, `--read-only` also lets a single data statement run, and the server refuses the write. `ignatius import`, `ignatius restore`, `ignatius profile-routine` and `ignatius runbook --allow-writes` need `--confirm-production` there.
 
+`browse --after` takes each cursor value as its own `--after` flag, or a composite key joined with commas. For a single-column key, a single `--after` keeps commas inside the value; repeat `--after` when a value in a composite key holds a comma. For a table with inheritance children, pass the key, `tableoid` and `ctid` (either one `--after` per value, or joined with `,tableoid,(block,item)` at the end).
+
 `ignatius restore` is not one transaction: after an error the database may hold a part of the archive. `--create` restores into the database named in the archive, not into the target. [Compatibility](../support/compatibility.md#backup-and-restore) has the details, with the TLS policy that `pg_dump` and `pg_restore` get.
 
 ## Exit Codes

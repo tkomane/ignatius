@@ -1365,7 +1365,7 @@ fn browse_plan_diff_and_analytics_commands_parse_flags() {
     assert_eq!(browse_args.page_size, 25);
     assert_eq!(browse_args.sort.as_deref(), Some("created_at"));
     assert!(browse_args.desc);
-    assert_eq!(browse_args.after, vec!["100", "200"]);
+    assert_eq!(browse_args.after, vec!["100,200"]);
     assert!(browse_args.prev);
     assert_eq!(browse_args.filter.as_deref(), Some("status = 'open'"));
     assert_eq!(browse_args.format, CliTelemetryFormat::Json);
@@ -1386,6 +1386,37 @@ fn browse_plan_diff_and_analytics_commands_parse_flags() {
     assert_eq!(browse_rep_args.page_size, crate::crud::DEFAULT_PAGE_SIZE);
     assert_eq!(browse_rep_args.after, vec!["1", "2"]);
     assert_eq!(browse_rep_args.format, CliTelemetryFormat::Table);
+
+    let browse_comma = Cli::try_parse_from([
+        "ignatius",
+        "browse",
+        "-t",
+        "users",
+        "--after",
+        "Smith, Alice",
+    ])
+    .expect("parse single after with comma");
+    let Some(Command::Browse(browse_comma_args)) = browse_comma.command else {
+        panic!("expected browse command");
+    };
+    assert_eq!(browse_comma_args.after, vec!["Smith, Alice"]);
+
+    let browse_rep_comma = Cli::try_parse_from([
+        "ignatius", "browse", "-t", "users", "--after", "a,b", "--after", "16400", "--after",
+        "(0,1)",
+    ])
+    .expect("parse repeated after with commas");
+    let Some(Command::Browse(browse_rep_comma_args)) = browse_rep_comma.command else {
+        panic!("expected browse command");
+    };
+    assert_eq!(browse_rep_comma_args.after, vec!["a,b", "16400", "(0,1)"]);
+
+    let browse_empty = Cli::try_parse_from(["ignatius", "browse", "-t", "users", "--after="])
+        .expect("parse empty after");
+    let Some(Command::Browse(browse_empty_args)) = browse_empty.command else {
+        panic!("expected browse command");
+    };
+    assert_eq!(browse_empty_args.after, vec![""]);
 
     let plan_diff = Cli::try_parse_from([
         "ignatius",
@@ -1474,6 +1505,169 @@ fn browse_plan_diff_and_analytics_commands_parse_flags() {
     );
     assert_eq!(parquet_args.format, CliAnalyticsFormat::Parquet);
     assert_eq!(parquet_args.title, "Ignatius Result Analytics");
+}
+
+#[test]
+fn browse_cursor_keeps_commas_in_single_and_repeated_values() {
+    use crate::crud::{BrowseRequest, KeyReach, build_browse_sql};
+
+    let one_row = KeyReach::OneRow;
+    let shared_unaddressed = KeyReach::Shared {
+        nullable: false,
+        addressed: false,
+    };
+    let shared_addressed = KeyReach::Shared {
+        nullable: true,
+        addressed: true,
+    };
+    let single = || vec!["id".to_owned()];
+    let composite = || vec!["id".to_owned(), "region".to_owned()];
+    let vals = |items: &[&str]| {
+        items
+            .iter()
+            .map(|s| Some((*s).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let args = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+
+    // Single-column text keys preserve commas verbatim when no row address is used.
+    for reach in [one_row, shared_unaddressed] {
+        for raw in [
+            "a,b",
+            ",a",
+            "a,",
+            ",",
+            "a,b,c",
+            "",
+            "[null]",
+            "null",
+            "(0,1)",
+            "a,b,16400,(0,1)",
+        ] {
+            let cursor = browse_cursor(single(), reach, &args(&[raw]));
+            assert_eq!(cursor.pk_columns, vec!["id"], "{reach:?} {raw:?}");
+            assert_eq!(cursor.pk_values, vals(&[raw]), "{reach:?} {raw:?}");
+        }
+    }
+
+    // Addressed inheritance parent: joined form splits only a valid trailing address.
+    for (raw, expected) in [
+        ("2,16400,(0,1)", &["2", "16400", "(0,1)"][..]),
+        ("a,b,16400,(0,1)", &["a,b", "16400", "(0,1)"][..]),
+        ("[null],16400,(0,1)", &["[null]", "16400", "(0,1)"][..]),
+        (",16400,(0,1)", &["", "16400", "(0,1)"][..]),
+        ("a,(0,1),16400,(0,2)", &["a,(0,1)", "16400", "(0,2)"][..]),
+        (
+            "a,4294967295,(4294967295,65535)",
+            &["a", "4294967295", "(4294967295,65535)"][..],
+        ),
+    ] {
+        let cursor = browse_cursor(single(), shared_addressed, &args(&[raw]));
+        assert_eq!(cursor.pk_columns, vec!["id", "tableoid", "ctid"], "{raw}");
+        assert_eq!(cursor.pk_values, vals(expected), "{raw}");
+    }
+
+    // Addressed inheritance parent: non-address suffixes stay part of the single key.
+    for raw in [
+        "a,b",
+        "a,(1,2)",
+        "a,notanoid,(1,2)",
+        "a,16400,(1,2,3)",
+        "a,16400,()",
+        "m,99999999999,(0,1)",
+        "m,4294967296,(0,1)",
+        "m,16400,(4294967296,1)",
+        "m,16400,(0,65536)",
+        "m,+16400,(0,1)",
+        "m,16400,(+0,1)",
+        "m,16400,(0,+1)",
+    ] {
+        let cursor = browse_cursor(single(), shared_addressed, &args(&[raw]));
+        assert_eq!(cursor.pk_columns, vec!["id"], "{raw}");
+        assert_eq!(cursor.pk_values, vals(&[raw]), "{raw}");
+    }
+
+    // Repeated --after keeps commas inside any single column value and row address.
+    let rep_single = browse_cursor(
+        single(),
+        shared_addressed,
+        &args(&["a,b", "16400", "(0,1)"]),
+    );
+    assert_eq!(rep_single.pk_columns, vec!["id", "tableoid", "ctid"]);
+    assert_eq!(rep_single.pk_values, vals(&["a,b", "16400", "(0,1)"]));
+
+    let rep_fake_addr = browse_cursor(
+        single(),
+        shared_addressed,
+        &args(&["a,16400,(0,1)", "16400", "(0,2)"]),
+    );
+    assert_eq!(rep_fake_addr.pk_columns, vec!["id", "tableoid", "ctid"]);
+    assert_eq!(
+        rep_fake_addr.pk_values,
+        vals(&["a,16400,(0,1)", "16400", "(0,2)"])
+    );
+
+    // Composite keys support joined values without internal commas and repeated values with commas.
+    let comp_joined = browse_cursor(composite(), one_row, &args(&["100,200"]));
+    assert_eq!(comp_joined.pk_columns, vec!["id", "region"]);
+    assert_eq!(comp_joined.pk_values, vals(&["100", "200"]));
+
+    let comp_addr_joined =
+        browse_cursor(composite(), shared_addressed, &args(&["2,B,16400,(0,1)"]));
+    assert_eq!(
+        comp_addr_joined.pk_columns,
+        vec!["id", "region", "tableoid", "ctid"]
+    );
+    assert_eq!(
+        comp_addr_joined.pk_values,
+        vals(&["2", "B", "16400", "(0,1)"])
+    );
+
+    let comp_rep = browse_cursor(composite(), one_row, &args(&["100", "a,b"]));
+    assert_eq!(comp_rep.pk_columns, vec!["id", "region"]);
+    assert_eq!(comp_rep.pk_values, vals(&["100", "a,b"]));
+
+    let comp_addr_rep = browse_cursor(
+        composite(),
+        shared_addressed,
+        &args(&["2", "a,b", "16400", "(0,1)"]),
+    );
+    assert_eq!(
+        comp_addr_rep.pk_columns,
+        vec!["id", "region", "tableoid", "ctid"]
+    );
+    assert_eq!(
+        comp_addr_rep.pk_values,
+        vals(&["2", "a,b", "16400", "(0,1)"])
+    );
+
+    // Mismatched counts and keyless tables fail with Usage (exit 2).
+    let mut bad_comp = BrowseRequest::new("public", "t");
+    bad_comp.pk_columns = composite();
+    bad_comp.cursor = Some(browse_cursor(composite(), one_row, &args(&["1,a,b"])));
+    assert_eq!(
+        build_browse_sql(&bad_comp, one_row).unwrap_err().kind,
+        DiagnosticKind::Usage
+    );
+
+    let mut non_addr_extra = BrowseRequest::new("public", "t");
+    non_addr_extra.pk_columns = single();
+    non_addr_extra.cursor = Some(browse_cursor(
+        single(),
+        one_row,
+        &args(&["a", "16400", "(0,1)"]),
+    ));
+    assert_eq!(
+        build_browse_sql(&non_addr_extra, one_row).unwrap_err().kind,
+        DiagnosticKind::Usage
+    );
+
+    let mut keyless = BrowseRequest::new("public", "v");
+    keyless.cursor = Some(browse_cursor(Vec::new(), one_row, &args(&["a,b"])));
+    assert_eq!(
+        build_browse_sql(&keyless, one_row).unwrap_err().kind,
+        DiagnosticKind::Usage
+    );
 }
 
 #[test]

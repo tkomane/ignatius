@@ -9414,11 +9414,14 @@ pub struct BrowseArgs {
     /// Sort in descending order instead of ascending.
     #[arg(long)]
     pub desc: bool,
-    /// Keyset cursor primary-key value(s) to continue from (repeatable or comma-separated).
+    /// Keyset cursor primary-key value(s) to continue from.
     ///
+    /// Pass one `--after` per value, or join a composite key with commas. A single
+    /// `--after` for a single-column key keeps commas inside the value; repeat
+    /// `--after` when a value in a composite key contains a comma.
     /// Of a table with inheritance children, whose rows can share a key, pass every
     /// value of the printed cursor: the key, tableoid and ctid.
-    #[arg(long, value_name = "VALUE", value_delimiter = ',')]
+    #[arg(long, value_name = "VALUE")]
     pub after: Vec<String>,
     /// Step backward from the keyset cursor (`PageDirection::Prev`).
     #[arg(long)]
@@ -9503,20 +9506,62 @@ fn parse_browse_table_name(raw: &str) -> Result<(String, String), Diagnostic> {
     }
 }
 
-/// The cursor that `--after` names: a key, or a key with the address of its row.
-fn browse_cursor(mut pk_columns: Vec<String>, after: &[String]) -> crate::crud::KeysetCursor {
-    let mut values = after.to_vec();
-    // A ctid such as `(0,1)` holds the comma that separates values.
-    if values.len() == pk_columns.len() + 3
-        && let [.., block, item] = values.as_slice()
-        && block.starts_with('(')
-        && item.ends_with(')')
+/// Splits a trailing `,tableoid,(block,item)` row address from a joined cursor.
+fn split_row_address(raw: &str) -> Option<(&str, &str, &str)> {
+    let without_paren = raw.strip_suffix(')')?;
+    let (before_ctid, ctid_inner) = without_paren.rsplit_once(",(")?;
+    let (block, item) = ctid_inner.split_once(',')?;
+    if block.is_empty()
+        || item.is_empty()
+        || !block.bytes().all(|b| b.is_ascii_digit())
+        || !item.bytes().all(|b| b.is_ascii_digit())
+        || block.parse::<u32>().is_err()
+        || item.parse::<u16>().is_err()
     {
-        let ctid = format!("{block},{item}");
-        values.truncate(values.len() - 2);
-        values.push(ctid);
+        return None;
     }
-    if values.len() == pk_columns.len() + crate::crud::ROW_ADDRESS.len() {
+    let (key, tableoid) = before_ctid.rsplit_once(',')?;
+    if tableoid.is_empty()
+        || !tableoid.bytes().all(|b| b.is_ascii_digit())
+        || tableoid.parse::<u32>().is_err()
+    {
+        return None;
+    }
+    let ctid = &raw[before_ctid.len() + 1..];
+    Some((key, tableoid, ctid))
+}
+
+/// The cursor that `--after` names: a key, or a key with the address of its row.
+fn browse_cursor(
+    mut pk_columns: Vec<String>,
+    reach: crate::crud::KeyReach,
+    after: &[String],
+) -> crate::crud::KeysetCursor {
+    let values = if after.len() == 1 {
+        let raw = after[0].as_str();
+        let addressed = if reach.is_addressed() {
+            split_row_address(raw)
+        } else {
+            None
+        };
+        if let Some((key, tableoid, ctid)) = addressed {
+            let mut parts = if pk_columns.len() == 1 {
+                vec![key.to_owned()]
+            } else {
+                key.split(',').map(str::to_owned).collect()
+            };
+            parts.push(tableoid.to_owned());
+            parts.push(ctid.to_owned());
+            parts
+        } else if pk_columns.len() > 1 {
+            raw.split(',').map(str::to_owned).collect()
+        } else {
+            vec![raw.to_owned()]
+        }
+    } else {
+        after.to_vec()
+    };
+    if reach.is_addressed() && values.len() == pk_columns.len() + crate::crud::ROW_ADDRESS.len() {
         pk_columns.extend(crate::crud::ROW_ADDRESS.map(str::to_owned));
     }
     crate::crud::KeysetCursor {
@@ -9570,7 +9615,11 @@ fn run_browse(
                         .await?;
                     req.columns = probe_res.page.columns;
                     req.pk_columns = probe_res.page.pk_columns.clone();
-                    req.cursor = Some(browse_cursor(probe_res.page.pk_columns, &args.after));
+                    req.cursor = Some(browse_cursor(
+                        probe_res.page.pk_columns,
+                        probe_res.page.key_reach,
+                        &args.after,
+                    ));
                 }
 
                 session

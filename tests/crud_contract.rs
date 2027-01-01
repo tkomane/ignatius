@@ -159,3 +159,143 @@ fn browse_command_paginates_by_keyset_and_protects_output_files() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn browse_command_paginates_text_keys_containing_commas() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let root = root();
+    let schema = format!(
+        "browse_comma_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    );
+    let setup_sql = format!(
+        "CREATE SCHEMA {schema}; \
+         CREATE TABLE {schema}.items (id text COLLATE \"C\" PRIMARY KEY, note text); \
+         INSERT INTO {schema}.items VALUES \
+           (',', 'comma'), \
+           ('a,b', 'ab'), \
+           ('a,b,16400,(0,1)', 'looks_like_addr'), \
+           ('a,c', 'ac'), \
+           ('d', 'plain'); \
+         CREATE TABLE {schema}.comp (k1 int, k2 text COLLATE \"C\", note text, PRIMARY KEY (k1, k2)); \
+         INSERT INTO {schema}.comp VALUES \
+           (1, 'x,1', 'cx1'), \
+           (1, 'x,2', 'cx2'), \
+           (2, 'y', 'cy'); \
+         CREATE TABLE {schema}.parent (id text COLLATE \"C\" PRIMARY KEY, note text); \
+         CREATE TABLE {schema}.child () INHERITS ({schema}.parent); \
+         INSERT INTO {schema}.parent VALUES ('a,b', 'p1'), ('c,d', 'p2'); \
+         INSERT INTO {schema}.child VALUES ('a,b', 'c1'), ('e,f', 'c2');"
+    );
+    let run_sql = |sql: &str| {
+        let out = binary(&root)
+            .args(["query", &uri, "--allow-write", "-c", sql])
+            .output()
+            .expect("run sql");
+        assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
+    };
+    run_sql(&setup_sql);
+
+    let result = std::panic::catch_unwind(|| {
+        let read_all = |table: &str, joined: bool, expected_notes: &[&str]| {
+            let mut seen = Vec::new();
+            let mut after: Option<Vec<String>> = None;
+            loop {
+                let mut cmd = binary(&root);
+                cmd.args([
+                    "browse",
+                    &uri,
+                    "--table",
+                    table,
+                    "--page-size",
+                    "1",
+                    "--format",
+                    "json",
+                ]);
+                if let Some(values) = &after {
+                    if joined {
+                        cmd.args(["--after", &values.join(",")]);
+                    } else {
+                        for value in values {
+                            cmd.args(["--after", value]);
+                        }
+                    }
+                }
+                let out = cmd.output().expect("run browse");
+                assert_eq!(code(&out), 0, "{table} stderr: {}", stderr(&out));
+                let body: serde_json::Value =
+                    serde_json::from_str(&stdout(&out)).expect("valid browse json");
+                let note_col = body["columns"]
+                    .as_array()
+                    .and_then(|cols| cols.iter().position(|c| c == "note"))
+                    .expect("note column");
+                for row in body["rows"].as_array().expect("rows") {
+                    seen.push(row[note_col].as_str().expect("note").to_owned());
+                }
+                assert!(seen.len() <= expected_notes.len() + 1, "{table}: {seen:?}");
+                let Some(next) = body["next_cursor"]["pk_values"].as_array() else {
+                    break;
+                };
+                after = Some(
+                    next.iter()
+                        .map(|v| v.as_str().expect("cursor text").to_owned())
+                        .collect(),
+                );
+            }
+            assert_eq!(seen, expected_notes, "{table} joined={joined}");
+        };
+
+        // 1. Single-column text PK with commas, including a value shaped like a row address.
+        read_all(
+            &format!("{schema}.items"),
+            true,
+            &["comma", "ab", "looks_like_addr", "ac", "plain"],
+        );
+        // 2. Composite PK where the second column holds commas (repeated --after).
+        read_all(&format!("{schema}.comp"), false, &["cx1", "cx2", "cy"]);
+        // 3. Single-column text PK with commas on an inheritance parent: joined and repeated.
+        read_all(&format!("{schema}.parent"), true, &["p1", "c1", "p2", "c2"]);
+        read_all(
+            &format!("{schema}.parent"),
+            false,
+            &["p1", "c1", "p2", "c2"],
+        );
+
+        // 4. Composite PK with a comma-bearing value passed unsplit in one --after exits 2.
+        let bad = binary(&root)
+            .args([
+                "browse",
+                &uri,
+                "--table",
+                &format!("{schema}.comp"),
+                "--after",
+                "1,x,1",
+                "--format",
+                "json",
+            ])
+            .output()
+            .expect("run malformed composite browse");
+        assert_eq!(code(&bad), 2, "stderr: {}", stderr(&bad));
+    });
+
+    let _ = binary(&root)
+        .args([
+            "query",
+            &uri,
+            "--allow-write",
+            "-c",
+            &format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
+        ])
+        .output();
+    let _ = std::fs::remove_dir_all(&root);
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
