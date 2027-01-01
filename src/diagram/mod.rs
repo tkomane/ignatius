@@ -114,7 +114,8 @@ pub struct DiagramColumn {
     pub is_primary_key: bool,
     /// Whether this column participates in an outgoing `FOREIGN KEY`.
     pub is_foreign_key: bool,
-    /// Whether this column participates in a single-column or composite `UNIQUE` constraint.
+    /// Whether no two rows share a value of this column. One of several columns that are
+    /// unique together is not.
     pub is_unique: bool,
     /// Whether the column allows `NULL` values.
     pub nullable: bool,

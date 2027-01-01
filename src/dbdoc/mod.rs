@@ -56,6 +56,10 @@ pub struct ColumnDocument {
     /// Referenced `schema.table.column` target(s), comma-separated when a column
     /// participates in multiple foreign keys.
     pub references: Option<String>,
+    /// Those of the references, as schema, table and column, that at most one row can make,
+    /// because their foreign key is unique here. Only the diagram shows it.
+    #[serde(skip)]
+    pub one_to_one: Vec<(String, String, String)>,
     /// Column comment, when one exists.
     pub comment: Option<String>,
 }
@@ -439,13 +443,14 @@ pub fn render_mermaid(document: &SchemaDocument) -> String {
         output.push_str("    }\n");
         for column in &relation.columns {
             if let Some(reference) = column.references.as_deref() {
-                for (schema, table, referenced_column) in
-                    parse_references(reference, &document.schema)
-                {
+                for target in parse_references(reference, &document.schema) {
+                    let is_one = column.one_to_one.contains(&target);
+                    let (schema, table, referenced_column) = target;
                     output.push_str(&format!(
-                        "    \"{}.{}\" }}o--{} \"{}.{}\" : \"{}\"\n",
+                        "    \"{}.{}\" {}--{} \"{}.{}\" : \"{}\"\n",
                         mermaid_label(&document.schema),
                         mermaid_label(&relation.name),
+                        if is_one { "|o" } else { "}o" },
                         // A row whose column is NULL refers to no row.
                         if column.nullable { "o|" } else { "||" },
                         mermaid_label(&schema),

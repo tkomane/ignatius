@@ -3964,6 +3964,7 @@ pub async fn analyze_seed_plan(
     Ok(result)
 }
 
+/// The columns that an index only includes stand in `indkey` after the key.
 pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
      n.nspname::text AS schema, \
      c.relname::text AS table_name, \
@@ -3971,13 +3972,14 @@ pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
      pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
      NOT a.attnotnull AS nullable, \
      COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
-     COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL AND i.indisvalid), false) AS is_unique \
+     COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary AND i.indnkeyatts = 1 \
+         AND i.indpred IS NULL AND i.indisvalid), false) AS is_unique \
      FROM pg_catalog.pg_class c \
      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
      LEFT JOIN pg_catalog.pg_attribute a \
        ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
      LEFT JOIN pg_catalog.pg_index i \
-       ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
+       ON i.indrelid = c.oid AND a.attnum = ANY ((i.indkey::smallint[])[0:i.indnkeyatts - 1]) \
      WHERE c.relkind IN ('r', 'p') \
        AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
        AND ($1::text IS NULL OR n.nspname = $1) \
@@ -4012,8 +4014,7 @@ pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
            AND idx.indisunique \
            AND idx.indpred IS NULL \
            AND idx.indisvalid \
-           AND idx.indkey::smallint[] @> con.conkey \
-           AND con.conkey @> idx.indkey::smallint[] \
+           AND con.conkey @> (idx.indkey::smallint[])[0:idx.indnkeyatts - 1] \
      ) AS is_one_to_one, \
      EXISTS( \
          SELECT 1 FROM unnest(con.conkey) AS k(attnum) \
