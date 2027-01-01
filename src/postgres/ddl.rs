@@ -117,16 +117,34 @@ const CONSTRAINTS: &str = "SELECT t.conrelid, t.conname::text AS name, \
 /// What has to wait until every object exists: the owner, the stage and the
 /// statement. `$1` holds the relations and sequences. A part that was dropped
 /// since the transaction began is left out, as in [`NOT_IMPLIED`].
+///
+/// An index on a partitioned table also makes those of the partitions. It is not valid when
+/// it was made with `ON ONLY` and some partition has none attached. Such an index keeps
+/// `ON ONLY`, and the ones that are attached to it get statements of their own.
 const LATE: &str = "SELECT s.owner, s.stage, s.statement FROM ( \
      SELECT i.indrelid AS owner, 'index' AS stage, 0 AS place, x.relname::text AS name, \
-            CASE WHEN x.relkind = 'I' THEN pg_catalog.regexp_replace( \
+            CASE WHEN x.relkind = 'I' AND i.indisvalid THEN pg_catalog.regexp_replace( \
                      pg_catalog.pg_get_indexdef(x.oid), ' ON ONLY ', ' ON ') \
                  ELSE pg_catalog.pg_get_indexdef(x.oid) END AS statement \
      FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid \
      WHERE i.indrelid = ANY ($1::oid[]) \
        AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c \
                        WHERE c.conindid = x.oid AND c.contype <> 'f') \
-       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h WHERE h.inhrelid = x.oid) \
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_inherits h \
+                       JOIN pg_catalog.pg_index whole ON whole.indexrelid = h.inhparent \
+                       WHERE h.inhrelid = x.oid \
+                         AND (whole.indisvalid OR whole.indrelid <> ALL ($1::oid[]))) \
+     UNION ALL \
+     SELECT i.indrelid, 'index', 1, x.relname::text, \
+            pg_catalog.format('ALTER INDEX %s ATTACH PARTITION %s', \
+                h.inhparent::pg_catalog.regclass, x.oid::pg_catalog.regclass) \
+     FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid \
+     JOIN pg_catalog.pg_inherits h ON h.inhrelid = x.oid \
+     JOIN pg_catalog.pg_index whole ON whole.indexrelid = h.inhparent \
+     WHERE i.indrelid = ANY ($1::oid[]) AND whole.indrelid = ANY ($1::oid[]) \
+       AND NOT whole.indisvalid \
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c \
+                       WHERE c.conindid = x.oid AND c.contype <> 'f') \
      UNION ALL \
      SELECT x.stxrelid, 'statistics', 0, x.stxname::text, \
             pg_catalog.pg_get_statisticsobjdef(x.oid) \
