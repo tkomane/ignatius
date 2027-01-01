@@ -2012,6 +2012,88 @@ impl Session {
         Ok(())
     }
 
+    /// Generates the rows for a direct insert, apart from the keys that the tables hold
+    /// already. Each round looks the generated keys up, and the next one avoids those found.
+    pub async fn generate_seed_insert(
+        &self,
+        tables: &[crate::seed::TableGenerator],
+        rows: usize,
+        seed: u64,
+    ) -> Result<(crate::seed::FixtureReport, crate::seed::SeedFindings), Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        let mut beside = crate::seed::Beside::default();
+        loop {
+            let (report, findings) = crate::seed::generate_beside(tables, rows, seed, &beside);
+            if !findings.refused.is_empty() {
+                return Ok((report, findings));
+            }
+            let mut is_new = false;
+            for (table, data) in tables.iter().zip(&report.tables) {
+                for lookup in crate::seed::lookups(table, data) {
+                    let held = self.find_seed_keys(table, &lookup).await?;
+                    let known = (table.key.clone(), lookup.columns);
+                    let known = beside.held.entry(known).or_default();
+                    for (key, _) in held.into_iter().filter_map(|at| lookup.keys.get(at)) {
+                        is_new |= known.insert(key.clone());
+                    }
+                }
+            }
+            if !is_new {
+                return Ok((report, findings));
+            }
+            beside.round += 1;
+        }
+    }
+
+    /// The places of the keys in `lookup` that some row of the table has.
+    async fn find_seed_keys(
+        &self,
+        table: &crate::seed::TableGenerator,
+        lookup: &crate::seed::Lookup,
+    ) -> Result<Vec<usize>, Diagnostic> {
+        if lookup.keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let parts = lookup.columns.iter().enumerate();
+        let (mut arrays, mut names, mut tests) = (Vec::new(), Vec::new(), Vec::new());
+        for (part, column) in parts {
+            let column = &table.columns[*column];
+            arrays.push(format!("${}::text[]", part + 1));
+            names.push(format!("v{part}"));
+            tests.push(format!(
+                "held.{} = new.v{part}::{}",
+                crate::query::identifiers::quote_identifier(&column.name),
+                column.data_type
+            ));
+        }
+        let sql = format!(
+            "SELECT new.place FROM unnest({}) WITH ORDINALITY AS new({}, place) \
+             WHERE EXISTS (SELECT 1 FROM {} held WHERE {})",
+            arrays.join(", "),
+            names.join(", "),
+            table.key.qualified_sql(),
+            tests.join(" AND ")
+        );
+        let values: Vec<Vec<&str>> = (0..lookup.columns.len())
+            .map(|part| {
+                let keys = lookup.keys.iter();
+                keys.map(|(_, values)| values[part].as_str()).collect()
+            })
+            .collect();
+        let values: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = values
+            .iter()
+            .map(|values| values as &(dyn tokio_postgres::types::ToSql + Sync))
+            .collect();
+        let phase = format!("looking for the new keys in {}", table.key.display());
+        let rows = self
+            .client
+            .query(&sql, &values)
+            .await
+            .map_err(|e| TransferOperation::Seed.error(&e, &phase))?;
+        let places = rows.iter().map(|row| row.get::<_, i64>(0) - 1);
+        Ok(places.filter_map(|at| usize::try_from(at).ok()).collect())
+    }
+
     /// Commits the generated inserts together and returns their server-reported row count.
     pub async fn execute_synthetic_seed(
         &mut self,

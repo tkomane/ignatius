@@ -5,12 +5,13 @@ use crate::query::identifiers::{quote_identifier, quote_literal};
 use crate::query::value::{ReportText, sanitize_for_display};
 use crate::sync::TableKey;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 mod parents;
 mod repeats;
 pub(crate) use parents::share_first_numbers;
+pub(crate) use repeats::{Beside, Lookup, lookups};
 
 /// Fast, deterministic, reproducible 64-bit pseudo-random number generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,6 +155,15 @@ pub struct CompositeForeignKey {
     pub parent_table: TableKey,
     /// Referenced parent column names in the matching order (`confkey`).
     pub parent_columns: Vec<String>,
+}
+
+/// A unique constraint or a unique index beside the primary key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniqueKey {
+    /// Its columns. One that PostgreSQL computes is not among those of the table.
+    pub columns: Vec<String>,
+    /// Whether two rows with an empty column count as the same (`NULLS NOT DISTINCT`).
+    pub empty_repeats: bool,
 }
 
 /// Column metadata and assigned synthetic generation strategy.
@@ -677,6 +687,9 @@ pub struct TableGenerator {
     /// Multi-column foreign keys whose values are sampled as complete parent tuples.
     #[serde(default)]
     pub composite_foreign_keys: Vec<CompositeForeignKey>,
+    /// Other keys than the primary one that no two rows can share.
+    #[serde(default)]
+    pub unique_keys: Vec<UniqueKey>,
 }
 
 /// Generated synthetic data rows for a single table.
@@ -888,6 +901,16 @@ pub fn generate_checked_fixtures(
     rows_per_table: usize,
     seed: u64,
 ) -> (FixtureReport, SeedFindings) {
+    generate_beside(tables, rows_per_table, seed, &Beside::default())
+}
+
+/// Does the same for tables that hold some of the keys already.
+pub(crate) fn generate_beside(
+    tables: &[TableGenerator],
+    rows_per_table: usize,
+    seed: u64,
+    beside: &Beside,
+) -> (FixtureReport, SeedFindings) {
     let start = std::time::Instant::now();
     let mut prng = DeterministicPrng::new(seed);
     let mut findings = SeedFindings::default();
@@ -909,14 +932,6 @@ pub fn generate_checked_fixtures(
             _ => None,
         })
         .collect();
-    // Only the numbers of these tables can start higher than their own rows ask for.
-    let linked: HashSet<&TableKey> = tables
-        .iter()
-        .flat_map(|table| {
-            let keys = table.composite_foreign_keys.iter();
-            keys.flat_map(|fk| [&table.key, &fk.parent_table])
-        })
-        .collect();
     let mut later = Vec::new();
     let mut total_rows = 0;
 
@@ -928,7 +943,7 @@ pub fn generate_checked_fixtures(
             rows_per_table,
             &mut findings,
         );
-        let mut repeats = repeats::Repeats::new(table, &plan.fills);
+        let mut repeats = repeats::Repeats::new(table, &plan.fills, beside, rows_per_table, seed);
         let mut table_rows: Vec<Vec<String>> = Vec::with_capacity(plan.rows);
 
         for row_idx in 0..plan.rows {
@@ -958,7 +973,7 @@ pub fn generate_checked_fixtures(
                     pool.push(val.clone());
                 }
             }
-            if row_idx == 0 && linked.contains(&table.key) {
+            if row_idx == 0 {
                 start_own_references(table, &plan.fills, &mut row_vals, &mut references);
             }
             if !repeats.settle(

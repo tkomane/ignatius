@@ -7385,7 +7385,11 @@ fn run_seed(
             .map_err(io_diagnostic)?;
         }
     }
-    let (report, findings) = crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
+    let (report, findings) = if args.insert {
+        rt.block_on(session.generate_seed_insert(&tables, args.rows, args.seed))?
+    } else {
+        crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed)
+    };
     if args.insert {
         findings.refuse()?;
     } else if !findings.refused.is_empty() {

@@ -1987,9 +1987,27 @@ them. With `--insert`, any other type, such as `jsonb`, an array, `inet` or
 `interval`, is refused before anything is inserted, and the column is named.
 Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
-unique column that is not an integer key, a `CHECK` constraint, a partition key
-outside every partition, and a foreign key to a table that is not part of the
-run.
+`CHECK` constraint, an exclusion constraint, a unique index on most expressions or
+on an expression with a `WHERE`, a partition key outside every partition, and a
+foreign key to a table that is not part of the run or gets no rows in it.
+
+**Primary keys and unique keys** do not repeat in a run, whatever their type. That covers
+unique constraints, unique indexes, one on `lower(email)` included, and keys of several
+columns. A row that repeats one gets another value:
+
+- A column that makes up its value draws again, and then counts: `sample_code`,
+  `sample_code_2`. The text stays as short as the column asks. A code such as `char(2)` gets
+  a number with letters, such as `0a`.
+- Foreign keys and enums take the next combination that no row has.
+- If nothing is left, such as for a unique enum of three labels, a column that can be empty
+  stays empty. Otherwise the table gets fewer rows. A notice on standard error says which
+  and how many.
+- With `--insert`, `seed` looks the new keys up in the tables, and avoids those that are
+  there. So the same command can run again with the same `--seed`. Another insert at the
+  same moment can still take a key.
+
+The same `--seed` gives the same rows for the same tables. With `--insert` they also depend
+on the keys that the tables hold.
 
 **A primary key that holds foreign keys of one column** to other tables does not repeat in a
 run:
@@ -2002,13 +2020,11 @@ run:
 - If no combination is left, the table gets fewer rows, and a notice on standard error says
   how many. That happens when the parents have few rows, or are not part of the run: `seed`
   does not read the rows of a parent that `--table` leaves out, and uses the value `1` for
-  it. An insert then still fails if the table already holds that key, so name the parent
-  with `--table` as well.
+  it. Name the parent with `--table` as well to get more rows.
 - `seed` does not know the value of a generated column in the key. Where no combination is
   left, the row stays as it was drawn, because that value can still make it another one.
 
-This does not cover a primary key column that refers to its own table, or a `UNIQUE`
-constraint on the foreign keys next to another primary key. Both can still get a value twice.
+The same holds for a unique key that holds foreign keys.
 
 A foreign key of several columns gets its values from one parent row:
 
@@ -2036,9 +2052,8 @@ A foreign key of several columns gets its values from one parent row:
   it. When all columns of these keys count up, the insert is tried, because parents from
   before the run can fit.
 
-A unique constraint beside the primary key can still be violated. So can a foreign key of
-one column, where a key of several columns gives that column its value and the parent row
-does not refer to the same table.
+A foreign key of one column can still be violated where a key of several columns gives that
+column its value and the parent row does not refer to the same table.
 
 ## Schema comparison and DDL scripts
 
