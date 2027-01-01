@@ -2359,7 +2359,7 @@ fn history_command(
                         "{}  {:<11} {:<12} {}",
                         entry.when(),
                         entry.outcome.label(),
-                        entry.database,
+                        crate::query::value::aligned(&entry.database),
                         entry.one_line()
                     )
                     .ok();
@@ -2427,7 +2427,7 @@ fn history_command(
                         "{}  {:<11} {:<12} {:<10} {}",
                         entry.when(),
                         entry.outcome.label(),
-                        entry.database,
+                        crate::query::value::aligned(&entry.database),
                         entry.environment,
                         entry.one_line()
                     )
@@ -7561,7 +7561,7 @@ fn run_snippet(
                             writeln!(
                                 out,
                                 "{:<20} {:<12} {:<8} {}",
-                                s.name,
+                                crate::query::value::aligned(&s.name),
                                 s.category.label(),
                                 builtin_label,
                                 s.title
@@ -8316,7 +8316,7 @@ fn write_migrate_apply_table(
                 "{:<7} {:<8} {:<20} {}",
                 "yes",
                 crate::query::sanitize_for_display(&entry.version),
-                crate::query::sanitize_for_display(&entry.name),
+                crate::query::value::aligned(&crate::query::sanitize_for_display(&entry.name)),
                 entry.execution_ms
             )
             .map_err(io_diagnostic)?;
@@ -9902,7 +9902,7 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
                 "{:<8}  {:<24}  {:<18}  {:>10.2}  {:>10}  {:>10}  {:>10}",
                 node.path,
                 crate::query::sanitize_for_display(&node.node_type),
-                crate::query::sanitize_for_display(target),
+                crate::query::value::aligned(&crate::query::sanitize_for_display(target)),
                 node.total_cost,
                 rows,
                 format_opt_ms(node.actual_total_time_ms),
@@ -11551,9 +11551,13 @@ fn queries_command(
                             writeln!(
                                 out,
                                 "{:<28} {:<16} {:<20} {}",
-                                crate::query::sanitize_for_display(&entry.name),
-                                col,
-                                crate::query::sanitize_for_display(&tags),
+                                crate::query::value::aligned(&crate::query::sanitize_for_display(
+                                    &entry.name
+                                )),
+                                crate::query::value::aligned(&col),
+                                crate::query::value::aligned(&crate::query::sanitize_for_display(
+                                    &tags
+                                )),
                                 summary
                             )
                             .map_err(io_diagnostic)?;

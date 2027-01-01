@@ -2754,6 +2754,9 @@ read/write safety contract:
   `snapshot check --fail-on <breaking|warning|any|never>`, `runbook` write-guard
   refusal or `@expect-rows` mismatch) return exit code `1` (`ExitCode::Findings`)
   alongside structured `table`, `plain`, `json`, or `markdown` output.
+- **`NaN` and `Infinity` in `analytics`.** The mean, the deviation and the percentiles leave
+  them out, where `avg` in PostgreSQL gives `NaN` or `Infinity`. A notice says how many. In
+  `plain` that number is `not_finite`, and in `json` `not_finite_count`.
 - **Snapshot limits.** A snapshot keeps at most 500 tables, views, sequences and
   enum types each, 5000 columns, 5000 constraints, 2000 indexes and 1000 policies.
   A comparison with a snapshot that reached a limit is incomplete: the report says

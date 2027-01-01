@@ -8,6 +8,7 @@
 //! and rendered deterministically into Role Hierarchy, Table RLS Posture & Policies,
 //! ACL Privilege Grants, or JSON reports.
 
+use crate::query::value::fit as truncate_cell;
 use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt::Write as _;
 
@@ -669,18 +670,6 @@ impl SecurityAuditSnapshot {
         }
         let _ = writeln!(out, "  ],\n  \"truncated\": {}\n}}", self.truncated);
         out
-    }
-}
-
-fn truncate_cell(input: &str, max_chars: usize) -> String {
-    let count = input.chars().count();
-    if count <= max_chars {
-        input.to_owned()
-    } else if max_chars <= 3 {
-        input.chars().take(max_chars).collect()
-    } else {
-        let kept: String = input.chars().take(max_chars - 3).collect();
-        format!("{kept}...")
     }
 }
 

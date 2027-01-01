@@ -9,7 +9,7 @@
 //! and rendered deterministically into Unicode box-drawing, ASCII, Mermaid
 //! `erDiagram`, Graphviz `DOT`, or standalone vector `SVG`.
 
-use crate::query::value::{ReportText, sanitize_for_display};
+use crate::query::value::{ReportText, display_width, sanitize_for_display, wrap_to_width};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
@@ -416,7 +416,7 @@ impl SchemaGraph {
                 out.push_str("\n");
             }
             let title = table.qualified_name();
-            let mut width = title.chars().count() + 2;
+            let mut width = display_width(&title) + 2;
             let rows: Vec<(String, String, String)> = table
                 .columns
                 .iter()
@@ -430,11 +430,11 @@ impl SchemaGraph {
                     let null_suffix = if c.nullable { "NULL" } else { "NOT NULL" };
                     let type_col = format!("{} {}", c.data_type, null_suffix);
                     width = width.max(
-                        badge_col.chars().count()
+                        display_width(&badge_col)
                             + 1
-                            + c.name.chars().count()
+                            + display_width(&c.name)
                             + 3
-                            + type_col.chars().count()
+                            + display_width(&type_col)
                             + 2,
                     );
                     (badge_col, c.name.clone(), type_col)
@@ -444,20 +444,20 @@ impl SchemaGraph {
 
             let rule: String = std::iter::repeat_n(h, width).collect();
             let _ = writeln!(out, "{tl}{rule}{tr}");
-            let title_pad = width.saturating_sub(title.chars().count() + 1);
+            let title_pad = width.saturating_sub(display_width(&title) + 1);
             let _ = writeln!(out, "{v} {title}{:title_pad$}{v}", "");
             let _ = writeln!(out, "{ml}{rule}{mr}");
 
             if rows.is_empty() {
                 let empty_msg = "(no columns)";
-                let pad = width.saturating_sub(empty_msg.chars().count() + 1);
+                let pad = width.saturating_sub(display_width(empty_msg) + 1);
                 let _ = writeln!(out, "{v} {empty_msg}{:pad$}{v}", "");
             } else {
                 for (badge_col, col_name, type_col) in rows {
                     let line_text = format!("{badge_col} {col_name} : {type_col}");
-                    let truncated: String =
-                        line_text.chars().take(width.saturating_sub(2)).collect();
-                    let pad = width.saturating_sub(truncated.chars().count() + 1);
+                    let truncated =
+                        wrap_to_width(&sanitize_for_display(&line_text), width - 2).swap_remove(0);
+                    let pad = width.saturating_sub(display_width(&truncated) + 1);
                     let _ = writeln!(out, "{v} {truncated}{:pad$}{v}", "");
                 }
             }

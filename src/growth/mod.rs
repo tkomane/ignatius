@@ -10,6 +10,7 @@
 mod tests;
 
 use crate::query::value::ReportText;
+use crate::query::value::fit as truncate_cell;
 
 use serde::Serialize;
 
@@ -789,18 +790,6 @@ fn severity_rank(label: &str) -> u8 {
         "CRITICAL" => 2,
         "WARNING" => 1,
         _ => 0,
-    }
-}
-
-fn truncate_cell(input: &str, max_chars: usize) -> String {
-    let count = input.chars().count();
-    if count <= max_chars {
-        input.to_owned()
-    } else if max_chars <= 3 {
-        input.chars().take(max_chars).collect()
-    } else {
-        let kept: String = input.chars().take(max_chars - 3).collect();
-        format!("{kept}...")
     }
 }
 

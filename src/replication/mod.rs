@@ -12,6 +12,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::query::value::fit as truncate_str;
 use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt;
 
@@ -740,13 +741,4 @@ fn format_optional_bytes(bytes: Option<i64>) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit])
-}
-
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.chars().count() <= max_len {
-        s.to_owned()
-    } else {
-        let truncated: String = s.chars().take(max_len.saturating_sub(3)).collect();
-        format!("{truncated}...")
-    }
 }

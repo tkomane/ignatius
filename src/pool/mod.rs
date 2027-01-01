@@ -8,6 +8,7 @@
 //! or plain text.
 
 use crate::query::value::ReportText;
+pub(crate) use crate::query::value::fit as truncate_str;
 use crate::telemetry::missing::{self, MissingPart};
 use serde::{Deserialize, Serialize};
 
@@ -372,15 +373,5 @@ impl PoolSection {
             "wait" | "queues" | "waiting" => Some(Self::Wait),
             _ => None,
         }
-    }
-}
-
-/// Truncates string with ellipsis if exceeding max length.
-pub(crate) fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.chars().count() <= max_len {
-        s.to_string()
-    } else {
-        let truncated: String = s.chars().take(max_len.saturating_sub(3)).collect();
-        format!("{truncated}...")
     }
 }
