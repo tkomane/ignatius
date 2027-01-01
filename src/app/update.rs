@@ -1005,6 +1005,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.expand_first_schema_on_load = false;
                 let _ = model.tree.expand_schema(&[0]);
             }
+            // The fresh tree has nothing in it that a filter in use could find.
+            if model.tree.filtering || !model.tree.filter.is_empty() {
+                return read_groups_for_filter(model);
+            }
             Vec::new()
         }
         Message::CatalogueReloaded { request, result } => {
@@ -1013,7 +1017,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             let effects = match *result {
                 Ok(refresh) => {
-                    reduce(model, Message::SchemasLoaded(Box::new(refresh.schemas)));
+                    let mut effects =
+                        reduce(model, Message::SchemasLoaded(Box::new(refresh.schemas)));
                     model.completion.catalog = match refresh.completion {
                         Ok(catalog) => crate::app::completion::CatalogStatus::Ready {
                             catalog,
@@ -1028,7 +1033,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         .completion
                         .catalog()
                         .map_or_else(Vec::new, crate::app::completion::namespace_names);
-                    vec![Effect::ObserveEffectiveNamespace { request, names }]
+                    effects.push(Effect::ObserveEffectiveNamespace { request, names });
+                    effects
                 }
                 Err(reason) => {
                     model.tree.loading = false;
@@ -4008,11 +4014,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let previous = model.focus;
             model.focus = Focus::Objects;
             model.sidebar_visible = true;
-            model.tree.filtering = true;
             if model.focus != previous && model.allows_motion() {
                 model.motion.begin_focus_pulse();
             }
-            Vec::new()
+            begin_tree_filter(model)
         }
         Action::ReloadObjects => {
             if !model.connection.is_usable() {
@@ -18468,14 +18473,34 @@ fn objects_action(model: &mut Model, action: &Action) -> Option<Vec<Effect>> {
             }
         }
         // `/` starts a filter, the way it does in every tree people already use.
-        Action::Insert('/') => {
-            model.tree.filtering = true;
-            Some(Vec::new())
-        }
+        Action::Insert('/') => Some(begin_tree_filter(model)),
         // Ordinary typing must not leak into the editor from here.
         Action::Insert(_) | Action::Backspace => Some(Vec::new()),
         _ => None,
     }
+}
+
+/// Opens the filter of the object tree, and has the closed groups read for it.
+fn begin_tree_filter(model: &mut Model) -> Vec<Effect> {
+    model.tree.filtering = true;
+    read_groups_for_filter(model)
+}
+
+/// Asks for the groups that a filter has to look in.
+fn read_groups_for_filter(model: &mut Model) -> Vec<Effect> {
+    if !model.connection.is_usable() {
+        return Vec::new();
+    }
+    model
+        .tree
+        .load_for_filter()
+        .into_iter()
+        .map(|(request, path, query)| Effect::LoadMetadata {
+            request,
+            path,
+            query,
+        })
+        .collect()
 }
 
 /// Opens the selected node, asking for a load only when one is needed.

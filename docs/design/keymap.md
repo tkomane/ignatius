@@ -92,6 +92,11 @@ available while a save is pending.
 | `/` | Filter what is in front of you: the rows when the results have focus, the object tree otherwise | No |
 | Any printable key | Type into the editor | No |
 
+The filter of the object tree finds schemas, objects and extensions by name, also in the groups
+that are closed. It reads up to 50 of those groups, with up to 10,000 objects, and opens none.
+Beyond that the filter line says how many groups are unread. Columns are found in the tables
+that you opened.
+
 The caret and mouse treat a CRLF pair as one line break. Enter and Duplicate
 line use the current line's ending, or the preceding one at the end of the
 buffer. An empty new draft uses LF. Move line reports a conflict if the move

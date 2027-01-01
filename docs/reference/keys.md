@@ -53,7 +53,7 @@ resize or use `ignatius query`. Enlarge the terminal to open a new chord.
 | `]` | Widen the selected result column by 2 cells |
 | `l` | Show the estimated query plan |
 | `a` | Measure the query plan (executes the statement) |
-| `f` | Filter the object tree |
+| `f` | Filter the object tree, closed groups included |
 | `r` | Reload the object tree |
 | `h` | Show or hide help |
 | `x` | Expand the selected row down the screen |

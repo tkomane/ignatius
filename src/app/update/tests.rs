@@ -2000,13 +2000,65 @@ fn split_palette_commands_use_underlying_focus_and_active_keys() {
 }
 
 #[test]
+fn a_tree_filter_has_the_closed_groups_read_by_either_key_and_after_a_reload() {
+    use crate::app::tree::MetadataQuery;
+    let schemas = || {
+        vec![crate::postgres::metadata::SchemaSummary {
+            name: "sales".to_owned(),
+            usable: true,
+            counts: BTreeMap::from([(crate::postgres::ObjectKind::Table, 3)]),
+        }]
+    };
+    let asked = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::LoadMetadata { query, .. } => Some(query.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        MetadataQuery::Objects {
+            schema: "sales".to_owned(),
+            kind: crate::postgres::ObjectKind::Table,
+        },
+        MetadataQuery::Extensions,
+    ];
+    for action in [Action::StartFilter, Action::Insert('/')] {
+        let mut model = connected();
+        model.focus = Focus::Objects;
+        model.tree.set_schemas(schemas());
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(model.tree.filtering);
+        assert_eq!(asked(&effects), expected, "{action:?}");
+        // They are on their way, so they are not asked for again.
+        update(&mut model, Message::Action(Action::Insert('o')));
+        assert!(update(&mut model, Message::Action(Action::StartFilter)).is_empty());
+        let effects = update(&mut model, Message::SchemasLoaded(Box::new(Ok(schemas()))));
+        assert_eq!(asked(&effects), expected, "a reloaded tree is empty again");
+    }
+
+    let mut lost = connected();
+    lost.tree.set_schemas(schemas());
+    update(&mut lost, Message::ConnectionLost);
+    assert!(update(&mut lost, Message::Action(Action::StartFilter)).is_empty());
+}
+
+#[test]
 fn split_paging_tracks_zoom_and_tree_filter_prelude() {
     let mut model = connected();
     model.size = (120, 40);
     model.focus = Focus::Objects;
     model.tree.roots = (0..100)
         .map(|n| {
-            crate::app::tree::Node::new(crate::app::tree::NodeKind::Message(format!("row {n}")))
+            crate::app::tree::Node::new(crate::app::tree::NodeKind::Schema(
+                crate::postgres::metadata::SchemaSummary {
+                    name: format!("row {n}"),
+                    usable: true,
+                    counts: BTreeMap::new(),
+                },
+            ))
         })
         .collect();
     model.tree.filter = "row".into();

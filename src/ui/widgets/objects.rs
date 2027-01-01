@@ -162,9 +162,20 @@ pub(crate) fn render_objects(
             filter_width,
             unicode,
         );
-        let pad = filter_width.saturating_sub(display_width(&prompt));
+        // What is shown is not all of it, so the line says so. Without a match the
+        // empty tree says it in full.
+        let unread = match model.tree.filter_gaps().unread {
+            0 => String::new(),
+            _ if rows.is_empty() || model.tree.filter.trim().is_empty() => String::new(),
+            count => format!("{count} unread "),
+        };
+        let mut pad = filter_width.saturating_sub(display_width(&prompt));
         let mut filter_spans = vec![Span::styled(prompt, theme.on_stripe(filter_token))];
-        if pad > 0 {
+        if !unread.is_empty() && pad > display_width(&unread) {
+            pad -= display_width(&unread);
+            filter_spans.push(Span::styled(" ".repeat(pad), theme.stripe()));
+            filter_spans.push(Span::styled(unread, theme.on_stripe(Token::Warning)));
+        } else if pad > 0 {
             filter_spans.push(Span::styled(" ".repeat(pad), theme.stripe()));
         }
         Paragraph::new(Line::from(filter_spans).style(theme.stripe())).render(filter_area, buf);
@@ -911,7 +922,21 @@ fn render_empty_objects(
             }
         }
     } else {
-        let headline = "No object matches this filter.";
+        let gaps = model.tree.filter_gaps();
+        let groups = |count: usize| {
+            if count == 1 {
+                "1 group".to_owned()
+            } else {
+                format!("{count} groups")
+            }
+        };
+        let headline = if gaps.reading > 0 {
+            "No match so far."
+        } else if gaps.unread > 0 {
+            "No match in what was read."
+        } else {
+            "No object matches this filter."
+        };
         let prefix = presentation.glyphs.prefix(Icon::Index);
         let mut head_spans = Vec::new();
         if !prefix.is_empty() && display_width(&prefix) + display_width(headline) <= avail_width {
@@ -926,6 +951,21 @@ fn render_empty_objects(
             format!("Searched {:?}.", sanitize_for_display(&model.tree.filter)),
             theme.style(Token::Muted),
         )));
+        if gaps.reading > 0 {
+            prose_lines.push(Line::from(Span::styled(
+                format!("Still reading {}.", groups(gaps.reading)),
+                theme.style(Token::Info),
+            )));
+        }
+        if gaps.unread > 0 {
+            prose_lines.push(Line::from(Span::styled(
+                format!(
+                    "Did not look in {}. Open them in the tree to search them.",
+                    groups(gaps.unread)
+                ),
+                theme.style(Token::Warning),
+            )));
+        }
         hint_lines.push(Line::from(vec![
             Span::styled(
                 format!(
