@@ -861,7 +861,7 @@ fn render_empty_objects(
                 "The connection is being established.",
                 theme.style(Token::Muted),
             )));
-        } else if model.connection_profiles.is_empty() {
+        } else if !model.can_choose_connection() {
             // Nothing to pick from, so the one next action is outside the
             // client: name the configuration route and the command-line
             // route rather than offering a key that would open nothing.

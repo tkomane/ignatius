@@ -688,7 +688,7 @@ explicitly in the tuner or in `[ui]`.
 
 When profiles exist and the interactive client was started without a target,
 profile flag, route option, or safety option, the first frame opens a searchable
-picker. The first row is `Use default connection settings`; it uses the ordinary
+picker. Its first row is then `Use default connection settings`; it uses the ordinary
 CLI, service-file, environment and built-in precedence. The remaining rows are
 the profiles in deterministic configuration order. Their detail is a bounded,
 display-only summary of known fields: location, database, role, TLS mode,
@@ -701,7 +701,14 @@ back to the same server and database by the same choice: the profile that the cl
 started with, or the default row when it was started without one. Another profile uses its
 own classification and read-only setting, also when it leads to the same database. `localhost` and
 `127.0.0.1` count as two servers, so look at the header after a choice. Other
-flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
+flags, such as `--sslmode` or `--statement-timeout`, do not apply to these rows.
+
+A client that was started with a target, a profile or plain defaults offers **Connect again as
+started** as the first row, also without any profile. It resolves the same address with every
+flag of the command line again, as a new start would. The client keeps the address in memory
+only, and shows it without a password. It does not keep a password that you typed: it asks
+again, unless the address, the environment or a password file holds one. When a service file
+now leads to another server or database, it refuses.
 
 Reading or searching the picker performs no network call, provider command,
 metadata load, history write or configuration change. Enter sends only the

@@ -47,7 +47,7 @@ resize or use `ignatius query`. Enlarge the terminal to open a new chord.
 | `c` | Copy the selected result value |
 | `u` | Generate a reviewed UPDATE from the selected cell |
 | `q` | Format the SQL buffer |
-| `n` | Choose a connection |
+| `n` | Choose a connection, or connect again as you started |
 | `g` | Open result grid controls |
 | `[` | Narrow the selected result column by 2 cells |
 | `]` | Widen the selected result column by 2 cells |

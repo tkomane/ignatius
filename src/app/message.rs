@@ -2359,6 +2359,10 @@ pub enum Effect {
         /// `Some` selects that profile; `None` uses normal defaults.
         profile: Option<String>,
     },
+    /// Resolve and open what the command line named, with the same flags.
+    ///
+    /// The address stays in the runtime, because it may hold a password.
+    ConnectAsStarted,
     /// Run SQL under a job identity.
     Execute {
         /// Identity to report back with the result.

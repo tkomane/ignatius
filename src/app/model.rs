@@ -5268,6 +5268,9 @@ pub struct Model {
     /// keeps those outside this state object and receives only a profile name
     /// when a row is chosen.
     pub connection_profiles: Vec<crate::app::connection_picker::ConnectionProfileSummary>,
+    /// What the command line connected to, so that the picker can offer it again.
+    /// `None` when the session started without a target.
+    pub started_connection: Option<crate::app::connection_picker::StartedConnection>,
     /// Where the object tree reads from.
     pub metadata_link: MetadataLink,
     /// What the query engine is doing.
@@ -5932,6 +5935,13 @@ impl Model {
             database: info.database.clone(),
             environment: info.environment.clone(),
         })
+    }
+
+    /// Whether the connection picker has a route to offer: a profile, or what this
+    /// session was started with.
+    #[must_use]
+    pub fn can_choose_connection(&self) -> bool {
+        !self.connection_profiles.is_empty() || self.started_connection.is_some()
     }
 
     /// Whether an open overlay is running something on the user's session: a

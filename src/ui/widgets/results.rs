@@ -1160,6 +1160,15 @@ fn render_results_placeholder(
                 "Reconnect before running SQL. Existing results remain a snapshot.",
                 theme.style(Token::Muted),
             )));
+            if model.can_choose_connection()
+                && let Some((key, _)) =
+                    keymap.contextual_hint(&crate::app::Action::OpenConnectionPicker)
+            {
+                hint_lines.push(Line::from(vec![
+                    Span::styled(format!(" {key} "), keycap),
+                    Span::styled("Connect again.", theme.style(Token::Text)),
+                ]));
+            }
         }
     }
     if let Some(notice) = &model.clipboard_notice {

@@ -17800,6 +17800,9 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(crate::app::palette::PaletteCommand::ConnectProfile(profile)) => {
                     begin_connection(model, profile)
                 }
+                Some(crate::app::palette::PaletteCommand::ConnectAsStarted) => {
+                    begin_connection_as_started(model)
+                }
                 Some(crate::app::palette::PaletteCommand::ChooseExportFormat(format)) => {
                     begin_export_format(model, format)
                 }
@@ -18398,13 +18401,23 @@ fn expand_selected(model: &mut Model) -> Vec<Effect> {
 fn connection_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     use crate::app::palette::{PaletteCommand, PaletteEntry};
 
-    let mut entries = vec![PaletteEntry {
+    let mut entries = Vec::new();
+    // First, so that after a lost connection one Enter goes back to it.
+    if let Some(started) = &model.started_connection {
+        entries.push(PaletteEntry {
+            label: "Connect again as started".to_owned(),
+            detail: started.detail(),
+            group: "Start",
+            command: PaletteCommand::ConnectAsStarted,
+        });
+    }
+    entries.push(PaletteEntry {
         label: "Use default connection settings".to_owned(),
         detail: "CLI, service file, environment and built-in defaults; no profile selected"
             .to_owned(),
         group: "Default",
         command: PaletteCommand::ConnectProfile(None),
-    }];
+    });
     entries.extend(
         model
             .connection_profiles
@@ -18425,23 +18438,15 @@ fn connection_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
 /// and credentials do not enter this function: the runtime receives only the
 /// selected profile name and owns those values outside the model.
 fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
-    if model.phase.is_busy()
-        || model.overlay_holds_session()
-        || matches!(model.connection, ConnectionState::Connecting { .. })
-    {
+    if !leave_connection(model) {
         return Vec::new();
     }
-    model.retire_import();
     let summary = profile.as_deref().and_then(|name| {
         model
             .connection_profiles
             .iter()
             .find(|item| item.name == name)
     });
-    model
-        .notice_state
-        .begin_retirement(model.connection_generation);
-    model.connection_generation = model.connection_generation.wrapping_add(1).max(1);
     model.credential_provider = summary.and_then(|item| item.auth.clone());
     model.credential_presentation = summary.and_then(|item| item.provider_presentation.clone());
     model.target_environment = summary.and_then(|item| item.classification.clone());
@@ -18449,6 +18454,40 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
         step: ConnectingStep::ResolvingProfile,
         target: profile.clone().unwrap_or_default(),
     };
+    vec![Effect::ConnectProfile { profile }]
+}
+
+/// Like [`begin_connection`], for the address and flags of the command line.
+fn begin_connection_as_started(model: &mut Model) -> Vec<Effect> {
+    let Some(started) = model.started_connection.clone() else {
+        return Vec::new();
+    };
+    if !leave_connection(model) {
+        return Vec::new();
+    }
+    model.credential_provider = started.auth;
+    model.credential_presentation = started.provider_presentation;
+    model.target_environment = Some(started.environment);
+    model.connection = ConnectionState::Connecting {
+        step: ConnectingStep::ResolvingProfile,
+        target: started.target,
+    };
+    vec![Effect::ConnectAsStarted]
+}
+
+/// Forgets the old server, or says with `false` that the session is still in use.
+fn leave_connection(model: &mut Model) -> bool {
+    if model.phase.is_busy()
+        || model.overlay_holds_session()
+        || matches!(model.connection, ConnectionState::Connecting { .. })
+    {
+        return false;
+    }
+    model.retire_import();
+    model
+        .notice_state
+        .begin_retirement(model.connection_generation);
+    model.connection_generation = model.connection_generation.wrapping_add(1).max(1);
     model.connecting_step = Some(ConnectingStep::ResolvingProfile);
     model.phase = QueryPhase::Idle;
     model.last_execution = None;
@@ -18612,7 +18651,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.completion.reset_for_connection();
     model.metadata_link = crate::app::model::MetadataLink::Shared;
     model.focus = Focus::Editor;
-    vec![Effect::ConnectProfile { profile }]
+    true
 }
 
 fn export_format_entries() -> Vec<crate::app::palette::PaletteEntry> {
@@ -20507,13 +20546,12 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
                     .unwrap_or_else(|| "not useful in this state".to_owned())
             )
         };
-        let label = if chord.action == Action::OpenConnectionPicker
-            && model.connection_profiles.is_empty()
-        {
-            "Add a profile in config.toml".to_owned()
-        } else {
-            chord.description.clone()
-        };
+        let label =
+            if chord.action == Action::OpenConnectionPicker && !model.can_choose_connection() {
+                "Add a profile in config.toml".to_owned()
+            } else {
+                chord.description.clone()
+            };
         entries.push(PaletteEntry {
             label,
             detail,

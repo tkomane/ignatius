@@ -746,6 +746,12 @@ async fn event_loop(
     }
     model.connection_profiles =
         crate::app::connection_picker::summaries(&profiles, &provider_presentations);
+    model.started_connection = target.as_ref().map(|target| {
+        crate::app::connection_picker::StartedConnection::from_target(
+            target,
+            &provider_presentations,
+        )
+    });
     model.connection = match target.as_ref() {
         Some(target) => {
             let step = connecting_step_for(target.sslmode);
@@ -1096,7 +1102,11 @@ async fn event_loop(
                         generation,
                     );
                 }
-                Effect::ConnectProfile { profile } => {
+                effect @ (Effect::ConnectProfile { .. } | Effect::ConnectAsStarted) => {
+                    let choice = match effect {
+                        Effect::ConnectProfile { profile } => RouteChoice::Profile(profile),
+                        _ => RouteChoice::AsStarted,
+                    };
                     active_workbench_cancel = None;
                     namespace_observer = None;
                     *active_bench_cancel
@@ -1118,8 +1128,8 @@ async fn event_loop(
                     let selected_target = Arc::clone(&current_target);
                     let selected_generation = Arc::clone(&connection_generation);
                     tokio::spawn(async move {
-                        let result = prepare_profile_target(
-                            profile,
+                        let result = prepare_chosen_target(
+                            choice,
                             selected_kept.as_ref(),
                             &selected_config,
                         )
@@ -3010,11 +3020,16 @@ fn spawn_connect(
     });
 }
 
-/// The classification and `--read-only` of the command line, for when the picker leads
-/// back to the target they were given for: the same profile, or the default settings where
-/// none was named.
+/// What the command line asked for, so that the picker can lead back to it.
 #[derive(Clone)]
 struct KeptFlags {
+    /// The address as it was typed. It may hold a password, so nothing but a new
+    /// connection reads it, and it is wiped when it is dropped.
+    address: Option<secrecy::SecretString>,
+    /// Every connection flag as it was typed.
+    typed: ConnectionOptions,
+    /// The classification and `--read-only`, for when a profile or the default settings
+    /// lead back to the target they were given for.
     options: ConnectionOptions,
     endpoints: Vec<crate::connection::Endpoint>,
     database: String,
@@ -3024,6 +3039,8 @@ impl KeptFlags {
     fn new(target: Option<&str>, typed: &ConnectionOptions, started: &ConnectionTarget) -> Self {
         let named = target.and_then(|text| text.strip_prefix('@'));
         Self {
+            address: target.map(secrecy::SecretString::from),
+            typed: typed.clone(),
             options: ConnectionOptions {
                 profile: named.map(str::to_owned).or_else(|| typed.profile.clone()),
                 environment: typed.environment.clone(),
@@ -3042,7 +3059,38 @@ impl KeptFlags {
             .and_then(|(target, args)| {
                 crate::connection::resolve(target, &args, env, &config.connection)
             })
-            .is_ok_and(|again| again.endpoints == self.endpoints && again.database == self.database)
+            .is_ok_and(|again| self.is_same_place(&again))
+    }
+
+    fn is_same_place(&self, again: &ConnectionTarget) -> bool {
+        again.endpoints == self.endpoints && again.database == self.database
+    }
+
+    /// Resolves the command line again, as a new start would. A password is asked for
+    /// unless the address, the environment or a password file still has it.
+    fn resolve_again(
+        &self,
+        config: &Config,
+        env: &EnvSnapshot,
+    ) -> Result<ConnectionTarget, Diagnostic> {
+        let address = self
+            .address
+            .as_ref()
+            .map(secrecy::ExposeSecret::expose_secret);
+        let (requested, args) =
+            crate::cli::resolve_target_and_profile(address, &self.typed, config)?;
+        let target = crate::connection::resolve(requested, &args, env, &config.connection)?;
+        if self.is_same_place(&target) {
+            return Ok(target);
+        }
+        // The picker showed the first place, and the classification was given for it.
+        Err(Diagnostic::new(
+            DiagnosticKind::Config,
+            "what you started with now leads to another server or database",
+            "connecting again as started",
+        )
+        .likely_cause("a connection service file changed since the start")
+        .next_action("save your text, quit, and start again with the address you want"))
     }
 }
 
@@ -3064,20 +3112,41 @@ fn picked_options(
     }
 }
 
+/// One choice in the connection picker.
+enum RouteChoice {
+    /// A named profile, or the default settings.
+    Profile(Option<String>),
+    /// The address and flags of the command line.
+    AsStarted,
+}
+
 /// Resolves one picker choice through the same profile and credential routes as
 /// the command line. This runs in an async task because a cloud provider may
 /// need to start a process or wait for its configured timeout.
-async fn prepare_profile_target(
-    profile: Option<String>,
+async fn prepare_chosen_target(
+    choice: RouteChoice,
     kept: Option<&KeptFlags>,
     config: &Config,
 ) -> Result<ConnectionTarget, Diagnostic> {
     let env = EnvSnapshot::from_process();
-    let chosen = picked_options(profile, kept, config, &env);
-    prepare_profile_target_in(&chosen, config, &env).await
+    match (choice, kept) {
+        (RouteChoice::Profile(profile), _) => {
+            let chosen = picked_options(profile, kept, config, &env);
+            prepare_profile_target_in(&chosen, config, &env).await
+        }
+        (RouteChoice::AsStarted, Some(kept)) => {
+            with_credential(kept.resolve_again(config, &env)?, config).await
+        }
+        // The picker offers it only to a session that started with a target.
+        (RouteChoice::AsStarted, None) => Err(Diagnostic::new(
+            DiagnosticKind::Internal,
+            "this session did not start with an address",
+            "connecting again as started",
+        )),
+    }
 }
 
-/// The body of [`prepare_profile_target`], with the environment passed in.
+/// Connects one profile or the default settings, with the environment passed in.
 ///
 /// Tests supply a fixed snapshot so resolution never reads the machine's own
 /// `PGPASSWORD` or password file. Hosted Windows runners ship `PGPASSWORD` set
@@ -3090,6 +3159,14 @@ async fn prepare_profile_target_in(
 ) -> Result<ConnectionTarget, Diagnostic> {
     let (requested, args) = crate::cli::resolve_target_and_profile(None, chosen, config)?;
     let target = crate::connection::resolve(requested, &args, env, &config.connection)?;
+    with_credential(target, config).await
+}
+
+/// Fetches a fresh token where a cloud provider supplies the credential.
+async fn with_credential(
+    target: ConnectionTarget,
+    config: &Config,
+) -> Result<ConnectionTarget, Diagnostic> {
     if target.auth.is_none() {
         return Ok(target);
     }

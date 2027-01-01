@@ -652,7 +652,8 @@ then profiles in deterministic configuration order, with safe location, database
 environment, read-only and provider hints. Search is local and Enter is the
 only point that starts resolution. Esc leaves the editor and connection state
 unchanged. `Ctrl+K n` opens it again after a quiet session; a running query or
-plan remains in control until it finishes.
+plan remains in control until it finishes. A session that was started with a target or
+options has **Connect again as started** as its first row, which uses the same ones again.
 
 Choosing a profile changes the connection, not the SQL buffer. The old server
 facts, result, object tree and completion snapshot are cleared while local

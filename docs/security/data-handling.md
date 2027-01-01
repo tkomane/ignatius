@@ -92,6 +92,11 @@ dismissing the picker do not read the network or execute a provider. Selecting
 the default row invokes normal resolution without a profile; selecting a named
 row invokes the existing profile validation and authentication boundaries.
 
+**Connect again as started** shows the role, servers, database, TLS mode, classification and
+read-only state of the command line, and no password. The runtime keeps the typed address in a
+`SecretString` in process memory for it, because an address can hold a password. It writes the
+address nowhere, and it does not keep a password that was typed into the prompt.
+
 When switching, server-owned facts and retained results are removed before the
 new attempt begins. The SQL buffer and local result-reading preferences are not
 removed. A connection generation rejects late metadata, completion or

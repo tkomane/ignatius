@@ -48,7 +48,7 @@ it. [First-run preferences and offline fonts](../support/compatibility.md#first-
 
 The full example, with every key explained, is under [Configuration Profiles](../../README.md#configuration-profiles-configtoml) in the README.
 
-With profiles configured and no target argument passed, Ignatius opens a searchable connection picker; `Ctrl+K n` brings it back at any time. `nerd-font` icons are strictly opt-in and never guessed from terminal environment variables.
+With profiles configured and no target argument passed, Ignatius opens a searchable connection picker; `Ctrl+K n` brings it back at any time. When you started with an address or flags instead, its first row, **Connect again as started**, uses the same ones again, for example after a lost connection. `nerd-font` icons are strictly opt-in and never guessed from terminal environment variables.
 
 ## Cloud Identity
 

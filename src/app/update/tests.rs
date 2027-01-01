@@ -3145,6 +3145,59 @@ fn choosing_a_profile_emits_only_its_name_and_clears_server_facts() {
 }
 
 #[test]
+fn a_session_started_with_an_address_can_connect_to_it_again_without_any_profile() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::ConnectionLost);
+    assert!(model.connection_profiles.is_empty());
+    update(&mut model, Message::Action(Action::OpenConnectionPicker));
+    assert!(model.palette.is_none(), "there is nothing to offer");
+
+    let started = crate::app::connection_picker::StartedConnection {
+        target: "ada@db.example.net:5432/shop".to_owned(),
+        transport: "verify-full".to_owned(),
+        environment: crate::connection::Environment::Production,
+        read_only: true,
+        auth: None,
+        provider_presentation: None,
+    };
+    model.started_connection = Some(started.clone());
+    update(&mut model, Message::Action(Action::OpenConnectionPicker));
+    let first = model
+        .palette
+        .as_ref()
+        .expect("connection picker")
+        .selected_entry()
+        .expect("the first row");
+    assert_eq!(first.label, "Connect again as started");
+    assert_eq!(
+        first.detail,
+        "ada@db.example.net:5432/shop | TLS verify-full | environment PROD | read-only"
+    );
+
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::ConnectAsStarted]
+    );
+    assert_eq!(
+        model.connection,
+        ConnectionState::Connecting {
+            step: ConnectingStep::ResolvingProfile,
+            target: started.target,
+        }
+    );
+    assert_eq!(
+        model.target_environment,
+        Some(crate::connection::Environment::Production)
+    );
+    assert_eq!(model.editor.text(), "SELECT 1;");
+
+    // While it connects, a second choice starts nothing.
+    update(&mut model, Message::Action(Action::OpenConnectionPicker));
+    assert!(model.palette.is_none());
+}
+
+#[test]
 fn choosing_default_settings_clears_profile_identity() {
     let mut model = Model::new(100);
     model.connection_profiles = connection_profiles();
