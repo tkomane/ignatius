@@ -961,6 +961,16 @@ fn result_grid_cells_headers_and_edges_carry_source_indices() {
     );
     // The row-number gutter is not a value cell.
     assert_eq!(region_at(&model, area, inside.x, first_row_y), None);
+    // Beside the last column a click means the row, in the column that is selected.
+    let beside = inside.x + inside.width - 1;
+    let mut model = model;
+    model.selected_column = 1;
+    assert_eq!(
+        region_at(&model, area, beside, first_row_y + 1),
+        Some(Region::ResultsCell { row: 1, column: 1 })
+    );
+    assert_eq!(region_at(&model, area, beside, header_y), None);
+    assert_eq!(region_at(&model, area, beside, first_row_y + 2), None);
 }
 
 #[test]

@@ -1196,10 +1196,20 @@ fn results_region(model: &Model, pane: Rect, column: u16, row: u16) -> Option<Re
     if position >= rows.len() {
         return None;
     }
-    column_at(&window, &widths, content_x, column).map(|column| Region::ResultsCell {
-        row: position,
-        column,
-    })
+    // A narrow result leaves most of the pane empty. A click there means the row.
+    let beside =
+        column >= content_x && column_edge_at(&window, &widths, content_x, column).is_none();
+    let kept = window
+        .iter()
+        .find(|index| **index == model.selected_column)
+        .or(window.last())
+        .copied();
+    column_at(&window, &widths, content_x, column)
+        .or(kept.filter(|_| beside))
+        .map(|column| Region::ResultsCell {
+            row: position,
+            column,
+        })
 }
 
 /// The source column whose cell contains a screen column, if any.
