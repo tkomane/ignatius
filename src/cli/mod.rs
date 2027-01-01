@@ -391,6 +391,11 @@ pub enum Command {
     Runbook(RunbookArgs),
 
     /// Compare named PostgreSQL profiles with read-only catalog probes.
+    ///
+    /// PGPASSWORD, PGSERVICE, PGSERVICEFILE, PGSSLMODE, PGTARGETSESSIONATTRS,
+    /// PGSSLCERT and PGSSLKEY are not used, because one value would go to every
+    /// server. Give each profile its own settings, and its password in the password
+    /// file.
     Fleet(FleetArgs),
 
     /// Compare two local JSON or NDJSON result exports completely offline.

@@ -2859,6 +2859,8 @@ read/write safety contract:
   profiles. PostgreSQL catalog snapshots, extension versions and a fixed
   settings allowlist use read-only sessions. A partial or unavailable target
   stays visible in the report. Drift and incomplete evidence return exit 1.
+  It does not use `PGPASSWORD` and the other variables that
+  [the reference](../reference/cli.md#exit-codes) lists.
 
 ## Platforms
 

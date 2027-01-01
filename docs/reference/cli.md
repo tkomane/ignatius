@@ -109,6 +109,10 @@ Against a production-classified target, `ignatius query`, `export`, `analytics`,
 
 Descriptions match each command's `--help`.
 
+Piped into plain mode (`ignatius --plain connect`), a script runs to its end as at a prompt: a failed statement, a write that production safeguards turned away and a transaction left open are said on stderr, and the exit code is still `0`. It is `4` when the connection was lost, `7` when the input ended inside an unclosed quote or comment, and `70` when the input could not be read. To stop at an error, use `ignatius query`.
+
+`fleet` does not use `PGPASSWORD`, `PGSERVICE`, `PGSERVICEFILE`, `PGSSLMODE`, `PGTARGETSESSIONATTRS`, `PGSSLCERT` or `PGSSLKEY`, because one value would go to every server it compares. Give each profile its own settings, and its password in the password file (`PGPASSFILE`) or through an identity provider. A profile that only `PGPASSWORD` can open is reported as `unavailable` with `authentication`.
+
 When the program that reads the output stops early, as in `ignatius sync ... | head -1`, the command still does all its work and ends with the exit code of that work. The same holds for its messages, as with `2>&1 | head -1`. Only `listen` stops then, with `0`, because its work is what it prints. Output that fails for another reason, such as a full disk, ends with `70`.
 
 `Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running. `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse` and `plan-diff` do the same, and send no further statement. [Compatibility](../support/compatibility.md#connection-parameters) lists which commands limit how long a statement may take.
