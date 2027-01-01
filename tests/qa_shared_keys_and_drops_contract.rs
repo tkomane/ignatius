@@ -305,8 +305,8 @@ fn a_printed_cursor_without_a_key_leads_to_the_next_page() {
             return;
         }
         let address = cursor
-            .strip_prefix("id=[null],tableoid=")
-            .and_then(|rest| rest.split_once(",ctid="))
+            .strip_prefix("--after='[null]' --after=")
+            .and_then(|rest| rest.strip_suffix('\'')?.split_once(" --after='"))
             .expect("the key and the address of the last row");
         let after = format!("[null],{},{}", address.0, address.1);
         let mut arguments = browse.to_vec();

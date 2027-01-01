@@ -767,3 +767,74 @@ fn unaddressed_inheritance_parent_keeps_address_shaped_keys_verbatim() {
         std::panic::resume_unwind(panic);
     }
 }
+
+/// The flags in the cursor lines, pasted into a shell, reach every row once, and lead
+/// back again. A key that looks like a label is the one that a label would have spoiled.
+#[cfg(unix)]
+#[test]
+fn a_printed_cursor_pasted_into_a_shell_continues_the_walk() {
+    let Some(uri) = uri_or_skip() else { return };
+    let root = tempfile::tempdir().expect("temp dir");
+    let table = unique("browse_paste");
+    run_sql(
+        root.path(),
+        &uri,
+        &format!(
+            "CREATE TABLE {table} (k text, n int, note text, PRIMARY KEY (k, n)); \
+             INSERT INTO {table} SELECT k, 1, 'n' || row_number() OVER (ORDER BY k, 1) FROM (VALUES \
+             (''), ('!hist'), ('k=!hist'), ('a,b'), ('it''s \"$HOME\" `x`'), ('-v'), ('null'), \
+             (E'two\\nlines'), (E'back\\\\n'), (E'\\x1b[31mred'), (E'\\u202ebidi'), ('caf\u{e9}')) v(k)"
+        ),
+    );
+    let page = |format: &str, flags: &str| {
+        let script = format!(
+            "exec \"$0\" browse \"$1\" --table {table} --page-size 1 --format {format} {flags}"
+        );
+        let mut command = Command::new("bash");
+        for (name, value) in binary(root.path()).get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let output = command
+            .args(["-c", &script, env!("CARGO_BIN_EXE_ignatius"), &uri])
+            .output()
+            .expect("run bash");
+        assert_eq!(code(&output), 0, "{flags}: {}", stderr(&output));
+        stdout(&output)
+    };
+    let line = |page: &str, name: &str| {
+        page.lines()
+            .find_map(|line| line.strip_prefix(name).map(str::to_owned))
+    };
+    let note = |page: &str| {
+        let at = page.rfind("note=").expect("a row");
+        page[at + 5..].trim_end().to_owned()
+    };
+
+    let mut shown = page("plain", "");
+    let mut notes = vec![note(&shown)];
+    while let Some(flags) = line(&shown, "next_cursor=") {
+        shown = page("plain", &flags);
+        let table = page("table", &flags);
+        for (plain, name) in [
+            ("next_cursor=", "next_cursor: "),
+            ("prev_cursor=", "prev_cursor: "),
+        ] {
+            assert_eq!(line(&shown, plain), line(&table, name));
+        }
+        notes.push(note(&shown));
+        assert!(notes.len() <= 12, "{notes:?}");
+    }
+    notes.sort_unstable();
+    notes.dedup();
+    assert_eq!(notes.len(), 12, "{notes:?}");
+
+    let last = note(&shown);
+    let back = page("plain", &line(&shown, "prev_cursor=").expect("a way back"));
+    assert_ne!(note(&back), last);
+    let again = page("plain", &line(&back, "next_cursor=").expect("a way on"));
+    assert_eq!(note(&again), last);
+    run_sql(root.path(), &uri, &format!("DROP TABLE {table}"));
+}

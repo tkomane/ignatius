@@ -195,7 +195,8 @@ then, and `null` in JSON, never zero.
 - **`browse`.** Each row is on exactly one page while the table does not change,
   whatever the sort. Paging needs a primary key, so a view shows only its first
   page. `--after` takes the key of the last row, and with `--sort` that row must
-  still exist. Paging is refused when `extra_float_digits` or `DateStyle` makes
+  still exist. The `next_cursor` and `prev_cursor` lines of `table` and `plain` hold the
+  flags to add, quoted for bash and zsh. Paging is refused when `extra_float_digits` or `DateStyle` makes
   the session round a value it would continue from.
   For a single-column key, a single `--after` keeps any commas in the value. For a
   composite key, join the values with commas or repeat `--after` once per value;

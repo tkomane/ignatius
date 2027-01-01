@@ -9400,11 +9400,14 @@ pub struct BrowseArgs {
     pub desc: bool,
     /// Keyset cursor primary-key value(s) to continue from.
     ///
+    /// The `next_cursor` and `prev_cursor` lines print these flags, ready to paste into
+    /// bash or zsh. Repeat the other flags of the command, such as `--sort`, too.
+    ///
     /// Pass one `--after` per value, or join a composite key with commas. A single
     /// `--after` for a single-column key keeps commas inside the value; repeat
     /// `--after` when a value in a composite key contains a comma.
     /// Of a table with inheritance children, whose rows can share a key, pass every
-    /// value of the printed cursor: the key, tableoid and ctid.
+    /// printed value: the key, tableoid and ctid.
     #[arg(long, value_name = "VALUE")]
     pub after: Vec<String>,
     /// Step backward from the keyset cursor (`PageDirection::Prev`).

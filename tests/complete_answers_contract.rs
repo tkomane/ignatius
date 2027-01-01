@@ -647,7 +647,7 @@ fn a_role_with_column_grants_pages_until_rows_that_it_cannot_tell_apart() {
         client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
 
         assert!(
-            second.stdout.contains("next_cursor: id=3\n"),
+            second.stdout.contains("next_cursor: --after=3\n"),
             "{}",
             second.stdout
         );

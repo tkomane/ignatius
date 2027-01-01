@@ -85,6 +85,8 @@ Against a production-classified target, `ignatius query`, `export`, `analytics`,
 
 `ignatius import` takes the first line of a CSV or TSV file as its header, unless you pass `--no-header`. When every name in it is exactly a column of the table, each field goes to the column that it names, in any order, and a column that is not in the header gets its default. Otherwise the fields are loaded in the order of the table, and stderr says so. That is refused with exit `2` when the number of names does not fit the table, or when a name belongs to another column than the one at its place. [Compatibility](../support/compatibility.md#bulk-import-transactions) has the details.
 
+`browse` ends with a `next_cursor` line that holds the flags for the next page, such as `--after=42`. Add them to the same command: bash and zsh read them back exactly, also when the key holds quotes, commas or line breaks. For a script, `--format json` has the values.
+
 `browse --after` takes each cursor value as its own `--after` flag, or a composite key joined with commas. For a single-column key, a single `--after` keeps commas inside the value; repeat `--after` when a value in a composite key holds a comma. For a table with inheritance children, pass the key, `tableoid` and `ctid` (either one `--after` per value, or joined with `,tableoid,(block,item)` at the end).
 
 `ignatius restore` is not one transaction: after an error the database may hold a part of the archive. `--create` restores into the database named in the archive, not into the target. [Compatibility](../support/compatibility.md#backup-and-restore) has the details, with the TLS policy that `pg_dump` and `pg_restore` get.

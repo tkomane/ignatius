@@ -958,12 +958,12 @@ impl BrowsePage {
         }
 
         if let Some(prev) = &self.prev_cursor {
-            let _ = writeln!(out, "prev_cursor: {}", format_cursor_summary(prev));
+            let _ = writeln!(out, "prev_cursor: --prev {}", cursor_flags(prev));
         } else if self.has_prev {
             let _ = writeln!(out, "prev_cursor: none, because {}", self.why_no_cursor());
         }
         if let Some(next) = &self.next_cursor {
-            let _ = writeln!(out, "next_cursor: {}", format_cursor_summary(next));
+            let _ = writeln!(out, "next_cursor: {}", cursor_flags(next));
         } else if self.has_more {
             let _ = writeln!(out, "next_cursor: none, because {}", self.why_no_cursor());
         }
@@ -1003,10 +1003,10 @@ impl BrowsePage {
         let _ = writeln!(out, "columns={cols_line}");
 
         if let Some(prev) = &self.prev_cursor {
-            let _ = writeln!(out, "prev_cursor={}", format_cursor_summary(prev));
+            let _ = writeln!(out, "prev_cursor=--prev {}", cursor_flags(prev));
         }
         if let Some(next) = &self.next_cursor {
-            let _ = writeln!(out, "next_cursor={}", format_cursor_summary(next));
+            let _ = writeln!(out, "next_cursor={}", cursor_flags(next));
         }
 
         for (row_idx, row) in self.rows.iter().enumerate() {
@@ -1039,20 +1039,45 @@ fn format_cell_display(value: Option<&str>) -> String {
     }
 }
 
-fn format_cursor_summary(cursor: &KeysetCursor) -> String {
+/// The flags that continue from this cursor, as bash and zsh read them back.
+///
+/// Each value has a flag of its own, so a comma in it cannot be taken for the next
+/// one. A value that cannot be shown as it is goes into `$'...'`.
+fn cursor_flags(cursor: &KeysetCursor) -> String {
+    let plain = |ch: char| ch.is_ascii_alphanumeric() || "_-./:,@%+".contains(ch);
     cursor
-        .pk_columns
+        .pk_values
         .iter()
-        .zip(&cursor.pk_values)
-        .map(|(col, val)| {
-            let v = match val {
-                None => NULL_MARKER.to_owned(),
-                Some(s) => sanitize_for_display(s),
-            };
-            format!("{}={v}", sanitize_for_display(col))
+        .map(|value| {
+            let value = value.as_deref().unwrap_or(NULL_MARKER);
+            if !value.is_empty() && value.chars().all(plain) {
+                format!("--after={value}")
+            } else if sanitize_for_display(value) == value {
+                format!("--after='{}'", value.replace('\'', r"'\''"))
+            } else {
+                format!(
+                    "--after=$'{}'",
+                    value.chars().map(ansi_c).collect::<String>()
+                )
+            }
         })
         .collect::<Vec<_>>()
-        .join(",")
+        .join(" ")
+}
+
+/// One character inside `$'...'`.
+fn ansi_c(ch: char) -> String {
+    let mut buffer = [0; 4];
+    let text: &str = ch.encode_utf8(&mut buffer);
+    match ch {
+        '\\' => r"\\".to_owned(),
+        '\'' => r"\'".to_owned(),
+        '\n' => r"\n".to_owned(),
+        '\r' => r"\r".to_owned(),
+        '\t' => r"\t".to_owned(),
+        _ if sanitize_for_display(text) == text => text.to_owned(),
+        _ => text.bytes().map(|byte| format!("\\x{byte:02X}")).collect(),
+    }
 }
 
 fn validate_identifier(name: &str, label: &str) -> Result<(), Diagnostic> {
