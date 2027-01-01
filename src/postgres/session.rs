@@ -1739,6 +1739,8 @@ impl Session {
         if cancel.is_some_and(crate::postgres::bench::BenchmarkCancelHandle::is_cancelled) {
             return Err(crate::postgres::bench::cancelled_diagnostic());
         }
+        self.refuse_despite_read_only(sql, QueryPrivacy::Ordinary, 1)
+            .await?;
         match cancel {
             Some(cancel) => {
                 crate::postgres::bench::run_benchmark_with_cancel(
@@ -3739,6 +3741,9 @@ impl Session {
         sink: &mut dyn FnMut(StreamEvent) -> std::io::Result<()>,
         privacy: QueryPrivacy,
     ) -> Result<u64, StreamStop> {
+        self.refuse_despite_read_only(sql, privacy, 1)
+            .await
+            .map_err(|refusal| StreamStop::Server(Box::new(refusal)))?;
         let stream = self
             .client
             .simple_query_raw(sql)
@@ -4125,6 +4130,50 @@ impl Session {
         }
     }
 
+    /// Refuses a command that a read-only session would carry out all the same.
+    ///
+    /// The server is asked, and only for such a command: a profile, a role or an
+    /// earlier statement can have switched read-only on or off. A standby without
+    /// the default is left to its own errors, which are about recovery.
+    async fn refuse_despite_read_only(
+        &self,
+        sql: &str,
+        privacy: QueryPrivacy,
+        statement_number: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some(command) = crate::query::runs_despite_read_only(sql) else {
+            return Ok(());
+        };
+        let attempted = "checking whether the session is read-only";
+        let row = single_row(
+            &self.client,
+            "SELECT pg_catalog.current_setting('default_transaction_read_only'), \
+             pg_catalog.current_setting('transaction_read_only')",
+        )
+        .await
+        .map_err(|error| {
+            let mut diagnostic = privacy.diagnostic(&error, statement_number);
+            attempted.clone_into(&mut diagnostic.attempted);
+            diagnostic
+        })?;
+        let writable = row
+            .as_ref()
+            .is_some_and(|row| row.get(0) == Some("off") || row.get(1) == Some("off"));
+        if writable {
+            return Ok(());
+        }
+        Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("refusing {command} on a read-only session; it was not sent"),
+            attempted,
+        )
+        .likely_cause(format!(
+            "default_transaction_read_only is on, and PostgreSQL runs {command} even then, so \
+             the server would not refuse it"
+        ))
+        .next_action("use a session that may write if this is intended"))
+    }
+
     async fn execute_bound(
         &self,
         sql: &str,
@@ -4193,6 +4242,14 @@ impl Session {
             } else {
                 workbench.then(super::structured::EditSettings::default)
             };
+            if let Err(diagnostic) = self
+                .refuse_despite_read_only(&statement.text, privacy, index + 1)
+                .await
+            {
+                return self
+                    .failed_execution(job, started, results, diagnostic)
+                    .await;
+            }
             operation.hold_unattributed();
             let statement_started = Instant::now();
             match self

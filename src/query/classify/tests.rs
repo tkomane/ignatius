@@ -414,6 +414,42 @@ fn a_read_only_session_binds_only_a_single_data_statement() {
 }
 
 #[test]
+fn the_commands_that_read_only_does_not_stop_are_named() {
+    for (sql, command) in [
+        ("VACUUM", "VACUUM"),
+        ("vacuum(full) t", "VACUUM"),
+        ("/* nightly */ -- note\nVACUUM FULL t", "VACUUM"),
+        ("ANALYZE t", "ANALYZE"),
+        ("ANALYSE t", "ANALYZE"),
+        ("REINDEX TABLE CONCURRENTLY t", "REINDEX"),
+        ("CLUSTER", "CLUSTER"),
+        ("CHECKPOINT;", "CHECKPOINT"),
+        ("alter /**/ system set work_mem = '1GB'", "ALTER SYSTEM"),
+        ("SELECT 1; REINDEX TABLE t", "REINDEX"),
+        (r"SELECT '\''; REINDEX TABLE t; --'", "REINDEX"),
+    ] {
+        assert_eq!(runs_despite_read_only(sql), Some(command), "{sql}");
+    }
+    // PostgreSQL refuses the writes among these itself, and the rest read.
+    for sql in [
+        "SELECT 1",
+        "SELECT 'x' AS vacuum",
+        "EXPLAIN SELECT 1",
+        "EXPLAIN ANALYZE SELECT 1",
+        "EXPLAIN (ANALYZE) DELETE FROM t",
+        "SHOW work_mem",
+        "ALTER TABLE system ADD a int",
+        "REFRESH MATERIALIZED VIEW v",
+        "DELETE FROM t",
+        "SELECT ';VACUUM'",
+        "-- VACUUM",
+        "",
+    ] {
+        assert_eq!(runs_despite_read_only(sql), None, "{sql}");
+    }
+}
+
+#[test]
 fn a_statement_that_ends_another_session_is_not_a_read() {
     for sql in [
         "SELECT pg_terminate_backend(71)",

@@ -1368,8 +1368,8 @@ PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
 keyword check mistakes for a write, such as a `WITH` query with `update` in a
 string. Everything else still needs `--allow-write`: a script can switch
 read-only off, `DO` and `CALL` can commit and start a writable transaction, and
-PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
-session. `bench` does not accept it, because its runs share one session.
+the client, not the server, refuses `VACUUM` and its kind
+([read-only](#what-read-only-does-not-stop)). `bench` does not accept it, because its runs share one session.
 
 `profile-queries --reset` needs `--allow-write` on a production target too. With
 `--read-only` it is always refused, since PostgreSQL resets the statistics in a
@@ -1409,8 +1409,8 @@ CLI applies the same rule through `--confirm-production` on `maintain` and
 `run-routine`; it has no `CLUSTER` command. `profile-routine` always needs the flag
 there, and so does `runbook --allow-writes` when a cell that would run writes. On a
 read-only connection `maintain` and the maintenance screen run nothing but the progress
-view. PostgreSQL itself allows it there, so `VACUUM` in `query` or a runbook still runs. Rollback undoes only what
-PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
+view. Rollback undoes only what PostgreSQL can roll back, so a sequence a routine
+advanced stays advanced.
 
 Where a routine call runs depends on rollback:
 
@@ -1603,6 +1603,21 @@ running at that moment, which may be the comparison.
 `--read-only` is the real control: it asks the server to refuse writes for the
 session, and PostgreSQL enforces it. Where a [connection
 pooler](#connection-poolers) cannot keep it, Ignatius refuses to connect.
+
+### What read-only does not stop
+
+PostgreSQL 14 to 18 carries out `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `CHECKPOINT`
+and `ALTER SYSTEM` in a read-only session all the same. So Ignatius refuses them there
+itself, in `query`, `runbook`, `bench`, plain mode and the editor: with `--read-only`, a
+read-only profile, or `default_transaction_read_only` on for any other reason. It asks
+the server first, so a script that switches read-only off can run them. The exit code of
+`query` is `2`. With `--output` it is `9`, as for every statement that fails there.
+
+That check reads the first word of each statement. It does not see what a function or a
+`DO` block runs, and PostgreSQL lets those run `ANALYZE` and `REINDEX`. Nor does it stop
+what changes something outside the tables: `COPY ... TO` a file or program on the
+server, `NOTIFY`, or functions such as `pg_switch_wal()`. Permissions are the control for
+those.
 
 ## Query plans
 

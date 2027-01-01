@@ -8607,6 +8607,99 @@ fn live_changes_end_with_the_code_of_their_work_when_their_reader_leaves_early()
     run(&format!("DROP DATABASE {schema} WITH (FORCE)"));
 }
 
+/// PostgreSQL itself carries these out in a read-only session.
+#[test]
+fn live_read_only_refuses_the_commands_that_postgresql_runs_all_the_same() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let query = |sql: &str, options: &[&str]| {
+        binary()
+            .args(["query", &uri, "-c", sql])
+            .args(options)
+            .output()
+            .expect("run a query")
+    };
+    // A catalogue table, so that nothing has to be made for it.
+    for (sql, command) in [
+        ("VACUUM pg_catalog.pg_am", "VACUUM"),
+        ("ANALYSE pg_catalog.pg_am", "ANALYZE"),
+        ("/* now */ REINDEX TABLE pg_catalog.pg_am", "REINDEX"),
+        ("CLUSTER", "CLUSTER"),
+        ("CHECKPOINT", "CHECKPOINT"),
+        ("ALTER SYSTEM RESET work_mem", "ALTER SYSTEM"),
+        ("SELECT 1; VACUUM pg_catalog.pg_am", "VACUUM"),
+    ] {
+        let refused = query(sql, &["--read-only"]);
+        assert_eq!(code(&refused), 2, "{sql}: {}", stderr(&refused));
+        let expected = format!("refusing {command} on a read-only session; it was not sent");
+        assert!(stderr(&refused).contains(&expected), "{}", stderr(&refused));
+    }
+    // The session decides, not the option alone.
+    let on = "SET default_transaction_read_only = on; REINDEX TABLE pg_catalog.pg_am";
+    assert_eq!(code(&query(on, &[])), 2);
+    for allowed in [
+        "EXPLAIN ANALYZE SELECT 1",
+        "SHOW work_mem",
+        "SET default_transaction_read_only = off; ANALYZE pg_catalog.pg_am",
+    ] {
+        let ran = query(allowed, &["--read-only"]);
+        assert_eq!(code(&ran), 0, "{allowed}: {}", stderr(&ran));
+    }
+    let ran = query("ANALYZE pg_catalog.pg_am", &[]);
+    assert_eq!(code(&ran), 0, "{}", stderr(&ran));
+
+    let output = dir.path().join("rows.csv");
+    let streamed = query(
+        "ANALYZE pg_catalog.pg_am",
+        &[
+            "--read-only",
+            "--format",
+            "csv",
+            "--output",
+            output.to_str().expect("a path"),
+        ],
+    );
+    assert_eq!(code(&streamed), 9, "{}", stderr(&streamed));
+    assert!(stderr(&streamed).contains("refusing ANALYZE"));
+
+    let book = dir.path().join("book.md");
+    std::fs::write(&book, "```sql\nCHECKPOINT;\n```\n```sql\nSELECT 1;\n```\n").expect("write");
+    let book = book.to_str().expect("a path");
+    let runbook = ["runbook", "--file", book, &uri, "--allow-writes"];
+    let ran = binary()
+        .args(runbook)
+        .arg("--read-only")
+        .output()
+        .expect("run a runbook");
+    assert_eq!(code(&ran), 1, "{}", stdout(&ran));
+    assert!(
+        stdout(&ran).contains("refusing CHECKPOINT"),
+        "{}",
+        stdout(&ran)
+    );
+    assert!(
+        stdout(&ran).contains("passed=1 failed=1"),
+        "{}",
+        stdout(&ran)
+    );
+
+    let bench = binary()
+        .args(["bench", &uri, "--read-only", "--no-rollback", "--runs", "1"])
+        .args(["-c", "ANALYZE pg_catalog.pg_am"])
+        .output()
+        .expect("run a benchmark");
+    assert_eq!(code(&bench), 2, "{}", stderr(&bench));
+    assert!(
+        stderr(&bench).contains("refusing ANALYZE"),
+        "{}",
+        stderr(&bench)
+    );
+}
+
 /// Every other error is still an error, and never a panic.
 #[cfg(target_os = "linux")]
 #[test]

@@ -243,6 +243,37 @@ pub fn read_only_session_binds(sql: &str) -> bool {
     })
 }
 
+/// The first command in `sql` that PostgreSQL carries out in a read-only session,
+/// although it rewrites storage, statistics or the server's configuration.
+///
+/// Checked against PostgreSQL 14 and 18. Read-only is about the rows and the
+/// catalogue, so the server refuses every other command that changes something,
+/// but not these. Advisory like the rest of this module: it does not see what a
+/// function or a `DO` block runs, or that `COPY TO` writes a file on the server.
+#[must_use]
+pub fn runs_despite_read_only(sql: &str) -> Option<&'static str> {
+    let standard = split(sql)
+        .into_iter()
+        .map(|statement| (statement, Strings::Standard));
+    let legacy = legacy_reading(sql)
+        .into_iter()
+        .flatten()
+        .map(|statement| (statement, Strings::Legacy));
+    standard.chain(legacy).find_map(|(statement, strings)| {
+        let words = leading_words(&statement.text, strings);
+        let mut words = words.iter().map(String::as_str);
+        Some(match words.next()? {
+            "vacuum" => "VACUUM",
+            "analyze" | "analyse" => "ANALYZE",
+            "reindex" => "REINDEX",
+            "cluster" => "CLUSTER",
+            "checkpoint" => "CHECKPOINT",
+            "alter" if words.next() == Some("system") => "ALTER SYSTEM",
+            _ => return None,
+        })
+    })
+}
+
 /// The sentence a review or refusal of `sqls` adds when only the reading with
 /// `standard_conforming_strings` off raised their impact, so that nobody is told
 /// flatly that a `SELECT` destroys data.
