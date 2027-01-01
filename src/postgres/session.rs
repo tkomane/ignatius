@@ -2047,14 +2047,21 @@ impl Session {
         let _guard = self.user_sql_gate.lock().await;
         let mut beside = crate::seed::Beside::default();
         loop {
-            let (report, findings) = crate::seed::generate_beside(tables, rows, seed, &beside);
+            let (report, mut findings) = crate::seed::generate_beside(tables, rows, seed, &beside);
             if !findings.refused.is_empty() {
                 return Ok((report, findings));
             }
             let mut is_new = false;
             for (table, data) in tables.iter().zip(&report.tables) {
                 for lookup in crate::seed::lookups(table, data) {
-                    let held = self.find_seed_keys(table, &lookup).await?;
+                    let Some(held) = self.find_seed_keys(table, &lookup).await? else {
+                        findings.notes.push(format!(
+                            "{} cannot be read by this role, so seed does not know which keys it \
+                             holds. PostgreSQL rejects the rows if one is there already",
+                            table.key.display()
+                        ));
+                        break;
+                    };
                     let known = (table.key.clone(), lookup.columns);
                     let known = beside.held.entry(known).or_default();
                     for (key, _) in held.into_iter().filter_map(|at| lookup.keys.get(at)) {
@@ -2069,14 +2076,15 @@ impl Session {
         }
     }
 
-    /// The places of the keys in `lookup` that some row of the table has.
+    /// The places of the keys in `lookup` that some row of the table has, or `None` where the
+    /// role may insert into the table and not read it.
     async fn find_seed_keys(
         &self,
         table: &crate::seed::TableGenerator,
         lookup: &crate::seed::Lookup,
-    ) -> Result<Vec<usize>, Diagnostic> {
+    ) -> Result<Option<Vec<usize>>, Diagnostic> {
         if lookup.keys.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
         let parts = lookup.columns.iter().enumerate();
         let (mut arrays, mut names, mut tests) = (Vec::new(), Vec::new(), Vec::new());
@@ -2084,10 +2092,12 @@ impl Session {
             let column = &table.columns[*column];
             arrays.push(format!("${}::text[]", part + 1));
             names.push(format!("v{part}"));
+            // The type is that under a domain, and PostgreSQL does not compare a domain over
+            // an enum with its enum.
             tests.push(format!(
-                "held.{} = new.v{part}::{}",
+                "held.{}::{type_name} = new.v{part}::{type_name}",
                 crate::query::identifiers::quote_identifier(&column.name),
-                column.data_type
+                type_name = column.data_type
             ));
         }
         let sql = format!(
@@ -2109,13 +2119,21 @@ impl Session {
             .map(|values| values as &(dyn tokio_postgres::types::ToSql + Sync))
             .collect();
         let phase = format!("looking for the new keys in {}", table.key.display());
-        let rows = self
-            .client
-            .query(&sql, &values)
-            .await
-            .map_err(|e| TransferOperation::Seed.error(&e, &phase))?;
+        let rows = match self.client.query(&sql, &values).await {
+            Err(e)
+                if e.code() == Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE) =>
+            {
+                return Ok(None);
+            }
+            // A value that its type does not have, such as the `1` for want of a parent. No
+            // row can hold it, and the insert will say so after the notices.
+            Err(e) if e.code().is_some_and(|code| code.code().starts_with("22")) => Vec::new(),
+            rows => rows.map_err(|e| TransferOperation::Seed.error(&e, &phase))?,
+        };
         let places = rows.iter().map(|row| row.get::<_, i64>(0) - 1);
-        Ok(places.filter_map(|at| usize::try_from(at).ok()).collect())
+        Ok(Some(
+            places.filter_map(|at| usize::try_from(at).ok()).collect(),
+        ))
     }
 
     /// Commits the generated inserts together and returns their server-reported row count.

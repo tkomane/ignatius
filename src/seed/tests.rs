@@ -1761,6 +1761,7 @@ fn unique(mut table: TableGenerator, keys: &[&str]) -> TableGenerator {
         .map(|key| UniqueKey {
             columns: names(key),
             empty_repeats: false,
+            only_where: Vec::new(),
         })
         .collect();
     table
@@ -1904,5 +1905,38 @@ fn a_unique_key_of_a_composite_foreign_key_takes_each_parent_once() {
         assert_keys_hold(&tables, &report);
         assert_eq!(report.tables[1].rows.len(), 40);
         assert!(!repeats(&tables[1], &report.tables[1].rows, &["t", "u"]));
+    }
+}
+
+/// Each run finds the rows of all runs before it, and still gets its own.
+#[test]
+fn the_same_seed_fills_a_table_hundreds_of_times() {
+    let table = unique(keyed("visit", &["id!:uuid", "day:date"], &[]), &["day"]);
+    let mut known: [HashSet<Vec<String>>; 2] = Default::default();
+    for run in 1..=240 {
+        let mut beside = Beside::default();
+        let rows = loop {
+            let (mut report, _) = generate_beside(std::slice::from_ref(&table), 3, 42, &beside);
+            let data = report.tables.remove(0);
+            let mut is_new = false;
+            for (lookup, known) in lookups(&table, &data).into_iter().zip(&known) {
+                let held = (table.key.clone(), lookup.columns);
+                let held = beside.held.entry(held).or_default();
+                let keys = lookup.keys.into_iter().map(|(key, _)| key);
+                for key in keys.filter(|key| known.contains(key)) {
+                    is_new |= held.insert(key);
+                }
+            }
+            if !is_new {
+                break data;
+            }
+            beside.round += 1;
+        };
+        assert_eq!(rows.rows.len(), 3, "run {run}");
+        for (lookup, known) in lookups(&table, &rows).into_iter().zip(&mut known) {
+            for (key, _) in lookup.keys {
+                assert!(known.insert(key), "run {run}");
+            }
+        }
     }
 }

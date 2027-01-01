@@ -91,7 +91,8 @@ struct Key {
     is_primary: bool,
     /// Whether two rows with an empty column still count as the same.
     empty_repeats: bool,
-    /// Whether PostgreSQL computes a part of the key, which can tell two rows apart.
+    /// Whether two rows with the same known values can both stand: PostgreSQL computes a
+    /// part of the key, or its index leaves rows out.
     in_part: bool,
     /// Those that draw a parent, each with the pool it draws from.
     drawn: Vec<(usize, (TableKey, String))>,
@@ -324,7 +325,25 @@ fn keys_of(table: &TableGenerator, filled: &[bool]) -> Vec<Key> {
                 None => in_part = true,
             }
         }
-        keys.push((columns, false, in_part, key.empty_repeats));
+        // A text, a number or a date in the `WHERE` mostly leaves every row out. A choice
+        // between a few values takes some rows in.
+        in_part |= key.only_where.iter().any(|name| {
+            let column = table.columns.iter().find(|c| c.name == *name);
+            !column.is_some_and(|column| {
+                matches!(
+                    column.strategy,
+                    SeedStrategy::EnumChoice { .. } | SeedStrategy::BooleanRatio { .. }
+                )
+            })
+        });
+        // Of two indexes on the same columns the stricter rule counts.
+        match keys.iter_mut().find(|(other, ..)| *other == columns) {
+            Some((_, _, other_in_part, empty_repeats)) => {
+                *other_in_part &= in_part;
+                *empty_repeats |= key.empty_repeats;
+            }
+            None => keys.push((columns, false, in_part, key.empty_repeats)),
+        }
     }
     // A column that counts up makes every row another one.
     let counts = |at: &usize| {
@@ -334,10 +353,7 @@ fn keys_of(table: &TableGenerator, filled: &[bool]) -> Vec<Key> {
                 SeedStrategy::IntegerSequence { .. }
             )
     };
-    let mut seen = HashSet::new();
-    keys.retain(|(columns, ..)| {
-        !columns.is_empty() && !columns.iter().any(counts) && seen.insert(columns.clone())
-    });
+    keys.retain(|(columns, ..)| !columns.is_empty() && !columns.iter().any(counts));
     let drawn = |columns: &[usize]| {
         let drawn = columns.iter().filter_map(|&at| {
             let SeedStrategy::ForeignKeySample {
@@ -432,11 +448,18 @@ impl<'a> Repeats<'a> {
         let passed = leap
             .checked_sub(1)
             .and_then(|leap| 8_usize.checked_pow(leap));
+        // After many runs each of the draws that start at one place is taken, and then every
+        // round starts somewhere else.
+        let place = if beside.round < 64 {
+            leap
+        } else {
+            beside.round
+        };
         Self {
             table,
             filled: filled.to_vec(),
             keys,
-            seed: seed ^ u64::from(leap).rotate_right(8),
+            seed: seed ^ u64::from(place).rotate_right(8),
             first: rows.saturating_mul(passed.unwrap_or(0)).saturating_add(1),
         }
     }
@@ -487,8 +510,6 @@ impl<'a> Repeats<'a> {
                 let columns: Vec<usize> = columns.collect();
                 plan.follow(&columns, row, above, &table.columns, prng);
             } else if key.in_part {
-                // Two rows with the same known values can still differ in the column that
-                // PostgreSQL computes.
                 row.clone_from_slice(&before);
                 *stays_drawn = true;
             } else {
