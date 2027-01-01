@@ -3955,9 +3955,19 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
         Action::OpenSetup => open_setup_overlay(model, false),
         Action::OpenConnectionPicker => {
             if crate::app::discovery::action_is_available(model, &Action::OpenConnectionPicker) {
-                model.palette = Some(crate::app::palette::Palette::over_connections(
-                    connection_entries(model),
-                ));
+                let mut picker =
+                    crate::app::palette::Palette::over_connections(connection_entries(model));
+                if matches!(
+                    model.transaction,
+                    crate::query::result::TransactionState::Open
+                        | crate::query::result::TransactionState::Failed
+                ) {
+                    picker.context_note = Some(
+                        "A transaction is open. Connecting rolls it back, also to the same server."
+                            .to_owned(),
+                    );
+                }
+                model.palette = Some(picker);
                 Vec::new()
             } else {
                 refuse(model, &Action::OpenConnectionPicker)
