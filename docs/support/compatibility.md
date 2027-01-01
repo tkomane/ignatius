@@ -1587,7 +1587,9 @@ without a question, and plain mode does not ask.
 
 The first quit also stays while a tab holds SQL that quitting would drop, and says how
 many tabs do. That is SQL that differs from what you opened or saved last, and that is not
-in the history. Text that is back to where it started does not count. Crash recovery does not keep it, because a normal quit is no crash.
+in the history. Text that is back to where it started does not count.
+SQL that a screen's generated SQL replaced in the editor counts until you undo that, also when
+the generated SQL has run or was saved. Crash recovery does not keep it, because a normal quit is no crash.
 SQL that ran counts too when the history is off or paused, when it holds a credential,
 or when it is older than the 200 newest statements. A comment beside or below SQL that ran
 counts, unless it ran with it. A `psql` command such as `\dt` does not.

@@ -58,6 +58,9 @@ struct Snapshot {
     text: Arc<str>,
     cursor: usize,
     missing_recovery_tail: bool,
+    /// Whether the change that undo and redo step over here put generated SQL
+    /// in the place of text that was not saved.
+    replaced_draft: bool,
 }
 
 /// Stands for a text without a second copy of it.
@@ -452,9 +455,28 @@ impl Editor {
     /// Replaces the whole buffer as an edit rather than a file load, keeping
     /// the saved baseline so unsaved-draft checks still count the replacement.
     pub fn replace_text(&mut self, text: impl Into<String>) {
+        let draft = self.has_unsaved_text();
         if self.replace_buffer(text.into()) {
             self.modified = true;
+            if let Some(replaced) = self.past.back_mut() {
+                replaced.replaced_draft = draft;
+            }
         }
+    }
+
+    /// The drafts that [`Self::replace_text`] took away and that only undo still
+    /// holds. One that was undone, saved or put back into the text is not among them.
+    pub(crate) fn replaced_drafts(&self) -> impl Iterator<Item = &str> {
+        self.past
+            .iter()
+            .filter(|snapshot| snapshot.replaced_draft)
+            .map(|snapshot| &*snapshot.text)
+            .filter(|draft| {
+                !self.text.contains(draft.trim())
+                    && self
+                        .original
+                        .is_none_or(|original| !original.matches(draft))
+            })
     }
 
     fn replace_buffer(&mut self, text: String) -> bool {
@@ -921,7 +943,10 @@ impl Editor {
         self.past_bytes -= previous.text.len();
         // A step only changes sides here. Dropping one could lose the newest text,
         // which is nowhere else, so that only a new change makes room.
-        self.future.push_back(self.snapshot());
+        self.future.push_back(Snapshot {
+            replaced_draft: previous.replaced_draft,
+            ..self.snapshot()
+        });
         self.restore_snapshot(previous);
     }
 
@@ -930,7 +955,10 @@ impl Editor {
         let Some(next) = self.future.pop_back() else {
             return;
         };
-        let current = self.snapshot();
+        let current = Snapshot {
+            replaced_draft: next.replaced_draft,
+            ..self.snapshot()
+        };
         self.past_bytes += current.text.len();
         self.past.push_back(current);
         self.restore_snapshot(next);
@@ -941,6 +969,7 @@ impl Editor {
             text: Arc::from(self.text.as_str()),
             cursor: self.cursor,
             missing_recovery_tail: self.missing_recovery_tail,
+            replaced_draft: false,
         }
     }
 

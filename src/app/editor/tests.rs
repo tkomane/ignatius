@@ -1151,6 +1151,7 @@ fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
         text: Arc::from("x".repeat(HISTORY_MAX_BYTES + 1)),
         cursor: 0,
         missing_recovery_tail: false,
+        replaced_draft: false,
     };
     let mut stack = VecDeque::new();
     let mut bytes = 0;
@@ -1162,6 +1163,7 @@ fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
         text: Arc::from("y".repeat(HISTORY_MAX_BYTES + 2)),
         cursor: 1,
         missing_recovery_tail: false,
+        replaced_draft: false,
     };
     push_history(&mut stack, &mut bytes, newer);
     assert_eq!(stack.len(), 1);
@@ -1488,6 +1490,7 @@ fn qa_history_byte_budget_exact_boundary_and_branch_clear_keeps_bytes_exact() {
         text: Arc::from(ch.repeat(len)),
         cursor: 0,
         missing_recovery_tail: false,
+        replaced_draft: false,
     };
 
     // Exactly HISTORY_MAX_BYTES retains both snapshots without eviction.

@@ -659,7 +659,7 @@ fn remaining_overlay_replacement_routes_guard_quit_and_close_until_undone() {
 }
 
 #[test]
-fn documented_limit_replacing_draft_with_history_text_only_checks_current_buffer() {
+fn replacing_a_draft_with_text_from_the_history_still_asks() {
     let mut model = workbench();
     record_history(&mut model, "SELECT 42;");
     paste(&mut model, "SELECT 'not in history yet';");
@@ -694,8 +694,8 @@ fn documented_limit_replacing_draft_with_history_text_only_checks_current_buffer
     press(&mut model, Action::Insert('e'));
     assert_eq!(model.editor.text(), "SELECT 42;");
     assert!(model.editor.is_modified());
-    // Documented limitation: unkept_drafts_among checks current text against history, not undo.
-    assert_eq!(press(&mut model, Action::Quit), [Effect::Quit]);
+    // The text on screen has run, but the draft that it replaced has not.
+    assert_quit_prompts_and_stays(&mut model, "history text over a draft");
 }
 
 #[cfg(unix)]
@@ -965,4 +965,110 @@ sleep 1"#;
         terminal.send(b"\x11");
         until("second Ctrl+Q exits", || state(terminal.client).is_none());
     }
+}
+
+/// A workbench where the cancel script of server activity has just replaced `draft`.
+fn draft_replaced_by_cancel_script(draft: &str) -> Model {
+    let mut model = workbench();
+    paste(&mut model, draft);
+    press(&mut model, Action::ServerActivity);
+    let request = model.server_activity_request;
+    update(
+        &mut model,
+        Message::ServerActivityLoaded {
+            request,
+            result: Box::new(Ok(activity_snapshot())),
+        },
+    );
+    press(&mut model, Action::Insert('c'));
+    assert!(model.editor.text().contains("pg_cancel_backend"));
+    model
+}
+
+#[test]
+fn a_replaced_draft_still_counts_once_the_generated_script_has_run() {
+    const HINT: &str = "Generated SQL replaced a draft. Undo with Ctrl Z to get it back.";
+    let draft = "SELECT 'replaced draft';";
+    let mut model = draft_replaced_by_cancel_script(draft);
+    let generated = model.editor.text().to_owned();
+    record_history(&mut model, &generated);
+
+    assert_quit_prompts_and_stays(&mut model, "the script ran");
+    assert!(press(&mut model, Action::Quit).is_empty());
+    let words = normalized_screen(&model);
+    assert!(words.contains(HINT), "{words}");
+    press(&mut model, Action::Dismiss);
+    assert_close_prompts_and_stays(&mut model, "the script ran");
+
+    // The same from another tab, for all the ways out.
+    press(&mut model, Action::NewEditorBuffer);
+    assert_quit_prompts_and_stays(&mut model, "from tab 2");
+    press(&mut model, Action::CloseOtherEditorBuffers);
+    assert_eq!(model.buffer_notice.as_deref(), Some(ONE_DRAFT_CLOSE));
+    press(&mut model, Action::Dismiss);
+    press(&mut model, Action::PrevEditorBuffer);
+
+    // Undone, it is the text of the tab, and no longer one that was replaced.
+    press(&mut model, Action::Undo);
+    assert_eq!(model.editor.text(), draft);
+    assert!(press(&mut model, Action::Quit).is_empty());
+    assert!(!normalized_screen(&model).contains(HINT));
+    press(&mut model, Action::Dismiss);
+    press(&mut model, Action::Redo);
+    assert_quit_prompts_and_stays(&mut model, "redone");
+
+    // A draft that ran is in the history, and quitting asks nothing.
+    record_history(&mut model, draft);
+    assert_eq!(press(&mut model, Action::Quit), [Effect::Quit]);
+}
+
+#[test]
+fn a_replaced_draft_needs_no_question_when_it_was_saved_or_put_back() {
+    // Put back by undo and run from there.
+    let draft = "SELECT 'replaced draft';";
+    let mut model = draft_replaced_by_cancel_script(draft);
+    press(&mut model, Action::Undo);
+    record_history(&mut model, draft);
+    assert_eq!(press(&mut model, Action::Quit), [Effect::Quit]);
+
+    // Put back beside the script, and both ran.
+    let mut model = draft_replaced_by_cancel_script(draft);
+    let generated = model.editor.text().to_owned();
+    paste(&mut model, &format!("\n{draft}"));
+    record_history(&mut model, &generated);
+    assert!(press(&mut model, Action::Quit).is_empty());
+    press(&mut model, Action::Dismiss);
+    record_history(&mut model, draft);
+    assert_eq!(press(&mut model, Action::Quit), [Effect::Quit]);
+
+    // Saved before it was replaced: the script alone is at stake, until it ran.
+    let folder = tempfile::tempdir().expect("temp library");
+    let library = Library::new(folder.path());
+    let mut model = with_selected_table(None);
+    paste(&mut model, draft);
+    save_to_library(&mut model, &library, "kept.sql");
+    load_definition_into_editor(&mut model, "orders");
+    assert_quit_prompts_and_stays(&mut model, "a script over a saved query");
+    let generated = model.editor.text().to_owned();
+    record_history(&mut model, &generated);
+    assert_eq!(press(&mut model, Action::Quit), [Effect::Quit]);
+}
+
+#[test]
+fn saving_the_generated_script_does_not_save_the_draft_it_replaced() {
+    let folder = tempfile::tempdir().expect("temp library");
+    let library = Library::new(folder.path());
+    let mut model = draft_replaced_by_cancel_script("SELECT 'replaced draft';");
+
+    // While the script is being saved, quitting does not leave as if that were all.
+    press(&mut model, Action::SaveQuery);
+    update(&mut model, Message::Pasted("cancel.sql".into()));
+    assert_eq!(press(&mut model, Action::Activate).len(), 1);
+    assert!(press(&mut model, Action::Quit).is_empty());
+    let words = normalized_screen(&model);
+    assert!(words.contains(ONE_DRAFT_QUIT), "{words}");
+
+    let mut model = draft_replaced_by_cancel_script("SELECT 'replaced draft';");
+    save_to_library(&mut model, &library, "cancel.sql");
+    assert_quit_prompts_and_stays(&mut model, "the script was saved");
 }

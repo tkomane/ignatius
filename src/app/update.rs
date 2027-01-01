@@ -264,20 +264,18 @@ fn quit_waits_for_save(model: &mut Model) -> bool {
     let Some(saving) = model.saving_query else {
         return false;
     };
-    let saved = |buffer_id, revision| {
-        matches!(
-            saving.source,
-            crate::app::model::SubmissionSource::Editor {
-                buffer_id: id,
-                revision: at,
-                ..
-            } if id == buffer_id && at == revision
-        )
+    let saved = match saving.source {
+        crate::app::model::SubmissionSource::Editor {
+            buffer_id,
+            revision,
+            ..
+        } => Some((buffer_id, revision)),
+        _ => None,
     };
     if saving.then_quit
         || model.quit_question != QuitQuestion::Unasked
         || model.unfinished_work().is_some()
-        || model.unkept_drafts_among(|tab, editor, _| !saved(tab.id, editor.revision())) > 0
+        || model.unkept_drafts_among(|_, _| true, saved).tabs > 0
     {
         return false;
     }
@@ -302,7 +300,9 @@ fn asked_before_closing(model: &mut Model, others: bool) -> bool {
     if model.close_question.take() == Some(question) {
         return false;
     }
-    let drafts = model.unkept_drafts_among(|tab, _, open| open != others && !tab.pinned);
+    let drafts = model
+        .unkept_drafts_among(|tab, open| open != others && !tab.pinned, None)
+        .tabs;
     if drafts == 0 {
         return false;
     }

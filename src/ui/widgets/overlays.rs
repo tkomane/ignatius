@@ -568,7 +568,7 @@ pub(crate) fn render_quit_question(
             CancelRoute::None => "It cannot be cancelled from here.".to_owned(),
         }));
     }
-    match stakes.drafts {
+    match stakes.drafts.tabs {
         0 => {}
         1 => lines.push(warning(
             "1 draft is not saved. Leaving drops it.".to_owned(),
@@ -576,6 +576,12 @@ pub(crate) fn render_quit_question(
         drafts => lines.push(warning(format!(
             "{drafts} drafts are not saved. Leaving drops them."
         ))),
+    }
+    if stakes.drafts.replaced {
+        lines.push(plain(format!(
+            "Generated SQL replaced a draft. Undo with {} to get it back.",
+            key(&Action::Undo)
+        )));
     }
     lines.push(plain(format!(
         "To leave anyway, quit again with {}.",

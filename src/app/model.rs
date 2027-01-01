@@ -5286,8 +5286,17 @@ pub(crate) struct SavingQuery {
 pub(crate) struct QuitStakes {
     /// Work that the server may finish without them.
     pub work: Option<UnfinishedWork>,
-    /// How many tabs hold changed SQL that is kept nowhere.
-    pub drafts: usize,
+    /// The changed SQL that is kept nowhere.
+    pub drafts: UnkeptDrafts,
+}
+
+/// Changed SQL that is kept nowhere once its tab is gone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UnkeptDrafts {
+    /// How many tabs hold some.
+    pub tabs: usize,
+    /// Whether one of them holds it only in undo, because generated SQL replaced it.
+    pub replaced: bool,
 }
 
 /// The complete application state.
@@ -6135,27 +6144,29 @@ impl Model {
             work: self.unfinished_work(),
             drafts: self.unkept_drafts(),
         };
-        (stakes.work.is_some() || stakes.drafts > 0).then_some(stakes)
+        (stakes.work.is_some() || stakes.drafts.tabs > 0).then_some(stakes)
     }
 
-    /// How many tabs hold SQL that was changed and that a normal quit loses.
+    /// The SQL that was changed and that a normal quit loses.
     ///
     /// Crash recovery does not keep it: a normal quit closes the journal.
-    fn unkept_drafts(&self) -> usize {
-        self.unkept_drafts_among(|_, _, _| true)
+    fn unkept_drafts(&self) -> UnkeptDrafts {
+        self.unkept_drafts_among(|_, _| true, None)
     }
 
     /// [`Self::unkept_drafts`] among the tabs that `counts` accepts. It gets each
-    /// tab, the text in it as it is now, and whether the tab is the open one.
+    /// tab and whether it is the open one. `saving` is the tab and the revision of
+    /// a text that is being saved, which counts as kept.
     pub(crate) fn unkept_drafts_among(
         &self,
-        counts: impl Fn(&crate::buffer::EditorBuffer, &Editor, bool) -> bool,
-    ) -> usize {
+        counts: impl Fn(&crate::buffer::EditorBuffer, bool) -> bool,
+        saving: Option<(u64, u64)>,
+    ) -> UnkeptDrafts {
         let active = self
             .buffers
             .active_idx
             .min(self.buffers.count().saturating_sub(1));
-        let changed: Vec<&str> = self
+        let changed: Vec<(Option<&str>, Vec<&str>)> = self
             .buffers
             .buffers
             .iter()
@@ -6164,14 +6175,27 @@ impl Model {
                 // The open tab is edited here and copied into its buffer later.
                 let open = index == active;
                 let editor = if open { &self.editor } else { &buffer.editor };
-                (counts(buffer, editor, open) && editor.has_unsaved_text()).then(|| editor.text())
+                let text = (editor.has_unsaved_text()
+                    && saving != Some((buffer.id, editor.revision())))
+                .then(|| editor.text());
+                let replaced: Vec<&str> = editor.replaced_drafts().collect();
+                (counts(buffer, open) && (text.is_some() || !replaced.is_empty()))
+                    .then_some((text, replaced))
             })
             .collect();
+        let mut drafts = UnkeptDrafts::default();
         if changed.is_empty() {
-            return 0;
+            return drafts;
         }
         let kept = self.text_in_history();
-        changed.iter().filter(|sql| !is_kept(sql, &kept)).count()
+        for (text, replaced) in changed {
+            let in_undo = replaced.iter().any(|sql| !is_kept(sql, &kept));
+            if in_undo || text.is_some_and(|sql| !is_kept(sql, &kept)) {
+                drafts.tabs += 1;
+            }
+            drafts.replaced |= in_undo;
+        }
+        drafts
     }
 
     /// Every statement and comment that can be found in the history again.
