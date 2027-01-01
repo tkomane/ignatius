@@ -164,6 +164,10 @@ pub struct UniqueKey {
     pub columns: Vec<String>,
     /// Whether two rows with an empty column count as the same (`NULLS NOT DISTINCT`).
     pub empty_repeats: bool,
+    /// The columns that the `WHERE` of its index can read: those outside the index, or else
+    /// all of its own. Empty for an index of every row.
+    #[serde(default)]
+    pub only_where: Vec<String>,
 }
 
 /// Column metadata and assigned synthetic generation strategy.

@@ -2066,9 +2066,13 @@ columns. A row that repeats one gets another value:
 - If nothing is left, such as for a unique enum of three labels, a column that can be empty
   stays empty. Otherwise the table gets fewer rows. A notice on standard error says which
   and how many.
+- A unique index with a `WHERE` leaves rows out. If it reads a text, a number or a date, such as
+  `WHERE deleted_at IS NULL`, a row with a repeated key stays once nothing else is left. If it
+  reads only flags or enums, such as `WHERE is_default`, the table gets fewer rows.
 - With `--insert`, `seed` looks the new keys up in the tables, and avoids those that are
   there. So the same command can run again with the same `--seed`. Another insert at the
-  same moment can still take a key.
+  same moment can still take a key. Where the role may insert and not read, a notice says so,
+  and PostgreSQL rejects the rows if a key is there already.
 
 The same `--seed` gives the same rows for the same tables. With `--insert` they also depend
 on the keys that the tables hold.

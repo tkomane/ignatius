@@ -4606,6 +4606,7 @@ fn the_test_data_screen_shows_the_notices_and_the_selected_table() {
             .then(|| UniqueKey {
                 columns: vec!["flag".into()],
                 empty_repeats: false,
+                only_where: Vec::new(),
             })
             .into_iter()
             .collect(),

@@ -3954,38 +3954,65 @@ pub async fn analyze_seed_plan(
         }
     }
     // Unique constraints and indexes. Of an index on an expression, such as `lower(email)`,
-    // the columns count that it reads, because another text mostly gives another value.
+    // the columns count that it reads, because another text mostly gives another value. A
+    // generated column stands for those it is made of: PostgreSQL 14 notes them at the
+    // column, and later versions at its expression.
     let unique_sql = r#"
+        WITH made AS (
+            SELECT def.adrelid AS relation, def.adnum AS attnum, d.refobjsubid AS source
+            FROM pg_catalog.pg_attrdef def
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = def.adrelid AND a.attnum = def.adnum
+            JOIN pg_catalog.pg_depend d
+              ON d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+             AND d.refobjid = def.adrelid AND d.refobjsubid NOT IN (0, def.adnum)
+             AND ((d.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass AND d.objid = def.oid)
+                  OR (d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                      AND d.objid = def.adrelid AND d.objsubid = def.adnum))
+            WHERE a.attgenerated <> ''
+        ), keys AS (
+            SELECT i.*, ic.relname AS index_name,
+                (i.indkey::integer[])[0:i.indnkeyatts - 1] AS plain,
+                ARRAY(
+                    SELECT d.refobjsubid FROM pg_catalog.pg_depend d
+                    WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                      AND d.objid = i.indexrelid
+                      AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                      AND d.refobjid = i.indrelid AND d.refobjsubid > 0
+                ) AS read
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+            WHERE i.indisunique AND NOT i.indisprimary
+              AND NOT (i.indexprs IS NOT NULL AND i.indpred IS NOT NULL)
+        )
         SELECT
             ns.nspname::text AS schema_name,
             c.relname::text AS table_name,
             ARRAY(
                 SELECT a.attname::text
                 FROM pg_catalog.pg_attribute a
-                WHERE a.attrelid = c.oid AND a.attnum > 0
-                  AND CASE WHEN i.indexprs IS NULL
-                      THEN a.attnum = ANY ((i.indkey::smallint[])[0:i.indnkeyatts - 1])
-                      ELSE EXISTS (
-                          SELECT 1 FROM pg_catalog.pg_depend d
-                          WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
-                            AND d.objid = i.indexrelid
-                            AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
-                            AND d.refobjid = c.oid AND d.refobjsubid = a.attnum)
-                      END
+                WHERE a.attrelid = c.oid AND a.attnum IN (
+                    SELECT COALESCE(made.source, part.attnum)
+                    FROM unnest(CASE WHEN k.indexprs IS NULL THEN k.plain ELSE k.read END)
+                         AS part(attnum)
+                    LEFT JOIN made ON made.relation = c.oid AND made.attnum = part.attnum)
                 ORDER BY a.attnum
             ) AS key_columns,
-            COALESCE((to_jsonb(i) ->> 'indnullsnotdistinct')::boolean, false) AS empty_repeats
-        FROM pg_catalog.pg_index i
-        JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+            ARRAY(
+                SELECT a.attname::text
+                FROM pg_catalog.pg_attribute a
+                WHERE k.indpred IS NOT NULL AND a.attrelid = c.oid
+                  AND a.attnum = ANY (k.read)
+                  AND (a.attnum <> ALL (k.indkey::integer[]) OR k.read <@ k.indkey::integer[])
+            ) AS only_where,
+            COALESCE((to_jsonb(k) ->> 'indnullsnotdistinct')::boolean, false) AS empty_repeats
+        FROM keys k
+        JOIN pg_catalog.pg_class c ON c.oid = k.indrelid
         JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
-        JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
-        WHERE i.indisunique AND NOT i.indisprimary
-          AND NOT (i.indexprs IS NOT NULL AND i.indpred IS NOT NULL)
-          AND c.relkind IN ('r', 'p')
+        WHERE c.relkind IN ('r', 'p')
           AND NOT c.relispartition
           AND ($1::text IS NULL OR ns.nspname = $1)
           AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-        ORDER BY ns.nspname, c.relname, ic.relname;
+        ORDER BY ns.nspname, c.relname, k.index_name;
     "#;
     let unique_rows = client
         .query(unique_sql, &[&schema])
@@ -3999,6 +4026,7 @@ pub async fn analyze_seed_plan(
         if let Some(table) = table_cols.get_mut(&key) {
             table.unique_keys.push(crate::seed::UniqueKey {
                 columns: row.get("key_columns"),
+                only_where: row.get("only_where"),
                 empty_repeats: row.get("empty_repeats"),
             });
         }
