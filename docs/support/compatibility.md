@@ -93,7 +93,7 @@ meet in use. None is known to change data in your database by itself.
 - `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
 - `snapshot` lists a foreign key to a partitioned table again for each of its partitions.
-- `browse --after` refuses a text key that holds a comma.
+- `browse --after` refuses a text key that holds a comma. This is fixed after 0.1.0-rc.5.
 - `analytics` leaves `NaN` out of the mean and the percentiles.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
@@ -188,9 +188,14 @@ then, and `null` in JSON, never zero.
   page. `--after` takes the key of the last row, and with `--sort` that row must
   still exist. Paging is refused when `extra_float_digits` or `DateStyle` makes
   the session round a value it would continue from.
+  For a single-column key, a single `--after` keeps any commas in the value. For a
+  composite key, join the values with commas or repeat `--after` once per value;
+  repeat `--after` when a value in a composite key holds a comma.
   A table with inheritance children can hold one key several times. Its cursor also
   has `tableoid` and `ctid`, and `--after` takes all of them, as in
-  `--after '2,16400,(0,1)'`. The key alone is refused when several rows have it. Before
+  `--after '2,16400,(0,1)'`. When the key holds a comma on such a table, pass each
+  value with its own `--after` (the trailing `,tableoid,(block,item)` is also split
+  from a single `--after`). The key alone is refused when several rows have it. Before
   PostgreSQL 18 a child row can have no key: write it as `null`. A role with `SELECT`
   on the columns but not on the table cannot read `tableoid` and `ctid`. It pages by
   the key, and gets no cursor where several rows share it or it is `NULL`. An `UPDATE` moves a row to
