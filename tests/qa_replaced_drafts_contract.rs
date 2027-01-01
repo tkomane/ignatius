@@ -204,8 +204,10 @@ fn a_replaced_draft_is_asked_about_while_undo_alone_holds_it() {
             (state >> 33) as usize % below
         };
         let mut model = workbench();
-        let mut books = Books::default();
-        books.kept = tabs(&model);
+        let mut books = Books {
+            kept: tabs(&model),
+            ..Books::default()
+        };
         for at in 0..next(28) {
             model.focus = Focus::Editor;
             let open = model.buffers.active_buffer().id;
