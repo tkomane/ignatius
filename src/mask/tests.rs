@@ -168,8 +168,11 @@ fn test_mask_report_rendering_and_json() {
 
 #[test]
 fn test_truncate_str() {
-    assert_eq!(truncate_str("hello", 10), "hello");
-    assert_eq!(truncate_str("superlongstringexceeding", 12), "superlong...");
+    assert_eq!(truncate_str("hello", 10).to_string(), "hello");
+    assert_eq!(
+        truncate_str("superlongstringexceeding", 12).to_string(),
+        "superlong..."
+    );
 }
 
 #[test]

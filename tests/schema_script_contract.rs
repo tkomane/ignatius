@@ -450,3 +450,56 @@ fn a_ddl_script_makes_the_schema_again_and_names_what_it_leaves_out() {
     let replacing = command(&["ddl", &original.uri, "--schema", "Shop", "--drop"]);
     copy.run(&stdout(&replacing));
 }
+
+/// An index made with `ON ONLY` lacks a partition until each has one attached. The script
+/// makes the same state again, two levels deep.
+#[test]
+fn an_index_of_the_parent_only_is_written_as_one() {
+    let Some(database) = Database::new() else {
+        return;
+    };
+    database.run(
+        "CREATE SCHEMA s; SET search_path = s;
+         CREATE TABLE p (id int, v int) PARTITION BY RANGE (id);
+         CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10);
+         CREATE TABLE p2 PARTITION OF p FOR VALUES FROM (10) TO (20) PARTITION BY RANGE (id);
+         CREATE TABLE p2a PARTITION OF p2 DEFAULT;
+         CREATE INDEX whole ON p (id);
+         CREATE INDEX lone ON ONLY p (v);
+         CREATE INDEX half ON ONLY p (v, id);
+         CREATE INDEX half_p2 ON p2 (v, id);
+         ALTER INDEX half ATTACH PARTITION half_p2;
+         CREATE INDEX every ON ONLY p (id, v);
+         CREATE INDEX p1_id_v_idx ON p1 (id, v);
+         CREATE INDEX p2_id_v_idx ON p2 (id, v);
+         ALTER INDEX every ATTACH PARTITION p1_id_v_idx;
+         ALTER INDEX every ATTACH PARTITION p2_id_v_idx;",
+    );
+    let indexes = || {
+        database.run(
+            "SELECT i.indexrelid::regclass, i.indisvalid, h.inhparent::regclass,
+                    pg_get_indexdef(i.indexrelid)
+             FROM pg_index i LEFT JOIN pg_inherits h ON h.inhrelid = i.indexrelid
+             WHERE i.indrelid IN (SELECT oid FROM pg_class
+                                  WHERE relnamespace = 's'::regnamespace)
+             ORDER BY i.indexrelid::regclass::text",
+        )
+    };
+    let before = indexes();
+    assert!(before.contains("ON ONLY"), "{before}");
+    let script = command(&["ddl", &database.uri, "--schema", "s"]);
+    let sql = stdout(&script);
+    assert_eq!(script.status.code(), Some(0), "{}", stderr(&script));
+    for line in [
+        "CREATE INDEX whole ON s.p ",
+        "CREATE INDEX every ON s.p ",
+        "CREATE INDEX lone ON ONLY s.p ",
+        "CREATE INDEX half ON ONLY s.p ",
+        "ALTER INDEX s.half ATTACH PARTITION s.half_p2;",
+    ] {
+        assert!(sql.contains(line), "{line}: {sql}");
+    }
+    database.run("DROP SCHEMA s CASCADE");
+    database.run(&sql);
+    assert_eq!(indexes(), before, "{sql}");
+}

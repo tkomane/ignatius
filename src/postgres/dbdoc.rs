@@ -116,7 +116,7 @@ impl Session {
                         pg_get_expr(d.adbin, d.adrelid), \
                         EXISTS (SELECT 1 FROM pg_index i \
                                 WHERE i.indrelid = c.oid AND i.indisprimary \
-                                  AND a.attnum = ANY(i.indkey)), \
+                                  AND a.attnum = ANY ((i.indkey::smallint[])[0:i.indnkeyatts - 1])), \
                         col_description(c.oid, a.attnum) \
                  FROM pg_attribute a \
                  JOIN pg_class c ON c.oid = a.attrelid \
@@ -143,6 +143,7 @@ impl Session {
                     default: row.get(5),
                     primary_key: row.get(6),
                     references: None,
+                    one_to_one: Vec::new(),
                     comment: row.get(7),
                 });
             }
@@ -286,7 +287,11 @@ impl Session {
         let rows = self
             .client()
             .query(
-                "SELECT c.relname, a.attname, fn.nspname, fc.relname, fa.attname \
+                "SELECT c.relname, a.attname, fn.nspname, fc.relname, fa.attname, \
+                        EXISTS (SELECT 1 FROM pg_index i \
+                                WHERE i.indrelid = con.conrelid AND i.indisunique \
+                                  AND i.indpred IS NULL AND i.indisvalid \
+                                  AND con.conkey @> (i.indkey::smallint[])[0:i.indnkeyatts - 1]) \
                  FROM pg_constraint con \
                  JOIN pg_class c ON c.oid = con.conrelid \
                  JOIN pg_class fc ON fc.oid = con.confrelid \
@@ -320,6 +325,11 @@ impl Session {
                     &target_table,
                     &target_column,
                 );
+                if row.get(5) {
+                    found
+                        .one_to_one
+                        .push((target_schema, target_table, target_column));
+                }
             }
         }
         Ok(())

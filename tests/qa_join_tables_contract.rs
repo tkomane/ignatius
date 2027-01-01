@@ -219,7 +219,11 @@ fn a_table_with_fewer_rows_says_the_number_it_gets() {
 
     let output = live.seed(&arguments);
     let answer = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert_eq!(output.status.code(), Some(7), "{answer}");
-    assert_eq!(live.count("usr"), 6, "{answer}");
-    assert_eq!(live.count("user_role"), 6, "{answer}");
+    // The table holds its only key already, and the others are filled.
+    assert_eq!(output.status.code(), Some(0), "{answer}");
+    let notice = format!("{} gets 0 of 6 rows", names[2]);
+    assert!(answer.contains(&notice), "{answer}");
+    assert_eq!(live.count("usr"), 12, "{answer}");
+    assert_eq!(live.count("user_role"), 12, "{answer}");
+    assert_eq!(live.count("motto"), 1);
 }

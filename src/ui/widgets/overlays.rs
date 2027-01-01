@@ -5,7 +5,9 @@ use super::{
 use crate::app::Action;
 use crate::app::model::{Focus, Model, NamePrompt, NamePurpose};
 use crate::diagnostics::redact_text;
-use crate::query::value::{display_width, pad_to_width, sanitize_for_display, truncate_to_width};
+use crate::query::value::{
+    aligned, display_width, pad_to_width, sanitize_for_display, truncate_to_width,
+};
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
 use crate::ui::layout::{LayoutMode, OverlayAnchor, layout_mode, overlay_box, prompt_box};
@@ -3687,11 +3689,17 @@ pub(crate) fn render_import_wizard(
                                 theme.style(Token::Muted)
                             },
                         ),
-                        Span::styled(format!("{:<20}", mapping.source_column), row_style),
+                        Span::styled(
+                            format!("{:<20}", aligned(&mapping.source_column)),
+                            row_style,
+                        ),
                         Span::styled("  ", theme.style(Token::Muted)),
-                        Span::styled(format!("{:<20}", mapping.target_column), row_style),
+                        Span::styled(
+                            format!("{:<20}", aligned(&mapping.target_column)),
+                            row_style,
+                        ),
                         Span::styled("  ", theme.style(Token::Muted)),
-                        Span::styled(format!("{:<14}", mapping.target_type), row_style),
+                        Span::styled(format!("{:<14}", aligned(&mapping.target_type)), row_style),
                         Span::styled("  ", theme.style(Token::Muted)),
                         Span::styled(
                             skip_box,
@@ -5141,7 +5149,9 @@ pub(crate) fn render_maintenance_ops(
                         Span::styled(
                             format!(
                                 "{:<20}",
-                                sanitize_for_display(entry.relname.as_deref().unwrap_or("-"))
+                                aligned(&sanitize_for_display(
+                                    entry.relname.as_deref().unwrap_or("-")
+                                ))
                             ),
                             style,
                         ),
@@ -6549,7 +6559,7 @@ pub(crate) fn render_wal_observability(
                     let db_name = format!("{prefix}{}", db.database_name);
 
                     xact_lines.push(Line::from(vec![
-                        Span::styled(format!("{:<24}", db_name), theme.style(row_token)),
+                        Span::styled(format!("{:<24}", aligned(&db_name)), theme.style(row_token)),
                         Span::styled(format!("{:>14}", db.xact_commit), theme.style(Token::Text)),
                         Span::styled(
                             format!("{:>14}", db.xact_rollback),
@@ -6606,7 +6616,10 @@ pub(crate) fn render_wal_observability(
                     };
 
                     freeze_lines.push(Line::from(vec![
-                        Span::styled(format!("{:<20}", f.database_name), theme.style(Token::Text)),
+                        Span::styled(
+                            format!("{:<20}", aligned(&f.database_name)),
+                            theme.style(Token::Text),
+                        ),
                         Span::styled(
                             format!("{:>14}", f.datfrozenxid_age),
                             theme.style(Token::Text),
@@ -6614,7 +6627,10 @@ pub(crate) fn render_wal_observability(
                         Span::styled(format!("{:>11.2}%", pct), theme.style(status_tok)),
                         Span::styled(format!(" {:<16}", bar_str), theme.style(status_tok)),
                         Span::styled(
-                            format!("{:<24}", f.oldest_table_name.as_deref().unwrap_or("-")),
+                            format!(
+                                "{:<24}",
+                                aligned(f.oldest_table_name.as_deref().unwrap_or("-"))
+                            ),
                             theme.style(Token::Text),
                         ),
                         Span::styled(
@@ -6691,9 +6707,12 @@ pub(crate) fn render_wal_observability(
                         let row_tok = if is_sel { Token::Focus } else { Token::Text };
 
                         list_lines.push(Line::from(vec![
-                            Span::styled(format!("{:<18}", client_str), theme.style(row_tok)),
                             Span::styled(
-                                format!("{:<18}", s.application_name),
+                                format!("{:<18}", aligned(&client_str)),
+                                theme.style(row_tok),
+                            ),
+                            Span::styled(
+                                format!("{:<18}", aligned(&s.application_name)),
                                 theme.style(Token::Text),
                             ),
                             Span::styled(format!("{:<10}", s.sync_state), theme.style(Token::Text)),
@@ -8032,6 +8051,41 @@ pub(crate) fn render_data_sync(
     Some(modal_area)
 }
 
+/// The notices about the generated rows in at most `height` rows. Those of the selected
+/// table come first, and the last row counts the ones that do not fit.
+fn seed_notices<'a>(
+    state: &crate::app::model::SyntheticSeedState,
+    width: u16,
+    height: u16,
+    presentation: &Presentation,
+) -> Vec<Line<'a>> {
+    let theme = &presentation.theme;
+    let selected = state.tables.get(state.selected_idx);
+    let selected = selected.map(|table| format!("{} ", table.key.display()));
+    let mut notices: Vec<&String> = state.notices.iter().collect();
+    notices.sort_by_key(|notice| {
+        selected
+            .as_ref()
+            .is_none_or(|selected| !notice.starts_with(selected))
+    });
+    let mut lines: Vec<Line<'a>> = Vec::new();
+    for (at, notice) in notices.iter().enumerate() {
+        let text = format!("Notice: {}", sanitize_for_display(notice));
+        lines.push(Line::styled(text, theme.style(Token::Warning)));
+        let last = u16::from(at + 1 < notices.len());
+        if wrapped_line_count(&lines, width) + last > height {
+            lines.pop();
+            let more = format!(
+                "Notices not shown: {}. `ignatius seed` prints them all.",
+                notices.len() - at
+            );
+            lines.push(Line::styled(more, theme.style(Token::Warning)));
+            break;
+        }
+    }
+    lines
+}
+
 pub(crate) fn render_synthetic_seed(
     state: &crate::app::model::SyntheticSeedState,
     presentation: &Presentation,
@@ -8131,6 +8185,8 @@ pub(crate) fn render_synthetic_seed(
         presentation,
     );
 
+    let notices = seed_notices(state, inner.width, inner.height / 4, presentation);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
@@ -8138,6 +8194,7 @@ pub(crate) fn render_synthetic_seed(
             Constraint::Length(1),                        // Tab selectors
             Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
             Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(wrapped_line_count(&notices, inner.width)), // Notices
             Constraint::Length(1),                                  // Status line
             Constraint::Length(keys_height),                        // Footer hotkey hints
         ])
@@ -8145,8 +8202,8 @@ pub(crate) fn render_synthetic_seed(
 
     let tab_area = chunks[1];
     let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
+    let status_area = chunks[5];
+    let footer_area = chunks[6];
 
     render_capsule_bar(capsule_rows, chunks[0], buf);
 
@@ -8287,14 +8344,10 @@ pub(crate) fn render_synthetic_seed(
                 // Tab 1: Generated Fixture Preview
                 if let Some(report) = &state.report {
                     if let Some(table_data) = report.tables.get(state.selected_idx) {
-                        let col_headers: Vec<String> = table_data
+                        let header_str = table_data
                             .columns
                             .iter()
-                            .map(|c| crate::sync::truncate_str(c, 16))
-                            .collect();
-                        let header_str = col_headers
-                            .iter()
-                            .map(|c| format!("{:<16}", c))
+                            .map(|c| format!("{:<16}", crate::sync::truncate_str(c, 16)))
                             .collect::<Vec<_>>()
                             .join(" ");
                         let mut lines = vec![
@@ -8313,13 +8366,9 @@ pub(crate) fn render_synthetic_seed(
                         ];
 
                         for row in table_data.rows.iter().take(12) {
-                            let row_vals: Vec<String> = row
+                            let row_str = row
                                 .iter()
-                                .map(|v| crate::sync::truncate_str(v, 16))
-                                .collect();
-                            let row_str = row_vals
-                                .iter()
-                                .map(|v| format!("{:<16}", v))
+                                .map(|v| format!("{:<16}", crate::sync::truncate_str(v, 16)))
                                 .collect::<Vec<_>>()
                                 .join(" ");
                             lines.push(Line::from(Span::styled(row_str, theme.style(Token::Text))));
@@ -8352,6 +8401,10 @@ pub(crate) fn render_synthetic_seed(
             _ => {}
         }
     }
+
+    Paragraph::new(notices)
+        .wrap(Wrap { trim: true })
+        .render(chunks[4], buf);
 
     // Status Message Line
     if let Some(msg) = &state.status_message {
@@ -11704,6 +11757,17 @@ fn render_result_analytics_frame(
                     unicode,
                     None,
                 ));
+                if col.not_finite_count > 0 {
+                    lines.push(bounded_row(
+                        vec![(
+                            format!("  {}", col.left_out_label()),
+                            theme.style(Token::Warning),
+                        )],
+                        body_width,
+                        unicode,
+                        None,
+                    ));
+                }
                 lines.push(bounded_row(
                     vec![(
                         "  TOP FREQUENT VALUES".to_owned(),
@@ -11746,7 +11810,7 @@ fn render_result_analytics_frame(
                             vec![
                                 (format!("    #{:<2} ", rank + 1), theme.style(Token::Muted)),
                                 (
-                                    format!("{:<28} ", fit_cell(&display_val, 28, unicode)),
+                                    format!("{} ", fit_cell(&display_val, 28, unicode)),
                                     theme.style(Token::Text),
                                 ),
                                 (

@@ -255,6 +255,42 @@ pub fn display_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }
 
+/// Text for one column of a table. A width in a format string, such as `{:<20}`, counts
+/// terminal cells for it, where `str` would count characters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aligned(String);
+
+impl std::fmt::Display for Aligned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pad = f
+            .width()
+            .unwrap_or(0)
+            .saturating_sub(display_width(&self.0));
+        match f.align() {
+            Some(std::fmt::Alignment::Right) => write!(f, "{:pad$}{}", "", self.0),
+            _ => write!(f, "{}{:pad$}", self.0, ""),
+        }
+    }
+}
+
+impl From<Aligned> for std::borrow::Cow<'_, str> {
+    fn from(text: Aligned) -> Self {
+        Self::Owned(text.0)
+    }
+}
+
+/// Text for a column of a table that is as wide as its longest value.
+#[must_use]
+pub fn aligned(text: &str) -> Aligned {
+    Aligned(text.to_owned())
+}
+
+/// Text for a column of a table that has a fixed width, cut to it with `...`.
+#[must_use]
+pub fn fit(text: &str, width: usize) -> Aligned {
+    Aligned(truncate_to_width(text, width, false))
+}
+
 /// Shortens text to a maximum display width, appending a truncation marker.
 ///
 /// Never splits a character, and accounts for wide characters so the result

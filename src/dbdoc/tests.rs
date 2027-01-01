@@ -19,6 +19,7 @@ fn fixture() -> SchemaDocument {
                 default: None,
                 primary_key: false,
                 references: None,
+                one_to_one: Vec::new(),
                 comment: Some("free text".to_owned()),
             },
             ColumnDocument {
@@ -29,6 +30,7 @@ fn fixture() -> SchemaDocument {
                 default: Some("nextval('orders_order_id_seq'::regclass)".to_owned()),
                 primary_key: true,
                 references: None,
+                one_to_one: Vec::new(),
                 comment: None,
             },
             ColumnDocument {
@@ -39,6 +41,7 @@ fn fixture() -> SchemaDocument {
                 default: None,
                 primary_key: false,
                 references: Some("public.customers.customer_id".to_owned()),
+                one_to_one: Vec::new(),
                 comment: None,
             },
         ],
@@ -79,6 +82,7 @@ fn fixture() -> SchemaDocument {
             default: None,
             primary_key: true,
             references: None,
+            one_to_one: Vec::new(),
             comment: None,
         }],
         indexes: Vec::new(),
@@ -231,6 +235,7 @@ fn mermaid_preserves_dotted_and_multiple_foreign_keys() {
             default: None,
             primary_key: false,
             references: column_refs.clone(),
+            one_to_one: Vec::new(),
             comment: None,
         }],
         indexes: Vec::new(),
@@ -297,4 +302,28 @@ fn qa_references_round_trip_commas_quotes_dots_spaces_and_legacy_forms() {
     );
     assert_eq!(unquote_ref_segment("\""), "\"");
     assert_eq!(unquote_ref_segment("\"é\""), "é");
+}
+
+/// A foreign key that is unique has one row at most on its own side.
+#[test]
+fn a_unique_foreign_key_is_drawn_as_one_row() {
+    let mut document = fixture();
+    let found = document
+        .relations
+        .iter_mut()
+        .flat_map(|relation| &mut relation.columns)
+        .find(|column| column.references.is_some())
+        .unwrap();
+    append_reference(&mut found.references, "crm", "people", "id");
+    found.one_to_one = vec![("crm".into(), "people".into(), "id".into())];
+    let text = render_mermaid(&document);
+    assert!(
+        text.contains("\"public.orders\" |o--|| \"crm.people\" : \"customer_id.id\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"public.orders\" }o--|| \"public.customers\""),
+        "{text}"
+    );
+    assert!(!render_json(&document).unwrap().contains("one_to_one"));
 }

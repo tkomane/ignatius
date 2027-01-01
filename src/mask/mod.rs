@@ -9,6 +9,7 @@
 
 use crate::query::identifiers::{quote_identifier, quote_literal};
 use crate::query::value::ReportText;
+pub(crate) use crate::query::value::fit as truncate_str;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -436,15 +437,5 @@ impl MaskReport {
         }
 
         out
-    }
-}
-
-/// Truncates string with ellipsis if exceeding max length.
-pub(crate) fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.chars().count() <= max_len {
-        s.to_string()
-    } else {
-        let truncated: String = s.chars().take(max_len.saturating_sub(3)).collect();
-        format!("{truncated}...")
     }
 }

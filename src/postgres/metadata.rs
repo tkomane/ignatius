@@ -3851,6 +3851,7 @@ pub async fn analyze_seed_plan(
                 has_identity: false,
                 computes_key: row.get("computes_key"),
                 composite_foreign_keys: Vec::new(),
+                unique_keys: Vec::new(),
             });
         table.has_identity |= is_identity;
         table.columns.push(col);
@@ -3922,6 +3923,57 @@ pub async fn analyze_seed_plan(
             }
         }
     }
+    // Unique constraints and indexes. Of an index on an expression, such as `lower(email)`,
+    // the columns count that it reads, because another text mostly gives another value.
+    let unique_sql = r#"
+        SELECT
+            ns.nspname::text AS schema_name,
+            c.relname::text AS table_name,
+            ARRAY(
+                SELECT a.attname::text
+                FROM pg_catalog.pg_attribute a
+                WHERE a.attrelid = c.oid AND a.attnum > 0
+                  AND CASE WHEN i.indexprs IS NULL
+                      THEN a.attnum = ANY ((i.indkey::smallint[])[0:i.indnkeyatts - 1])
+                      ELSE EXISTS (
+                          SELECT 1 FROM pg_catalog.pg_depend d
+                          WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                            AND d.objid = i.indexrelid
+                            AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+                            AND d.refobjid = c.oid AND d.refobjsubid = a.attnum)
+                      END
+                ORDER BY a.attnum
+            ) AS key_columns,
+            COALESCE((to_jsonb(i) ->> 'indnullsnotdistinct')::boolean, false) AS empty_repeats
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+        JOIN pg_catalog.pg_namespace ns ON ns.oid = c.relnamespace
+        JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+        WHERE i.indisunique AND NOT i.indisprimary
+          AND NOT (i.indexprs IS NOT NULL AND i.indpred IS NOT NULL)
+          AND c.relkind IN ('r', 'p')
+          AND NOT c.relispartition
+          AND ($1::text IS NULL OR ns.nspname = $1)
+          AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+        ORDER BY ns.nspname, c.relname, ic.relname;
+    "#;
+    let unique_rows = client
+        .query(unique_sql, &[&schema])
+        .await
+        .map_err(|e| from_query_error(&e, 0))?;
+    for row in unique_rows {
+        let key = TableKey::new(
+            row.get::<_, String>("schema_name"),
+            row.get::<_, String>("table_name"),
+        );
+        if let Some(table) = table_cols.get_mut(&key) {
+            table.unique_keys.push(crate::seed::UniqueKey {
+                columns: row.get("key_columns"),
+                empty_repeats: row.get("empty_repeats"),
+            });
+        }
+    }
+
     // MATCH FULL refuses a key that is empty in part. So where one column always has a
     // value, or gets it from another key, the others need one too.
     for (child_key, columns) in full_keys {
@@ -3957,6 +4009,7 @@ pub async fn analyze_seed_plan(
     Ok(result)
 }
 
+/// The columns that an index only includes stand in `indkey` after the key.
 pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
      n.nspname::text AS schema, \
      c.relname::text AS table_name, \
@@ -3964,13 +4017,14 @@ pub(crate) const DIAGRAM_COLUMNS_QUERY: &str = "SELECT \
      pg_catalog.format_type(a.atttypid, a.atttypmod)::text AS data_type, \
      NOT a.attnotnull AS nullable, \
      COALESCE(BOOL_OR(i.indisprimary), false) AS is_pk, \
-     COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL AND i.indisvalid), false) AS is_unique \
+     COALESCE(BOOL_OR(i.indisunique AND NOT i.indisprimary AND i.indnkeyatts = 1 \
+         AND i.indpred IS NULL AND i.indisvalid), false) AS is_unique \
      FROM pg_catalog.pg_class c \
      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
      LEFT JOIN pg_catalog.pg_attribute a \
        ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
      LEFT JOIN pg_catalog.pg_index i \
-       ON i.indrelid = c.oid AND a.attnum = ANY(i.indkey) \
+       ON i.indrelid = c.oid AND a.attnum = ANY ((i.indkey::smallint[])[0:i.indnkeyatts - 1]) \
      WHERE c.relkind IN ('r', 'p') \
        AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' \
        AND ($1::text IS NULL OR n.nspname = $1) \
@@ -4005,8 +4059,7 @@ pub(crate) const DIAGRAM_FK_QUERY: &str = "SELECT \
            AND idx.indisunique \
            AND idx.indpred IS NULL \
            AND idx.indisvalid \
-           AND idx.indkey::smallint[] @> con.conkey \
-           AND con.conkey @> idx.indkey::smallint[] \
+           AND con.conkey @> (idx.indkey::smallint[])[0:idx.indnkeyatts - 1] \
      ) AS is_one_to_one, \
      EXISTS( \
          SELECT 1 FROM unnest(con.conkey) AS k(attnum) \

@@ -9,7 +9,7 @@ use crate::app::grid;
 use crate::app::model::{Focus, Model, QueryPhase};
 use crate::query::result::ExecutionStatus;
 use crate::query::value::{
-    display_width, pad_to_width, sanitize_for_display, truncate_to_width, wrap_to_width,
+    aligned, display_width, pad_to_width, sanitize_for_display, truncate_to_width, wrap_to_width,
 };
 use crate::ui::glyphs::Icon;
 use crate::ui::keymap::Keymap;
@@ -2361,7 +2361,7 @@ pub(crate) fn render_error(
             lines.push(Line::from(vec![
                 gutter(None, Token::Muted),
                 Span::styled(
-                    format!("{:<12}", sanitize_for_display(&field.label)),
+                    format!("{:<12}", aligned(&sanitize_for_display(&field.label))),
                     theme.style(Token::Muted),
                 ),
                 Span::styled(sanitize_for_display(&field.value), theme.style(Token::Text)),

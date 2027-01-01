@@ -10,6 +10,7 @@
 //! structured JSON document.
 
 use crate::query::identifiers::quote_literal;
+use crate::query::value::fit as truncate_cell;
 use crate::query::value::{ReportText, sanitize_for_display};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -636,18 +637,6 @@ fn collapse_whitespace(input: &str, max_chars: usize) -> String {
             .chars()
             .take(max_chars.saturating_sub(3))
             .collect();
-        format!("{kept}...")
-    }
-}
-
-fn truncate_cell(input: &str, max_chars: usize) -> String {
-    let count = input.chars().count();
-    if count <= max_chars {
-        input.to_owned()
-    } else if max_chars <= 3 {
-        input.chars().take(max_chars).collect()
-    } else {
-        let kept: String = input.chars().take(max_chars - 3).collect();
         format!("{kept}...")
     }
 }

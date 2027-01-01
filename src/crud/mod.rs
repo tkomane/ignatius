@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::quote_identifier;
 use crate::query::lexer::{Kind as LexemeKind, lexemes};
-use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
+use crate::query::value::{Cell, NULL_MARKER, display_width, fit, sanitize_for_display};
 
 /// Default number of rows requested per keyset page.
 pub const DEFAULT_PAGE_SIZE: usize = 50;
@@ -913,19 +913,14 @@ impl BrowsePage {
         let mut widths: Vec<usize> = self
             .columns
             .iter()
-            .map(|c| {
-                sanitize_for_display(c)
-                    .chars()
-                    .count()
-                    .clamp(4, TABLE_COL_MAX_WIDTH)
-            })
+            .map(|c| display_width(&sanitize_for_display(c)).clamp(4, TABLE_COL_MAX_WIDTH))
             .collect();
 
         for row in &self.rows {
             for (idx, cell) in row.iter().enumerate() {
                 if let Some(w) = widths.get_mut(idx) {
                     let rendered = format_cell_display(cell.as_deref());
-                    let len = rendered.chars().count().min(TABLE_COL_MAX_WIDTH);
+                    let len = display_width(&rendered).min(TABLE_COL_MAX_WIDTH);
                     if len > *w {
                         *w = len;
                     }
@@ -938,7 +933,7 @@ impl BrowsePage {
             .iter()
             .enumerate()
             .map(|(i, col)| {
-                let text = truncate_ascii(&sanitize_for_display(col), widths[i]);
+                let text = fit(&sanitize_for_display(col), widths[i]);
                 format!("{text:<width$}", width = widths[i])
             })
             .collect();
@@ -954,7 +949,7 @@ impl BrowsePage {
                 let cells: Vec<String> = (0..self.columns.len())
                     .map(|i| {
                         let raw = row.get(i).and_then(Option::as_deref);
-                        let rendered = truncate_ascii(&format_cell_display(raw), widths[i]);
+                        let rendered = fit(&format_cell_display(raw), widths[i]);
                         format!("{rendered:<width$}", width = widths[i])
                     })
                     .collect();
@@ -1058,17 +1053,6 @@ fn format_cursor_summary(cursor: &KeysetCursor) -> String {
         })
         .collect::<Vec<_>>()
         .join(",")
-}
-
-fn truncate_ascii(text: &str, max_len: usize) -> String {
-    if text.chars().count() <= max_len {
-        return text.to_owned();
-    }
-    if max_len <= 3 {
-        return text.chars().take(max_len).collect();
-    }
-    let prefix: String = text.chars().take(max_len - 3).collect();
-    format!("{prefix}...")
 }
 
 fn validate_identifier(name: &str, label: &str) -> Result<(), Diagnostic> {

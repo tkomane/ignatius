@@ -119,6 +119,7 @@ fn sample_baseline_snapshot() -> SchemaSnapshot {
             labels: vec!["pending".to_owned(), "paid".to_owned(), "shipped".to_owned()],
         }],
         truncated: false,
+        declared_keys_only: true,
     }
 }
 
@@ -435,6 +436,7 @@ fn threshold_parse_loose_and_exceeds_threshold() {
     assert_eq!(DriftFailThreshold::parse_loose("invalid"), None);
 
     let info_only = SnapshotDiffReport {
+        note: None,
         expected_fingerprint: "a".to_owned(),
         actual_fingerprint: "b".to_owned(),
         incomplete: false,
@@ -614,4 +616,72 @@ fn a_comparison_that_reached_a_limit_never_says_no_drift() {
     assert!(!report.render_table().contains("NO DRIFT"));
     assert!(report.render_plain().contains("status=incomplete"));
     assert!(report.render_json().contains("\"incomplete\": true"));
+}
+
+/// Files from 0.1.0-rc.5 and earlier also hold PostgreSQL's copies of a foreign key, one
+/// for each partition of its parent. They are no drift, and the report says so.
+#[test]
+fn copies_of_a_foreign_key_in_an_old_file_are_no_drift() {
+    let key = |name: &str, definition: &str| ConstraintSnapshot {
+        name: name.to_owned(),
+        kind: "FOREIGN KEY".to_owned(),
+        definition: definition.to_owned(),
+    };
+    let with_keys = |keys: &[ConstraintSnapshot], declared_keys_only: bool| {
+        let mut snapshot = sample_baseline_snapshot();
+        snapshot.tables[0].constraints.extend_from_slice(keys);
+        snapshot.declared_keys_only = declared_keys_only;
+        snapshot.finalize()
+    };
+    let declared = key(
+        "o_fkey",
+        "FOREIGN KEY (a) REFERENCES p(id) ON DELETE CASCADE",
+    );
+    let copy = key(
+        "o_fkey_1",
+        "FOREIGN KEY (a) REFERENCES p1(id) ON DELETE CASCADE",
+    );
+    let new = with_keys(std::slice::from_ref(&declared), true);
+
+    // As the older version wrote it.
+    let old = with_keys(&[declared.clone(), copy.clone()], false);
+    let json = old.render_json();
+    assert!(!json.contains("declared_keys_only"), "{json}");
+    let old = SchemaSnapshot::from_json(&json).unwrap();
+    assert!(old.validate_fingerprint());
+    for report in [diff_snapshots(&old, &new), diff_snapshots(&new, &old)] {
+        assert!(!report.has_drift(), "{report:?}");
+        let note = report.note.clone().expect("a note");
+        assert!(note.contains("public.orders.o_fkey_1."), "{note}");
+        for text in [
+            report.render_table(),
+            report.render_plain(),
+            report.render_json(),
+        ] {
+            assert!(text.contains("public.orders.o_fkey_1"), "{text}");
+        }
+    }
+
+    // A key with another name, other columns or another action is a change.
+    for dropped in [
+        key("by_hand", &copy.definition),
+        key(
+            "o_fkey_1",
+            "FOREIGN KEY (b) REFERENCES p1(id) ON DELETE CASCADE",
+        ),
+        key("o_fkey_1", "FOREIGN KEY (a) REFERENCES p1(id)"),
+    ] {
+        let old = with_keys(&[declared.clone(), dropped.clone()], false);
+        let report = diff_snapshots(&old, &new);
+        assert_eq!(report.findings.len(), 1, "{dropped:?}");
+        assert_eq!(report.note, None);
+    }
+    // So is a copy in a file that says it holds none.
+    let report = diff_snapshots(&with_keys(&[declared.clone(), copy], true), &new);
+    assert_eq!(report.findings.len(), 1);
+
+    // Without such a key both versions have one fingerprint, and there is nothing to say.
+    let old = with_keys(std::slice::from_ref(&declared), false);
+    let report = diff_snapshots(&old, &new);
+    assert!(report.fingerprints_match && report.note.is_none());
 }

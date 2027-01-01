@@ -767,3 +767,34 @@ fn qa_filter_predicate_edge_cases_with_unicode_escapes_comments_and_legacy_strin
         assert!(build_keyset_browse_sql(&req).is_err(), "{rejected}");
     }
 }
+
+/// Cells with wide characters keep the lines of the table straight, cut or not.
+#[test]
+fn a_browse_table_of_wide_characters_lines_up() {
+    let text = |value: &str| Some(value.to_owned());
+    let page = BrowsePage {
+        schema: "public".to_owned(),
+        table: "t".to_owned(),
+        columns: vec!["名前".to_owned(), "n".to_owned()],
+        pk_columns: vec!["n".to_owned()],
+        rows: vec![
+            vec![text("日本語"), text("1")],
+            vec![text(&"長い".repeat(40)), text("2")],
+            vec![text("plain"), None],
+        ],
+        page_size: 50,
+        has_more: false,
+        has_prev: false,
+        next_cursor: None,
+        prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
+    };
+    let table = page.render_table();
+    let widths: Vec<usize> = table
+        .lines()
+        .filter(|line| line.starts_with(['|', '+']))
+        .map(display_width)
+        .collect();
+    assert_eq!(widths.len(), 5, "{table}");
+    assert!(widths.iter().all(|width| *width == widths[0]), "{table}");
+}

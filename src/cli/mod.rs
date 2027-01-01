@@ -2331,7 +2331,7 @@ fn history_command(
                         "{}  {:<11} {:<12} {}",
                         entry.when(),
                         entry.outcome.label(),
-                        entry.database,
+                        crate::query::value::aligned(&entry.database),
                         entry.one_line()
                     )
                     .ok();
@@ -2399,7 +2399,7 @@ fn history_command(
                         "{}  {:<11} {:<12} {:<10} {}",
                         entry.when(),
                         entry.outcome.label(),
-                        entry.database,
+                        crate::query::value::aligned(&entry.database),
                         entry.environment,
                         entry.one_line()
                     )
@@ -7344,33 +7344,21 @@ fn run_seed(
         rt.block_on(session.discover_selected_tables(args.schema.as_deref(), &args.tables))?;
     let mut tables = rt.block_on(session.analyze_seed_plan(args.schema.as_deref()))?;
     tables.retain(|table| selected.nodes.iter().any(|node| node.key == table.key));
-    if args.insert {
+    let (report, notices) = if args.insert {
         rt.block_on(session.prepare_seed_insert(&mut tables))?;
-    } else {
-        let unsupported = crate::seed::unsupported_columns(&tables);
-        if !unsupported.is_empty() {
-            writeln!(
-                err,
-                "Notice: seed has no valid values for these columns, so PostgreSQL will reject them: {}",
-                crate::query::value::sanitize_for_display(&unsupported.join(", "))
-            )
-            .map_err(io_diagnostic)?;
-        }
-    }
-    let (report, findings) = crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
-    if args.insert {
+        let (report, findings) =
+            rt.block_on(session.generate_seed_insert(&tables, args.rows, args.seed))?;
         findings.refuse()?;
-    } else if !findings.refused.is_empty() {
-        writeln!(
-            err,
-            "Notice: seed cannot satisfy these composite foreign keys: {}",
-            crate::query::value::sanitize_for_display(&findings.refused.join("; "))
-        )
-        .map_err(io_diagnostic)?;
-    }
-    for note in &findings.notes {
-        let note = crate::query::value::sanitize_for_display(note);
-        writeln!(err, "Notice: {note}").map_err(io_diagnostic)?;
+        (report, findings.notes)
+    } else {
+        let (report, findings) =
+            crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
+        let notices = crate::seed::script_notices(&tables, &findings);
+        (report, notices)
+    };
+    for notice in &notices {
+        let notice = crate::query::value::sanitize_for_display(notice);
+        writeln!(err, "Notice: {notice}").map_err(io_diagnostic)?;
     }
 
     let rendered = match args.format {
@@ -7545,7 +7533,7 @@ fn run_snippet(
                             writeln!(
                                 out,
                                 "{:<20} {:<12} {:<8} {}",
-                                s.name,
+                                crate::query::value::aligned(&s.name),
                                 s.category.label(),
                                 builtin_label,
                                 s.title
@@ -8300,7 +8288,7 @@ fn write_migrate_apply_table(
                 "{:<7} {:<8} {:<20} {}",
                 "yes",
                 crate::query::sanitize_for_display(&entry.version),
-                crate::query::sanitize_for_display(&entry.name),
+                crate::query::value::aligned(&crate::query::sanitize_for_display(&entry.name)),
                 entry.execution_ms
             )
             .map_err(io_diagnostic)?;
@@ -9883,7 +9871,7 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
                 "{:<8}  {:<24}  {:<18}  {:>10.2}  {:>10}  {:>10}  {:>10}",
                 node.path,
                 crate::query::sanitize_for_display(&node.node_type),
-                crate::query::sanitize_for_display(target),
+                crate::query::value::aligned(&crate::query::sanitize_for_display(target)),
                 node.total_cost,
                 rows,
                 format_opt_ms(node.actual_total_time_ms),
@@ -11529,9 +11517,13 @@ fn queries_command(
                             writeln!(
                                 out,
                                 "{:<28} {:<16} {:<20} {}",
-                                crate::query::sanitize_for_display(&entry.name),
-                                col,
-                                crate::query::sanitize_for_display(&tags),
+                                crate::query::value::aligned(&crate::query::sanitize_for_display(
+                                    &entry.name
+                                )),
+                                crate::query::value::aligned(&col),
+                                crate::query::value::aligned(&crate::query::sanitize_for_display(
+                                    &tags
+                                )),
                                 summary
                             )
                             .map_err(io_diagnostic)?;

@@ -12,6 +12,7 @@ mod tests;
 
 use crate::query::identifiers::quote_literal;
 use crate::query::value::ReportText;
+use crate::query::value::fit as truncate_cell;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -1543,16 +1544,4 @@ fn normalize_filter(filter: Option<&str>) -> Option<String> {
 
 fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> bool {
     haystack.to_ascii_lowercase().contains(needle_lower)
-}
-
-fn truncate_cell(input: &str, max_chars: usize) -> String {
-    let count = input.chars().count();
-    if count <= max_chars {
-        input.to_owned()
-    } else if max_chars <= 3 {
-        input.chars().take(max_chars).collect()
-    } else {
-        let kept: String = input.chars().take(max_chars - 3).collect();
-        format!("{kept}...")
-    }
 }

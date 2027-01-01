@@ -298,3 +298,15 @@ fn no_control_or_bidirectional_character_gets_past_the_check_for_exact_text() {
         .collect();
     assert!(missed.is_empty(), "shown on a terminal: {missed:?}");
 }
+
+#[test]
+fn a_table_column_is_padded_and_cut_by_terminal_cells() {
+    for (text, cells) in [("plain", 5), ("日本語", 6), ("é", 1), ("", 0)] {
+        assert_eq!(display_width(&format!("{:<8}", aligned(text))), 8);
+        assert_eq!(display_width(&format!("{:>8}", fit(text, 8))), 8);
+        assert_eq!(display_width(&aligned(text).to_string()), cells);
+    }
+    assert_eq!(format!("{:>6}|", aligned("日本")), "  日本|");
+    assert_eq!(format!("{:<8}|", fit("日本語の表", 8)), "日本... |");
+    assert_eq!(fit("longer than that", 8).to_string(), "longe...");
+}
