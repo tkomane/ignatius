@@ -1,6 +1,6 @@
 # Status
 
-**Updated: 2026-12-30.** This file is the resumption point. Read it, then check
+**Updated: 2027-01-02.** This file is the resumption point. Read it, then check
 `git log`, `specs/001-foundation-vertical-slice/tasks.md`, and the working tree
 before trusting anything else.
 
@@ -16,6 +16,8 @@ is in the [dated entries](#where-a-new-entry-goes).
   It replaces `0.1.0-rc.3` of 28 December, which hangs in the workbench on a statement that
   ends in one unclosed double quote. Its [notes](../release-notes/0.1.0-rc.5.md) say what
   changes for scripts.
+- Since then `main` has fixed most of the limits that those notes list, and more.
+  [Entry](status/entries/2027-01-02-most-known-limits-fixed.md)
 - `0.1.0-rc.4` is skipped and never published. After its tag of 29 December 2026 a fault was
   found: `seed --insert` failed on tables that `0.1.0-rc.3` filled. The owner chose the same
   day to
@@ -63,6 +65,7 @@ What PostgreSQL features, settings and platforms are supported is in
 [compatibility](support/compatibility.md), with the limits of each command. The faults that
 a user can meet are in the [notes of 0.1.0-rc.5](../release-notes/0.1.0-rc.5.md#known-limitations)
 and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-of-010-rc5).
+"Unreleased" in the [changelog](../CHANGELOG.md) says which of them `main` has fixed since.
 
 ## Waiting for the owner
 
@@ -72,7 +75,9 @@ and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-o
    tool has the same command.
    [What was checked](product/landscape.md)
 3. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
-4. Whether the workbench may try out a routine that writes, with rollback on. Today
+4. Whether `0.1.0` may go out without use by hand in Warp, Windows Terminal, a Linux desktop
+   and a screen reader, on the automated runs alone.
+5. Whether the workbench may try out a routine that writes, with rollback on. Today
    PostgreSQL refuses it there.
    [Entry](status/archive/2026-12.md#the-routine-runner-works-with-procedures-and-writes---22-december-2026)
 

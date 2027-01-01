@@ -50,16 +50,14 @@ than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
 The [release notes](../../release-notes/0.1.0-rc.5.md#known-limitations) list the faults that
 can mislead you or stop a common task. These are the others that we know of and that you can
-meet in use. None is known to change data in your database by itself.
+meet in use. None is known to change data in your database by itself. Those that `main` has
+fixed since are no longer in this list: see "Unreleased" in the [changelog](../../CHANGELOG.md).
 
 **Connecting**
 
 - `PGOPTIONS` with a setting other than the time limits, `search_path` and read-only is
   refused.
-- An unescaped colon in a `.pgpass` password is accepted. `psql` cuts the password there.
-- An empty `PGCONNECT_TIMEOUT` counts as not set. `psql` refuses it.
-- On Windows, the Azure CLI is found only from Microsoft's installer, and `gcloud` only from
-  Google's own package.
+- On Windows, `gcloud` is found only from Google's own package.
 - `pool-stats` cannot read the admin console of PgBouncer. Connect it to a database.
 - The warning about a `SET` behind a pooler does not see what a function or `DO` block sets.
 - A password written in an unusual place can still show in a message.
@@ -72,29 +70,18 @@ meet in use. None is known to change data in your database by itself.
 - `a[low:high]` asks for a parameter `:high`. Write `a[low : high]`.
 - Format writes `- a` for `-a`. The meaning stays.
 - In plain mode on production, a mistyped word such as `SELEC` is called a write.
-- After a fault in the part that reads its input, plain mode says so and ends with exit code
-  `0`.
 - "Strip comments" keeps a comment that stands inside a text continued over several lines.
 
 **Reports and commands**
 
-- `audit`, `diagram`, `growth` and `partition` give an empty report for
-  `--schema information_schema` and `pg_catalog`.
-- `seed --insert` can fail, and rolls back, for a `CHECK` constraint, for a text primary key or
-  another unique column that is no integer key, and for a unique constraint on foreign keys
-  beside the primary key. [Details](#synthetic-seed-writes)
-- The notices of `seed`, such as a table that gets fewer rows, do not show on its screen in the
-  workbench.
-- `diagram` marks a column that a unique index only includes, or one of several columns that are
-  unique together, with `UQ`.
-- `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
-  someone drops a table or an index at the same moment.
-- `docs` in Mermaid draws a foreign key with a unique index as "many".
-- `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
+- `seed --insert` can fail, and rolls back, for a `CHECK` or exclusion constraint, for a unique
+  index on most expressions, and for a required foreign key to a table that gets no new rows,
+  such as one whose enum key is used up. [Details](#synthetic-seed-writes)
+- `snapshot capture` can end with exit code `7` while other sessions drop tables or indexes
+  without a pause. It reads the catalogue up to 10 times, then says so. Run it again.
+- `ddl` writes a primary key or unique constraint that was made with `ALTER TABLE ONLY` on a
+  partitioned table, and lacks a partition, as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
-- `snapshot` lists a foreign key to a partitioned table again for each of its partitions.
-- `browse --after` refuses a text key that holds a comma. This is fixed after 0.1.0-rc.5.
-- `analytics` leaves `NaN` out of the mean and the percentiles.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.
@@ -103,29 +90,18 @@ meet in use. None is known to change data in your database by itself.
 
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
+- On the Pub/Sub screen, the channel `*` means a channel of that name for `l` and `n`, but
+  every channel for `u`.
 - An import cannot be cancelled on the import screen while it runs.
-- When only the second connection, which reads the object tree, ends, the header does not say
-  so. Screens such as Server activity then show an error, also when you open them again. Connect
-  again with `Ctrl+K n`.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
-- A statement that you draft from a result row is written at the cursor, also behind other text
-  on the same line.
-- The Pub/Sub screen uses only the channel `events`.
 - The object tree keeps procedures, aggregates and window functions in the group
   `functions`. The row of each one says what it is.
-- The preview of the test data generator starts at the first table, not at the selected one.
-- A click in the empty space after the last column of the results selects nothing.
 
 **Looks**
 
-- Tables of `browse`, `analytics` and some reports and lists do not line up with wide
-  characters, such as Japanese.
 - A tab in pasted SQL is shown as `\t`, and a tab as delimiter as nothing in the import screen.
 - In a window of about 42 columns, the keys at the bottom are cut off.
 - In a terminal that does not draw dim text, `NULL` and the text `[null]` look the same.
-- An unknown `theme` in the configuration gets a message that names only four of the nine.
-- Box drawing is used when any of `LC_ALL`, `LC_CTYPE` and `LANG` says UTF-8, also when the
-  first one that counts does not.
 
 ## What a report cannot see
 
