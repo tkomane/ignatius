@@ -1405,6 +1405,28 @@ impl Session {
         (result, transaction)
     }
 
+    /// Reads the key of a result's source for a statement that is only drafted.
+    ///
+    /// Like [`Self::update_relation_for_workbench`], without the question whether the
+    /// session may write.
+    pub(crate) async fn relation_for_draft(
+        &self,
+        schema: Option<&str>,
+        relation: &str,
+    ) -> (
+        Result<crate::postgres::metadata::UpdateRelation, Diagnostic>,
+        Option<crate::query::result::TransactionState>,
+    ) {
+        let _gate = self.user_sql_gate.lock().await;
+        let result = self.update_relation(schema, relation).await;
+        let transaction = if result.is_err() {
+            Some(self.transaction_state().await)
+        } else {
+            None
+        };
+        (result, transaction)
+    }
+
     /// Reads the one catalogue snapshot used for local completion.
     pub async fn completion_catalog(
         &self,
@@ -5653,6 +5675,18 @@ where
     Ok((client, notices, notifications, connection_lost, driver))
 }
 
+/// When the operating system asks an idle connection whether the other end is still there.
+///
+/// The usual two hours let a dead connection look alive, and firewalls and load balancers
+/// drop an idle one long before that. Together these end a connection after about three
+/// minutes without any answer, so a shorter interruption is survived. Only the network
+/// has to answer: a server that is busy, or a session in a transaction, is left alone.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+/// How long after an unanswered question the next one follows.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// How many unanswered questions end the connection. Windows always uses ten.
+const KEEPALIVE_RETRIES: u32 = 12;
+
 /// Builds the driver configuration from a resolved target.
 fn build_config(target: &ConnectionTarget) -> tokio_postgres::Config {
     let mut config = tokio_postgres::Config::new();
@@ -5678,7 +5712,10 @@ fn build_config(target: &ConnectionTarget) -> tokio_postgres::Config {
         .user(&target.user)
         .dbname(&target.database)
         .application_name(&target.application_name)
-        .connect_timeout(target.connect_timeout);
+        .connect_timeout(target.connect_timeout)
+        .keepalives_idle(KEEPALIVE_IDLE)
+        .keepalives_interval(KEEPALIVE_INTERVAL)
+        .keepalives_retries(KEEPALIVE_RETRIES);
 
     if let Some(password) = &target.password {
         config.password(password.expose_secret());

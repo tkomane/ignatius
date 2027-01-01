@@ -37,6 +37,10 @@ mod namespace;
 /// How often the input thread checks whether it should stop.
 const INPUT_POLL: Duration = Duration::from_millis(100);
 
+/// How long the object tree's connection must have lasted for a new one to follow it. A
+/// server or proxy that ends it each time would otherwise get a new one each time.
+const METADATA_REOPEN_AFTER: Duration = Duration::from_secs(60);
+
 /// How often the interface redraws while something is happening.
 ///
 /// Animation ticks pause while idle. Notice accounting has its own bounded
@@ -443,6 +447,38 @@ fn note_lost_connection(model: &mut Model, user: Option<&InstalledSession>) -> b
     lost
 }
 
+/// Empties the slot of the object tree's connection when that one alone has ended, so that
+/// reads go to the session, and returns where a new one has to lead.
+async fn retire_ended_metadata(
+    model: &mut Model,
+    user: &SessionSlot,
+    metadata: &SessionSlot,
+) -> Option<crate::connection::Endpoint> {
+    let current = |opened: &Arc<InstalledSession>| {
+        opened.generation == model.connection_generation
+            && !opened.retired.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let user = { user.read().await.clone() }.filter(current)?;
+    // When the session ends too, the person connects again, and that opens both.
+    if user.is_closed() || !model.connection.is_usable() {
+        return None;
+    }
+    let mut held = metadata.try_write().ok()?;
+    let ended = held
+        .as_ref()
+        .filter(|opened| current(opened) && opened.is_closed())
+        .cloned()?;
+    *held = None;
+    drop(held);
+    retire_notice_source(model, &ended);
+    update(model, Message::NoticeRetirementFinished(ended.generation));
+    update(
+        model,
+        Message::MetadataConnection(crate::app::model::MetadataLink::Ended),
+    );
+    Some(user.connected_endpoint().clone())
+}
+
 fn send_operation_notice(
     tx: &mpsc::UnboundedSender<Message>,
     source: &InstalledSession,
@@ -746,6 +782,12 @@ async fn event_loop(
     }
     model.connection_profiles =
         crate::app::connection_picker::summaries(&profiles, &provider_presentations);
+    model.started_connection = target.as_ref().map(|target| {
+        crate::app::connection_picker::StartedConnection::from_target(
+            target,
+            &provider_presentations,
+        )
+    });
     model.connection = match target.as_ref() {
         Some(target) => {
             let step = connecting_step_for(target.sslmode);
@@ -910,6 +952,7 @@ async fn event_loop(
     let mut active_workbench_cancel = None;
     let mut active_maintenance_cancel: Option<(u64, StatementCancellation)> = None;
     let mut active_routine_cancel: Option<(u64, StatementCancellation)> = None;
+    let mut metadata_reopened: Option<std::time::Instant> = None;
     let mut namespace_observer: Option<namespace::NamespaceObserver> = None;
 
     loop {
@@ -986,7 +1029,24 @@ async fn event_loop(
                 if crate::ui::terminal::is_gone() {
                     let _ = tx.send(Message::TerminalTermination);
                 }
-                let notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
+                let mut notices_changed = poll_notice_sources(&mut model,&session,&metadata).await;
+                if let Some(endpoint) = retire_ended_metadata(&mut model,&session,&metadata).await {
+                    notices_changed = true;
+                    let target = current_target.read().await.clone();
+                    if let Some(target) = target
+                        && metadata_reopened.is_none_or(|at| at.elapsed() >= METADATA_REOPEN_AFTER)
+                    {
+                        metadata_reopened = Some(std::time::Instant::now());
+                        spawn_metadata_connect(
+                            tx.clone(),
+                            install_tx.clone(),
+                            Arc::new(target.for_endpoint(&endpoint)),
+                            Duration::from_millis(config.query.statement_timeout_ms),
+                            Arc::clone(&connection_generation),
+                            connection_generation.load(std::sync::atomic::Ordering::SeqCst),
+                        );
+                    }
+                }
                 refresh_idle_frame(&mut terminal,&mut model,&keymap,&rx,notices_changed)?;
                 // A burst of typing followed by an idle terminal still needs a
                 // checkpoint; this tick is the only wakeup guaranteed to run.
@@ -1096,7 +1156,11 @@ async fn event_loop(
                         generation,
                     );
                 }
-                Effect::ConnectProfile { profile } => {
+                effect @ (Effect::ConnectProfile { .. } | Effect::ConnectAsStarted) => {
+                    let choice = match effect {
+                        Effect::ConnectProfile { profile } => RouteChoice::Profile(profile),
+                        _ => RouteChoice::AsStarted,
+                    };
                     active_workbench_cancel = None;
                     namespace_observer = None;
                     *active_bench_cancel
@@ -1118,8 +1182,8 @@ async fn event_loop(
                     let selected_target = Arc::clone(&current_target);
                     let selected_generation = Arc::clone(&connection_generation);
                     tokio::spawn(async move {
-                        let result = prepare_profile_target(
-                            profile,
+                        let result = prepare_chosen_target(
+                            choice,
                             selected_kept.as_ref(),
                             &selected_config,
                         )
@@ -1272,13 +1336,20 @@ async fn event_loop(
                         query,
                     );
                 }
-                Effect::LoadUpdateTarget { request, relation } => {
+                effect @ (Effect::LoadUpdateTarget { .. } | Effect::LoadRowKey { .. }) => {
+                    let only_drafted = matches!(effect, Effect::LoadRowKey { .. });
+                    let (Effect::LoadUpdateTarget { request, relation }
+                    | Effect::LoadRowKey { request, relation }) = effect
+                    else {
+                        continue;
+                    };
                     // Use the backend that returned the row, including its temporary schema.
                     spawn_load_update_target(
                         tx.clone(),
                         Arc::clone(&session),
                         request,
                         relation,
+                        only_drafted,
                         ConnectionScope {
                             generation: Arc::clone(&connection_generation),
                             request: connection_generation
@@ -2988,6 +3059,10 @@ fn spawn_connect(
                 if !held_back.is_empty() {
                     send_connection_message(&tx, request, Message::SettingsHeldBack(held_back));
                 }
+                let _ = tx.send(connection_message(
+                    request,
+                    Message::MetadataConnection(crate::app::model::MetadataLink::Opening),
+                ));
                 spawn_metadata_connect(
                     tx,
                     install_tx,
@@ -3010,11 +3085,16 @@ fn spawn_connect(
     });
 }
 
-/// The classification and `--read-only` of the command line, for when the picker leads
-/// back to the target they were given for: the same profile, or the default settings where
-/// none was named.
+/// What the command line asked for, so that the picker can lead back to it.
 #[derive(Clone)]
 struct KeptFlags {
+    /// The address as it was typed. It may hold a password, so nothing but a new
+    /// connection reads it, and it is wiped when it is dropped.
+    address: Option<secrecy::SecretString>,
+    /// Every connection flag as it was typed.
+    typed: ConnectionOptions,
+    /// The classification and `--read-only`, for when a profile or the default settings
+    /// lead back to the target they were given for.
     options: ConnectionOptions,
     endpoints: Vec<crate::connection::Endpoint>,
     database: String,
@@ -3024,6 +3104,8 @@ impl KeptFlags {
     fn new(target: Option<&str>, typed: &ConnectionOptions, started: &ConnectionTarget) -> Self {
         let named = target.and_then(|text| text.strip_prefix('@'));
         Self {
+            address: target.map(secrecy::SecretString::from),
+            typed: typed.clone(),
             options: ConnectionOptions {
                 profile: named.map(str::to_owned).or_else(|| typed.profile.clone()),
                 environment: typed.environment.clone(),
@@ -3042,7 +3124,38 @@ impl KeptFlags {
             .and_then(|(target, args)| {
                 crate::connection::resolve(target, &args, env, &config.connection)
             })
-            .is_ok_and(|again| again.endpoints == self.endpoints && again.database == self.database)
+            .is_ok_and(|again| self.is_same_place(&again))
+    }
+
+    fn is_same_place(&self, again: &ConnectionTarget) -> bool {
+        again.endpoints == self.endpoints && again.database == self.database
+    }
+
+    /// Resolves the command line again, as a new start would. A password is asked for
+    /// unless the address, the environment or a password file still has it.
+    fn resolve_again(
+        &self,
+        config: &Config,
+        env: &EnvSnapshot,
+    ) -> Result<ConnectionTarget, Diagnostic> {
+        let address = self
+            .address
+            .as_ref()
+            .map(secrecy::ExposeSecret::expose_secret);
+        let (requested, args) =
+            crate::cli::resolve_target_and_profile(address, &self.typed, config)?;
+        let target = crate::connection::resolve(requested, &args, env, &config.connection)?;
+        if self.is_same_place(&target) {
+            return Ok(target);
+        }
+        // The picker showed the first place, and the classification was given for it.
+        Err(Diagnostic::new(
+            DiagnosticKind::Config,
+            "what you started with now leads to another server or database",
+            "connecting again as started",
+        )
+        .likely_cause("a connection service file changed since the start")
+        .next_action("save your text, quit, and start again with the address you want"))
     }
 }
 
@@ -3064,20 +3177,41 @@ fn picked_options(
     }
 }
 
+/// One choice in the connection picker.
+enum RouteChoice {
+    /// A named profile, or the default settings.
+    Profile(Option<String>),
+    /// The address and flags of the command line.
+    AsStarted,
+}
+
 /// Resolves one picker choice through the same profile and credential routes as
 /// the command line. This runs in an async task because a cloud provider may
 /// need to start a process or wait for its configured timeout.
-async fn prepare_profile_target(
-    profile: Option<String>,
+async fn prepare_chosen_target(
+    choice: RouteChoice,
     kept: Option<&KeptFlags>,
     config: &Config,
 ) -> Result<ConnectionTarget, Diagnostic> {
     let env = EnvSnapshot::from_process();
-    let chosen = picked_options(profile, kept, config, &env);
-    prepare_profile_target_in(&chosen, config, &env).await
+    match (choice, kept) {
+        (RouteChoice::Profile(profile), _) => {
+            let chosen = picked_options(profile, kept, config, &env);
+            prepare_profile_target_in(&chosen, config, &env).await
+        }
+        (RouteChoice::AsStarted, Some(kept)) => {
+            with_credential(kept.resolve_again(config, &env)?, config).await
+        }
+        // The picker offers it only to a session that started with a target.
+        (RouteChoice::AsStarted, None) => Err(Diagnostic::new(
+            DiagnosticKind::Internal,
+            "this session did not start with an address",
+            "connecting again as started",
+        )),
+    }
 }
 
-/// The body of [`prepare_profile_target`], with the environment passed in.
+/// Connects one profile or the default settings, with the environment passed in.
 ///
 /// Tests supply a fixed snapshot so resolution never reads the machine's own
 /// `PGPASSWORD` or password file. Hosted Windows runners ship `PGPASSWORD` set
@@ -3090,6 +3224,14 @@ async fn prepare_profile_target_in(
 ) -> Result<ConnectionTarget, Diagnostic> {
     let (requested, args) = crate::cli::resolve_target_and_profile(None, chosen, config)?;
     let target = crate::connection::resolve(requested, &args, env, &config.connection)?;
+    with_credential(target, config).await
+}
+
+/// Fetches a fresh token where a cloud provider supplies the credential.
+async fn with_credential(
+    target: ConnectionTarget,
+    config: &Config,
+) -> Result<ConnectionTarget, Diagnostic> {
     if target.auth.is_none() {
         return Ok(target);
     }
@@ -3167,6 +3309,10 @@ impl ConnectionScope {
 /// the connection that is already there and says which one it is using, because
 /// a server with a connection limit is a real place and this is a second
 /// connection to it.
+///
+/// The caller says [`crate::app::model::MetadataLink::Opening`] when the tree waits for it
+/// to be read for the first time. A new one in place of one that ended leaves the tree as
+/// the person arranged it.
 fn spawn_metadata_connect(
     tx: mpsc::UnboundedSender<Message>,
     install_tx: mpsc::Sender<SessionInstall>,
@@ -3175,13 +3321,6 @@ fn spawn_metadata_connect(
     generation: Arc<std::sync::atomic::AtomicU64>,
     request: u64,
 ) {
-    if !connection_generation_is_current(&generation, request) {
-        return;
-    }
-    let _ = tx.send(connection_message(
-        request,
-        Message::MetadataConnection(crate::app::model::MetadataLink::Opening),
-    ));
     tokio::spawn(async move {
         let target = target.for_object_tree();
         // It only reads the catalogue, so its settings are worth nothing to it
@@ -3426,7 +3565,9 @@ impl CatalogueRoute {
             return None;
         }
         let dedicated = self.dedicated.read().await.clone();
-        if let Some(session) = dedicated.filter(|session| self.owns(session)) {
+        if let Some(session) =
+            dedicated.filter(|session| self.owns(session) && !session.is_closed())
+        {
             return Some(Ok(read(&session).await));
         }
         let shared = self.query.read().await.clone()?;
@@ -3533,6 +3674,7 @@ fn spawn_load_update_target(
     slot: Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     request: u64,
     relation: crate::query::RelationReference,
+    only_drafted: bool,
     scope: ConnectionScope,
 ) {
     tokio::spawn(async move {
@@ -3547,6 +3689,11 @@ fn spawn_load_update_target(
             return;
         }
         let (result, transaction) = match opened {
+            Some(session) if only_drafted => {
+                session
+                    .relation_for_draft(relation.schema.as_deref(), &relation.relation)
+                    .await
+            }
             Some(session) => {
                 session
                     .update_relation_for_workbench(relation.schema.as_deref(), &relation.relation)
@@ -3583,7 +3730,10 @@ fn reader(
     session: &Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
     metadata: &Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>>,
 ) -> Arc<tokio::sync::RwLock<Option<Arc<InstalledSession>>>> {
-    if metadata.try_read().is_ok_and(|held| held.is_some()) {
+    if metadata
+        .try_read()
+        .is_ok_and(|held| held.as_ref().is_some_and(|opened| !opened.is_closed()))
+    {
         Arc::clone(metadata)
     } else {
         Arc::clone(session)
@@ -3954,7 +4104,7 @@ fn spawn_load_import_preview(
     request_generation: u64,
 ) {
     tokio::spawn(async move {
-        let result = std::fs::read_to_string(&file_path)
+        let result = std::fs::read_to_string(expand_home(&file_path))
             .map_err(|error| import_file_error(&error, "previewing the import file"))
             .map(|content| {
                 let delim = crate::transfer::detect_csv_delimiter(&content);
@@ -4028,7 +4178,7 @@ fn spawn_execute_import(
                 && installed.info().environment == connection.environment
         }) {
             let source: std::io::Result<Box<dyn std::io::Read + Send>> = if data.is_empty() {
-                std::fs::File::open(&options.file_path).map(|file| Box::new(file) as _)
+                std::fs::File::open(expand_home(&options.file_path)).map(|file| Box::new(file) as _)
             } else {
                 Ok(Box::new(std::io::Cursor::new(data)))
             };

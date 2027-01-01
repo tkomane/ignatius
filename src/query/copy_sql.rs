@@ -1109,44 +1109,57 @@ pub fn build_column_array_literal(
     Ok((sql, literals.len(), truncated))
 }
 
+/// The `WHERE` condition that the key columns of one retained row meet.
+fn key_predicate(
+    columns: &[String],
+    row: &[Cell],
+    key_columns: &[usize],
+) -> Result<String, &'static str> {
+    if key_columns.is_empty() {
+        return Err("selected key column is unavailable");
+    }
+    let mut terms = Vec::with_capacity(key_columns.len());
+    for &index in key_columns {
+        let column = columns
+            .get(index)
+            .ok_or("selected key column is unavailable")?;
+        let quoted_col = build_quoted_column_name(column)?;
+        terms.push(match row.get(index) {
+            Some(Cell::Text(raw)) => format!("{quoted_col} = {}", escape_sql_literal(raw)?),
+            Some(Cell::Null) | None => format!("{quoted_col} IS NULL"),
+        });
+    }
+    Ok(terms.join("\n  AND "))
+}
+
 /// Builds an `UPDATE ... SET ... WHERE ...;` statement for one retained row keyed by
-/// `columns[key_col_index]`.
+/// the columns at `key_columns`. The other columns are set, or the key itself when
+/// there are none.
 pub fn build_row_update_sql(
     table: Option<(Option<&str>, &str)>,
     columns: &[String],
     row: &[Cell],
-    key_col_index: usize,
+    key_columns: &[usize],
 ) -> Result<String, &'static str> {
     if columns.is_empty() {
         return Err("no columns are available for an UPDATE statement");
     }
-    if key_col_index >= columns.len() {
-        return Err("selected key column is unavailable");
-    }
+    let where_clause = key_predicate(columns, row, key_columns)?;
     let target = format_sql_target(table)?;
 
-    let mut assignments = Vec::with_capacity(columns.len().max(1));
-    let mut predicate = None;
+    let only_keys = (0..columns.len()).all(|index| key_columns.contains(&index));
+    let mut assignments = Vec::with_capacity(columns.len());
     for (index, column) in columns.iter().enumerate() {
-        let quoted_col = build_quoted_column_name(column)?;
+        if key_columns.contains(&index) && !only_keys {
+            continue;
+        }
         let literal = match row.get(index) {
             Some(Cell::Text(raw)) => escape_sql_literal(raw)?,
             Some(Cell::Null) | None => "NULL".to_owned(),
         };
-        if index == key_col_index {
-            predicate = Some(match row.get(index) {
-                Some(Cell::Text(_)) => format!("{quoted_col} = {literal}"),
-                Some(Cell::Null) | None => format!("{quoted_col} IS NULL"),
-            });
-            if columns.len() == 1 {
-                assignments.push(format!("{quoted_col} = {literal}"));
-            }
-        } else {
-            assignments.push(format!("{quoted_col} = {literal}"));
-        }
+        assignments.push(format!("{} = {literal}", build_quoted_column_name(column)?));
     }
 
-    let where_clause = predicate.ok_or("selected key column is unavailable")?;
     let sql = format!(
         "UPDATE {target}\nSET {}\nWHERE {where_clause};",
         assignments.join(",\n    ")
@@ -1156,25 +1169,18 @@ pub fn build_row_update_sql(
 }
 
 /// Builds a `DELETE FROM ... WHERE ...;` statement for one retained row keyed by
-/// `columns[key_col_index]`.
+/// the columns at `key_columns`.
 pub fn build_row_delete_sql(
     table: Option<(Option<&str>, &str)>,
     columns: &[String],
     row: &[Cell],
-    key_col_index: usize,
+    key_columns: &[usize],
 ) -> Result<String, &'static str> {
     if columns.is_empty() {
         return Err("no columns are available for a DELETE statement");
     }
-    if key_col_index >= columns.len() {
-        return Err("selected key column is unavailable");
-    }
+    let where_clause = key_predicate(columns, row, key_columns)?;
     let target = format_sql_target(table)?;
-    let quoted_key = build_quoted_column_name(&columns[key_col_index])?;
-    let where_clause = match row.get(key_col_index) {
-        Some(Cell::Text(raw)) => format!("{quoted_key} = {}", escape_sql_literal(raw)?),
-        Some(Cell::Null) | None => format!("{quoted_key} IS NULL"),
-    };
     let sql = format!("DELETE FROM {target}\nWHERE {where_clause};");
     ensure_within_copy_limit(&sql, "generated DELETE statement exceeds the 1 MiB limit")?;
     Ok(sql)

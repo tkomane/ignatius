@@ -1521,6 +1521,88 @@ async fn the_picker_keeps_the_flags_for_the_target_they_were_given_for() {
     assert_eq!(picked_after(url, flags(None), None).await, nothing);
 }
 
+#[test]
+fn connecting_again_as_started_uses_the_same_address_and_flags() {
+    use secrecy::ExposeSecret;
+    let config: Config = toml::from_str("[profiles.a]\nhost = \"db-a\"\ndbname = \"app\"\n")
+        .expect("profile config");
+    let env = EnvSnapshot::default();
+    let started_with = |target: Option<&str>, flags: &ConnectionOptions, env: &EnvSnapshot| {
+        let (requested, args) =
+            crate::cli::resolve_target_and_profile(target, flags, &config).expect("the flags");
+        let started = crate::connection::resolve(requested, &args, env, &config.connection)
+            .expect("the first target");
+        (KeptFlags::new(target, flags, &started), started)
+    };
+    let flags = ConnectionOptions {
+        environment: Some("production".into()),
+        read_only: true,
+        sslmode: Some("require".into()),
+        statement_timeout: Some("7s".into()),
+        search_path: Some("app".into()),
+        ..ConnectionOptions::default()
+    };
+    for target in [
+        Some("postgres://ada@db-c:6000/shop"),
+        Some("host=db-c dbname=shop user=ada"),
+        Some("@a"),
+        None,
+    ] {
+        let (kept, started) = started_with(target, &flags, &env);
+        let again = kept.resolve_again(&config, &env).expect("the same target");
+        assert_eq!(again.safe_display(), started.safe_display(), "{target:?}");
+        assert_eq!(
+            again.environment,
+            crate::connection::Environment::Production
+        );
+        assert!(again.read_only);
+        assert_eq!(again.sslmode, crate::connection::SslMode::Require);
+        assert_eq!(again.statement_timeout, Some(Duration::from_secs(7)));
+        assert_eq!(again.search_path, started.search_path);
+        assert!(again.password.is_none(), "nothing supplied one: {target:?}");
+    }
+
+    // One in the address is still there, and is never shown.
+    let (kept, started) = started_with(
+        Some("postgres://ada:synthetic-pass@db-c/shop"),
+        &ConnectionOptions::default(),
+        &env,
+    );
+    let again = kept.resolve_again(&config, &env).expect("the same target");
+    assert_eq!(
+        again.password.as_ref().map(|it| it.expose_secret()),
+        Some("synthetic-pass")
+    );
+    let shown = crate::app::connection_picker::StartedConnection::from_target(
+        &started,
+        &std::collections::BTreeMap::new(),
+    );
+    assert!(!format!("{shown:?} {}", shown.detail()).contains("synthetic-pass"));
+}
+
+#[test]
+fn connecting_again_as_started_refuses_another_place() {
+    let config = Config::default();
+    let at = |host: &str| EnvSnapshot {
+        values: std::collections::BTreeMap::from([("PGHOST".to_owned(), host.to_owned())]),
+        ..EnvSnapshot::default()
+    };
+    let flags = ConnectionOptions {
+        environment: Some("development".into()),
+        ..ConnectionOptions::default()
+    };
+    let (requested, args) =
+        crate::cli::resolve_target_and_profile(None, &flags, &config).expect("the flags");
+    let started = crate::connection::resolve(requested, &args, &at("db-a"), &config.connection)
+        .expect("the first target");
+    let kept = KeptFlags::new(None, &flags, &started);
+    assert!(kept.resolve_again(&config, &at("db-a")).is_ok());
+    let refused = kept
+        .resolve_again(&config, &at("db-b"))
+        .expect_err("the classification was given for another server");
+    assert!(refused.headline.contains("another server"), "{refused:?}");
+}
+
 /// A model holding two rows, as if a query had just returned them.
 fn model_with_rows() -> Model {
     use crate::query::result::{Execution, ExecutionStatus, JobId, ResultSet, StatementResult};
@@ -3416,10 +3498,42 @@ fn a_lost_connection_reaches_the_model_without_any_message_about_it() {
         let lost =
             |model: &Model| matches!(model.connection, crate::app::ConnectionState::Lost { .. });
 
-        // The object tree's own connection says nothing about the user's.
+        // The object tree's own connection says nothing about the user's. Its slot is
+        // emptied once, so that reads go to the session and a new one can follow.
+        assert!(
+            retire_ended_metadata(&mut model, &session, &metadata)
+                .await
+                .is_none(),
+            "it is still there"
+        );
         tree.disconnect();
+        assert!(Arc::ptr_eq(&reader(&session, &metadata), &session));
         poll_notice_sources(&mut model, &session, &metadata).await;
         assert!(!lost(&model));
+        assert_eq!(
+            retire_ended_metadata(&mut model, &session, &metadata).await,
+            Some(user.connected_endpoint().clone())
+        );
+        assert_eq!(
+            model.metadata_link,
+            crate::app::model::MetadataLink::Ended,
+            "the screen says so"
+        );
+        assert!(metadata.read().await.is_none());
+        assert!(
+            retire_ended_metadata(&mut model, &session, &metadata)
+                .await
+                .is_none(),
+            "once"
+        );
+        // A new one in its place reads nothing again, so the tree stays as it is.
+        assert!(
+            update(
+                &mut model,
+                Message::MetadataConnection(crate::app::model::MetadataLink::Dedicated)
+            )
+            .is_empty()
+        );
 
         // The server ends the session, and the client only listens.
         let pid = &user.info().backend_pid;
@@ -3454,6 +3568,16 @@ fn a_lost_connection_reaches_the_model_without_any_message_about_it() {
         assert!(poll_notice_sources(&mut model, &session, &metadata).await);
         assert!(lost(&model));
         assert!(!note_lost_connection(&mut model, Some(&user)), "said once");
+
+        // When both have ended, the person connects again, and that opens both.
+        let tree = connect(&target.for_object_tree()).await;
+        tree.disconnect();
+        *metadata.write().await = Some(tree);
+        assert!(
+            retire_ended_metadata(&mut model, &session, &metadata)
+                .await
+                .is_none()
+        );
     });
 }
 

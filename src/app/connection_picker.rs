@@ -7,8 +7,8 @@
 //! the real target through the existing connection boundary.
 
 use crate::config::schema::Profile;
-use crate::connection::Environment;
 use crate::connection::cloud::ProviderPresentation;
+use crate::connection::{ConnectionTarget, Environment};
 use std::collections::BTreeMap;
 
 /// Maximum number of Unicode scalar values in one row's derived detail.
@@ -173,6 +173,65 @@ impl ConnectionProfileSummary {
         }
         if let Some(validation) = &self.validation {
             parts.push(format!("configuration needs attention: {validation}"));
+        }
+        bounded(&parts.join(" | "))
+    }
+}
+
+/// Safe display data for the connection that the command line asked for.
+///
+/// The runtime keeps the address and its flags. This holds no password, and no part
+/// of the address that the header would not show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartedConnection {
+    /// Role, endpoints and database, without a credential.
+    pub target: String,
+    /// Requested TLS mode.
+    pub transport: String,
+    /// The classification that was asked for.
+    pub environment: Environment,
+    /// Whether the session was asked to be read-only.
+    pub read_only: bool,
+    /// Provider name only, never a token or command output.
+    pub auth: Option<String>,
+    /// Safe facts used by the connection trust surface.
+    pub provider_presentation: Option<ProviderPresentation>,
+}
+
+impl StartedConnection {
+    /// Copies what is safe to show from the target that the session started with.
+    #[must_use]
+    pub fn from_target(
+        target: &ConnectionTarget,
+        provider_presentations: &BTreeMap<String, ProviderPresentation>,
+    ) -> Self {
+        Self {
+            target: target.safe_display(),
+            transport: target.sslmode.as_str().to_owned(),
+            environment: target.environment.clone(),
+            read_only: target.read_only,
+            auth: target.auth.clone(),
+            provider_presentation: target
+                .auth
+                .as_deref()
+                .and_then(|provider| provider_presentations.get(provider))
+                .cloned(),
+        }
+    }
+
+    /// The single detail line shown beside the choice.
+    #[must_use]
+    pub fn detail(&self) -> String {
+        let mut parts = vec![
+            self.target.clone(),
+            format!("TLS {}", self.transport),
+            format!("environment {}", self.environment.label()),
+        ];
+        if self.read_only {
+            parts.push("read-only".to_owned());
+        }
+        if let Some(provider) = &self.auth {
+            parts.push(format!("provider {provider}"));
         }
         bounded(&parts.join(" | "))
     }

@@ -92,6 +92,11 @@ available while a save is pending.
 | `/` | Filter what is in front of you: the rows when the results have focus, the object tree otherwise | No |
 | Any printable key | Type into the editor | No |
 
+The filter of the object tree finds schemas, objects and extensions by name, also in the groups
+that are closed. It reads up to 50 of those groups, with up to 10,000 objects, and opens none.
+Beyond that the filter line says how many groups are unread. Columns are found in the tables
+that you opened.
+
 The caret and mouse treat a CRLF pair as one line break. Enter and Duplicate
 line use the current line's ending, or the preceding one at the end of the
 buffer. An empty new draft uses LF. Move line reports a conflict if the move
@@ -275,6 +280,8 @@ without one. Inside the overlay:
 - `Up` / `Down` or `k` / `j` navigates columns in the mapping grid.
 - `Space` toggles whether a column is imported or skipped.
 - `d` toggles dry-run mode (runs inside a transaction followed by immediate rollback).
+- `f` takes the path of another file and previews it. It starts with `<table>.csv` in the
+  folder where you started Ignatius. `~` is your home folder.
 - `r` reloads the file preview and sample rows.
 - `e` loads the generated `COPY` SQL statement directly into the SQL editor buffer.
 - `Enter` executes the import in Step 3 or advances to the next step.
@@ -311,10 +318,11 @@ a review before a locking operation on production, and real-time progress teleme
 Inside the overlay:
 - `Tab` or `1` / `2` / `3` cycles between Pub/Sub Monitor (`1`), Maintenance Runner (`2`), and Live Progress Telemetry (`3`).
 - `Up` / `Down` or `k` / `j` navigates notification stream records or active telemetry rows. In the Maintenance Runner they scroll, as `PageUp`, `PageDown`, `Home` and `End` do. When rows are hidden, the bottom border says which are shown, such as `Rows 1-13 of 640`.
-- `t` opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
+- `t` in the Maintenance Runner opens a prompt for the table to maintain, as `name` or `schema.name`. The Maintenance Runner starts from the table, partitioned table or materialized view selected in the Object Tree. A name is taken as typed, so case matters, and a name holding a dot needs double quotes. A name that cannot be read stays in the prompt with the reason. An empty name clears the target, and then nothing runs.
 - `d` chooses the whole database. It is never the result of an empty or missing name. `REINDEX` here works on one table, so it refuses the whole database.
 - `v` cycles through maintenance operations (`VACUUM (VERBOSE, ANALYZE)`, `VACUUM FULL`, `ANALYZE`, `REINDEX CONCURRENTLY`, `REINDEX`, `CLUSTER`).
-- `l` issues `LISTEN` on the channel `events`, the only one that this screen uses. For another channel, use `ignatius listen` and `ignatius notify`.
+- `t` on the Pub/Sub Monitor opens a prompt for the channel, which starts as `events`. It is taken as typed, so case matters. You can listen on one channel, then name another.
+- `l` issues `LISTEN` on that channel.
 - `u` issues `UNLISTEN` on it and says when that fails. `Active Channels` is what the server says the connection listens on, a `LISTEN` typed in the editor included. `r` reads it again.
 - `n` dispatches `NOTIFY` on that channel, with an empty payload. On a production connection it sends nothing and says so: run `NOTIFY` in the editor, which asks first.
 - `r` or `Enter` executes the maintenance operation or polls notifications. On a `prod` connection, `VACUUM FULL`, `REINDEX` and `CLUSTER` open a review first and need the exact database name typed. The `Production Guard` line says whether the next run asks.
@@ -652,7 +660,8 @@ then profiles in deterministic configuration order, with safe location, database
 environment, read-only and provider hints. Search is local and Enter is the
 only point that starts resolution. Esc leaves the editor and connection state
 unchanged. `Ctrl+K n` opens it again after a quiet session; a running query or
-plan remains in control until it finishes.
+plan remains in control until it finishes. A session that was started with a target or
+options has **Connect again as started** as its first row, which uses the same ones again.
 
 Choosing a profile changes the connection, not the SQL buffer. The old server
 facts, result, object tree and completion snapshot are cleared while local
@@ -848,6 +857,10 @@ without executing SQL automatically:
   statement for the selected retained row into the active SQL editor as one
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
+- A whole statement that you draft from a result, such as a row `INSERT`, `UPDATE` or
+  `DELETE` or a CTE, gets lines of its own. It goes after the statement that the cursor is
+  in, and that one gets the `;` that it lacks. A part of a statement, such as a `WHERE`
+  clause, goes in at the cursor.
 - `insert-row-sql`, `copy-table-insert-sql`, `copy-row-copy-stdin`,
   `copy-table-copy-stdin`, `insert-row-update-sql`, `insert-row-delete-sql`
   and `insert-row-upsert-sql` name the source table's columns, not result
@@ -855,6 +868,10 @@ without executing SQL automatically:
   ambiguous star mix, or would be named twice. Hiding that column lets the copy
   actions and keyed `UPDATE` and upsert drafts proceed; a keyed `DELETE` names
   only its key column.
+- `insert-row-update-sql` and `insert-row-delete-sql` read the primary key of the table and
+  put all of it in the `WHERE`, whichever column you selected, also when you hid it. Without
+  a primary key, or when the result lacks a part of it, they use the selected column, and a
+  comment above the statement says that it may match several rows.
 - `copy-table-upsert-sql` writes the visible rows as one `INSERT ... ON
   CONFLICT` statement keyed by the cursor column, whose uniqueness is not
   checked. It follows the source column rule above and also refuses a NULL or

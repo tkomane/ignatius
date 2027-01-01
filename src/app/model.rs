@@ -178,6 +178,8 @@ pub enum MetadataLink {
     Dedicated,
     /// A second connection could not be opened, and why.
     Unavailable(String),
+    /// The second connection ended while the session went on.
+    Ended,
 }
 
 impl MetadataLink {
@@ -189,6 +191,7 @@ impl MetadataLink {
             Self::Opening => "opening its own connection",
             Self::Dedicated => "own connection",
             Self::Unavailable(_) => "shared connection, its own was refused",
+            Self::Ended => "shared connection, its own ended",
         }
     }
 }
@@ -3188,6 +3191,10 @@ pub enum NamePurpose {
         /// Why the latest name could not be read.
         error: Option<&'static str>,
     },
+    /// Choosing the channel the Pub/Sub monitor works on.
+    NotifyChannel,
+    /// Choosing the file the import screen reads.
+    ImportFile,
     /// Editing a reviewed directive in the active editor buffer.
     EditPsqlArguments {
         /// Identity and revision of the editor when the prompt opened.
@@ -3347,7 +3354,13 @@ impl NamePrompt {
 
     /// Whether the name is edited at a caret, rather than only at its end.
     pub(crate) fn edits_name_at_caret(&self) -> bool {
-        self.saves_query() || matches!(self.purpose, NamePurpose::MaintenanceTarget { .. })
+        self.saves_query()
+            || matches!(
+                self.purpose,
+                NamePurpose::MaintenanceTarget { .. }
+                    | NamePurpose::ImportFile
+                    | NamePurpose::NotifyChannel
+            )
     }
 
     pub(crate) fn set_name_error(&mut self, message: Option<&'static str>) {
@@ -3517,6 +3530,34 @@ impl NamePrompt {
             subject: "Table to maintain, as name or schema.name".to_owned(),
             purpose: NamePurpose::MaintenanceTarget { error: None },
             note: "Taken as typed, so case matters. Empty clears the target.".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for a notification channel, starting from the one in use.
+    #[must_use]
+    pub fn for_notify_channel(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "Channel to listen on and to notify".to_owned(),
+            purpose: NamePurpose::NotifyChannel,
+            note: "Taken as typed, so case matters. Nothing is sent yet.".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for the file to import, starting from the one that it has.
+    #[must_use]
+    pub fn for_import_file(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "File to import".to_owned(),
+            purpose: NamePurpose::ImportFile,
+            note: "From the folder where you started, or a whole path. ~ is your home.".to_owned(),
             export_format: None,
             prepare_picker: None,
         }
@@ -4406,6 +4447,38 @@ pub struct UpdateLookup {
     pub source: crate::query::UpdateSource,
 }
 
+/// What a keyed draft from a result row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyedRowSqlKind {
+    /// `UPDATE ... SET ... WHERE`.
+    Update,
+    /// `DELETE FROM ... WHERE`.
+    Delete,
+    /// `INSERT ... ON CONFLICT`.
+    Upsert,
+}
+
+impl KeyedRowSqlKind {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Update => "UPDATE",
+            Self::Delete => "DELETE",
+            Self::Upsert => "UPSERT",
+        }
+    }
+}
+
+/// A draft from a result row that waits for the primary key of its table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowDraft {
+    /// Monotonic request identity, shared with the cell update lookups.
+    pub request: u64,
+    /// The statement to draft.
+    pub kind: KeyedRowSqlKind,
+    /// Result identity to revalidate when the response returns.
+    pub candidate: UpdateCandidate,
+}
+
 /// A replacement value prompt for one update candidate.
 #[derive(Clone)]
 pub struct UpdatePrompt {
@@ -5273,6 +5346,9 @@ pub struct Model {
     /// keeps those outside this state object and receives only a profile name
     /// when a row is chosen.
     pub connection_profiles: Vec<crate::app::connection_picker::ConnectionProfileSummary>,
+    /// What the command line connected to, so that the picker can offer it again.
+    /// `None` when the session started without a target.
+    pub started_connection: Option<crate::app::connection_picker::StartedConnection>,
     /// Where the object tree reads from.
     pub metadata_link: MetadataLink,
     /// What the query engine is doing.
@@ -5357,6 +5433,8 @@ pub struct Model {
     pub pending_copy_kind: CopyKind,
     /// A result-cell update waiting for live relation metadata.
     pub update_lookup: Option<UpdateLookup>,
+    /// The row `UPDATE` or `DELETE` that waits for the key of its table.
+    pub row_draft: Option<RowDraft>,
     /// A replacement value being typed for a result-cell update.
     pub update_prompt: Option<UpdatePrompt>,
     /// A generated update waiting for its final review confirmation.
@@ -5937,6 +6015,13 @@ impl Model {
             database: info.database.clone(),
             environment: info.environment.clone(),
         })
+    }
+
+    /// Whether the connection picker has a route to offer: a profile, or what this
+    /// session was started with.
+    #[must_use]
+    pub fn can_choose_connection(&self) -> bool {
+        !self.connection_profiles.is_empty() || self.started_connection.is_some()
     }
 
     /// Whether an open overlay is running something on the user's session: a

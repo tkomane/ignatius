@@ -97,6 +97,8 @@ fn name_input_label(prompt: &NamePrompt) -> &'static str {
         } => "Replace: ",
         NamePurpose::EditPsqlArguments { .. } => "Value: ",
         NamePurpose::MaintenanceTarget { .. } => "Table: ",
+        NamePurpose::ImportFile => "File: ",
+        NamePurpose::NotifyChannel => "Channel: ",
     }
 }
 
@@ -188,6 +190,8 @@ pub(crate) fn render_name_prompt(
         }
         NamePurpose::EditPsqlArguments { .. } => ("Edit arguments", "Apply"),
         NamePurpose::MaintenanceTarget { .. } => ("Maintenance target", "Apply"),
+        NamePurpose::ImportFile => ("File to import", "Apply"),
+        NamePurpose::NotifyChannel => ("Notification channel", "Apply"),
     };
 
     let mut title = Line::from(Span::styled(
@@ -3513,6 +3517,7 @@ pub(crate) fn render_import_wizard(
             (arrow_keys(presentation), "Navigate"),
             ("Space", "Toggle Skip"),
             ("d", "Dry-run"),
+            ("f", "File"),
             ("r", "Preview"),
         ]);
     }
@@ -3580,7 +3585,7 @@ pub(crate) fn render_import_wizard(
             lines.push(Line::from(vec![
                 Span::styled("File path: ", theme.style(Token::Muted)),
                 Span::styled(
-                    &state.file_path,
+                    sanitize_for_display(&state.file_path),
                     theme.style(Token::Text).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(
@@ -4696,8 +4701,16 @@ pub(crate) fn render_maintenance_ops(
             ("e", "Editor"),
             ("Esc", "Close"),
         ],
-        crate::app::model::MaintenanceOpsStep::PubSub
-        | crate::app::model::MaintenanceOpsStep::Progress => &[
+        crate::app::model::MaintenanceOpsStep::PubSub => &[
+            ("Tab/1-3", "Tabs"),
+            ("k/j", "Select"),
+            ("r/Enter", "Run/Poll"),
+            ("t", "Channel"),
+            ("l", "Listen"),
+            ("n", "Notify"),
+            ("Esc", "Close"),
+        ],
+        crate::app::model::MaintenanceOpsStep::Progress => &[
             ("Tab/1-3", "Tabs"),
             ("k/j", "Select"),
             ("r/Enter", "Run/Poll"),
@@ -4835,7 +4848,7 @@ pub(crate) fn render_maintenance_ops(
                 )));
                 lines.push(Line::from(Span::styled(
                     format!(
-                        "This screen uses one channel, {}. For another: ignatius listen TARGET CHANNEL",
+                        "The channel is {}. [t] names another.",
                         sanitize_for_display(&state.channel_input)
                     ),
                     theme.style(Token::Muted),

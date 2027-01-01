@@ -1372,7 +1372,7 @@ pub fn action_is_available(model: &Model, action: &Action) -> bool {
         Action::RefreshResult => retained_result_refresh_source(model).is_ok(),
         Action::FormatBuffer => ctx.editor_has_text,
         Action::OpenConnectionPicker => {
-            !model.connection_profiles.is_empty()
+            model.can_choose_connection()
                 && !model.phase.is_busy()
                 && !model.overlay_holds_session()
                 && !matches!(model.connection, ConnectionState::Connecting { .. })
@@ -2379,7 +2379,7 @@ pub fn action_prerequisite(model: &Model, action: &Action) -> Option<String> {
         }
         Action::FormatBuffer => "SQL in the editor".to_owned(),
         Action::OpenConnectionPicker => {
-            if model.connection_profiles.is_empty() {
+            if !model.can_choose_connection() {
                 "add a named profile to config.toml first".to_owned()
             } else if model
                 .query_bench

@@ -47,13 +47,13 @@ resize or use `ignatius query`. Enlarge the terminal to open a new chord.
 | `c` | Copy the selected result value |
 | `u` | Generate a reviewed UPDATE from the selected cell |
 | `q` | Format the SQL buffer |
-| `n` | Choose a connection |
+| `n` | Choose a connection, or connect again as you started |
 | `g` | Open result grid controls |
 | `[` | Narrow the selected result column by 2 cells |
 | `]` | Widen the selected result column by 2 cells |
 | `l` | Show the estimated query plan |
 | `a` | Measure the query plan (executes the statement) |
-| `f` | Filter the object tree |
+| `f` | Filter the object tree, closed groups included |
 | `r` | Reload the object tree |
 | `h` | Show or hide help |
 | `x` | Expand the selected row down the screen |

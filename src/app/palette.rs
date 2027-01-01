@@ -48,6 +48,8 @@ pub enum PaletteCommand {
     NoticeDetails,
     /// Select a named profile or the default connection route.
     ConnectProfile(Option<String>),
+    /// Connect again with the address and flags of the command line.
+    ConnectAsStarted,
     /// Select the shape for an interactive retained-row export.
     ChooseExportFormat(ExportFormat),
     /// Insert text at the cursor, for example a qualified object name.
@@ -740,7 +742,7 @@ impl Palette {
         Self {
             purpose: Purpose::Connections,
             context_note: Some(
-                "Choose a named profile or the default connection settings. Selection resolves the route only after Enter."
+                "Choose where to connect. Selection resolves the route only after Enter."
                     .to_owned(),
             ),
             ..Self::new(entries)

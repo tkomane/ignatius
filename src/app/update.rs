@@ -18,9 +18,9 @@ use crate::app::palette::Purpose;
 mod guided_commands;
 mod saved_queries;
 use crate::app::model::{
-    ConnectingStep, ConnectionState, ExportFormat, Focus, LayoutNotice, MetadataLink, Model,
-    ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, QuitQuestion, ScreenOperation,
-    SubmissionSource, UpdateCandidate, UpdateLookup, UpdatePrompt,
+    ConnectingStep, ConnectionState, ExportFormat, Focus, KeyedRowSqlKind, LayoutNotice,
+    MetadataLink, Model, ParameterPrompt, PasteNotice, PendingUpdate, QueryPhase, QuitQuestion,
+    RowDraft, ScreenOperation, SubmissionSource, UpdateCandidate, UpdateLookup, UpdatePrompt,
 };
 use crate::platform::ReviewedRemoval;
 use crate::query::completion::CompletionScope;
@@ -1005,6 +1005,10 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 model.expand_first_schema_on_load = false;
                 let _ = model.tree.expand_schema(&[0]);
             }
+            // The fresh tree has nothing in it that a filter in use could find.
+            if model.tree.filtering || !model.tree.filter.is_empty() {
+                return read_groups_for_filter(model);
+            }
             Vec::new()
         }
         Message::CatalogueReloaded { request, result } => {
@@ -1013,7 +1017,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             }
             let effects = match *result {
                 Ok(refresh) => {
-                    reduce(model, Message::SchemasLoaded(Box::new(refresh.schemas)));
+                    let mut effects =
+                        reduce(model, Message::SchemasLoaded(Box::new(refresh.schemas)));
                     model.completion.catalog = match refresh.completion {
                         Ok(catalog) => crate::app::completion::CatalogStatus::Ready {
                             catalog,
@@ -1028,7 +1033,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                         .completion
                         .catalog()
                         .map_or_else(Vec::new, crate::app::completion::namespace_names);
-                    vec![Effect::ObserveEffectiveNamespace { request, names }]
+                    effects.push(Effect::ObserveEffectiveNamespace { request, names });
+                    effects
                 }
                 Err(reason) => {
                     model.tree.loading = false;
@@ -1087,7 +1093,13 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             request,
             result,
             transaction,
-        } => finish_update_target(model, request, *result, transaction),
+        } => {
+            if let Some(draft) = model.row_draft.take_if(|draft| draft.request == request) {
+                finish_row_draft(model, &draft, *result, transaction);
+                return Vec::new();
+            }
+            finish_update_target(model, request, *result, transaction)
+        }
         Message::QueriesListed { request, result } => {
             saved_queries::finish_listing(model, request, *result);
             Vec::new()
@@ -1595,7 +1607,8 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 ops.status_message = Some(match *result {
                     Ok(()) => {
                         if let Some(channels) = &mut ops.channels {
-                            channels.retain(|c| c != &channel);
+                            // `UNLISTEN *` ends every subscription.
+                            channels.retain(|c| channel != "*" && c != &channel);
                         }
                         format!("Unsubscribed from \"{channel}\"")
                     }
@@ -4002,11 +4015,10 @@ fn apply_action(model: &mut Model, action: Action) -> Vec<Effect> {
             let previous = model.focus;
             model.focus = Focus::Objects;
             model.sidebar_visible = true;
-            model.tree.filtering = true;
             if model.focus != previous && model.allows_motion() {
                 model.motion.begin_focus_pulse();
             }
-            Vec::new()
+            begin_tree_filter(model)
         }
         Action::ReloadObjects => {
             if !model.connection.is_usable() {
@@ -6901,20 +6913,13 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
             }
         }
         Action::Insert('r' | 'R') | Action::ReloadObjects | Action::RefreshResult => {
-            if model.connection.is_ready() {
-                model.import_wizard_request = model.import_wizard_request.wrapping_add(1);
-                let request = model.import_wizard_request;
-                if let Some(wizard) = &mut model.import_wizard {
-                    wizard.invalidate_preview();
-                    wizard.loading = true;
-                    wizard.error = None;
-                    return vec![Effect::LoadImportPreview {
-                        request,
-                        file_path: wizard.file_path.clone(),
-                        schema: wizard.schema.clone(),
-                        table: wizard.table.clone(),
-                    }];
-                }
+            return preview_import_file(model);
+        }
+        Action::Insert('f' | 'F') => {
+            if let Some(wizard) = &model.import_wizard {
+                model.name_prompt = Some(crate::app::model::NamePrompt::for_import_file(
+                    wizard.file_path.clone(),
+                ));
             }
         }
         Action::Insert('e' | 'E') => {
@@ -6960,6 +6965,46 @@ fn import_wizard_action(model: &mut Model, action: Action) -> Vec<Effect> {
         _ => {}
     }
     Vec::new()
+}
+
+/// Reads the file of the import screen for a new preview.
+fn preview_import_file(model: &mut Model) -> Vec<Effect> {
+    if !model.connection.is_ready() {
+        return Vec::new();
+    }
+    let Some(wizard) = &mut model.import_wizard else {
+        return Vec::new();
+    };
+    wizard.invalidate_preview();
+    wizard.loading = true;
+    wizard.error = None;
+    model.import_wizard_request = model.import_wizard_request.wrapping_add(1);
+    vec![Effect::LoadImportPreview {
+        request: model.import_wizard_request,
+        file_path: wizard.file_path.clone(),
+        schema: wizard.schema.clone(),
+        table: wizard.table.clone(),
+    }]
+}
+
+/// Takes the path in the prompt as the file to import and previews it.
+fn submit_import_file(model: &mut Model) -> Vec<Effect> {
+    let Some(path) = model
+        .name_prompt
+        .as_ref()
+        .map(|prompt| prompt.typed.trim().to_owned())
+        .filter(|path| !path.is_empty())
+    else {
+        return Vec::new();
+    };
+    model.name_prompt = None;
+    if let Some(wizard) = &mut model.import_wizard {
+        wizard.file_path = path;
+        wizard.step = crate::app::model::ImportWizardStep::SourceFile;
+        // What was previewed is another file, also when this one cannot be read now.
+        wizard.invalidate_preview();
+    }
+    preview_import_file(model)
 }
 
 fn import_confirmation_action(model: &mut Model, action: Action) -> Vec<Effect> {
@@ -7851,6 +7896,17 @@ fn maintenance_ops_action(model: &mut Model, action: Action) -> Vec<Effect> {
             model.name_prompt = Some(crate::app::model::NamePrompt::for_maintenance_target(
                 current,
             ));
+        }
+        Action::Insert('t' | 'T') => {
+            if let Some(ops) = model
+                .maintenance_ops
+                .as_ref()
+                .filter(|ops| ops.step == MaintenanceOpsStep::PubSub)
+            {
+                model.name_prompt = Some(crate::app::model::NamePrompt::for_notify_channel(
+                    ops.channel_input.clone(),
+                ));
+            }
         }
         Action::Insert('d' | 'D') if maintaining => {
             if let Some(ops) = &mut model.maintenance_ops {
@@ -11351,6 +11407,20 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
             ) {
                 return submit_maintenance_target(model);
             }
+            if purpose == crate::app::model::NamePurpose::NotifyChannel {
+                let channel = prompt.typed.trim().to_owned();
+                if !channel.is_empty() {
+                    model.name_prompt = None;
+                    if let Some(ops) = &mut model.maintenance_ops {
+                        ops.channel_input = channel;
+                        ops.status_message = None;
+                    }
+                }
+                return Vec::new();
+            }
+            if purpose == crate::app::model::NamePurpose::ImportFile {
+                return submit_import_file(model);
+            }
             let name = prompt.typed.trim().to_owned();
             if let crate::app::model::NamePurpose::SaveQuery { source, .. } = purpose {
                 return saved_queries::submit_save(model, name, source);
@@ -11516,6 +11586,8 @@ fn name_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 | crate::app::model::NamePurpose::JumpToResultRow
                 | crate::app::model::NamePurpose::SaveQuery { .. }
                 | crate::app::model::NamePurpose::MaintenanceTarget { .. }
+                | crate::app::model::NamePurpose::ImportFile
+                | crate::app::model::NamePurpose::NotifyChannel
                 | crate::app::model::NamePurpose::EditPsqlArguments { .. } => Vec::new(),
             }
         }
@@ -13082,6 +13154,11 @@ impl ColumnCollectionSqlKind {
             Self::NotInList => "NOT IN list",
         }
     }
+
+    /// Whether the snippet is a statement of its own and not a part of one.
+    const fn is_statement(self) -> bool {
+        matches!(self, Self::UnnestCte | Self::ValuesCte)
+    }
 }
 
 /// Inserts a deduplicated non-NULL column collection SQL snippet (`ARRAY[...]`,
@@ -13175,7 +13252,11 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = if kind.is_statement() {
+            editor.insert_statement(&sql)
+        } else {
+            editor.insert_paste(&sql)
+        };
     });
     if inserted {
         model.focus = Focus::Editor;
@@ -13196,25 +13277,17 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
     Vec::new()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyedRowSqlKind {
-    Update,
-    Delete,
-    Upsert,
-}
-
-impl KeyedRowSqlKind {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Update => "UPDATE",
-            Self::Delete => "DELETE",
-            Self::Upsert => "UPSERT",
-        }
-    }
-}
+/// What the draft says when its `WHERE` is not known to fit one row only. It names
+/// nothing, because a name can hold a line break.
+const MAY_MATCH_SEVERAL: &str = "\
+-- May match several rows, because the primary key is not in the
+-- result or not known. Check the WHERE before you run this.";
 
 /// Drafts a keyed `UPDATE`, `DELETE`, or `ON CONFLICT` upsert statement for the
-/// selected retained row over visible columns keyed by the selected visible column.
+/// selected retained row over visible columns.
+///
+/// An upsert is keyed by the selected column. The other two ask the server for the
+/// primary key first, and use the selected column where that key cannot be had.
 fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect> {
     let label = kind.label();
     if refuse_unavailable_result(model) {
@@ -13234,81 +13307,191 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
         model.buffer_notice = Some(format!("Select a retained result row to draft an {label}."));
         return Vec::new();
     };
-    let built = model.visible_result().and_then(|set| {
-        if !set.is_available() || set.columns.is_empty() {
-            return None;
-        }
-        let row = set.rows.get(source_row)?;
-        let visible = model.result_grid.visible_columns(set.columns.len());
-        let key_col_index = visible
+    // What cannot be written at all needs no question to the server.
+    let relation = match keyed_row_sql(model, kind, source_row, None) {
+        Some((relation, Ok(_))) => relation,
+        _ => None,
+    };
+    if kind != KeyedRowSqlKind::Upsert
+        && let Some(relation) = relation
+        && model.connection.is_usable()
+        && model.transaction != crate::query::result::TransactionState::Failed
+        && let (Some(result_job), Some(source_sql)) = (
+            model.last_execution.as_ref().map(|execution| execution.job),
+            model.last_sql.clone(),
+        )
+    {
+        let request = model.allocate_update_request();
+        model.row_draft = Some(RowDraft {
+            request,
+            kind,
+            candidate: UpdateCandidate {
+                result_job,
+                source_row,
+                result_column: model.selected_column,
+                source_sql,
+            },
+        });
+        model.buffer_notice = Some(format!(
+            "Reading the primary key of the table for the {label}."
+        ));
+        return vec![Effect::LoadRowKey { request, relation }];
+    }
+    write_row_draft(model, kind, source_row, None);
+    Vec::new()
+}
+
+/// Drafts the statement once the primary key is known, or known not to be had.
+fn finish_row_draft(
+    model: &mut Model,
+    draft: &RowDraft,
+    result: Result<crate::postgres::metadata::UpdateRelation, crate::diagnostics::Diagnostic>,
+    transaction: Option<crate::query::result::TransactionState>,
+) {
+    if let Some(transaction) = transaction {
+        model.transaction = transaction;
+    }
+    if update_lookup_has_newer_owner(model) || !update_candidate_is_current(model, &draft.candidate)
+    {
+        model.buffer_notice = Some(format!(
+            "No {} was drafted, because you went on before the primary key was read.",
+            draft.kind.label()
+        ));
+        return;
+    }
+    let keys = result.ok().and_then(|relation| {
+        let names: Vec<&str> = relation
+            .columns
             .iter()
-            .position(|&col| col == model.selected_column)?;
-        // DELETE names only its key; UPDATE and UPSERT write every visible column.
-        let (positions, key_col_index) = match kind {
-            KeyedRowSqlKind::Delete => (vec![model.selected_column], 0),
-            KeyedRowSqlKind::Update | KeyedRowSqlKind::Upsert => (visible, key_col_index),
-        };
-        let cells: Vec<crate::query::value::Cell> = positions
-            .iter()
-            .map(|&idx| {
-                row.get(idx)
-                    .cloned()
-                    .unwrap_or(crate::query::value::Cell::Null)
-            })
+            .filter(|column| column.primary_key)
+            .map(|column| column.name.as_str())
             .collect();
-        // `positions` is what gets written or matched: the key alone for DELETE.
-        if model.floats_rounded(&positions) {
-            return Some((false, Err(ROUNDED_FLOAT_REASON.to_owned())));
-        }
-        let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
-            Ok(inferred) => inferred,
-            Err(refusal) => return Some((false, Err(refusal.to_string()))),
-        };
-        let target = relation
-            .as_ref()
-            .map(|source| (source.schema.as_deref(), source.relation.as_str()));
-        let build = match kind {
-            KeyedRowSqlKind::Update => crate::query::copy_sql::build_row_update_sql,
-            KeyedRowSqlKind::Delete => crate::query::copy_sql::build_row_delete_sql,
-            KeyedRowSqlKind::Upsert => crate::query::copy_sql::build_row_upsert_sql,
-        };
-        Some((
-            target.is_some(),
-            build(target, &names, &cells, key_col_index).map_err(str::to_owned),
-        ))
+        let set = model.visible_result()?;
+        crate::query::update::positions_of(&draft.candidate.source_sql, &set.columns, &names)
+            .filter(|positions| !positions.is_empty())
     });
-    let Some((inferred_table, result)) = built else {
+    write_row_draft(
+        model,
+        draft.kind,
+        draft.candidate.source_row,
+        keys.as_deref(),
+    );
+}
+
+/// The keyed statement for a row and the table that it names, or `None` where the row
+/// or the selected column is not shown. `keys` are result positions; without them the
+/// selected column is the key.
+#[allow(clippy::type_complexity)]
+fn keyed_row_sql(
+    model: &Model,
+    kind: KeyedRowSqlKind,
+    source_row: usize,
+    keys: Option<&[usize]>,
+) -> Option<(
+    Option<crate::query::RelationReference>,
+    Result<String, String>,
+)> {
+    let set = model.visible_result()?;
+    if !set.is_available() || set.columns.is_empty() {
+        return None;
+    }
+    let row = set.rows.get(source_row)?;
+    let visible = model.result_grid.visible_columns(set.columns.len());
+    if !visible.contains(&model.selected_column) {
+        return None;
+    }
+    let keys = keys.unwrap_or(std::slice::from_ref(&model.selected_column));
+    // DELETE names only its key; UPDATE and UPSERT write every visible column. A key
+    // that is hidden still says which row it is.
+    let positions: Vec<usize> = if kind == KeyedRowSqlKind::Delete {
+        keys.to_vec()
+    } else {
+        let hidden = keys.iter().filter(|key| !visible.contains(key));
+        hidden.chain(&visible).copied().collect()
+    };
+    let key_columns: Vec<usize> = keys
+        .iter()
+        .filter_map(|key| positions.iter().position(|col| col == key))
+        .collect();
+    let cells: Vec<crate::query::value::Cell> = positions
+        .iter()
+        .map(|&idx| {
+            row.get(idx)
+                .cloned()
+                .unwrap_or(crate::query::value::Cell::Null)
+        })
+        .collect();
+    // `positions` is what gets written or matched: the key alone for DELETE.
+    if model.floats_rounded(&positions) {
+        return Some((None, Err(ROUNDED_FLOAT_REASON.to_owned())));
+    }
+    let (relation, names) = match infer_insert_target(model, &set.columns, &positions) {
+        Ok(inferred) => inferred,
+        Err(refusal) => return Some((None, Err(refusal.to_string()))),
+    };
+    let target = relation
+        .as_ref()
+        .map(|source| (source.schema.as_deref(), source.relation.as_str()));
+    let built = match (kind, key_columns.as_slice()) {
+        (KeyedRowSqlKind::Update, keys) => {
+            crate::query::copy_sql::build_row_update_sql(target, &names, &cells, keys)
+        }
+        (KeyedRowSqlKind::Delete, keys) => {
+            crate::query::copy_sql::build_row_delete_sql(target, &names, &cells, keys)
+        }
+        (KeyedRowSqlKind::Upsert, &[key]) => {
+            crate::query::copy_sql::build_row_upsert_sql(target, &names, &cells, key)
+        }
+        (KeyedRowSqlKind::Upsert, _) => Err("selected key column is unavailable"),
+    };
+    Some((relation, built.map_err(str::to_owned)))
+}
+
+/// Writes the keyed statement into the editor, and says so when it may fit several rows.
+fn write_row_draft(
+    model: &mut Model,
+    kind: KeyedRowSqlKind,
+    source_row: usize,
+    keys: Option<&[usize]>,
+) {
+    let label = kind.label();
+    let Some((relation, result)) = keyed_row_sql(model, kind, source_row, keys) else {
         model.buffer_notice = Some(format!(
             "Select a retained result row with a visible key column to draft an {label}."
         ));
-        return Vec::new();
+        return;
     };
     let sql = match result {
         Ok(sql) => sql,
         Err(reason) => {
             model.buffer_notice = Some(format!("Cannot draft {label} statement: {reason}."));
-            return Vec::new();
+            return;
         }
+    };
+    let unsure = keys.is_none() && kind != KeyedRowSqlKind::Upsert;
+    let sql = if unsure {
+        format!("{MAY_MATCH_SEVERAL}\n{sql}")
+    } else {
+        sql
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = editor.insert_statement(&sql);
+    });
+    model.buffer_notice = Some(if !inserted {
+        format!("Cannot draft {label} statement: generated SQL exceeds editor paste limit.")
+    } else if relation.is_none() {
+        format!(
+            "Drafted {label} statement for selected row with placeholder table \"table_name\" (not executed)."
+        )
+    } else if unsure {
+        format!("Drafted {label} statement (not executed). It may match several rows.")
+    } else {
+        format!("Drafted {label} statement for selected row into SQL editor (not executed).")
     });
     if inserted {
         model.focus = Focus::Editor;
-        model.buffer_notice = Some(if inferred_table {
-            format!("Drafted {label} statement for selected row into SQL editor (not executed).")
-        } else {
-            format!(
-                "Drafted {label} statement for selected row with placeholder table \"table_name\" (not executed)."
-            )
-        });
-    } else {
-        model.buffer_notice = Some(format!(
-            "Cannot draft {label} statement: generated SQL exceeds editor paste limit."
-        ));
     }
-    Vec::new()
 }
 
 /// Inserts a query-ready `"col" IN (...)` predicate over distinct non-NULL
@@ -13446,7 +13629,7 @@ fn insert_row_sql(model: &mut Model) -> Vec<Effect> {
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = editor.insert_statement(&sql);
     });
     if inserted {
         model.buffer_notice = Some(if inferred_table {
@@ -13510,7 +13693,7 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = editor.insert_statement(&sql);
     });
     if inserted {
         model.focus = Focus::Editor;
@@ -17800,6 +17983,9 @@ fn palette_action(model: &mut Model, action: Action) -> Vec<Effect> {
                 Some(crate::app::palette::PaletteCommand::ConnectProfile(profile)) => {
                     begin_connection(model, profile)
                 }
+                Some(crate::app::palette::PaletteCommand::ConnectAsStarted) => {
+                    begin_connection_as_started(model)
+                }
                 Some(crate::app::palette::PaletteCommand::ChooseExportFormat(format)) => {
                     begin_export_format(model, format)
                 }
@@ -18348,14 +18534,34 @@ fn objects_action(model: &mut Model, action: &Action) -> Option<Vec<Effect>> {
             }
         }
         // `/` starts a filter, the way it does in every tree people already use.
-        Action::Insert('/') => {
-            model.tree.filtering = true;
-            Some(Vec::new())
-        }
+        Action::Insert('/') => Some(begin_tree_filter(model)),
         // Ordinary typing must not leak into the editor from here.
         Action::Insert(_) | Action::Backspace => Some(Vec::new()),
         _ => None,
     }
+}
+
+/// Opens the filter of the object tree, and has the closed groups read for it.
+fn begin_tree_filter(model: &mut Model) -> Vec<Effect> {
+    model.tree.filtering = true;
+    read_groups_for_filter(model)
+}
+
+/// Asks for the groups that a filter has to look in.
+fn read_groups_for_filter(model: &mut Model) -> Vec<Effect> {
+    if !model.connection.is_usable() {
+        return Vec::new();
+    }
+    model
+        .tree
+        .load_for_filter()
+        .into_iter()
+        .map(|(request, path, query)| Effect::LoadMetadata {
+            request,
+            path,
+            query,
+        })
+        .collect()
 }
 
 /// Opens the selected node, asking for a load only when one is needed.
@@ -18398,13 +18604,23 @@ fn expand_selected(model: &mut Model) -> Vec<Effect> {
 fn connection_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
     use crate::app::palette::{PaletteCommand, PaletteEntry};
 
-    let mut entries = vec![PaletteEntry {
+    let mut entries = Vec::new();
+    // First, so that after a lost connection one Enter goes back to it.
+    if let Some(started) = &model.started_connection {
+        entries.push(PaletteEntry {
+            label: "Connect again as started".to_owned(),
+            detail: started.detail(),
+            group: "Start",
+            command: PaletteCommand::ConnectAsStarted,
+        });
+    }
+    entries.push(PaletteEntry {
         label: "Use default connection settings".to_owned(),
         detail: "CLI, service file, environment and built-in defaults; no profile selected"
             .to_owned(),
         group: "Default",
         command: PaletteCommand::ConnectProfile(None),
-    }];
+    });
     entries.extend(
         model
             .connection_profiles
@@ -18425,23 +18641,15 @@ fn connection_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
 /// and credentials do not enter this function: the runtime receives only the
 /// selected profile name and owns those values outside the model.
 fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
-    if model.phase.is_busy()
-        || model.overlay_holds_session()
-        || matches!(model.connection, ConnectionState::Connecting { .. })
-    {
+    if !leave_connection(model) {
         return Vec::new();
     }
-    model.retire_import();
     let summary = profile.as_deref().and_then(|name| {
         model
             .connection_profiles
             .iter()
             .find(|item| item.name == name)
     });
-    model
-        .notice_state
-        .begin_retirement(model.connection_generation);
-    model.connection_generation = model.connection_generation.wrapping_add(1).max(1);
     model.credential_provider = summary.and_then(|item| item.auth.clone());
     model.credential_presentation = summary.and_then(|item| item.provider_presentation.clone());
     model.target_environment = summary.and_then(|item| item.classification.clone());
@@ -18449,6 +18657,40 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
         step: ConnectingStep::ResolvingProfile,
         target: profile.clone().unwrap_or_default(),
     };
+    vec![Effect::ConnectProfile { profile }]
+}
+
+/// Like [`begin_connection`], for the address and flags of the command line.
+fn begin_connection_as_started(model: &mut Model) -> Vec<Effect> {
+    let Some(started) = model.started_connection.clone() else {
+        return Vec::new();
+    };
+    if !leave_connection(model) {
+        return Vec::new();
+    }
+    model.credential_provider = started.auth;
+    model.credential_presentation = started.provider_presentation;
+    model.target_environment = Some(started.environment);
+    model.connection = ConnectionState::Connecting {
+        step: ConnectingStep::ResolvingProfile,
+        target: started.target,
+    };
+    vec![Effect::ConnectAsStarted]
+}
+
+/// Forgets the old server, or says with `false` that the session is still in use.
+fn leave_connection(model: &mut Model) -> bool {
+    if model.phase.is_busy()
+        || model.overlay_holds_session()
+        || matches!(model.connection, ConnectionState::Connecting { .. })
+    {
+        return false;
+    }
+    model.retire_import();
+    model
+        .notice_state
+        .begin_retirement(model.connection_generation);
+    model.connection_generation = model.connection_generation.wrapping_add(1).max(1);
     model.connecting_step = Some(ConnectingStep::ResolvingProfile);
     model.phase = QueryPhase::Idle;
     model.last_execution = None;
@@ -18548,6 +18790,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.pending_plan = None;
     model.pending_copy = None;
     model.update_lookup = None;
+    model.row_draft = None;
     model.update_prompt = None;
     model.pending_update = None;
     model.cell_update_notice = None;
@@ -18612,7 +18855,7 @@ fn begin_connection(model: &mut Model, profile: Option<String>) -> Vec<Effect> {
     model.completion.reset_for_connection();
     model.metadata_link = crate::app::model::MetadataLink::Shared;
     model.focus = Focus::Editor;
-    vec![Effect::ConnectProfile { profile }]
+    true
 }
 
 fn export_format_entries() -> Vec<crate::app::palette::PaletteEntry> {
@@ -19223,7 +19466,7 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
         ),
         (
             Action::InsertRowDeleteSql,
-            "Draft DELETE statement for the selected Results row keyed by the selected column",
+            "Draft DELETE statement for the selected Results row by its primary key",
         ),
         (
             Action::InsertRowUpsertSql,
@@ -20507,13 +20750,12 @@ fn palette_entries(model: &Model) -> Vec<crate::app::palette::PaletteEntry> {
                     .unwrap_or_else(|| "not useful in this state".to_owned())
             )
         };
-        let label = if chord.action == Action::OpenConnectionPicker
-            && model.connection_profiles.is_empty()
-        {
-            "Add a profile in config.toml".to_owned()
-        } else {
-            chord.description.clone()
-        };
+        let label =
+            if chord.action == Action::OpenConnectionPicker && !model.can_choose_connection() {
+                "Add a profile in config.toml".to_owned()
+            } else {
+                chord.description.clone()
+            };
         entries.push(PaletteEntry {
             label,
             detail,

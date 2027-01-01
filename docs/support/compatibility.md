@@ -698,7 +698,7 @@ explicitly in the tuner or in `[ui]`.
 
 When profiles exist and the interactive client was started without a target,
 profile flag, route option, or safety option, the first frame opens a searchable
-picker. The first row is `Use default connection settings`; it uses the ordinary
+picker. Its first row is then `Use default connection settings`; it uses the ordinary
 CLI, service-file, environment and built-in precedence. The remaining rows are
 the profiles in deterministic configuration order. Their detail is a bounded,
 display-only summary of known fields: location, database, role, TLS mode,
@@ -711,7 +711,14 @@ back to the same server and database by the same choice: the profile that the cl
 started with, or the default row when it was started without one. Another profile uses its
 own classification and read-only setting, also when it leads to the same database. `localhost` and
 `127.0.0.1` count as two servers, so look at the header after a choice. Other
-flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
+flags, such as `--sslmode` or `--statement-timeout`, do not apply to these rows.
+
+A client that was started with a target, a profile or plain defaults offers **Connect again as
+started** as the first row, also without any profile. It resolves the same address with every
+flag of the command line again, as a new start would. The client keeps the address in memory
+only, and shows it without a password. It does not keep a password that you typed: it asks
+again, unless the address, the environment or a password file holds one. When a service file
+now leads to another server or database, it refuses.
 
 Reading or searching the picker performs no network call, provider command,
 metadata load, history write or configuration change. Enter sends only the
@@ -2284,7 +2291,12 @@ ASCII separators when colour or Unicode styling is unavailable.
   `insert-row-delete-sql` and `insert-row-upsert-sql` drafts name the source
   table's columns, not result aliases, and refuse when a named column is not
   one plain column of that table or would be named twice. A keyed `DELETE`
-  names only its key column. With no single source relation (such as a
+  names only its key column. The `UPDATE` and the `DELETE` are keyed by the whole
+  primary key, which they read from the server first. Where the table has none,
+  the result lacks a part of it, other tables inherit from the table or the
+  server cannot be asked, they are keyed by the selected column and start with a
+  comment that they may match several rows. A unique key that is no primary key
+  is not used. With no single source relation (such as a
   join, set operation, CTE or no `FROM`) they keep the `"table_name"`
   placeholder beside the result labels. Feature 172 adds
   `copy-table-upsert-sql` (keyed by the cursor column, same source column rule),

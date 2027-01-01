@@ -571,3 +571,119 @@ fn qa_rows_cache_invalidates_on_every_direct_metadata_and_readability_mutation()
     tree.filter = "é".to_owned();
     assert!(tree.rows().is_empty());
 }
+
+#[test]
+fn a_filter_finds_objects_in_groups_that_nobody_opened_and_opens_nothing() {
+    let mut tree = loaded_tree();
+    tree.filter = "orders".to_owned();
+    assert!(tree.rows().is_empty());
+    // Two groups in `public`, one in `reporting`, and the extensions. `locked` has none to read.
+    assert_eq!(
+        tree.filter_gaps(),
+        FilterGaps {
+            reading: 0,
+            unread: 4
+        }
+    );
+    let loads = tree.load_for_filter();
+    assert_eq!(loads.len(), 4);
+    assert_eq!(
+        tree.filter_gaps(),
+        FilterGaps {
+            reading: 4,
+            unread: 0
+        }
+    );
+    assert!(tree.load_for_filter().is_empty());
+
+    // The last group answers first. What is selected stays selected when a match
+    // from a group above it arrives.
+    let (request, path, _) = loads[2].clone();
+    assert!(tree.apply(
+        request,
+        &path,
+        MetadataPayload::Objects(vec![object("reporting", "daily_orders", true)])
+    ));
+    tree.move_selection(2);
+    assert_eq!(tree.selected_row().expect("a row").label, "daily_orders");
+    let (request, path, _) = loads[0].clone();
+    assert!(tree.apply(
+        request,
+        &path,
+        MetadataPayload::Objects(vec![object("public", "orders", true)])
+    ));
+    assert_eq!(tree.selected_row().expect("a row").label, "daily_orders");
+    let labels: Vec<String> = tree.rows().into_iter().map(|row| row.label).collect();
+    assert_eq!(
+        labels,
+        [
+            "public",
+            "tables (2)",
+            "orders",
+            "reporting",
+            "views (1)",
+            "daily_orders"
+        ]
+    );
+
+    // One that could not be read counts as not searched, also when it can be retried.
+    let (request, path, _) = loads[1].clone();
+    assert!(tree.apply_failure(request, &path, "permission denied"));
+    let (request, path, _) = loads[3].clone();
+    tree.defer_node(request, &path);
+    assert_eq!(
+        tree.filter_gaps(),
+        FilterGaps {
+            reading: 0,
+            unread: 2
+        }
+    );
+    tree.filter = "denied".to_owned();
+    assert!(tree.rows().is_empty(), "a reason is not an object");
+
+    // The next filter tries both again.
+    assert_eq!(tree.load_for_filter().len(), 2);
+
+    tree.clear_filter();
+    assert!(!tree.has_expanded_nodes(), "the tree looks as before");
+    // Opening it now keeps what was read.
+    assert!(tree.expand_schema(&[0]));
+    assert_eq!(tree.node(&[0, 0, 0]).expect("read").label(), "orders");
+}
+
+#[test]
+fn a_filter_reads_no_more_than_its_limits_and_counts_the_rest() {
+    let mut many = ObjectTree::default();
+    many.set_schemas(
+        (0..60)
+            .map(|n| schema(&format!("s{n}"), 1, 0, true))
+            .collect(),
+    );
+    assert_eq!(many.load_for_filter().len(), FILTER_GROUP_LIMIT);
+    assert_eq!(
+        many.filter_gaps(),
+        FilterGaps {
+            reading: FILTER_GROUP_LIMIT,
+            unread: 11
+        }
+    );
+
+    let mut large = ObjectTree::default();
+    large.set_schemas(vec![schema("big", FILTER_OBJECT_LIMIT + 1, 5, true)]);
+    let asked: Vec<MetadataQuery> = large
+        .load_for_filter()
+        .into_iter()
+        .map(|(_, _, query)| query)
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            MetadataQuery::Objects {
+                schema: "big".to_owned(),
+                kind: ObjectKind::View
+            },
+            MetadataQuery::Extensions
+        ]
+    );
+    assert_eq!(large.filter_gaps().unread, 1);
+}

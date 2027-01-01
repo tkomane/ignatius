@@ -3041,8 +3041,38 @@ fn a_filtered_tree_shows_the_filter_and_says_when_nothing_matches() {
     with_tree(&mut model);
     model.tree.filtering = true;
     model.tree.filter = "zzz".into();
-    let text = render_to_string(&model, &Keymap::new(), &rich(), 120, 30);
+    let render = |model: &Model| render_to_string(model, &Keymap::new(), &rich(), 120, 30);
+
+    // Nobody has read the groups, so it does not say that there is no such object.
+    let unread = model.tree.filter_gaps().unread;
+    assert!(unread > 1);
+    let text = render(&model);
     assert!(text.contains("zzz"), "the filter text is visible: {text}");
+    assert!(text.contains("No match in what was read."), "{text}");
+    assert!(
+        text.contains(&format!("Did not look in {unread} groups.")),
+        "{text}"
+    );
+    model.tree.filter = "tables".into();
+    assert!(render(&model).contains(&format!("{unread} unread")));
+    model.tree.filter = "zzz".into();
+
+    let loads = model.tree.load_for_filter();
+    assert_eq!(loads.len(), unread);
+    let text = render(&model);
+    assert!(text.contains("No match so far."), "{text}");
+    assert!(
+        text.contains(&format!("Still reading {unread} groups.")),
+        "{text}"
+    );
+    for (request, path, _) in loads {
+        assert!(model.tree.apply(
+            request,
+            &path,
+            crate::app::tree::MetadataPayload::Objects(Vec::new())
+        ));
+    }
+    let text = render(&model);
     assert!(text.contains("No object matches this filter."), "{text}");
     assert!(text.contains("Searched \"zzz\"."), "{text}");
 }
