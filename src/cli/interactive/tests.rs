@@ -2061,6 +2061,7 @@ fn notice_installed(session: Session) -> Arc<InstalledSession> {
         generation: 1,
         source: crate::app::model::NoticeSource::User,
         retired: std::sync::atomic::AtomicBool::new(false),
+        catalogue_turn: tokio::sync::Mutex::default(),
     })
 }
 
@@ -2532,6 +2533,7 @@ fn notice_runtime_pending_uninstalled_shutdown_keeps_known_loss_once_without_wai
             generation: 1,
             source: crate::app::model::NoticeSource::Metadata,
             retired: std::sync::atomic::AtomicBool::new(false),
+            catalogue_turn: tokio::sync::Mutex::default(),
         });
         let (tx, mut receiver) = mpsc::channel(2);
         let (acknowledged, ack) = tokio::sync::oneshot::channel();
@@ -2564,6 +2566,7 @@ fn notice_runtime_pending_uninstalled_shutdown_keeps_known_loss_once_without_wai
             generation: 1,
             source: crate::app::model::NoticeSource::User,
             retired: std::sync::atomic::AtomicBool::new(false),
+            catalogue_turn: tokio::sync::Mutex::default(),
         });
         let (tx, mut receiver) = mpsc::channel(2);
         let (acknowledged, ack) = tokio::sync::oneshot::channel();
@@ -2640,6 +2643,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
                     generation: 0,
                     source: old.source,
                     retired: std::sync::atomic::AtomicBool::new(false),
+                    catalogue_turn: tokio::sync::Mutex::default(),
                 }),
             ),
             (
@@ -2650,6 +2654,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
                     generation: 1,
                     source: old.source,
                     retired: std::sync::atomic::AtomicBool::new(false),
+                    catalogue_turn: tokio::sync::Mutex::default(),
                 }),
             ),
             (
@@ -2660,6 +2665,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
                     generation: 1,
                     source: old.source,
                     retired: std::sync::atomic::AtomicBool::new(false),
+                    catalogue_turn: tokio::sync::Mutex::default(),
                 }),
             ),
         ] {
@@ -2729,6 +2735,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
             generation: 1,
             source: old.source,
             retired: std::sync::atomic::AtomicBool::new(false),
+            catalogue_turn: tokio::sync::Mutex::default(),
         });
         let (acknowledged, alias_ack) = tokio::sync::oneshot::channel();
         admit_pending_install(
@@ -2763,6 +2770,7 @@ fn notice_runtime_replacing_deferred_open_transfers_observed_loss_once() {
                 generation: 1,
                 source: old.source,
                 retired: std::sync::atomic::AtomicBool::new(false),
+                catalogue_turn: tokio::sync::Mutex::default(),
             }),
             acknowledged,
         })
@@ -2812,6 +2820,7 @@ fn notice_runtime_profile_retirement_preserves_pending_loss_and_keeps_install_po
         generation: 2,
         source: crate::app::model::NoticeSource::User,
         retired: std::sync::atomic::AtomicBool::new(false),
+        catalogue_turn: tokio::sync::Mutex::default(),
     });
     let result=runtime.block_on(old.execute("DO $$ BEGIN FOR i IN 1..257 LOOP RAISE NOTICE 'synthetic profile pending %',i; END LOOP; END $$; SELECT 42",1,JobId(9_911)));
     assert_eq!(result.status, ExecutionStatus::Succeeded);
@@ -2847,6 +2856,7 @@ fn notice_runtime_profile_retirement_preserves_pending_loss_and_keeps_install_po
                 generation: 1,
                 source: crate::app::model::NoticeSource::Metadata,
                 retired: std::sync::atomic::AtomicBool::new(false),
+                catalogue_turn: tokio::sync::Mutex::default(),
             }),
             acknowledged,
         })
@@ -2860,6 +2870,7 @@ fn notice_runtime_profile_retirement_preserves_pending_loss_and_keeps_install_po
                 generation: 0,
                 source: new.source,
                 retired: std::sync::atomic::AtomicBool::new(false),
+                catalogue_turn: tokio::sync::Mutex::default(),
             }),
             acknowledged,
         })
