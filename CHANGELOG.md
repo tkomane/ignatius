@@ -31,7 +31,7 @@ source can generate user-facing notes.
 - Changed: The `next_cursor` and `prev_cursor` lines of `ignatius browse` hold the flags for that page, such as `--after=42`, quoted for bash and zsh. They held `id=42`, which paged from the wrong place when it was pasted after `--after` for a text key. JSON is unchanged.
 - Fixed: When piped input of plain mode ends inside an unclosed quote or comment, the message says from which line on nothing was sent, and how many complete statements that includes.
 - Fixed: Piped plain mode ends with exit code `4` when it lost its connection, and sends nothing more. It ended with `0`.
-- Improved: Plain mode no longer reads a long statement again for each of its lines. An `INSERT` over 20000 lines took seconds to read.
+- Improved: Plain mode no longer reads a long statement again for each line that has no semicolon and stands in no open quote or comment. An `INSERT` over 20000 lines took seconds to read.
 - Fixed: A directory in place of the file for `snapshot check --against` or `runbook --file` is a usage error, exit `2`. It was reported as an internal error, exit `70`.
 - Fixed: `ignatius docs` with an unknown schema no longer names a command that does not exist.
 - Documentation: The reference lists the exit codes of plain mode, and the variables such as `PGPASSWORD` that `fleet` does not use.

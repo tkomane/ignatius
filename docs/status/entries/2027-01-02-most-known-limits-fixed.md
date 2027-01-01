@@ -1,7 +1,7 @@
 # Most known limits of 0.1.0-rc.5 fixed - 2 January 2027
 
 - **Why**: the notes of `0.1.0-rc.5` name about twenty limits that can mislead someone or stop
-  a common task, and the compatibility page names thirty smaller ones. The owner prefers a fix
+  a common task, and the compatibility page names about forty smaller ones. The owner prefers a fix
   to a line that names a fault.
 - **Workbench**: it connects again to the address it was started with, opens its second
   connection again, notices a silent network, filters closed groups of the object tree, keys a
@@ -9,10 +9,12 @@
 - **Commands**: an early reader no longer changes the exit code of finished work. Read-only
   sessions refuse `VACUUM` and its kind. `audit`, `index-advisor`, `seed`, `snapshot`,
   `diagram`, `docs`, `ddl` and `analytics` leave less out.
-- **Found by testing the four fixes of 1 January (546 to 549) together**: these hold. Three
-  older faults turned up and are fixed: an import that loaded columns by position against the
-  names in its header, a snapshot check of a misspelled schema that could never fail, and a
-  replaced draft that was dropped after the generated SQL had run.
+- **Found by testing the four fixes of 1 January (546 to 549) together**: these hold. Older
+  faults turned up and are fixed. The worst were an import that loaded columns by position
+  against the names in its header, a snapshot check of a misspelled schema that could never
+  fail, and a replaced draft that was dropped after the generated SQL had run. The printed
+  cursor of `browse` could lead to the wrong page, and a pipe into plain mode ended with `0`
+  after a lost connection.
 - **Windows**: the Entra sign-in finds an Azure CLI from the ZIP package and from `pip`. The
   owner approved this on 1 January 2027. No real one was started on Windows.
 - **For scripts**: the changelog marks each change of an exit code or an output in bold or by

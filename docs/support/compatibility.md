@@ -78,7 +78,9 @@ fixed since are no longer in this list: see "Unreleased" in the [changelog](../.
   index on most expressions, and for a required foreign key to a table that gets no new rows,
   such as one whose enum key is used up. [Details](#synthetic-seed-writes)
 - `snapshot capture` can end with exit code `7` while other sessions drop tables or indexes
-  without a pause. It reads the catalogue up to 10 times, then says so. Run it again.
+  without a pause. Run it again.
+- `snapshot check --schema` with a file of the whole database reports the objects of the other
+  schemas as dropped. Check against a file made with the same `--schema`.
 - `ddl` writes a primary key or unique constraint that was made with `ALTER TABLE ONLY` on a
   partitioned table, and lacks a partition, as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
@@ -90,8 +92,8 @@ fixed since are no longer in this list: see "Unreleased" in the [changelog](../.
 
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
-- On the Pub/Sub screen, the channel `*` means a channel of that name for `l` and `n`, but
-  every channel for `u`.
+- On the Pub/Sub screen, which takes the name of a channel after 0.1.0-rc.5, `*` means a
+  channel of that name for `l` and `n`, but every channel for `u`.
 - An import cannot be cancelled on the import screen while it runs.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
 - The object tree keeps procedures, aggregates and window functions in the group
@@ -1783,10 +1785,11 @@ in it is exactly the name of one column of the table, and none comes twice, the 
 are the column list of the `COPY`. So the order of the fields does not matter, and a
 column that is not in the header gets its default. stderr says when the order differs
 and which columns are left out. Otherwise the fields are loaded in the order of the
-table, as `psql` does, and stderr says which names matched no column, or that none did. That is refused
-with exit `2`, before `COPY` starts, when the number of names is not the number of
-columns, or when a name belongs to another column than the one at its place, also if it
-differs only in case, quotes, spaces or punctuation. PostgreSQL refuses a header that
+table, as `psql` does, and stderr says which names matched no column, or that none did.
+That is refused with exit `2`, before `COPY` starts, when the number of names is not the
+number of columns, or when a name belongs to another column than the one at its place. A
+name that differs from a column only in case, quotes, spaces or punctuation belongs to that
+column, unless it is exactly the name of another. PostgreSQL refuses a header that
 names a generated column; without one, generated columns do not count. Values for an
 identity column are taken from the file, as `COPY` does. `--no-header` always loads in
 the order of the table. A byte order mark before the first name is ignored. The
