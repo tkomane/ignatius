@@ -4726,6 +4726,117 @@ SELECT shared_id, right_marker FROM {schema}.using_left
     }
 
     #[test]
+    fn plain_mode_runs_trailing_unterminated_statement_at_eof_and_skips_comments() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+
+        let run_pipe = |input: &[u8]| {
+            let mut child = binary()
+                .args(["--plain", "connect", &uri])
+                .env("TERM", "dumb")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn plain client");
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin")
+                .write_all(input)
+                .expect("write stdin");
+            child.wait_with_output().expect("wait")
+        };
+
+        // No trailing semicolon and no trailing newline.
+        let output = run_pipe(b"SELECT 77 AS trailing_answer");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        assert!(stdout(&output).contains("77"), "{}", stdout(&output));
+
+        // First statement terminated, second without semicolon.
+        let output = run_pipe(b"SELECT 11 AS first_row;\nSELECT 22 AS second_row\n");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let data = stdout(&output);
+        assert!(data.contains("11") && data.contains("22"), "{data}");
+
+        // Trailing whitespace and closed comments are skipped.
+        let output = run_pipe(b"SELECT 33 AS only_row;\n-- trailing note\n/* block */\n");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let data = stdout(&output);
+        assert!(data.contains("33"), "{data}");
+        assert_eq!(data.matches("(1 row)").count(), 1, "{data}");
+
+        // A statement after \q is never run.
+        let output = run_pipe(b"SELECT 44 AS before_quit;\n\\q\nSELECT 55 AS after_quit");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let data = stdout(&output);
+        assert!(data.contains("44") && !data.contains("55"), "{data}");
+
+        // Unclosed quote/dollar-quote/comment at EOF fails with Query exit code (7).
+        for bad in [
+            &b"SELECT 'unclosed"[..],
+            &b"SELECT $$unclosed"[..],
+            &b"/* unclosed"[..],
+        ] {
+            let output = run_pipe(bad);
+            assert_eq!(
+                code(&output),
+                7,
+                "expected exit 7 for {bad:?}: {}",
+                stderr(&output)
+            );
+            assert!(
+                stderr(&output).contains("unclosed"),
+                "expected clear message for {bad:?}: {}",
+                stderr(&output)
+            );
+        }
+
+        // Invalid UTF-8 on stdin fails with Internal exit code (70).
+        let output = run_pipe(b"\xff\n");
+        assert_eq!(code(&output), 70, "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("could not read input"),
+            "{}",
+            stderr(&output)
+        );
+    }
+
+    #[test]
+    fn plain_mode_guards_trailing_production_write_at_eof() {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let uri = uri_or_skip!();
+        let mut child = binary()
+            .args(["--plain", "connect", "--environment", "production", &uri])
+            .env("TERM", "dumb")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn plain production client");
+
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(b"DELETE FROM orders")
+            .expect("write stdin");
+
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        let messages = stderr(&output);
+        assert!(messages.contains("destroys data"), "{messages}");
+        assert!(
+            messages.contains("Cancelled. Nothing was sent."),
+            "{messages}"
+        );
+    }
+
+    #[test]
     fn diagram_subcommand_exports_mermaid_dot_svg_and_ascii_against_live_postgres() {
         let uri = uri_or_skip!();
 

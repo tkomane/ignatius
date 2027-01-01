@@ -530,3 +530,116 @@ fn qa_plain_sanitization_preserves_utf8_and_confirmation_matches_raw_name() {
     assert!(confirmation_accepted(&pending, name));
     assert!(!confirmation_accepted(&pending, "café\\x1B[31m"));
 }
+
+#[test]
+fn finish_flushes_trailing_statements_and_skips_whitespace_or_closed_comments() {
+    let mut empty = Reader::default();
+    assert_eq!(empty.finish(), EofInput::Empty);
+
+    let mut whitespace = Reader::default();
+    assert_eq!(whitespace.feed("   "), Input::Blank);
+    assert_eq!(whitespace.finish(), EofInput::Empty);
+
+    let mut comment = Reader::default();
+    assert_eq!(comment.feed("-- trailing note"), Input::Incomplete);
+    assert_eq!(comment.finish(), EofInput::Empty);
+
+    let mut block_comment = Reader::default();
+    assert_eq!(
+        block_comment.feed("/* outer /* inner */ outer */"),
+        Input::Incomplete
+    );
+    assert_eq!(block_comment.finish(), EofInput::Empty);
+
+    let mut single = Reader::default();
+    assert_eq!(single.feed("SELECT 1"), Input::Incomplete);
+    assert_eq!(single.finish(), EofInput::Statement("SELECT 1\n".into()));
+    assert!(!single.is_continuing(), "finish clears the buffer");
+    assert_eq!(single.finish(), EofInput::Empty);
+
+    let mut multi = Reader::default();
+    assert_eq!(multi.feed("SELECT 1; SELECT 2"), Input::Incomplete);
+    assert_eq!(
+        multi.finish(),
+        EofInput::Statement("SELECT 1; SELECT 2\n".into())
+    );
+
+    let mut with_comments = Reader::default();
+    with_comments.feed("-- lead");
+    with_comments.feed("SELECT 1 -- tail");
+    assert_eq!(
+        with_comments.finish(),
+        EofInput::Statement("-- lead\nSELECT 1 -- tail\n".into())
+    );
+
+    let mut dollar_body = Reader::default();
+    dollar_body.feed("CREATE FUNCTION f() RETURNS int AS $$");
+    dollar_body.feed("  SELECT 1; SELECT 2;");
+    dollar_body.feed("$$ LANGUAGE sql");
+    assert_eq!(
+        dollar_body.finish(),
+        EofInput::Statement(
+            "CREATE FUNCTION f() RETURNS int AS $$\n  SELECT 1; SELECT 2;\n$$ LANGUAGE sql\n"
+                .into()
+        )
+    );
+
+    // Under standard_conforming_strings = on, backslash inside '...' is literal.
+    let mut standard_string = Reader::default();
+    assert_eq!(standard_string.feed("SELECT 'a\\'"), Input::Incomplete);
+    assert_eq!(
+        standard_string.finish(),
+        EofInput::Statement("SELECT 'a\\'\n".into())
+    );
+
+    // A meta-command after a started statement stays part of the SQL sent at EOF.
+    let mut trailing_quit = Reader::default();
+    assert_eq!(trailing_quit.feed("SELECT 1"), Input::Incomplete);
+    assert_eq!(trailing_quit.feed("\\q"), Input::Incomplete);
+    assert_eq!(
+        trailing_quit.finish(),
+        EofInput::Statement("SELECT 1\n\\q\n".into())
+    );
+}
+
+#[test]
+fn finish_reports_unclosed_quotes_dollar_tags_and_block_comments() {
+    for lines in [
+        &["SELECT 'unclosed"][..],
+        &["SELECT E'unclosed\\"][..],
+        &["SELECT \"unclosed"][..],
+        &["SELECT $$unclosed"][..],
+        &["SELECT $tag$unclosed"][..],
+        &["/* unclosed comment"][..],
+        &["/* outer /* inner */ still open"][..],
+        &["SELECT 1; SELECT 'unclosed"][..],
+        &["SELECT 1; /* unclosed"][..],
+    ] {
+        let mut reader = Reader::default();
+        for line in lines {
+            assert_eq!(reader.feed(line), Input::Incomplete, "{lines:?}");
+        }
+        assert_eq!(reader.finish(), EofInput::Unterminated, "{lines:?}");
+        assert!(!reader.is_continuing(), "finish clears the buffer");
+    }
+}
+
+#[test]
+fn plain_reader_and_eof_diagnostics_use_contract_exit_codes() {
+    assert_eq!(
+        unterminated_eof_diagnostic().exit_code(),
+        crate::ExitCode::Query
+    );
+    assert_eq!(
+        reader_stopped_diagnostic().exit_code(),
+        crate::ExitCode::Internal
+    );
+    assert_eq!(
+        read_input_diagnostic(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not UTF-8"
+        ))
+        .exit_code(),
+        crate::ExitCode::Internal
+    );
+}

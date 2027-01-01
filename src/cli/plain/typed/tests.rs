@@ -79,3 +79,82 @@ fn input_that_is_not_text_is_an_error_and_not_a_line() {
     let error = line.expect("a line").expect_err("not UTF-8");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
 }
+
+#[test]
+fn terminal_distinguishes_eof_from_a_stopped_reader_thread() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let make_terminal = || {
+            let (ask, asked) = std::sync::mpsc::channel();
+            let (send, lines) = tokio::sync::mpsc::unbounded_channel();
+            let drops = Arc::new(AtomicUsize::new(0));
+            let terminal = Terminal {
+                interrupts: interrupts().expect("interrupts"),
+                ask,
+                lines,
+                owed: false,
+                drops: Arc::clone(&drops),
+            };
+            (terminal, asked, send, drops)
+        };
+
+        // Explicit None from the reader thread is a normal EOF (Ctrl+D).
+        let (mut terminal, asked, send, _) = make_terminal();
+        send.send((0, None)).expect("send eof");
+        assert!(matches!(terminal.next().await, Typed::End));
+        assert!(asked.try_recv().is_ok());
+
+        // Closing the response channel without sending None means the reader stopped.
+        let (mut terminal, _asked, send, _) = make_terminal();
+        drop(send);
+        assert!(matches!(terminal.next().await, Typed::Failed));
+
+        // Dropping the request channel before next() asks also reports failure immediately.
+        let (mut terminal, asked, _send, _) = make_terminal();
+        drop(asked);
+        assert!(matches!(terminal.next().await, Typed::Failed));
+
+        // An I/O error is returned even if Ctrl+C incremented drops.
+        let (mut terminal, _asked, send, drops) = make_terminal();
+        drops.store(1, Ordering::SeqCst);
+        send.send((0, Some(Err(std::io::Error::other("read failed")))))
+            .expect("send error");
+        assert!(matches!(
+            terminal.next().await,
+            Typed::Line(Err(error)) if error.to_string() == "read failed"
+        ));
+    });
+}
+
+#[test]
+fn a_panicking_reader_thread_reports_failed_instead_of_eof() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let (ask, asked) = std::sync::mpsc::channel();
+        let (send, lines) = tokio::sync::mpsc::unbounded_channel::<Read>();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let mut terminal = Terminal {
+            interrupts: interrupts().expect("interrupts"),
+            ask,
+            lines,
+            owed: false,
+            drops,
+        };
+
+        let thread = std::thread::spawn(move || {
+            let _keep_send = send;
+            let _ = asked.recv();
+            panic!("synthetic reader fault");
+        });
+
+        let result = terminal.next().await;
+        assert!(thread.join().is_err());
+        assert!(matches!(result, Typed::Failed), "got {result:?}");
+    });
+}
