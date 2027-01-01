@@ -60,7 +60,13 @@ Profiles can request short-lived tokens from your cloud CLI over TLS:
 - `auth = "aws"` runs `aws rds generate-db-auth-token`
 - `auth = "gcp"` runs `gcloud sql generate-login-token`
 
-On Windows, the `bin` folder of the Google Cloud CLI must be on `PATH`, as Google's installer offers to do.
+On Windows, the `bin` folder of the Google Cloud CLI must be on `PATH`, as Google's installer offers to do. For the Azure CLI it is the folder that holds `az.cmd` or `az.bat`:
+
+| Azure CLI from | Folder on `PATH` |
+| --- | --- |
+| Microsoft's installer | `wbin`, which the installer adds |
+| Microsoft's ZIP package | `bin` in the unpacked folder |
+| `pip` | `Scripts` of that Python or virtual environment. After `pip install --user`, the folder of `python.exe` too |
 
 Token negotiation is tested end-to-end against PostgreSQL over verified TLS; live cloud-hosted provider runs await controlled accounts as recorded in [the compatibility guide](../support/compatibility.md#cloud-identity-providers).
 

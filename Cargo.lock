@@ -930,7 +930,6 @@ dependencies = [
  "clap_complete",
  "crossterm",
  "directories",
- "dirs-sys",
  "futures-util",
  "ratatui",
  "renamore",
@@ -952,7 +951,6 @@ dependencies = [
  "tracing-subscriber",
  "unicode-segmentation",
  "unicode-width",
- "windows-sys 0.101.0",
  "zeroize",
 ]
 

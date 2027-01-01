@@ -267,17 +267,31 @@ Connection details use the selected entry at startup and after a profile
 switch. A configured provider shows its executable and output format, with
 arguments hidden and a lifetime defined by the provider.
 
-On the Windows x64 build, the built-in `entra` provider tries native `az`
-first. When the native program is missing at spawn, the standard MSI under
-the Program Files known folder can supply its bundled interpreter if the
-installed `wbin` directory is on PATH. The client launches that interpreter
-directly and retains the existing timeout and TLS requirement.
+On Windows, the built-in `entra` provider tries a native `az` first. Microsoft's
+packages and `pip` install only a batch file, so the client then goes through the
+absolute directories on PATH in order and starts the Python of the first Azure CLI:
+
+| Azure CLI from | Launcher on PATH | Python that is started |
+| --- | --- | --- |
+| Microsoft's installer (MSI) | `wbin\az.cmd` | `python.exe` one directory up |
+| Microsoft's ZIP package | `bin\az.cmd` | `python.exe` one directory up |
+| `pip` in a virtual environment | `Scripts\az.bat` | `python.exe` in `Scripts` |
+| `pip` | `Scripts\az.bat` | `python.exe` one directory up |
+| `pip install --user` | `Scripts\az.bat`, with the package in `site-packages` beside `Scripts` | the first `python.exe` in an absolute directory on PATH |
+
+The batch file itself never runs, and the timeout and TLS requirement stay the same.
+Python ignores its own environment variables, such as `PYTHONPATH` and `PYTHONHOME`,
+and imports nothing from the current directory. An `az.cmd` or `az.bat` without such
+a Python, such as a package manager's shim, is passed over. When nothing else is
+found, the message names it.
 
 On Windows Server 2025 x64, the account-free probe confirmed that the
 automatic launcher reported the registered Azure CLI MSI version `2.93.0`
 with `version --output json`. Bare `az` reported a missing program on the
-same MSI search path. Other Windows package layouts and live Entra PostgreSQL
-authentication remain unverified. [Hosted Windows fallback probe](https://github.com/tkomane/ignatius/actions/runs/45695897697/job/139493085072)
+same MSI search path. That was the launcher for the MSI only, before it covered the
+other layouts. Their directories and commands come from Microsoft's build scripts and
+from the `azure-cli` 2.94.1 package on PyPI. No real ZIP or `pip` installation was
+started on Windows, and live Entra PostgreSQL authentication remains unverified. [Hosted Windows fallback probe](https://github.com/tkomane/ignatius/actions/runs/45695897697/job/139493085072)
 
 On Windows Server 2025 x64 image `20261116.315.1`, the built-in `aws`
 provider directly launched the standard AWS CLI v2 MSI's `aws.exe`.
