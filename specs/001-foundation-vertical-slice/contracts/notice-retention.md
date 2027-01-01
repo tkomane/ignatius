@@ -237,8 +237,9 @@ server prose, severity, original length, hashes or parameter/name text.
   bounded globally.
 
 Data writing precedes successful-query status. Preserve existing stdout
-BrokenPipe success handling; a closed data sink is an explicit non-delivery
-boundary, not proof that the report was seen. For other output failures retain
+BrokenPipe success handling: the rows are dropped, while the report and the
+error of the run still go to stderr and decide the exit code (since 0.1.0). A
+closed data sink is no proof that the report was seen. For other output failures retain
 the original output diagnostic and report where writable, without replay. JSON
 post-execution failures must be emitted once as one diagnostic object carrying
 the report, rather than falling through to a second outer text diagnostic.

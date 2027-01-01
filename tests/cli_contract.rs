@@ -2234,6 +2234,8 @@ mod with_server {
             assert_eq!(stdout(&refused), "", "{undone}");
         }
         let locks = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND \
+                     database = (SELECT oid FROM pg_database \
+                                 WHERE datname = current_database()) AND \
                      (classid::bigint << 32 | objid::bigint) = $KEY";
         let locks = locks.replace("$KEY", &ignatius::migrate::ADVISORY_LOCK_KEY.to_string());
         let held = binary()
@@ -8482,6 +8484,127 @@ fn live_reports_end_quietly_when_their_reader_leaves_early() {
             stderr(&left)
         );
     }
+}
+
+/// Work that is done has the exit code of that work, also when nobody reads what the
+/// command says about it, on stdout or on stderr. Work that failed keeps its own.
+#[test]
+fn live_changes_end_with_the_code_of_their_work_when_their_reader_leaves_early() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    let schema = format!("ig_reader_{}", std::process::id());
+    let run = |sql: &str| {
+        let ran = binary()
+            .args(["query", &uri, "-c", sql, "--format", "csv", "--no-header"])
+            .output()
+            .expect("run SQL");
+        assert_eq!(code(&ran), 0, "{sql}: {}", stderr(&ran));
+        stdout(&ran).trim().to_owned()
+    };
+    run(&format!(
+        "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+         CREATE TABLE {schema}.seeded (id int PRIMARY KEY, note text); \
+         CREATE TABLE {schema}.imported (id int); \
+         CREATE FUNCTION {schema}.f() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+    ));
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).expect("write the file");
+        path.to_str().expect("a path").to_owned()
+    };
+    let csv = path("rows.csv", "id\n41\n");
+    let runbook = path(
+        "book.md",
+        &format!(
+            "```sql\nINSERT INTO {schema}.imported VALUES (7);\n```\n```sql\nSELECT 1 / 0;\n```\n"
+        ),
+    );
+    let function = format!("{schema}.f");
+    let seeded = format!("{schema}.seeded");
+    let insert = format!("INSERT INTO {schema}.imported VALUES (8); SELECT 1 / 0");
+    let cases: [(&[&str], i32); 12] = [
+        (
+            &[
+                "import", &uri, "--schema", &schema, "--table", "imported", "--file", &csv,
+            ],
+            0,
+        ),
+        (
+            &["seed", &uri, "--insert", "--table", &seeded, "--rows", "3"],
+            0,
+        ),
+        (&["maintain", &uri, "vacuum", &seeded], 0),
+        (&["maintain", &uri, "analyze", &seeded], 0),
+        (&["maintain", &uri, "reindex", &seeded], 0),
+        (&["maintain", &uri, "progress"], 0),
+        (&["notify", &uri, "ig_reader", "gone"], 0),
+        (&["run-routine", &uri, &function], 0),
+        (&["profile-routine", &uri, &function], 0),
+        (
+            &["sync", "--source", &uri, "--schema", &schema, "--dry-run"],
+            0,
+        ),
+        (&["runbook", "--file", &runbook, &uri, "--allow-writes"], 1),
+        (&["query", &uri, "-c", &insert], 7),
+    ];
+    for (args, expected) in cases {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        // As `2>&1 | head -1`.
+        let both = binary()
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(writer.try_clone().expect("the same pipe"))
+            .stderr(writer)
+            .status()
+            .expect("run without a reader");
+        assert_eq!(both.code(), Some(expected), "{args:?}, both gone");
+        if args[0] == "seed" {
+            run(&format!("TRUNCATE {schema}.seeded"));
+        }
+        let left = without_a_reader(args);
+        assert_eq!(code(&left), expected, "{args:?}: {}", stderr(&left));
+        assert!(!stderr(&left).contains("Broken pipe"), "{}", stderr(&left));
+    }
+    let count = |what: &str| run(&format!("SELECT count(*) FROM {schema}.{what}"));
+    assert_eq!(count("imported WHERE id = 41"), "2");
+    assert_eq!(count("imported WHERE id = 7"), "2");
+    assert_eq!(count("seeded"), "3");
+
+    let migrations = dir.path().join("migrations");
+    std::fs::create_dir(&migrations).expect("a folder");
+    std::fs::write(
+        migrations.join("0001_reader.sql"),
+        "CREATE TABLE public.reader_applied (id int);\n",
+    )
+    .expect("a migration");
+    // The ledger is one for each database, so this needs its own.
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+    run(&format!("CREATE DATABASE {schema}"));
+    let (server, tail) = uri.rsplit_once('/').expect("a database in the URI");
+    let options = tail
+        .split_once('?')
+        .map_or_else(String::new, |(_, o)| format!("?{o}"));
+    let own = format!("{server}/{schema}{options}");
+    let migrations = migrations.to_str().expect("a path");
+    for dry_run in [true, false] {
+        let mut args = vec!["migrate", "apply", &own, "--dir", migrations];
+        args.extend(dry_run.then_some("--dry-run"));
+        let left = without_a_reader(&args);
+        assert_eq!(code(&left), 0, "{args:?}: {}", stderr(&left));
+        let applied = binary()
+            .args(["query", &own, "--format", "csv", "--no-header", "-c"])
+            .arg("SELECT to_regclass('public.reader_applied') IS NULL")
+            .output()
+            .expect("look for the table");
+        let missing = if dry_run { "t" } else { "f" };
+        assert_eq!(stdout(&applied).trim(), missing, "{}", stderr(&applied));
+    }
+    run(&format!("DROP DATABASE {schema} WITH (FORCE)"));
 }
 
 /// Every other error is still an error, and never a panic.

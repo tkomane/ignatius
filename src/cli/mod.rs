@@ -1217,7 +1217,16 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     let presentation = resolve_presentation(&cli.global, &facts);
     let out = &mut ReaderMayLeave {
         out,
-        allowed: cli.command.as_ref().is_some_and(answers_before_it_prints),
+        // These two stream, and decide about a reader that left themselves. Every
+        // other command does its work whether or not somebody reads what it says.
+        allowed: !matches!(cli.command, Some(Command::Listen(_) | Command::Export(_))),
+        left: false,
+    };
+    // With `2>&1 | head -1` the messages lose their reader too. They only tell
+    // about the work.
+    let err = &mut ReaderMayLeave {
+        out: err,
+        allowed: true,
         left: false,
     };
 
@@ -1384,46 +1393,10 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     }
 }
 
-/// Whether a command has its whole answer before it prints the first line.
-///
-/// Commands that change a database, stream, or stop early when their reader has
-/// left are not here: each of them decides about a closed pipe itself.
-fn answers_before_it_prints(command: &Command) -> bool {
-    match command {
-        Command::Connect { check, .. } => *check,
-        Command::Backup(args) => args.dry_run,
-        Command::Restore(args) => args.dry_run,
-        Command::Seed(args) => !args.insert,
-        Command::Migrate(args) => !matches!(args.action, MigrateAction::Apply { .. }),
-        Command::Completion { .. }
-        | Command::Version { .. }
-        | Command::Config { .. }
-        | Command::Doctor { .. }
-        | Command::Lint(_)
-        | Command::Queries { .. }
-        | Command::Snippet(_)
-        | Command::Recovery(_)
-        | Command::Diagram(_)
-        | Command::Ddl(_)
-        | Command::Activity(_)
-        | Command::Audit(_)
-        | Command::Diff(_)
-        | Command::Docs(_)
-        | Command::Growth(_)
-        | Command::Partition(_)
-        | Command::ProfileQueries(_)
-        | Command::IndexAdvisor(_)
-        | Command::WalStats(_)
-        | Command::PoolStats(_)
-        | Command::MaskRules(_) => true,
-        _ => false,
-    }
-}
-
-/// Standard output whose reader may stop reading, as `head -1` does.
+/// An output whose reader may stop reading, as `head -1` does.
 ///
 /// Where that is `allowed`, the rest is dropped and the command ends with the
-/// exit code of its own answer. Every other error is passed on.
+/// exit code of its own work. Every other error is passed on.
 struct ReaderMayLeave<'a, W: Write> {
     out: &'a mut W,
     allowed: bool,
@@ -2088,7 +2061,6 @@ fn write_query_execution(
 ) -> Result<ExitCode, Diagnostic> {
     if let Err(error) = output::write_execution(out, execution, options) {
         let diagnostic = match error.kind() {
-            std::io::ErrorKind::BrokenPipe => return Ok(ExitCode::Success),
             std::io::ErrorKind::InvalidInput => output::refusal(&error),
             _ => io_diagnostic(error),
         };
@@ -9217,11 +9189,8 @@ fn write_report_output(
             .map_err(io_diagnostic)?;
         let _ = export.finish()?;
         writeln!(err, "{label} written to {}", destination.display()).map_err(io_diagnostic)?;
-    } else if let Err(error) = out.write_all(rendered.as_bytes()) {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            return Ok(ExitCode::Success);
-        }
-        return Err(io_diagnostic(error));
+    } else {
+        out.write_all(rendered.as_bytes()).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
@@ -10199,11 +10168,8 @@ fn write_binary_output(
             destination.display()
         )
         .map_err(io_diagnostic)?;
-    } else if let Err(error) = out.write_all(bytes) {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            return Ok(ExitCode::Success);
-        }
-        return Err(io_diagnostic(error));
+    } else {
+        out.write_all(bytes).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
