@@ -56,6 +56,9 @@ struct InstalledSession {
     generation: u64,
     source: crate::app::model::NoticeSource,
     retired: std::sync::atomic::AtomicBool,
+    /// Keeps the reads of the object tree in a queue while they share this connection, so
+    /// that they give way to SQL and not to each other.
+    catalogue_turn: tokio::sync::Mutex<()>,
 }
 impl std::ops::Deref for InstalledSession {
     type Target = Session;
@@ -82,6 +85,7 @@ async fn request_session_install(
             generation,
             source,
             retired: std::sync::atomic::AtomicBool::new(false),
+            catalogue_turn: tokio::sync::Mutex::default(),
         }),
         acknowledged,
     };
@@ -3571,6 +3575,7 @@ impl CatalogueRoute {
             return Some(Ok(read(&session).await));
         }
         let shared = self.query.read().await.clone()?;
+        let _turn = shared.catalogue_turn.lock().await;
         if !self.owns(&shared) {
             return None;
         }
