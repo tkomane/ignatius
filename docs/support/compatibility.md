@@ -1637,8 +1637,8 @@ pooler](#connection-poolers) cannot keep it, Ignatius refuses to connect.
 
 ### What read-only does not stop
 
-PostgreSQL 14 to 18 carries out `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `CHECKPOINT`
-and `ALTER SYSTEM` in a read-only session all the same. So Ignatius refuses them there
+PostgreSQL 14 to 18 carries out `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `CHECKPOINT`,
+`ALTER SYSTEM`, `COMMIT PREPARED` and `ROLLBACK PREPARED` in a read-only session all the same. So Ignatius refuses them there
 itself, in `query`, `runbook`, `bench`, plain mode and the editor: with `--read-only`, a
 read-only profile, or `default_transaction_read_only` on for any other reason. It asks
 the server first, so a script that switches read-only off can run them. The exit code of
