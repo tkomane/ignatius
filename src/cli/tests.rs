@@ -3259,3 +3259,119 @@ fn qa_maintain_read_only_refuses_all_scopes_including_schema_and_database_reinde
     }
     assert!(check_maintenance_guards(&target, &MaintainAction::Progress, false).is_ok());
 }
+
+#[test]
+fn import_target_splits_qualified_and_quoted_names_and_refuses_conflicts() {
+    let resolved = |schema, table| resolve_import_target(schema, table).expect("valid target");
+
+    assert_eq!(resolved(None, "orders"), ("public".into(), "orders".into()));
+    assert_eq!(
+        resolved(None, "sales.orders"),
+        ("sales".into(), "orders".into())
+    );
+    assert_eq!(
+        resolved(None, r#""my.schema"."my table""#),
+        ("my.schema".into(), "my table".into())
+    );
+    assert_eq!(
+        resolved(None, r#"sales."odd.table""#),
+        ("sales".into(), "odd.table".into())
+    );
+    assert_eq!(
+        resolved(None, r#""odd.table""#),
+        ("public".into(), "odd.table".into())
+    );
+    assert_eq!(
+        resolved(None, r#""a""b"."c""d""#),
+        (r#"a"b"#.into(), r#"c"d"#.into())
+    );
+    assert_eq!(
+        resolved(Some("sales"), "orders"),
+        ("sales".into(), "orders".into())
+    );
+    assert_eq!(
+        resolved(Some("sales"), r#""odd.table""#),
+        ("sales".into(), "odd.table".into())
+    );
+    assert_eq!(
+        resolved(Some("sales"), "sales.orders"),
+        ("sales".into(), "orders".into())
+    );
+    assert_eq!(
+        resolved(Some("public"), "public.orders"),
+        ("public".into(), "orders".into())
+    );
+
+    // Conflicts are refused, including explicit --schema public and case mismatch.
+    for (schema, table) in [
+        ("public", "sales.orders"),
+        ("other", "sales.orders"),
+        ("Sales", "sales.orders"),
+    ] {
+        let err = resolve_import_target(Some(schema), table).expect_err("must refuse conflict");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(
+            err.headline.contains("conflicts with schema"),
+            "{}",
+            err.headline
+        );
+        assert!(err.headline.contains(schema), "{}", err.headline);
+    }
+
+    // Empty schema names and malformed table names are refused.
+    for empty in ["", "   "] {
+        let err = resolve_import_target(Some(empty), "orders").expect_err("must refuse empty");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(err.headline.contains("empty schema"), "{}", err.headline);
+    }
+    for malformed in [
+        "",
+        "  ",
+        ".t",
+        "s.",
+        r#""open.t"#,
+        r#""s"."t"x"#,
+        r#""a"."b"."c""#,
+    ] {
+        let err = resolve_import_target(None, malformed).expect_err("must refuse malformed");
+        assert_eq!(err.kind, DiagnosticKind::Usage);
+        assert!(
+            err.headline.contains("cannot read the name"),
+            "{malformed}: {}",
+            err.headline
+        );
+    }
+
+    // Clap leaves schema unset when omitted so public.t and --schema public t stay distinct.
+    let omitted = Cli::try_parse_from([
+        "ignatius",
+        "import",
+        "postgres://localhost/app",
+        "--table",
+        "sales.orders",
+        "--file",
+        "orders.csv",
+    ])
+    .expect("parse omitted schema");
+    let Some(Command::Import(omitted_args)) = omitted.command else {
+        panic!("expected import command");
+    };
+    assert_eq!(omitted_args.schema, None);
+
+    let explicit = Cli::try_parse_from([
+        "ignatius",
+        "import",
+        "postgres://localhost/app",
+        "--schema",
+        "public",
+        "--table",
+        "sales.orders",
+        "--file",
+        "orders.csv",
+    ])
+    .expect("parse explicit schema");
+    let Some(Command::Import(explicit_args)) = explicit.command else {
+        panic!("expected import command");
+    };
+    assert_eq!(explicit_args.schema.as_deref(), Some("public"));
+}
