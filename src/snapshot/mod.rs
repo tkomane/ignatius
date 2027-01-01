@@ -229,6 +229,18 @@ impl Default for SchemaSnapshot {
 }
 
 impl SchemaSnapshot {
+    /// Whether the snapshot holds any object of this schema.
+    #[must_use]
+    pub fn has_objects_in(&self, schema: &str) -> bool {
+        self.tables.iter().any(|table| table.schema == schema)
+            || self.views.iter().any(|view| view.schema == schema)
+            || self
+                .sequences
+                .iter()
+                .any(|sequence| sequence.schema == schema)
+            || self.enums.iter().any(|item| item.schema == schema)
+    }
+
     /// Creates an empty, unfinalized snapshot for an optional schema filter.
     #[must_use]
     pub fn new(schema_filter: Option<String>) -> Self {

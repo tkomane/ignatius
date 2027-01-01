@@ -10517,6 +10517,7 @@ pub struct SnapshotCaptureArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name.
     pub target: Option<String>,
     /// Restrict the snapshot to a single schema (defaults to all non-system schemas).
+    /// One that does not exist is refused.
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
     /// Output representation format: json (default), table, or plain.
@@ -10569,6 +10570,8 @@ pub struct SnapshotCheckArgs {
     #[arg(long, value_name = "PATH")]
     pub against: PathBuf,
     /// Restrict the live capture to a single schema (defaults to baseline filter or all user schemas).
+    /// One that does not exist is refused, unless the baseline has objects in it: those are
+    /// then reported as dropped.
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
     /// Exit 1 when drift findings reach this severity threshold, or when a limit left part of a schema out.
@@ -10737,18 +10740,20 @@ fn read_bounded_utf8_file(
     max_bytes: usize,
     context: &str,
 ) -> Result<String, Diagnostic> {
-    let file = std::fs::File::open(path).map_err(|error| {
+    let unreadable = |error: std::io::Error| {
         Diagnostic::new(
             DiagnosticKind::Usage,
             format!("could not read {}: {error}", path.display()),
             context,
         )
         .next_action("verify that the file exists and is readable")
-    })?;
+    };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
     let mut raw = Vec::new();
+    // A directory opens, and only the read fails.
     file.take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut raw)
-        .map_err(io_diagnostic)?;
+        .map_err(unreadable)?;
     if raw.len() > max_bytes {
         return Err(Diagnostic::new(
             DiagnosticKind::Usage,
@@ -10806,6 +10811,11 @@ fn run_snapshot_capture(
         paths,
         ConnectFor::Reading,
         |session| async move {
+            if let Some(schema) = &schema {
+                session
+                    .require_schema(schema, "capturing a schema snapshot")
+                    .await?;
+            }
             let result = session.capture_schema_snapshot(schema.as_deref()).await;
             drop(session);
             result
@@ -10839,6 +10849,11 @@ fn run_snapshot_check(
         .schema
         .clone()
         .or_else(|| expected.schema_filter.clone());
+    // Everything in a schema that was dropped since is drift. One that the baseline
+    // does not know either is a wrong name, and nothing would be compared.
+    let unknown_schema = effective_schema
+        .clone()
+        .filter(|schema| !expected.has_objects_in(schema));
 
     let actual = connect_and_run(
         args.target.as_deref(),
@@ -10848,6 +10863,11 @@ fn run_snapshot_check(
         paths,
         ConnectFor::Reading,
         |session| async move {
+            if let Some(schema) = &unknown_schema {
+                session
+                    .require_schema(schema, "checking for schema drift")
+                    .await?;
+            }
             let result = session
                 .capture_schema_snapshot(effective_schema.as_deref())
                 .await;

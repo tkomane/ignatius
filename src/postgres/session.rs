@@ -1779,6 +1779,11 @@ impl Session {
         }
     }
 
+    /// Refuses a schema that does not exist in this database.
+    pub async fn require_schema(&self, schema: &str, attempted: &str) -> Result<(), Diagnostic> {
+        crate::postgres::metadata::require_schema(&self.client, schema, attempted).await
+    }
+
     /// Captures a bounded canonical PostgreSQL schema snapshot for drift detection.
     pub async fn capture_schema_snapshot(
         &self,

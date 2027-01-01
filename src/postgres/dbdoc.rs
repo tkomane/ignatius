@@ -45,7 +45,7 @@ impl Session {
                 "generating schema documentation",
             )
             .likely_cause("the schema name is misspelled or the role cannot see it")
-            .next_action("check the schema with `ignatius objects` or the object tree"));
+            .next_action("check the name; upper and lower case matter"));
         }
 
         let mut document = SchemaDocument::new(

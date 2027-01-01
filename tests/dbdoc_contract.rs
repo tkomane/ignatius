@@ -246,6 +246,7 @@ fn an_empty_schema_says_so_and_a_missing_schema_is_a_usage_error() {
         .expect("run docs missing");
     assert_eq!(code(&missing), 2, "stderr: {}", stderr(&missing));
     assert!(stderr(&missing).contains("does not exist or is not visible"));
+    assert!(stderr(&missing).contains("check the name"));
 
     cleanup(&root, &uri, &schema);
 }
