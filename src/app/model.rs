@@ -2057,6 +2057,8 @@ pub struct SyntheticSeedState {
     pub status_message: Option<String>,
     /// Last generated fixture report.
     pub report: Option<crate::seed::FixtureReport>,
+    /// What the command prints as notices about these rows, such as a table that gets fewer.
+    pub notices: Vec<String>,
 }
 
 impl Default for SyntheticSeedState {
@@ -2070,6 +2072,7 @@ impl Default for SyntheticSeedState {
             loading: true,
             status_message: None,
             report: None,
+            notices: Vec::new(),
         }
     }
 }
@@ -2078,11 +2081,13 @@ impl SyntheticSeedState {
     /// Generates fixture report using current tables, row count, and seed.
     pub fn regenerate(&mut self) {
         if !self.tables.is_empty() {
-            self.report = Some(crate::seed::generate_fixtures(
+            let (report, findings) = crate::seed::generate_checked_fixtures(
                 &self.tables,
                 self.rows_per_table,
                 self.seed,
-            ));
+            );
+            self.notices = crate::seed::script_notices(&self.tables, &findings);
+            self.report = Some(report);
         }
     }
 
@@ -2108,10 +2113,10 @@ impl SyntheticSeedState {
         self.selected_idx = next as usize;
     }
 
-    /// Switches the active tab and resets selected index.
+    /// Switches the active tab. Both list the same tables, so the selected one stays.
     pub fn set_tab(&mut self, tab: usize) {
         self.active_tab = tab;
-        self.selected_idx = 0;
+        self.move_selection(0);
     }
 
     /// Cycles the seed and regenerates fixtures.

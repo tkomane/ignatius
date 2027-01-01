@@ -7372,37 +7372,21 @@ fn run_seed(
         rt.block_on(session.discover_selected_tables(args.schema.as_deref(), &args.tables))?;
     let mut tables = rt.block_on(session.analyze_seed_plan(args.schema.as_deref()))?;
     tables.retain(|table| selected.nodes.iter().any(|node| node.key == table.key));
-    if args.insert {
+    let (report, notices) = if args.insert {
         rt.block_on(session.prepare_seed_insert(&mut tables))?;
-    } else {
-        let unsupported = crate::seed::unsupported_columns(&tables);
-        if !unsupported.is_empty() {
-            writeln!(
-                err,
-                "Notice: seed has no valid values for these columns, so PostgreSQL will reject them: {}",
-                crate::query::value::sanitize_for_display(&unsupported.join(", "))
-            )
-            .map_err(io_diagnostic)?;
-        }
-    }
-    let (report, findings) = if args.insert {
-        rt.block_on(session.generate_seed_insert(&tables, args.rows, args.seed))?
-    } else {
-        crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed)
-    };
-    if args.insert {
+        let (report, findings) =
+            rt.block_on(session.generate_seed_insert(&tables, args.rows, args.seed))?;
         findings.refuse()?;
-    } else if !findings.refused.is_empty() {
-        writeln!(
-            err,
-            "Notice: seed cannot satisfy these composite foreign keys: {}",
-            crate::query::value::sanitize_for_display(&findings.refused.join("; "))
-        )
-        .map_err(io_diagnostic)?;
-    }
-    for note in &findings.notes {
-        let note = crate::query::value::sanitize_for_display(note);
-        writeln!(err, "Notice: {note}").map_err(io_diagnostic)?;
+        (report, findings.notes)
+    } else {
+        let (report, findings) =
+            crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
+        let notices = crate::seed::script_notices(&tables, &findings);
+        (report, notices)
+    };
+    for notice in &notices {
+        let notice = crate::query::value::sanitize_for_display(notice);
+        writeln!(err, "Notice: {notice}").map_err(io_diagnostic)?;
     }
 
     let rendered = match args.format {

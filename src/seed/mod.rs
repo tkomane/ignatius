@@ -651,6 +651,28 @@ impl SeedFindings {
     }
 }
 
+/// Everything to say about the generated rows when they are not inserted: what PostgreSQL
+/// will reject, and what differs from the request.
+#[must_use]
+pub fn script_notices(tables: &[TableGenerator], findings: &SeedFindings) -> Vec<String> {
+    let mut notices = Vec::new();
+    let unsupported = unsupported_columns(tables);
+    if !unsupported.is_empty() {
+        notices.push(format!(
+            "seed has no valid values for these columns, so PostgreSQL will reject them: {}",
+            unsupported.join(", ")
+        ));
+    }
+    if !findings.refused.is_empty() {
+        notices.push(format!(
+            "seed cannot satisfy these composite foreign keys: {}",
+            findings.refused.join("; ")
+        ));
+    }
+    notices.extend(findings.notes.iter().cloned());
+    notices
+}
+
 /// The value inside a generated literal, for the data exports.
 fn bare_value(literal: &str) -> String {
     let inside = |text: &str| {

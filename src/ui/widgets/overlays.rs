@@ -8032,6 +8032,41 @@ pub(crate) fn render_data_sync(
     Some(modal_area)
 }
 
+/// The notices about the generated rows in at most `height` rows. Those of the selected
+/// table come first, and the last row counts the ones that do not fit.
+fn seed_notices<'a>(
+    state: &crate::app::model::SyntheticSeedState,
+    width: u16,
+    height: u16,
+    presentation: &Presentation,
+) -> Vec<Line<'a>> {
+    let theme = &presentation.theme;
+    let selected = state.tables.get(state.selected_idx);
+    let selected = selected.map(|table| format!("{} ", table.key.display()));
+    let mut notices: Vec<&String> = state.notices.iter().collect();
+    notices.sort_by_key(|notice| {
+        selected
+            .as_ref()
+            .is_none_or(|selected| !notice.starts_with(selected))
+    });
+    let mut lines: Vec<Line<'a>> = Vec::new();
+    for (at, notice) in notices.iter().enumerate() {
+        let text = format!("Notice: {}", sanitize_for_display(notice));
+        lines.push(Line::styled(text, theme.style(Token::Warning)));
+        let last = u16::from(at + 1 < notices.len());
+        if wrapped_line_count(&lines, width) + last > height {
+            lines.pop();
+            let more = format!(
+                "Notices not shown: {}. `ignatius seed` prints them all.",
+                notices.len() - at
+            );
+            lines.push(Line::styled(more, theme.style(Token::Warning)));
+            break;
+        }
+    }
+    lines
+}
+
 pub(crate) fn render_synthetic_seed(
     state: &crate::app::model::SyntheticSeedState,
     presentation: &Presentation,
@@ -8131,6 +8166,8 @@ pub(crate) fn render_synthetic_seed(
         presentation,
     );
 
+    let notices = seed_notices(state, inner.width, inner.height / 4, presentation);
+
     let chunks = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
@@ -8138,6 +8175,7 @@ pub(crate) fn render_synthetic_seed(
             Constraint::Length(1),                        // Tab selectors
             Constraint::Length(u16::from(capsule_rows.len() == 1)), // Spacer, given up to a second row of capsules
             Constraint::Min(6),                                     // Main workspace
+            Constraint::Length(wrapped_line_count(&notices, inner.width)), // Notices
             Constraint::Length(1),                                  // Status line
             Constraint::Length(keys_height),                        // Footer hotkey hints
         ])
@@ -8145,8 +8183,8 @@ pub(crate) fn render_synthetic_seed(
 
     let tab_area = chunks[1];
     let body_area = chunks[3];
-    let status_area = chunks[4];
-    let footer_area = chunks[5];
+    let status_area = chunks[5];
+    let footer_area = chunks[6];
 
     render_capsule_bar(capsule_rows, chunks[0], buf);
 
@@ -8352,6 +8390,10 @@ pub(crate) fn render_synthetic_seed(
             _ => {}
         }
     }
+
+    Paragraph::new(notices)
+        .wrap(Wrap { trim: true })
+        .render(chunks[4], buf);
 
     // Status Message Line
     if let Some(msg) = &state.status_message {
