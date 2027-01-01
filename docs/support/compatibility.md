@@ -1638,13 +1638,14 @@ pooler](#connection-poolers) cannot keep it, Ignatius refuses to connect.
 ### What read-only does not stop
 
 PostgreSQL 14 to 18 carries out `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `CHECKPOINT`,
-`ALTER SYSTEM`, `COMMIT PREPARED` and `ROLLBACK PREPARED` in a read-only session all the same. So Ignatius refuses them there
-itself, in `query`, `runbook`, `bench`, plain mode and the editor: with `--read-only`, a
-read-only profile, or `default_transaction_read_only` on for any other reason. It asks
-the server first, so a script that switches read-only off can run them. The exit code of
-`query` is `2`. With `--output` it is `9`, as for every statement that fails there.
+`ALTER SYSTEM`, `COMMIT PREPARED` and `ROLLBACK PREPARED` in a read-only session all the
+same. So Ignatius refuses them there itself, in `query`, `runbook`, `bench`, plain mode
+and the editor: with `--read-only`, a read-only profile, or
+`default_transaction_read_only` on for any other reason. It asks the server first, so a
+script that switches read-only off can run them. The exit code of `query` is `2`. With
+`--output` it is `9`, as for every statement that fails there.
 
-That check reads the first word of each statement. It does not see what a function or a
+That check reads the first words of each statement. It does not see what a function or a
 `DO` block runs, and PostgreSQL lets those run `ANALYZE` and `REINDEX`. Nor does it stop
 what changes something outside the tables: `COPY ... TO` a file or program on the
 server, `NOTIFY`, or functions such as `pg_switch_wal()`. Permissions are the control for

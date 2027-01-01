@@ -2,8 +2,8 @@
 //! Microsoft's command line tool for Windows.
 //!
 //! The real client runs with a `PATH` that holds only what a test puts there. The
-//! packages are made up: a launcher leaves a file behind when a shell runs it. Port 1 is closed, so no test reaches a server, and none has
-//! an account.
+//! packages are made up: a launcher leaves a file behind when a shell runs it. Port 1
+//! is closed, so no test reaches a server, and none has an account.
 //!
 //! What only Windows does is tested only there. The tests outside the `windows`
 //! module hold on every platform.
@@ -214,6 +214,27 @@ mod windows {
             let expected = format!("unexpected argument {flag}");
             assert!(answer.err.contains(&expected), "{launcher}: {}", answer.err);
             assert!(computer.no_shell_ran(), "{launcher}");
+        }
+    }
+
+    /// Whoever has Microsoft's installer keeps signing in with it, whatever lies in the
+    /// folders before it, and however the installer's own folder is written.
+    #[test]
+    fn a_launcher_without_python_does_not_hide_the_installed_azure_cli() {
+        let mut computer = Computer::new();
+        let shims = azure_cli(&computer, "other/shims/az.cmd", None);
+        let wbin = azure_cli(&computer, "wbin/az.cmd", Some("python.exe"));
+        let missing = computer.dir.path().join("not there");
+        for written in [wbin.clone(), wbin.join("")] {
+            computer.path = vec![missing.clone(), shims.clone(), written];
+            let answer = computer.sign_in("entra", ENCRYPTED);
+            assert_eq!(answer.code, Some(5), "{}", answer.err);
+            assert!(
+                answer.err.contains("unexpected argument '-I'"),
+                "{}",
+                answer.err
+            );
+            assert!(computer.no_shell_ran());
         }
     }
 
