@@ -13082,6 +13082,11 @@ impl ColumnCollectionSqlKind {
             Self::NotInList => "NOT IN list",
         }
     }
+
+    /// Whether the snippet is a statement of its own and not a part of one.
+    const fn is_statement(self) -> bool {
+        matches!(self, Self::UnnestCte | Self::ValuesCte)
+    }
 }
 
 /// Inserts a deduplicated non-NULL column collection SQL snippet (`ARRAY[...]`,
@@ -13175,7 +13180,11 @@ fn insert_column_collection_sql(model: &mut Model, kind: ColumnCollectionSqlKind
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = if kind.is_statement() {
+            editor.insert_statement(&sql)
+        } else {
+            editor.insert_paste(&sql)
+        };
     });
     if inserted {
         model.focus = Focus::Editor;
@@ -13292,7 +13301,7 @@ fn insert_row_keyed_sql(model: &mut Model, kind: KeyedRowSqlKind) -> Vec<Effect>
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = editor.insert_statement(&sql);
     });
     if inserted {
         model.focus = Focus::Editor;
@@ -13446,7 +13455,7 @@ fn insert_row_sql(model: &mut Model) -> Vec<Effect> {
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = editor.insert_statement(&sql);
     });
     if inserted {
         model.buffer_notice = Some(if inferred_table {
@@ -13510,7 +13519,7 @@ fn insert_values_cte(model: &mut Model) -> Vec<Effect> {
     };
     let mut inserted = false;
     edit_editor(model, |editor| {
-        inserted = editor.insert_paste(&sql);
+        inserted = editor.insert_statement(&sql);
     });
     if inserted {
         model.focus = Focus::Editor;

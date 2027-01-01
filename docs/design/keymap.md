@@ -849,6 +849,10 @@ without executing SQL automatically:
   statement for the selected retained row into the active SQL editor as one
   undo step (inferring a safe single-table target when available or `"table_name"`
   placeholder) without running SQL.
+- A whole statement that you draft from a result, such as a row `INSERT`, `UPDATE` or
+  `DELETE` or a CTE, gets lines of its own. It goes after the statement that the cursor is
+  in, and that one gets the `;` that it lacks. A part of a statement, such as a `WHERE`
+  clause, goes in at the cursor.
 - `insert-row-sql`, `copy-table-insert-sql`, `copy-row-copy-stdin`,
   `copy-table-copy-stdin`, `insert-row-update-sql`, `insert-row-delete-sql`
   and `insert-row-upsert-sql` name the source table's columns, not result
