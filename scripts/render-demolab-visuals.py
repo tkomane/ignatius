@@ -980,7 +980,7 @@ def build_04_postgresql_support_window() -> tuple[int, int, str]:
 
     # Clean bottom note
     parts.append(
-        f'<text x="48" y="{h - 18}" class="sans" font-size="11.5" fill="{SECONDARY}">Current repo build: <tspan class="mono" fill="{INK}">0.1.0-rc.5</tspan> (no packaged release yet). All five majors 14-18 are digest-pinned and tested in CI; 0.2.0 shifts the window to 15-19.</text>'
+        f'<text x="48" y="{h - 18}" class="sans" font-size="11.5" fill="{SECONDARY}">All five majors 14-18 are digest-pinned and tested in CI; 0.2.0 shifts the window to 15-19.</text>'
     )
 
     return w, h, page_shell(heading, w, h, "\n  ".join(parts))
@@ -1032,7 +1032,7 @@ def build_report_markdown(
 
     md = f"""# Ignatius visual architecture
 
-Four subtractive engineering diagrams grounded directly in the `ignatius-demolab` source tree (`0.1.0-rc.5` on `origin/main`). Each PNG is rendered at 2x scale from standalone HTML and inline SVG by [`scripts/render-demolab-visuals.py`](../../scripts/render-demolab-visuals.py).
+Four subtractive engineering diagrams grounded directly in the source of this repository, as it was at `0.1.0-rc.5`. Each PNG is rendered at 2x scale from standalone HTML and inline SVG by [`scripts/render-demolab-visuals.py`](../../scripts/render-demolab-visuals.py).
 
 ## Execution safety pipeline
 
@@ -1202,7 +1202,7 @@ def build_report_html(
 <body>
 <main>
   <h1>Ignatius visual architecture</h1>
-  <p class="lead">Four subtractive engineering diagrams grounded directly in the <code>ignatius-demolab</code> source tree (<code>0.1.0-rc.5</code> on <code>origin/main</code>). Images are base64-inlined so this report opens cleanly offline with zero external requests.</p>
+  <p class="lead">Four subtractive engineering diagrams grounded directly in the source of this repository, as it was at <code>0.1.0-rc.5</code>. Images are base64-inlined so this report opens cleanly offline with zero external requests.</p>
 {chr(10).join(sections)}
   <section class="visual-block">
     <h2>Computed WCAG 2.1 contrast ratios</h2>

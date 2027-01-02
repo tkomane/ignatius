@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, OnceLock};
 
+use ignatius::clipboard::base64_encode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -20,7 +21,7 @@ const RC1_EVIDENCE: &str = "release-evidence/runs/0.1.0-rc.1/51764200261-1";
 /// Each version that was published, with the SHA-256 of the files that GitHub offers
 /// for it, under the names they have in the repository. They were copied from GitHub,
 /// not from the repository. The archives and licence texts are not kept here.
-const PUBLISHED: [(&str, &str); 4] = [
+const PUBLISHED: [(&str, &str); 5] = [
     (
         RC1, // As GitHub reported them on 25 December 2026.
         "\
@@ -107,6 +108,28 @@ e8bafeb4a027dbb26347cb92fdc869a3ebba02b0976956c7bcc647a645b26f81  release-manife
 8848381cd82ccaa894ed73c94a2e069672d90df36641e99188a41f25a1ac70d5  trust-verification-summary.json
 5d06fffbbd119e7963ce82651913bb2d6386cebf661dc6fc0900cc3f3a4704b5  x86_64-pc-windows-msvc.cdx.json
 9f2f3354c23e12a35c2c8136762639432e635cac56f631d6dc19d96b05ffa00b  x86_64-unknown-linux-gnu.cdx.json
+",
+    ),
+    (
+        "0.1.0-rc.6", // As GitHub reported them on 2 January 2027.
+        "\
+ee718b81ae76bb3db805930e7cb1ba4b70f1f0c6ca449c3ebc3f6d414b9b8c67  SHA256SUMS
+893a547f703a68316a3b55ef1ab077d3901000ae1794f9118a9a764d2b3f89fe  aarch64-apple-darwin.cdx.json
+6e61f685e0d7d6dfbe7ced67678275d88f3e3c3f824cdfa4656f340a28331d38  ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz.intoto.jsonl
+c0b8b184359e47b444227fcc8b05844c9e5c4d350708e1a6473923a57e293280  ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz.sigstore.json
+724b2266733baf197fd2d487063b8646adb9ee552763960841ff4172a0d4dba7  ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip.intoto.jsonl
+c4cf882f756d7544c542e7f6cb4022cdd1267904b52c23d258ebf6d345077569  ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip.sigstore.json
+2c976121fa7418fe5c4c49e1ef84b845057be57767b9b7f8860cd5e156ef53d4  ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl
+5d46c3219d4ccba3d0adc827e3ba946a3784f81f3aa173b1d97a1a91db814fe6  ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz.sigstore.json
+8e28fd0e7113c399117d1dc442015b6c4bce05b7fe893b6c6e6ed367fff16d05  index.json
+38e634dd8bfaa32132d615d0d83a0416cbcd25497d83134a63de200240304bfc  release-manifest.json
+49decf8cee8013b558646ef391d91f562da4f9b44cc06293149aae5ce8e2e674  release-record.json
+f4980319d16d18322cef7cdd16437a621f8285f391224f975fce37e2e90f9005  runtime/aarch64-apple-darwin.json
+36634c9fd69ea34dac8df1897a23eec032a278baeb4ebfa6f914c10551f71e7c  runtime/x86_64-pc-windows-msvc.json
+81d90997a589b6ea5917b8b96314ce9337dd344405c006ca7f5221a84e1b0b21  runtime/x86_64-unknown-linux-gnu.json
+536d032b1c11e35fa1695ef340537c3beb2658c39b8cb5c1b80f1e35c3ac336a  trust-verification-summary.json
+f143ec607181b285c42c06bc90b5bf73718cea09d865692172cc889866404891  x86_64-pc-windows-msvc.cdx.json
+f74ba3798159252445c174a3ce94cab4ef9b513d170bf917b6be6dd06b442fdf  x86_64-unknown-linux-gnu.cdx.json
 ",
     ),
 ];
@@ -744,6 +767,19 @@ fn the_pages_say_of_every_published_version_what_its_record_says() {
     assert!(status.contains(&words), "{words}");
     let pipeline = page("docs/operations/pipeline.md");
     assert!(pipeline.contains(&format!(" version={newest} ")));
+    assert!(pipeline.contains(&format!(" $version = '{newest}' ")));
+    let signer = format!("release-sign.yml@refs/tags/v{newest} ");
+    assert_eq!(pipeline.matches(&signer).count(), 2, "{signer}");
+    assert!(status.contains(&format!(" `v{newest}` was built, signed, checked again ")));
+    let threats = page("docs/security/threat-model.md");
+    let went = threats
+        .split("went through all three")
+        .next()
+        .expect("text");
+    let went = went.rsplit("test versions ").next().expect("text");
+    for (version, _) in PUBLISHED {
+        assert!(went.contains(&format!("`{version}`")), "{version}: {went}");
+    }
 
     // Every one of these facts is compared: a wrong one is noticed.
     for (pointer, wrong) in [
@@ -760,6 +796,48 @@ fn the_pages_say_of_every_published_version_what_its_record_says() {
         *record.pointer_mut(pointer).expect("field") = wrong;
         let found = differences(&guide, &record, &evidence[newest]);
         assert_eq!(found.len(), 1, "{pointer}: {found:?}");
+    }
+}
+
+/// The pages from outside the release work once said that nothing was public, days after
+/// a test version was. The report in one file holds copies of the pictures.
+#[test]
+fn the_research_pages_do_not_deny_a_published_version() {
+    let pages = [
+        "docs/assets/visuals/04_postgresql_support_window.html",
+        "docs/research/postgresql-terminal-landscape-2027.md",
+        "docs/research/visual-architecture.html",
+        "docs/research/visual-architecture.md",
+        "scripts/render-demolab-visuals.py",
+        "site/README.md",
+        "site/index.html",
+    ];
+    for path in pages {
+        let text = page(path).to_lowercase();
+        for denial in [
+            "no public release yet",
+            "no packaged release yet",
+            "no packaged binary yet",
+            "not yet packaged",
+            "current repo build",
+            "/users/",
+        ] {
+            assert!(!text.contains(denial), "{path}: {denial}");
+        }
+    }
+
+    let report = page("docs/research/visual-architecture.html");
+    let pictures = files_below(&repository().join("docs/assets/visuals"));
+    let pictures: Vec<&String> = pictures
+        .iter()
+        .filter(|name| name.ends_with(".png"))
+        .collect();
+    assert_eq!(pictures.len(), 4, "{pictures:?}");
+    for name in pictures {
+        let path = repository().join("docs/assets/visuals").join(name);
+        let picture = base64_encode(&std::fs::read(path).expect("a picture"));
+        let held = report.contains(&format!("data:image/png;base64,{picture}\""));
+        assert!(held, "the report holds another {name}");
     }
 }
 

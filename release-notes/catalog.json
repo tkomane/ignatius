@@ -4,6 +4,110 @@
     {
       "artefacts": [
         {
+          "build_identity": "ci/53292598126-1",
+          "checksum": "3afe3fd53b9dc195e1af055d878ad50fcf609b1798277395eb8c06a01f90e01f",
+          "checksum_algorithm": "sha256",
+          "checksum_status": "present",
+          "format": "tar.gz",
+          "name": "ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz",
+          "provenance_status": "verified",
+          "signature_status": "verified",
+          "size_bytes": 10341461,
+          "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+          "target": "aarch64-apple-darwin"
+        },
+        {
+          "build_identity": "ci/53292598126-1",
+          "checksum": "af1abcd1355939778091ba296c2540285b50305c43ccb779616949c8edf22cb2",
+          "checksum_algorithm": "sha256",
+          "checksum_status": "present",
+          "format": "zip",
+          "name": "ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip",
+          "provenance_status": "verified",
+          "signature_status": "verified",
+          "size_bytes": 10803160,
+          "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+          "target": "x86_64-pc-windows-msvc"
+        },
+        {
+          "build_identity": "ci/53292598126-1",
+          "checksum": "7a0d7debc56b7b59625ced084bb4fdc70e5bc2c6a23943f894012d25ff2df4ef",
+          "checksum_algorithm": "sha256",
+          "checksum_status": "present",
+          "format": "tar.gz",
+          "name": "ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz",
+          "provenance_status": "verified",
+          "signature_status": "verified",
+          "size_bytes": 10921347,
+          "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+          "target": "x86_64-unknown-linux-gnu"
+        }
+      ],
+      "build_identity": "ci/53292598126-1",
+      "evidence_reference": {
+        "path": "release-evidence/runs/0.1.0-rc.6/53292598126-1/index.json",
+        "product_version": "0.1.0-rc.6",
+        "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+        "status": "complete"
+      },
+      "notes_reference": {
+        "entry": "[0.1.0-rc.6]",
+        "path": "CHANGELOG.md"
+      },
+      "product_version": "0.1.0-rc.6",
+      "schema_version": 1,
+      "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+      "source_state": "clean",
+      "state_history": [
+        {
+          "from": "draft",
+          "to": "candidate"
+        },
+        {
+          "from": "candidate",
+          "to": "ready"
+        },
+        {
+          "from": "ready",
+          "to": "published"
+        }
+      ],
+      "status": "published",
+      "target_rows": [
+        {
+          "architecture": "aarch64",
+          "artefact_name": "ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz",
+          "coverage": "covered",
+          "platform": "macos",
+          "target": "aarch64-apple-darwin"
+        },
+        {
+          "architecture": "x86_64",
+          "artefact_name": "ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip",
+          "coverage": "covered",
+          "platform": "windows",
+          "target": "x86_64-pc-windows-msvc"
+        },
+        {
+          "architecture": "x86_64",
+          "artefact_name": "ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz",
+          "coverage": "covered",
+          "platform": "linux",
+          "target": "x86_64-unknown-linux-gnu"
+        }
+      ],
+      "authorization_reference": "approval:owner-2027-01-02-v0.1.0-rc.6",
+      "publication_evidence": {
+        "reference": "publication:github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6",
+        "product_version": "0.1.0-rc.6",
+        "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+        "status": "verified",
+        "observed_at": "2027-01-02T12:28:20Z"
+      }
+    },
+    {
+      "artefacts": [
+        {
           "build_identity": "ci/52703208050-1",
           "checksum": "e94a05a9a05bbc3065afba58cd1a1ed9fd6df891e882aa29a11aa18b3f03836c",
           "checksum_algorithm": "sha256",

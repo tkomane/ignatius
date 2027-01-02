@@ -8,6 +8,8 @@ source can generate user-facing notes.
 
 ## Unreleased
 
+- Improved: The release and compatibility pages name `0.1.0-rc.6` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.6/`, byte for byte as published.
+
 ## [0.1.0-rc.6]
 
 2 January 2027. A test version that replaces 0.1.0-rc.5: read its [release notes](release-notes/0.1.0-rc.6.md) first. In 0.1.0-rc.5, `import` loaded a file whose columns stand in another order than the table's into the wrong ones, and a snapshot of a misspelled schema made a check that never failed.

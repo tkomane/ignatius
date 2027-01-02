@@ -1,6 +1,6 @@
 # Ignatius visual architecture
 
-Four subtractive engineering diagrams grounded directly in the `ignatius-demolab` source tree (`0.1.0-rc.5` on `origin/main`). Each PNG is rendered at 2x scale from standalone HTML and inline SVG by [`scripts/render-demolab-visuals.py`](../../scripts/render-demolab-visuals.py).
+Four subtractive engineering diagrams grounded directly in the source of this repository, as it was at `0.1.0-rc.5`. Each PNG is rendered at 2x scale from standalone HTML and inline SVG by [`scripts/render-demolab-visuals.py`](../../scripts/render-demolab-visuals.py).
 
 ## Execution safety pipeline
 

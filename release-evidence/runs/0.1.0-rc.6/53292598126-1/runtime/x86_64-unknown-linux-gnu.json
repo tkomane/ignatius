@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "status": "pass",
+  "evidence_level": "observed",
+  "product_version": "0.1.0-rc.6",
+  "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+  "build_identity": "ci/53292598126-1",
+  "target": "x86_64-unknown-linux-gnu",
+  "archive_name": "ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz",
+  "binary_sha256": "6323cecf7fa70e7368f18255b0dbde6658c3df5b97429f1d1af31b4a04bdce26",
+  "runner": {
+    "os": "Linux",
+    "release": "7.0.0-1020-azure",
+    "architecture": "x86_64"
+  },
+  "checks": [
+    {
+      "name": "version --verbose",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "doctor --json",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config paths",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config init",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "config validate",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "non-interactive connection refusal",
+      "status": "pass",
+      "exit_code": 2
+    },
+    {
+      "name": "side-by-side candidate validation",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "malformed configuration doctor refusal",
+      "status": "pass",
+      "exit_code": 3
+    },
+    {
+      "name": "controlled invalid configuration",
+      "status": "pass",
+      "exit_code": 3
+    },
+    {
+      "name": "known-good rollback validation",
+      "status": "pass",
+      "exit_code": 0
+    },
+    {
+      "name": "plain loopback refusal and privacy",
+      "status": "pass",
+      "exit_code": 4
+    }
+  ],
+  "scope": "hosted runtime smoke and side-by-side rollback; no database or publication action"
+}
