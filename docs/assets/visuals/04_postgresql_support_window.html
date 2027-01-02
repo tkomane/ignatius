@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PostgreSQL 14 through 19 lifecycle mapped to Ignatius release windows</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1200px;
+    height: 500px;
+    background: #FFFFFF;
+    color: #111111;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  svg {
+    display: block;
+    width: 1200px;
+    height: 500px;
+  }
+  .sans { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .halo {
+    paint-order: stroke;
+    stroke: #FFFFFF;
+    stroke-width: 7px;
+    stroke-linejoin: round;
+  }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-label="PostgreSQL 14 through 19 lifecycle mapped to Ignatius release windows">
+  <rect x="0" y="0" width="1200" height="500" fill="#FFFFFF"/>
+  <text x="48" y="54" class="sans" font-size="22" font-weight="600" letter-spacing="-0.02em" fill="#111111">PostgreSQL 14 through 19 lifecycle mapped to Ignatius release windows</text>
+  <line x1="48" y1="74" x2="1152" y2="74" stroke="#D8DCE0" stroke-width="1"/>
+  <rect x="48" y="96" width="16" height="8" fill="#9A3115"/>
+  <text x="70" y="104" class="sans" font-size="12" fill="#575B5F">Ignatius <tspan class="mono" font-size="11" fill="#111111">v0.1.0</tspan> declared &amp; CI-tested (PG 14-18)</text>
+  <rect x="408" y="96" width="16" height="8" fill="#25486B"/>
+  <text x="430" y="104" class="sans" font-size="12" fill="#575B5F">Ignatius <tspan class="mono" font-size="11" fill="#111111">0.2.0</tspan> planned (PG 15-19)</text>
+  <rect x="688" y="96" width="16" height="8" fill="#BFC6CE"/>
+  <text x="710" y="104" class="sans" font-size="12" fill="#575B5F">Upstream EOL reached (PG 14: 12 Nov 2026)</text>
+  <line x1="191.4" y1="138" x2="191.4" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="191.4" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2022</text>
+  <line x1="270.3" y1="138" x2="270.3" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="270.3" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2023</text>
+  <line x1="349.2" y1="138" x2="349.2" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="349.2" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2024</text>
+  <line x1="428.1" y1="138" x2="428.1" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="428.1" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2025</text>
+  <line x1="507.0" y1="138" x2="507.0" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="507.0" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2026</text>
+  <line x1="585.8" y1="138" x2="585.8" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="585.8" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2027</text>
+  <line x1="664.7" y1="138" x2="664.7" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="664.7" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2028</text>
+  <line x1="743.6" y1="138" x2="743.6" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="743.6" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2029</text>
+  <line x1="822.5" y1="138" x2="822.5" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="822.5" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2030</text>
+  <line x1="901.3" y1="138" x2="901.3" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="901.3" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2031</text>
+  <line x1="980.2" y1="138" x2="980.2" y2="440" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="980.2" y="460" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">2032</text>
+  <line x1="152" y1="440" x2="996" y2="440" stroke="#D8DCE0" stroke-width="1"/>
+  <line x1="586.0" y1="128" x2="586.0" y2="440" stroke="#111111" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <circle cx="586.0" cy="128" r="3.2" fill="#111111"/>
+  <text x="586.0" y="122" text-anchor="middle" class="sans halo" font-size="10.5" font-weight="600" fill="#111111">Today: 2 Jan 2027</text>
+  <text x="48" y="175" class="sans" font-size="13.5" font-weight="600" fill="#111111">PostgreSQL 14</text>
+  <text x="48" y="190" class="sans" font-size="10.5" fill="#575B5F">Latest minor 14.25</text>
+  <rect x="171.3" y="165" width="403.7" height="18" fill="#BFC6CE"/>
+  <rect x="171.3" y="165" width="403.7" height="4" fill="#9A3115"/>
+  <text x="171.3" y="160" text-anchor="start" class="sans halo" font-size="10" fill="#575B5F">Sep 2021</text>
+  <text x="575.0" y="160" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2026</text>
+  <text x="1020" y="178" class="sans" font-size="12" font-weight="600" fill="#575B5F">v0.1.0 best-effort</text>
+  <text x="1020" y="192" class="sans" font-size="10" fill="#575B5F">Dropped in 0.2.0</text>
+  <line x1="48" y1="198" x2="1152" y2="198" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="48" y="223" class="sans" font-size="13.5" font-weight="600" fill="#111111">PostgreSQL 15</text>
+  <text x="48" y="238" class="sans" font-size="10.5" fill="#575B5F">Latest minor 15.20</text>
+  <rect x="253.0" y="213" width="400.7" height="9" fill="#9A3115"/>
+  <rect x="253.0" y="222" width="400.7" height="9" fill="#25486B"/>
+  <line x1="586.0" y1="213" x2="586.0" y2="231" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="2 2"/>
+  <text x="253.0" y="208" text-anchor="start" class="sans halo" font-size="10" fill="#575B5F">Oct 2022</text>
+  <text x="653.7" y="208" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2027</text>
+  <text x="1020" y="226" class="sans" font-size="12" font-weight="600" fill="#111111">v0.1.0 and 0.2.0</text>
+  <line x1="48" y1="246" x2="1152" y2="246" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="48" y="271" class="sans" font-size="13.5" font-weight="600" fill="#111111">PostgreSQL 16</text>
+  <text x="48" y="286" class="sans" font-size="10.5" fill="#575B5F">Latest minor 16.16</text>
+  <rect x="325.6" y="261" width="406.5" height="9" fill="#9A3115"/>
+  <rect x="325.6" y="270" width="406.5" height="9" fill="#25486B"/>
+  <line x1="586.0" y1="261" x2="586.0" y2="279" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="2 2"/>
+  <text x="325.6" y="256" text-anchor="start" class="sans halo" font-size="10" fill="#575B5F">Sep 2023</text>
+  <text x="732.2" y="256" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2028</text>
+  <text x="1020" y="274" class="sans" font-size="12" font-weight="600" fill="#111111">v0.1.0 and 0.2.0</text>
+  <line x1="48" y1="294" x2="1152" y2="294" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="48" y="319" class="sans" font-size="13.5" font-weight="600" fill="#111111">PostgreSQL 17</text>
+  <text x="48" y="334" class="sans" font-size="10.5" fill="#575B5F">Latest minor 17.12</text>
+  <rect x="407.2" y="309" width="403.6" height="9" fill="#9A3115"/>
+  <rect x="407.2" y="318" width="403.6" height="9" fill="#25486B"/>
+  <line x1="586.0" y1="309" x2="586.0" y2="327" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="2 2"/>
+  <text x="407.2" y="304" text-anchor="start" class="sans halo" font-size="10" fill="#575B5F">Sep 2024</text>
+  <text x="810.8" y="304" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2029</text>
+  <text x="1020" y="322" class="sans" font-size="12" font-weight="600" fill="#111111">v0.1.0 and 0.2.0</text>
+  <line x1="48" y1="342" x2="1152" y2="342" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="48" y="367" class="sans" font-size="13.5" font-weight="600" fill="#111111">PostgreSQL 18</text>
+  <text x="48" y="382" class="sans" font-size="10.5" fill="#575B5F">Latest minor 18.7</text>
+  <rect x="485.8" y="357" width="405.2" height="9" fill="#9A3115"/>
+  <rect x="485.8" y="366" width="405.2" height="9" fill="#25486B"/>
+  <line x1="586.0" y1="357" x2="586.0" y2="375" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="2 2"/>
+  <text x="485.8" y="352" text-anchor="start" class="sans halo" font-size="10" fill="#575B5F">Sep 2025</text>
+  <text x="891.0" y="352" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2030</text>
+  <text x="1020" y="370" class="sans" font-size="12" font-weight="600" fill="#111111">v0.1.0 and 0.2.0</text>
+  <line x1="48" y1="390" x2="1152" y2="390" stroke="#E6EAEE" stroke-width="1"/>
+  <text x="48" y="415" class="sans" font-size="13.5" font-weight="600" fill="#111111">PostgreSQL 19</text>
+  <text x="48" y="430" class="sans" font-size="10.5" fill="#575B5F">Latest minor 19.0</text>
+  <rect x="576.5" y="405" width="394.4" height="18" fill="#25486B"/>
+  <line x1="586.0" y1="405" x2="586.0" y2="423" stroke="#FFFFFF" stroke-width="1.5" stroke-dasharray="2 2"/>
+  <text x="572.5" y="400" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2026</text>
+  <text x="970.9" y="400" text-anchor="end" class="sans halo" font-size="10" fill="#575B5F">Nov 2031</text>
+  <text x="1020" y="418" class="sans" font-size="12" font-weight="600" fill="#25486B">0.2.0 planned</text>
+  <text x="1020" y="432" class="sans" font-size="10" fill="#575B5F">Pending CI fixtures</text>
+  <text x="1020" y="136" class="sans" font-size="11.5" font-weight="600" fill="#575B5F">Ignatius window</text>
+  <text x="48" y="482" class="sans" font-size="11.5" fill="#575B5F">Current repo build: <tspan class="mono" fill="#111111">0.1.0-rc.5</tspan> (no packaged release yet). All five majors 14-18 are digest-pinned and tested in CI; 0.2.0 shifts the window to 15-19.</text>
+</svg>
+</body>
+</html>
