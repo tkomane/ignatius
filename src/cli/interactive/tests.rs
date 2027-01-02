@@ -1549,6 +1549,7 @@ fn connecting_again_as_started_uses_the_same_address_and_flags() {
         None,
     ] {
         let (kept, started) = started_with(target, &flags, &env);
+        assert_eq!(kept.names_no_server(), target.is_none(), "{target:?}");
         let again = kept.resolve_again(&config, &env).expect("the same target");
         assert_eq!(again.safe_display(), started.safe_display(), "{target:?}");
         assert_eq!(

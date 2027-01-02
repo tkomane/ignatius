@@ -11,6 +11,7 @@ source can generate user-facing notes.
 - Improved: The release and compatibility pages name `0.1.0-rc.5` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.5/`, byte for byte as published.
 - Fixed: `ignatius import --table schema.name` loads into that schema, also with quoted names. It failed without a reason. **For a script:** a table whose own name holds a dot needs double quotes, `--table '"a.b"'`, and `--schema` with another schema in `--table` is refused with exit `2`.
 - Fixed: `ignatius browse --after` accepts a text key that holds a comma, when the table has one key column.
+- Changed: `ignatius browse --after` refuses a composite key that is given partly joined and partly apart, such as `--after 1,2 --after 2`, with exit `2`. 0.1.0-rc.5 took it. Join all the values with commas, or give each one its own `--after`.
 - Fixed: Plain mode sends the last statement of a pipe also without `;`. It dropped it and ended with `0`. An unclosed quote or comment at the end gives exit `7`.
 - Fixed: Plain mode ends with exit code `70` after a fault in the part that reads its input. It ended with `0`.
 - New: The connection picker (`Ctrl+K n`) starts with "Connect again as started". It uses the address and every flag that Ignatius was started with again, for example after a lost connection, and is there without any profile too. A password that you typed is not kept, so it is asked for again.

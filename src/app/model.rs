@@ -5356,8 +5356,11 @@ pub struct Model {
     /// when a row is chosen.
     pub connection_profiles: Vec<crate::app::connection_picker::ConnectionProfileSummary>,
     /// What the command line connected to, so that the picker can offer it again.
-    /// `None` when the session started without a target.
+    /// `None` when it has not connected, because the picker or the setup came first.
     pub started_connection: Option<crate::app::connection_picker::StartedConnection>,
+    /// Whether the command line named no server, so that the session started with the
+    /// default settings.
+    pub started_by_default: bool,
     /// Where the object tree reads from.
     pub metadata_link: MetadataLink,
     /// What the query engine is doing.

@@ -94,8 +94,10 @@ available while a save is pending.
 
 The filter of the object tree finds schemas, objects and extensions by name, also in the groups
 that are closed. It reads up to 50 of those groups, with up to 10,000 objects, and opens none.
-Beyond that the filter line says how many groups are unread. Columns are found in the tables
-that you opened.
+Beyond that the filter line says how many groups are unread. Each new filter goes on with
+those, and then reads again the groups that were read longest ago. After SQL that may have
+changed the objects, an empty answer says so and names the key that reloads the tree. Columns
+are found in the tables that you opened.
 
 The caret and mouse treat a CRLF pair as one line break. Enter and Duplicate
 line use the current line's ending, or the preceding one at the end of the

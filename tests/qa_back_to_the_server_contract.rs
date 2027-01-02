@@ -119,6 +119,7 @@ mod live {
     const FILTER_TREE: &[u8] = b"\x0bf";
     const DOWN: &[u8] = b"\x1b[B";
     const RIGHT: &[u8] = b"\x1b[C";
+    const LEFT: &[u8] = b"\x1b[D";
 
     fn uri_or_skip() -> Option<String> {
         match std::env::var("IGNATIUS_TEST_PG_URI") {
@@ -413,6 +414,54 @@ exec "$QA_BINARY" --ascii --color never connect $QA_FLAGS "$QA_TARGET" -f "$QA_S
         bench.send(FILTER_TREE);
         bench.press(b"needle_", "all six", |screen| {
             (1..=6).all(|n| screen.contains(&format!("needle_{n}")))
+        });
+    }
+
+    /// The filter reads closed groups. What it read is no answer after a statement that
+    /// makes a table and drops another.
+    #[test]
+    fn live_the_tree_shows_what_a_statement_made_after_a_filter() {
+        let Some(uri) = uri_or_skip() else { return };
+        let (new, old) = ("aaa_new", "aaa_old");
+        // The first schema is open at the start, so this one sorts before the others.
+        let schema = format!("aa_tree_{}", std::process::id());
+        let _schema = Cleanup(&uri, format!("DROP SCHEMA IF EXISTS {schema} CASCADE"));
+        query(
+            &uri,
+            &format!("CREATE SCHEMA {schema}; CREATE TABLE {schema}.{old} (i int)"),
+        );
+        let change = format!("CREATE TABLE {schema}.{new} (i int); DROP TABLE {schema}.{old};");
+        let Some(mut bench) = Workbench::open(&uri, "", &change) else {
+            return;
+        };
+        let in_tree = |screen: &str, name: &str| {
+            let is_row = |line: &str| {
+                let tree: String = line.chars().take(38).collect();
+                tree.contains(name) && !tree.contains('.') && !tree.contains('/')
+            };
+            screen.lines().skip(2).any(is_row)
+        };
+        bench.wait_for("the schema", |screen| in_tree(screen, "tables (1)"));
+        bench.send(FILTER_TREE);
+        bench.press(old.as_bytes(), "the old table", |screen| {
+            in_tree(screen, old)
+        });
+        bench.press(b"\x1b", "the whole tree", |screen| !in_tree(screen, old));
+        bench.press(RUN_BUFFER, "the change", |screen| {
+            screen.contains("Completed")
+        });
+
+        // The tree still has the keys. Opening the group reads it.
+        bench.send(b"\x1b[H");
+        bench.send(DOWN);
+        let screen = bench.press(RIGHT, "the group", |screen| {
+            in_tree(screen, new) || in_tree(screen, old)
+        });
+        assert!(in_tree(&screen, new) && !in_tree(&screen, old), "{screen}");
+        bench.press(LEFT, "the closed group", |screen| !in_tree(screen, new));
+        bench.send(FILTER_TREE);
+        bench.press(new.as_bytes(), "the new table", |screen| {
+            in_tree(screen, new)
         });
     }
 

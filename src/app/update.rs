@@ -626,6 +626,14 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 .flatten();
             let retained_sql = running_cell_update.then(|| model.last_sql.take()).flatten();
             let connection_lost = execution.status == ExecutionStatus::ConnectionLost;
+            // Only a statement that returned rows is taken for one that changed nothing.
+            if execution
+                .statements
+                .iter()
+                .any(|statement| statement.result_set.is_none())
+            {
+                model.tree.note_possible_change();
+            }
             // Read before a lost connection forgets the tracked setting.
             let floats_rounded = model.extra_float_digits_rounds();
             // A lost refresh has no confirmed replacement for the retained snapshot.
@@ -1389,6 +1397,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
                 return Vec::new();
             }
             model.import_in_flight = None;
+            model.tree.note_possible_change();
             if request != model.import_wizard_request {
                 return Vec::new();
             }
@@ -1434,6 +1443,7 @@ fn reduce(model: &mut Model, message: Message) -> Vec<Effect> {
             Vec::new()
         }
         Message::RoutineExecuted { request, result } => {
+            model.tree.note_possible_change();
             if request != model.routine_runner_request {
                 return Vec::new();
             }
@@ -21424,6 +21434,7 @@ fn finish_tx_control(
     }
     model.tx_control_in_flight = None;
     model.transaction = transaction;
+    model.tree.note_possible_change();
 
     if let Some(diag) = error {
         if diag.kind == crate::diagnostics::DiagnosticKind::Connection {

@@ -37669,3 +37669,20 @@ fn quitting_asks_after_a_generated_script_replaces_editor_text() {
     assert_replaced_asks_and_undo_keeps_baseline(&mut model, "");
     leaves_at_once(model);
 }
+
+/// A statement that returns rows leaves the tree's word as it is. One that returns none may
+/// have made or dropped an object.
+#[test]
+fn only_a_statement_without_rows_makes_the_tree_doubt_what_it_read() {
+    let mut model = connected();
+    let job = JobId(41);
+    for (makes_rows, doubts) in [(true, false), (false, true)] {
+        model.phase = QueryPhase::Running { job, statements: 1 };
+        let mut finished = execution(job, ExecutionStatus::Succeeded, &["1"]);
+        if !makes_rows {
+            finished.statements[0].result_set = None;
+        }
+        update(&mut model, Message::ExecutionFinished(finished));
+        assert_eq!(model.tree.may_have_changed(), doubts);
+    }
+}

@@ -19,6 +19,10 @@ const NULL: &str = "NULL";
 /// How often a column draws again before it counts instead.
 const DRAWS: usize = 100;
 
+/// How many draws in a row, for each key that is taken, find no free value before a column
+/// counts as used up.
+const MISSES: usize = 100;
+
 /// The highest number that an integer column draws.
 const DRAWN_NUMBERS: usize = 10_000;
 
@@ -104,6 +108,8 @@ struct Key {
     tried: [HashMap<Vec<String>, usize>; 2],
     /// How far a column has counted, for each value of the rest of the key.
     counted: HashMap<Vec<String>, usize>,
+    /// How many draws in a row found nothing, for each value of the rest of the key.
+    missed: HashMap<Vec<String>, usize>,
     left_out: usize,
     emptied: usize,
 }
@@ -224,7 +230,8 @@ impl Key {
         found
     }
 
-    /// Gives a column that makes up its value another one.
+    /// Gives a column that makes up its value another one. It draws, and counts where that
+    /// finds nothing. From then on it counts first, because few values are left to draw.
     fn make_up(
         &mut self,
         table: &TableGenerator,
@@ -233,10 +240,8 @@ impl Key {
         prng: &mut DeterministicPrng,
         first: usize,
     ) -> bool {
-        let empty = ReferencePools::new();
         for at in self.columns.clone() {
-            let column = &table.columns[at];
-            let draws = match column.strategy {
+            let draws = match table.columns[at].strategy {
                 _ if filled[at] => continue,
                 SeedStrategy::IntegerSequence { .. }
                 | SeedStrategy::EnumChoice { .. }
@@ -247,49 +252,92 @@ impl Key {
                 _ => DRAWS,
             };
             let before = row[at].clone();
-            for _ in 0..draws {
-                row[at] = column.generate_sql_literal(prng, 0, &empty);
-                if !self.repeats(table, row) {
+            let rest = self.rest(table, row, &[at]);
+            let counts_first = self.counted.contains_key(&rest);
+            for counts in [counts_first, !counts_first] {
+                let found = if counts {
+                    self.count_on(table, row, at, &rest, first)
+                } else {
+                    self.draw_again(table, row, at, &rest, draws, prng)
+                };
+                if found {
                     return true;
                 }
+                row[at].clone_from(&before);
             }
-            let limit = text_limit(&column.data_type);
-            // Past this many numbers they start over.
-            let largest = match (
-                TypeFamily::of(&column.data_type),
-                split_modifier(&column.data_type).0.as_str(),
-            ) {
-                (TypeFamily::Text, _) => limit
-                    .and_then(|limit| 36_usize.checked_pow(u32::try_from(limit).ok()?))
-                    .unwrap_or(usize::MAX),
-                // After the numbers that the column draws.
-                (TypeFamily::Integer, "smallint") => 32_767 - DRAWN_NUMBERS,
-                (TypeFamily::Integer, _) => 2_147_483_647 - DRAWN_NUMBERS,
-                _ => 0,
-            };
-            let rest = self.rest(table, row, &[at]);
-            let mut count = self.counted.get(&rest).copied().unwrap_or(0);
-            let found = loop {
-                if count >= largest {
-                    break false;
-                }
-                count += 1;
-                let number = first.saturating_add(count);
-                row[at] = match TypeFamily::of(&column.data_type) {
-                    TypeFamily::Integer => (DRAWN_NUMBERS + 1 + number % largest).to_string(),
-                    _ => numbered(&before, number, limit),
-                };
-                if !self.repeats(table, row) {
-                    break true;
-                }
-            };
-            self.counted.insert(rest, count);
-            if found {
-                return true;
-            }
-            row[at] = before;
         }
         false
+    }
+
+    /// Draws values until one is free, unless so many draws in a row found none that none is
+    /// left.
+    fn draw_again(
+        &mut self,
+        table: &TableGenerator,
+        row: &mut [String],
+        at: usize,
+        rest: &[String],
+        draws: usize,
+        prng: &mut DeterministicPrng,
+    ) -> bool {
+        let empty = ReferencePools::new();
+        let missed = self.missed.get(rest).copied().unwrap_or(0);
+        if missed > MISSES * self.taken.len() {
+            return false;
+        }
+        for _ in 0..draws {
+            row[at] = table.columns[at].generate_sql_literal(prng, 0, &empty);
+            if !self.repeats(table, row) {
+                self.missed.remove(rest);
+                return true;
+            }
+        }
+        self.missed.insert(rest.to_vec(), missed + draws);
+        false
+    }
+
+    /// Takes the next number that makes the value a free one.
+    fn count_on(
+        &mut self,
+        table: &TableGenerator,
+        row: &mut [String],
+        at: usize,
+        rest: &[String],
+        first: usize,
+    ) -> bool {
+        let column = &table.columns[at];
+        let before = row[at].clone();
+        let limit = text_limit(&column.data_type);
+        // Past this many numbers they start over.
+        let largest = match (
+            TypeFamily::of(&column.data_type),
+            split_modifier(&column.data_type).0.as_str(),
+        ) {
+            (TypeFamily::Text, _) => limit
+                .and_then(|limit| 36_usize.checked_pow(u32::try_from(limit).ok()?))
+                .unwrap_or(usize::MAX),
+            // After the numbers that the column draws.
+            (TypeFamily::Integer, "smallint") => 32_767 - DRAWN_NUMBERS,
+            (TypeFamily::Integer, _) => 2_147_483_647 - DRAWN_NUMBERS,
+            _ => 0,
+        };
+        let mut count = self.counted.get(rest).copied().unwrap_or(0);
+        let found = loop {
+            if count >= largest {
+                break false;
+            }
+            count += 1;
+            let number = first.saturating_add(count);
+            row[at] = match TypeFamily::of(&column.data_type) {
+                TypeFamily::Integer => (DRAWN_NUMBERS + 1 + number % largest).to_string(),
+                _ => numbered(&before, number, limit),
+            };
+            if !self.repeats(table, row) {
+                break true;
+            }
+        };
+        self.counted.insert(rest.to_vec(), count);
+        found
     }
 
     /// Leaves a column of the key empty, which no other row can repeat.
@@ -379,6 +427,7 @@ fn keys_of(table: &TableGenerator, filled: &[bool]) -> Vec<Key> {
             choices: None,
             tried: Default::default(),
             counted: HashMap::new(),
+            missed: HashMap::new(),
             left_out: 0,
             emptied: 0,
         })

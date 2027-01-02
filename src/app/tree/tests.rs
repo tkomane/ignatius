@@ -641,14 +641,89 @@ fn a_filter_finds_objects_in_groups_that_nobody_opened_and_opens_nothing() {
     tree.filter = "denied".to_owned();
     assert!(tree.rows().is_empty(), "a reason is not an object");
 
-    // The next filter tries both again.
-    assert_eq!(tree.load_for_filter().len(), 2);
+    // The next filter tries both again, before it reads the others again.
+    let loads = tree.load_for_filter();
+    assert_eq!(loads.len(), 4);
+    assert_eq!([&loads[0].1, &loads[1].1], [&vec![0, 1], &vec![3]]);
 
     tree.clear_filter();
     assert!(!tree.has_expanded_nodes(), "the tree looks as before");
-    // Opening it now keeps what was read.
+    // Opening it now reads it again.
     assert!(tree.expand_schema(&[0]));
-    assert_eq!(tree.node(&[0, 0, 0]).expect("read").label(), "orders");
+    tree.selected = 1;
+    assert!(tree.expand_selected().is_some());
+}
+
+/// Answers each load with one table of this name.
+fn answer(tree: &mut ObjectTree, loads: Vec<(RequestId, NodePath, MetadataQuery)>, name: &str) {
+    for (request, path, _) in loads {
+        let objects = MetadataPayload::Objects(vec![object("public", name, true)]);
+        assert!(tree.apply(request, &path, objects));
+    }
+}
+
+#[test]
+fn what_only_the_filter_read_is_read_again_when_it_is_opened() {
+    let mut tree = loaded_tree();
+    tree.expand_schema(&[0]);
+    let loads = tree.load_for_filter();
+    answer(&mut tree, loads, "floats");
+
+    // The filter shows it, so opening it there keeps it.
+    tree.filter = "floats".to_owned();
+    tree.selected = 1;
+    assert_eq!(tree.selected_row().expect("a group").label, "tables (2)");
+    assert!(tree.expand_selected().is_none());
+    tree.collapse_selected();
+    tree.clear_filter();
+
+    tree.selected = 1;
+    let load = tree.expand_selected().expect("a new reading");
+    answer(&mut tree, vec![load], "aaa_new");
+    assert_eq!(tree.rows()[2].label, "aaa_new");
+    // The person read this one, and closing and opening it asks nobody, as before.
+    tree.collapse_selected();
+    assert!(tree.expand_selected().is_none());
+
+    // Opening the schema again reads its groups again.
+    tree.selected = 0;
+    tree.collapse_selected();
+    tree.expand_schema(&[0]);
+    tree.selected = 1;
+    assert!(tree.expand_selected().is_some());
+}
+
+#[test]
+fn a_new_filter_reads_closed_groups_again_and_an_old_reading_proves_nothing() {
+    let mut tree = loaded_tree();
+    tree.expand_schema(&[0]);
+    tree.selected = 1;
+    let load = tree.expand_selected().expect("a load");
+    answer(&mut tree, vec![load], "opened");
+    let loads = tree.load_for_filter();
+    assert_eq!(loads.len(), 3, "the open group stays as it is");
+    answer(&mut tree, loads, "floats");
+    tree.filter = "aaa_new".to_owned();
+    assert_eq!(tree.filter_gaps(), FilterGaps::default());
+    assert!(!tree.may_have_changed());
+
+    tree.note_possible_change();
+    assert!(tree.may_have_changed());
+    assert_eq!(tree.filter_gaps().unread, 3);
+
+    let loads = tree.load_for_filter();
+    assert_eq!(loads.len(), 3);
+    assert!(tree.load_for_filter().is_empty(), "one load for each");
+    answer(&mut tree, loads, "aaa_new");
+    assert_eq!(tree.filter_gaps(), FilterGaps::default());
+    assert!(tree.rows().iter().any(|row| row.label == "aaa_new"));
+    assert!(
+        tree.may_have_changed(),
+        "the schemas are still the old ones"
+    );
+
+    tree.set_schemas(vec![schema("public", 1, 0, true)]);
+    assert!(!tree.may_have_changed());
 }
 
 #[test]
@@ -659,7 +734,8 @@ fn a_filter_reads_no_more_than_its_limits_and_counts_the_rest() {
             .map(|n| schema(&format!("s{n}"), 1, 0, true))
             .collect(),
     );
-    assert_eq!(many.load_for_filter().len(), FILTER_GROUP_LIMIT);
+    let first = many.load_for_filter();
+    assert_eq!(first.len(), FILTER_GROUP_LIMIT);
     assert_eq!(
         many.filter_gaps(),
         FilterGaps {
@@ -667,6 +743,14 @@ fn a_filter_reads_no_more_than_its_limits_and_counts_the_rest() {
             unread: 11
         }
     );
+    for (request, path, _) in first {
+        many.apply(request, &path, MetadataPayload::Objects(Vec::new()));
+    }
+    // The next filter starts with those, and then takes the ones read longest ago.
+    let second = many.load_for_filter();
+    assert_eq!(second.len(), FILTER_GROUP_LIMIT);
+    assert_eq!([&second[0].1, &second[11].1], [&vec![50, 0], &vec![0, 0]]);
+    assert_eq!(many.filter_gaps().unread, 0);
 
     let mut large = ObjectTree::default();
     large.set_schemas(vec![schema("big", FILTER_OBJECT_LIMIT + 1, 5, true)]);
