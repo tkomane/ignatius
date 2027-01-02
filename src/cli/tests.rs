@@ -967,29 +967,55 @@ fn notice_output_errors_keep_one_json_diagnostic_and_reporting_io_is_ordinary() 
         format: Format::Csv,
         ..output::OutputOptions::default()
     };
+    let full = std::io::ErrorKind::StorageFull;
     let error = write_query_execution(
         &mut Vec::new(),
-        &mut FailedStatus(std::io::ErrorKind::BrokenPipe),
+        &mut FailedStatus(full),
         &execution,
         &options,
     )
     .unwrap_err();
     assert_eq!(error.kind, DiagnosticKind::Internal);
-    let mut status = Vec::new();
-    assert_eq!(
-        write_query_execution(
-            &mut FailedStatus(std::io::ErrorKind::BrokenPipe),
-            &mut status,
-            &execution,
-            &options
-        )
-        .unwrap(),
-        ExitCode::Success
-    );
-    assert!(
-        status.is_empty(),
-        "closed data sink preserves the documented non-delivery boundary"
-    );
+    let error = write_query_execution(
+        &mut FailedStatus(full),
+        &mut Vec::new(),
+        &execution,
+        &options,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, DiagnosticKind::Internal);
+}
+
+/// The rows have no reader any more. What became of the SQL still has one.
+#[test]
+fn a_reader_that_left_hides_neither_the_notices_nor_the_error() {
+    let mut execution = notice_output_execution();
+    let options = output::OutputOptions {
+        format: Format::Csv,
+        ..output::OutputOptions::default()
+    };
+    let without_reader = |execution: &crate::query::result::Execution| {
+        let mut closed = FailedStatus(std::io::ErrorKind::BrokenPipe);
+        let mut out = ReaderMayLeave {
+            out: &mut closed,
+            allowed: true,
+            left: false,
+        };
+        let mut status = Vec::new();
+        let ended = write_query_execution(&mut out, &mut status, execution, &options);
+        (ended, String::from_utf8(status).expect("UTF-8"))
+    };
+    let (ended, status) = without_reader(&execution);
+    assert_eq!(ended.unwrap(), ExitCode::Success);
+    assert!(!status.is_empty(), "the notices are still said");
+
+    execution.error = Some(Diagnostic::new(
+        DiagnosticKind::Query,
+        "division by zero",
+        "running statement 2",
+    ));
+    let (ended, _) = without_reader(&execution);
+    assert_eq!(ended.unwrap_err().exit_code(), ExitCode::Query);
 }
 
 #[test]

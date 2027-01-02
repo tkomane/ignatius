@@ -481,6 +481,59 @@ fn a_crlf_and_cr_paste_normalises_to_lf_and_inserts_at_the_caret() {
 }
 
 #[test]
+fn a_drafted_statement_gets_lines_of_its_own() {
+    // `|` is the cursor.
+    for (before, after) in [
+        ("|", "NEW;"),
+        ("SELECT 1;|", "SELECT 1;\nNEW;"),
+        ("SELECT| 1;", "SELECT 1;\nNEW;"),
+        ("|SELECT 1;", "SELECT 1;\nNEW;"),
+        ("SELECT 1 ; |", "SELECT 1 ; \nNEW;"),
+        ("SELECT 1;\n|", "SELECT 1;\nNEW;"),
+        (
+            "SELECT 1;\n\n|\n\nSELECT 2;",
+            "SELECT 1;\n\nNEW;\n\nSELECT 2;",
+        ),
+        ("SELECT 1;| SELECT 2;", "SELECT 1;\nNEW;\n SELECT 2;"),
+        ("  | SELECT 1;", "  NEW;\n SELECT 1;"),
+        // Inside a statement it waits for the end, also over blank lines.
+        (
+            "SELECT 1\n|\nFROM t; SELECT 2;",
+            "SELECT 1\n\nFROM t;\nNEW;\n SELECT 2;",
+        ),
+        // Two statements without a `;` between them would be read as one.
+        ("SELECT 1|", "SELECT 1;\nNEW;"),
+        ("SELECT |1\n", "SELECT 1;\nNEW;\n"),
+        ("SELECT 1\n\n|", "SELECT 1;\nNEW;\n\n"),
+        ("SELECT 1 -- one|", "SELECT 1 -- one\n;\nNEW;"),
+        // A comment stays whole, and where it is.
+        ("SELECT 1|; -- one", "SELECT 1; -- one\nNEW;"),
+        ("SELECT 1; -- o|ne\n", "SELECT 1; -- one\nNEW;\n"),
+        ("-- no|te", "-- note\nNEW;"),
+        ("SELECT ';'|;", "SELECT ';';\nNEW;"),
+        ("\\dt|", "\\dt\nNEW;"),
+        (
+            "SELECT 1;|\r\nSELECT 2;\r\n",
+            "SELECT 1;\r\nNEW;\r\nSELECT 2;\r\n",
+        ),
+    ] {
+        let cursor = before.find('|').expect("a cursor");
+        let text = before.replace('|', "");
+        let mut editor = Editor::with_text(&text);
+        editor.set_cursor(cursor);
+        assert!(editor.insert_statement("NEW;"));
+        assert_eq!(editor.text(), after, "from {before:?}");
+        assert!(
+            editor.text()[..editor.cursor()].ends_with("NEW;"),
+            "{before:?}"
+        );
+        editor.undo();
+        assert_eq!((editor.text(), editor.cursor()), (text.as_str(), cursor));
+    }
+    assert!(!Editor::with_text("SELECT 1").insert_statement(""));
+}
+
+#[test]
 fn a_paste_is_one_undoable_edit_that_restores_the_prior_text_and_cursor() {
     let mut editor = Editor::with_text("SELECT 1;\nFROM t;");
     editor.set_cursor("SELECT 1;".len());
@@ -1098,6 +1151,7 @@ fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
         text: Arc::from("x".repeat(HISTORY_MAX_BYTES + 1)),
         cursor: 0,
         missing_recovery_tail: false,
+        replaced_draft: false,
     };
     let mut stack = VecDeque::new();
     let mut bytes = 0;
@@ -1109,6 +1163,7 @@ fn undo_byte_budget_caps_history_and_always_keeps_most_recent_snapshot() {
         text: Arc::from("y".repeat(HISTORY_MAX_BYTES + 2)),
         cursor: 1,
         missing_recovery_tail: false,
+        replaced_draft: false,
     };
     push_history(&mut stack, &mut bytes, newer);
     assert_eq!(stack.len(), 1);
@@ -1435,6 +1490,7 @@ fn qa_history_byte_budget_exact_boundary_and_branch_clear_keeps_bytes_exact() {
         text: Arc::from(ch.repeat(len)),
         cursor: 0,
         missing_recovery_tail: false,
+        replaced_draft: false,
     };
 
     // Exactly HISTORY_MAX_BYTES retains both snapshots without eviction.

@@ -438,12 +438,19 @@ fn detect_unicode() -> bool {
         // Windows Terminal and PowerShell 7 default to UTF-8 output.
         return true;
     }
+    locale_is_utf8(|name| std::env::var(name).ok())
+}
+
+/// Whether the locale for characters is a UTF-8 one. The first of the three that
+/// is set decides, and POSIX counts an empty one as not set.
+fn locale_is_utf8(read: impl Fn(&str) -> Option<String>) -> bool {
     ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .any(|value| {
-            value.to_ascii_uppercase().contains("UTF-8")
-                || value.to_ascii_uppercase().contains("UTF8")
+        .into_iter()
+        .filter_map(read)
+        .find(|value| !value.is_empty())
+        .is_some_and(|value| {
+            let value = value.to_ascii_uppercase();
+            value.contains("UTF-8") || value.contains("UTF8")
         })
 }
 

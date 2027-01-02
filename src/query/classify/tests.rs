@@ -414,6 +414,70 @@ fn a_read_only_session_binds_only_a_single_data_statement() {
 }
 
 #[test]
+fn the_commands_that_read_only_does_not_stop_are_named() {
+    for (sql, command) in [
+        ("VACUUM", "VACUUM"),
+        ("vacuum(full) t", "VACUUM"),
+        ("/* nightly */ -- note\nVACUUM FULL t", "VACUUM"),
+        ("ANALYZE t", "ANALYZE"),
+        ("ANALYSE t", "ANALYZE"),
+        ("REINDEX TABLE CONCURRENTLY t", "REINDEX"),
+        ("CLUSTER", "CLUSTER"),
+        ("CHECKPOINT;", "CHECKPOINT"),
+        ("alter /**/ system set work_mem = '1GB'", "ALTER SYSTEM"),
+        ("COMMIT PREPARED 'x'", "COMMIT PREPARED"),
+        ("rollback\nprepared 'x'", "ROLLBACK PREPARED"),
+        ("SELECT 1; REINDEX TABLE t", "REINDEX"),
+        (r"SELECT '\''; REINDEX TABLE t; --'", "REINDEX"),
+    ] {
+        assert_eq!(runs_despite_read_only(sql, None), Some(command), "{sql}");
+    }
+    // PostgreSQL refuses the writes among these itself, and the rest read.
+    for sql in [
+        "SELECT 1",
+        "SELECT 'x' AS vacuum",
+        "EXPLAIN SELECT 1",
+        "EXPLAIN ANALYZE SELECT 1",
+        "EXPLAIN (ANALYZE) DELETE FROM t",
+        "SHOW work_mem",
+        "ALTER TABLE system ADD a int",
+        "COMMIT",
+        "COMMIT WORK",
+        "ROLLBACK TO SAVEPOINT prepared",
+        "PREPARE TRANSACTION 'x'",
+        "REFRESH MATERIALIZED VIEW v",
+        "DELETE FROM t",
+        "SELECT ';VACUUM'",
+        "-- VACUUM",
+        "",
+    ] {
+        assert_eq!(runs_despite_read_only(sql, None), None, "{sql}");
+    }
+}
+
+/// Which reading holds is up to the server, so its answer decides.
+#[test]
+fn the_server_s_reading_of_strings_decides_what_is_a_command() {
+    for (sql, standard, legacy) in [
+        (
+            r"SELECT 'C:\', '; ANALYZE later; --'",
+            None,
+            Some("ANALYZE"),
+        ),
+        (r"SELECT '\''; ANALYZE t; --'", None, Some("ANALYZE")),
+        (r"SELECT '\', ''; CHECKPOINT; --'", Some("CHECKPOINT"), None),
+        (r"SELECT '\n'; VACUUM", Some("VACUUM"), Some("VACUUM")),
+        ("VACUUM", Some("VACUUM"), Some("VACUUM")),
+        ("SELECT 1", None, None),
+    ] {
+        assert_eq!(runs_despite_read_only(sql, Some(true)), standard, "{sql}");
+        assert_eq!(runs_despite_read_only(sql, Some(false)), legacy, "{sql}");
+        let either = runs_despite_read_only(sql, None);
+        assert_eq!(either, standard.or(legacy), "{sql}");
+    }
+}
+
+#[test]
 fn a_statement_that_ends_another_session_is_not_a_read() {
     for sql in [
         "SELECT pg_terminate_backend(71)",

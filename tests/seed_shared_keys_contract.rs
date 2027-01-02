@@ -343,3 +343,61 @@ fn rows_without_parents_are_refused_before_an_insert() {
     let output = schema.seed(0, &["--insert"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
 }
+
+/// Unique values of every kind, filled again and again with the same seed.
+#[test]
+fn unique_keys_that_are_no_numbers_are_filled_again_and_again() {
+    let tables = "CREATE TABLE currency (code char(3) PRIMARY KEY, name text NOT NULL UNIQUE);
+         CREATE TABLE person (boss uuid REFERENCES person, id uuid PRIMARY KEY,
+             email varchar(20) NOT NULL UNIQUE, badge int NOT NULL UNIQUE,
+             price numeric(6,2) UNIQUE, pays char(3) NOT NULL REFERENCES currency);
+         CREATE UNIQUE INDEX ON person (lower(email));
+         CREATE TABLE page (slug varchar(12) PRIMARY KEY, up varchar(12) REFERENCES page);
+         CREATE TABLE team (id int PRIMARY KEY, name text);
+         CREATE UNIQUE INDEX ON team (name) INCLUDE (id);
+         CREATE TABLE member (id serial PRIMARY KEY, person uuid NOT NULL REFERENCES person,
+             team int NOT NULL REFERENCES team, page varchar(12) NOT NULL REFERENCES page,
+             UNIQUE (person, team), UNIQUE (team, page));
+         CREATE TABLE profile (id serial PRIMARY KEY, nick text,
+             person uuid NOT NULL UNIQUE REFERENCES person);
+         CREATE TABLE made (a text, b text GENERATED ALWAYS AS (upper(a)) STORED, UNIQUE (a, b));";
+    let names = [
+        "currency", "person", "page", "team", "member", "profile", "made",
+    ];
+    is_filled(tables, &names);
+    let Some(schema) = Schema::new(tables) else {
+        return;
+    };
+    let mut total = 0;
+    for rows in [10, 10, 10, 120, 120] {
+        let output = schema.seed(rows, &["--insert"]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("Notice"), "{}", stderr(&output));
+        total += rows;
+        for table in names {
+            assert_eq!(schema.count(table), total, "{table}");
+        }
+    }
+}
+
+/// The values of an enum run out, and the notice says what that changes.
+#[test]
+fn a_unique_key_with_few_values_says_what_is_missing() {
+    let Some(schema) = Schema::new(
+        "CREATE TYPE kind AS ENUM ('a', 'b', 'c');
+         CREATE TABLE must (id serial PRIMARY KEY, k kind NOT NULL UNIQUE);
+         CREATE TABLE can (id serial PRIMARY KEY, k kind UNIQUE);",
+    ) else {
+        return;
+    };
+    for (made, missing, total) in [(3, 7, 10), (0, 10, 20)] {
+        let output = schema.seed(10, &["--insert"]);
+        let notices = stderr(&output);
+        assert_eq!(output.status.code(), Some(0), "{notices}");
+        let must = format!(".must gets {made} of 10 rows, because seed finds no other value");
+        assert!(notices.contains(&must), "{notices}");
+        let can = format!(".can leaves its unique key (k) empty in {missing} rows");
+        assert!(notices.contains(&can), "{notices}");
+        assert_eq!((schema.count("must"), schema.count("can")), (3, total));
+    }
+}

@@ -7,7 +7,7 @@
 mod tests;
 
 use crate::query::identifiers::{parse_object_name, quote_identifier};
-use crate::query::value::ReportText;
+use crate::query::value::{ReportText, aligned};
 use serde::{Deserialize, Serialize};
 
 /// An asynchronous pub/sub event received from PostgreSQL via `LISTEN`/`NOTIFY`.
@@ -653,7 +653,10 @@ pub fn render_notification_rows(events: &[PubSubNotification]) -> String {
         let _ = writeln!(
             out,
             "{:<24} │ {:<14} │ {:<6} │ {}",
-            ev.timestamp, ev.channel, ev.sender_pid, ev.payload
+            ev.timestamp,
+            aligned(&ev.channel),
+            ev.sender_pid,
+            ev.payload
         );
     }
     out.into_string()
@@ -698,7 +701,7 @@ pub fn render_maintenance_progress_table(entries: &[MaintenanceProgressEntry]) -
             "{:<6} │ {:<7} │ {:<20} │ {:<20} │ {:<9} │ {}",
             e.pid,
             e.command,
-            rel,
+            aligned(rel),
             e.phase_label(),
             pct_str,
             blks

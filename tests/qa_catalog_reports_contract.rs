@@ -374,3 +374,58 @@ fn the_screens_say_that_a_list_was_cut() {
         assert!(telemetry.contains("1000000000000+"), "{telemetry}");
     }
 }
+
+/// A column that an index only includes is no key, and one of several columns that are
+/// unique together can repeat. A foreign key that holds a unique column refers once.
+#[test]
+fn only_a_column_that_is_unique_by_itself_is_drawn_as_unique() {
+    let Some(uri) = uri_or_skip() else { return };
+    let schema = unique("unique");
+    let client = Client::connect(&uri);
+    let _fixture = Fixture {
+        uri: uri.clone(),
+        drop: format!("DROP SCHEMA IF EXISTS {schema} CASCADE"),
+    };
+    client.run(&format!(
+        "CREATE SCHEMA {schema}; SET search_path = {schema};
+        CREATE TABLE parent (id int PRIMARY KEY, x int, UNIQUE (id, x));
+        CREATE TABLE marks (id int, kept int, alone int UNIQUE, one int, two int, more int,
+            PRIMARY KEY (id) INCLUDE (kept), UNIQUE (one, two));
+        CREATE UNIQUE INDEX ON marks (alone) INCLUDE (more);
+        CREATE TABLE child (a int UNIQUE REFERENCES parent, b int NOT NULL REFERENCES parent,
+            c int, d int, e int REFERENCES parent, FOREIGN KEY (c, d) REFERENCES parent (id, x));
+        CREATE UNIQUE INDEX ON child (b) INCLUDE (e);
+        CREATE UNIQUE INDEX ON child (c);
+        RESET search_path"
+    ));
+    let read = |command: &str| report(&[command, &uri, "--schema", &schema, "--format", "mermaid"]);
+    let diagram = read("diagram");
+    for line in [
+        "integer id PK",
+        "integer kept",
+        "integer alone UK",
+        "integer one",
+        "integer two",
+        "integer more",
+    ] {
+        assert!(
+            diagram.lines().any(|other| other.trim() == line),
+            "{line}: {diagram}"
+        );
+    }
+    let docs = read("docs");
+    assert!(docs.lines().any(|line| line.trim() == "integer kept"));
+    for (drawn, line) in [
+        (&diagram, r#"|o--o| "S.child" : "child_a_fkey""#),
+        (&diagram, r#"||--o| "S.child" : "child_b_fkey""#),
+        (&diagram, r#"|o--o| "S.child" : "child_c_d_fkey""#),
+        (&diagram, r#"|o--o{ "S.child" : "child_e_fkey""#),
+        (&docs, r#""S.child" |o--o| "S.parent" : "a.id""#),
+        (&docs, r#""S.child" |o--|| "S.parent" : "b.id""#),
+        (&docs, r#""S.child" |o--o| "S.parent" : "c.id""#),
+        (&docs, r#""S.child" }o--o| "S.parent" : "e.id""#),
+    ] {
+        let line = line.replace('S', &schema);
+        assert!(drawn.contains(&line), "{line}: {drawn}");
+    }
+}

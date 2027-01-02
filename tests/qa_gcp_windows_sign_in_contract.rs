@@ -1,9 +1,9 @@
-//! QA contract: the `gcp` sign-in on a computer that has Google's Windows package.
+//! QA contract: the `gcp` and `entra` sign-ins on a computer that has Google's or
+//! Microsoft's command line tool for Windows.
 //!
 //! The real client runs with a `PATH` that holds only what a test puts there. The
-//! package is made up: its launcher and its script leave a file behind when a shell
-//! or Python runs them. Port 1 is closed, so no test reaches a server, and none has
-//! an account.
+//! packages are made up: a launcher leaves a file behind when a shell runs it. Port 1
+//! is closed, so no test reaches a server, and none has an account.
 //!
 //! What only Windows does is tested only there. The tests outside the `windows`
 //! module hold on every platform.
@@ -127,18 +127,33 @@ fn a_connection_without_tls_is_refused_before_the_package_is_looked_at() {
     assert!(computer.no_shell_ran());
 }
 
-/// The owner agreed to a change of the `gcp` sign-in only.
+/// Amazon ships a native program, so a batch file of that name means nothing.
 #[test]
-fn the_other_two_providers_still_look_for_a_program_only() {
+fn the_aws_provider_still_looks_for_a_program_only() {
     let mut computer = Computer::new();
-    for (provider, tool) in [("entra", "az"), ("aws", "aws")] {
-        let launcher = computer.write(&format!("tools/bin/{tool}.cmd"), BATCH_FILE);
-        computer.path = vec![launcher.parent().expect("bin").to_path_buf()];
-        let answer = computer.sign_in(provider, ENCRYPTED);
-        assert_eq!(answer.code, Some(3), "{}", answer.err);
-        let expected = format!("{tool} is not installed, or is not on the path");
-        assert!(answer.err.contains(&expected), "{}", answer.err);
-    }
+    let launcher = computer.write("tools/bin/aws.cmd", BATCH_FILE);
+    computer.path = vec![launcher.parent().expect("bin").to_path_buf()];
+    let answer = computer.sign_in("aws", ENCRYPTED);
+    assert_eq!(answer.code, Some(3), "{}", answer.err);
+    let expected = "aws is not installed, or is not on the path";
+    assert!(answer.err.contains(expected), "{}", answer.err);
+    assert!(computer.no_shell_ran());
+}
+
+#[test]
+fn an_entra_entry_of_your_own_never_falls_back_to_the_package() {
+    let mut computer = Computer::new();
+    let launcher = computer.write("venv/Scripts/az.bat", BATCH_FILE);
+    computer.path = vec![launcher.parent().expect("Scripts").to_path_buf()];
+    computer.write(
+        "config/config.toml",
+        "[auth.providers.entra]\ncommand = [\"ignatius-no-such-tool\"]\n",
+    );
+    let answer = computer.sign_in("entra", ENCRYPTED);
+    assert_eq!(answer.code, Some(3), "{}", answer.err);
+    let expected = "ignatius-no-such-tool is not installed";
+    assert!(answer.err.contains(expected), "{}", answer.err);
+    assert!(!answer.err.contains("python.exe"), "{}", answer.err);
     assert!(computer.no_shell_ran());
 }
 
@@ -169,6 +184,83 @@ mod windows {
         let python = package.join("platform/bundledpython/python.exe");
         fs::create_dir_all(python.parent().expect("its folder")).expect("folder");
         fs::copy(env!("CARGO_BIN_EXE_ignatius"), python).expect("a program");
+    }
+
+    /// Writes one layout of the Azure CLI under a name that a shell would trip over.
+    /// The client stands in for its Python. Returns the folder that goes on `PATH`.
+    fn azure_cli(computer: &Computer, launcher: &str, python: Option<&str>) -> PathBuf {
+        let root = "R&D (x86) 100%/azure";
+        if let Some(python) = python {
+            let python = computer.dir.path().join(root).join(python);
+            fs::create_dir_all(python.parent().expect("its folder")).expect("folder");
+            fs::copy(env!("CARGO_BIN_EXE_ignatius"), python).expect("a program");
+        }
+        let launcher = computer.write(&format!("{root}/{launcher}"), BATCH_FILE);
+        launcher.parent().expect("its folder").to_path_buf()
+    }
+
+    #[test]
+    fn each_azure_cli_starts_with_its_own_python_and_without_a_shell() {
+        for (launcher, python, flag) in [
+            ("wbin/az.cmd", "python.exe", "'-I'"),
+            ("bin/az.cmd", "python.exe", "'-I'"),
+            ("Scripts/az.bat", "Scripts/python.exe", "'-E'"),
+            ("Scripts/az.bat", "python.exe", "'-E'"),
+        ] {
+            let mut computer = Computer::new();
+            computer.path = vec![azure_cli(&computer, launcher, Some(python))];
+            let answer = computer.sign_in("entra", ENCRYPTED);
+            assert_eq!(answer.code, Some(5), "{launcher}: {}", answer.err);
+            let expected = format!("unexpected argument {flag}");
+            assert!(answer.err.contains(&expected), "{launcher}: {}", answer.err);
+            assert!(computer.no_shell_ran(), "{launcher}");
+        }
+    }
+
+    /// Whoever has Microsoft's installer keeps signing in with it, whatever lies in the
+    /// folders before it, and however the installer's own folder is written.
+    #[test]
+    fn a_launcher_without_python_does_not_hide_the_installed_azure_cli() {
+        let mut computer = Computer::new();
+        let shims = azure_cli(&computer, "other/shims/az.cmd", None);
+        let wbin = azure_cli(&computer, "wbin/az.cmd", Some("python.exe"));
+        let missing = computer.dir.path().join("not there");
+        for written in [wbin.clone(), wbin.join("")] {
+            computer.path = vec![missing.clone(), shims.clone(), written];
+            let answer = computer.sign_in("entra", ENCRYPTED);
+            assert_eq!(answer.code, Some(5), "{}", answer.err);
+            assert!(
+                answer.err.contains("unexpected argument '-I'"),
+                "{}",
+                answer.err
+            );
+            assert!(computer.no_shell_ran());
+        }
+    }
+
+    #[test]
+    fn an_azure_cli_without_python_is_named_and_not_started() {
+        let mut computer = Computer::new();
+        let shims = azure_cli(&computer, "shims/az.cmd", None);
+        computer.path = vec![shims];
+        let answer = computer.sign_in("entra", ENCRYPTED);
+        assert_eq!(answer.code, Some(3), "{}", answer.err);
+        let expected = "az is on the path, but the Python that runs it was not found";
+        assert!(answer.err.contains(expected), "{}", answer.err);
+        assert!(computer.no_shell_ran());
+    }
+
+    #[test]
+    fn an_azure_cli_relative_to_where_you_stand_is_not_used() {
+        let mut computer = Computer::new();
+        let bin = azure_cli(&computer, "bin/az.cmd", Some("python.exe"));
+        let relative = bin.strip_prefix(computer.dir.path()).expect("inside");
+        computer.path = vec![relative.to_path_buf()];
+        let answer = computer.sign_in("entra", ENCRYPTED);
+        assert_eq!(answer.code, Some(3), "{}", answer.err);
+        let expected = "az is not installed, or is not on the path";
+        assert!(answer.err.contains(expected), "{}", answer.err);
+        assert!(computer.no_shell_ran());
     }
 
     #[test]

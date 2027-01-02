@@ -895,3 +895,66 @@ fn decode_plain_byte_array(bytes: &[u8]) -> Vec<String> {
     }
     out
 }
+
+/// The line between two columns stands in one place, whatever the values are.
+#[test]
+fn columns_of_wide_characters_line_up() {
+    let text = |value: &str| Cell::Text(value.to_owned());
+    let set = make_set(
+        vec!["名前", "n"],
+        vec![Some("text"), Some("int4")],
+        vec![
+            vec![text("日本語"), text("1")],
+            vec![text("abc"), text("2")],
+        ],
+        2,
+    );
+    let table = profile_result_set(&set).render_table_with_glyphs(false);
+    let places: Vec<Vec<usize>> = table
+        .lines()
+        .filter(|line| line.contains(" | ") && !line.starts_with("Summary"))
+        .map(|line| {
+            let bars = line.match_indices('|');
+            bars.map(|(at, _)| display_width(&line[..at])).collect()
+        })
+        .collect();
+    assert_eq!(places.len(), 4, "{table}");
+    assert!(places.iter().all(|line| *line == places[0]), "{table}");
+}
+
+#[test]
+fn a_mean_that_leaves_out_nan_and_infinity_says_so() {
+    let column = |values: &[&str]| {
+        let rows = values.iter().map(|v| vec![Cell::Text((*v).to_owned())]);
+        let set = make_set(
+            vec!["<v>"],
+            vec![Some("numeric")],
+            rows.collect(),
+            values.len(),
+        );
+        let analytics = profile_result_set(&set);
+        let html = render_html_report(&set, "t", &analytics);
+        (analytics, html)
+    };
+    let (analytics, html) = column(&["1", "NaN", "3", "Infinity"]);
+    assert_eq!(analytics.columns[0].not_finite_count, 2);
+    assert_eq!(analytics.columns[0].mean, Some(2.0));
+    let said = "mean, deviation and percentiles leave out 2 values of NaN or Infinity";
+    let table = analytics.render_table_with_glyphs(false);
+    assert!(
+        table.contains(&format!("Notice: column <v>: {said}.")),
+        "{table}"
+    );
+    assert!(html.contains(&format!("Column &lt;v&gt;: {said}.")));
+    assert!(analytics.render_plain().contains(" not_finite=2 "));
+    assert!(analytics.render_json().contains("\"not_finite_count\": 2"));
+
+    let (analytics, html) = column(&["1", "3"]);
+    assert_eq!(analytics.columns[0].not_finite_count, 0);
+    assert!(
+        !analytics
+            .render_table_with_glyphs(false)
+            .contains("leave out")
+    );
+    assert!(!html.contains("leave out"));
+}

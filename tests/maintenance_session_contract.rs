@@ -299,3 +299,41 @@ async fn maintenance_refuses_to_start_inside_an_open_transaction() {
     run(&session, "ROLLBACK").await;
     assert_eq!(index_file(&session).await, before, "nothing was rebuilt");
 }
+
+/// PostgreSQL would rebuild it all the same. The editor sends its SQL this way, and
+/// `toggle-read-only` switches the session.
+#[tokio::test]
+async fn the_editor_rebuilds_no_index_while_the_session_is_read_only() {
+    let Some(session) = slow_fixture().await else {
+        return;
+    };
+    let before = index_file(&session).await;
+    let rebuild = "REINDEX TABLE slow_maintenance";
+
+    assert!(
+        session
+            .set_session_read_only(true)
+            .await
+            .expect("read-only")
+    );
+    let refused = session
+        .execute_for_workbench(rebuild, None, 10, JobId(9801))
+        .await;
+    assert_eq!(refused.status, ExecutionStatus::Failed);
+    let error = refused.error.expect("a refusal");
+    assert_eq!(error.kind, DiagnosticKind::Usage);
+    assert!(error.headline.contains("REINDEX"), "{}", error.headline);
+    assert_eq!(index_file(&session).await, before);
+
+    assert!(
+        !session
+            .set_session_read_only(false)
+            .await
+            .expect("read-write")
+    );
+    let ran = session
+        .execute_for_workbench(rebuild, None, 10, JobId(9802))
+        .await;
+    assert_eq!(ran.status, ExecutionStatus::Succeeded, "{:?}", ran.error);
+    assert_ne!(index_file(&session).await, before);
+}

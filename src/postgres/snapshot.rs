@@ -80,6 +80,8 @@ ORDER BY n.nspname, c.relname, a.attnum
 LIMIT $2
 "#;
 
+/// A foreign key to a partitioned table has a copy in the same table for each partition,
+/// and only the declared one is listed.
 const CONSTRAINTS_SQL: &str = r#"
 SELECT
     n.nspname::text AS schema_name,
@@ -103,6 +105,10 @@ CROSS JOIN LATERAL (
 ) expr
 WHERE c.relkind IN ('r', 'p')
   AND con.contype IN ('p', 'f', 'u', 'c', 'x')
+  AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_constraint whole
+      WHERE whole.oid = con.conparentid AND whole.conrelid = con.conrelid
+  )
   AND expr.definition IS NOT NULL
   AND (
       ($1::text IS NOT NULL AND n.nspname = $1::text)

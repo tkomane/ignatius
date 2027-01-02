@@ -481,3 +481,38 @@ fn interactive_ctrl_d_with_half_typed_delete_leaves_without_executing() {
         "row must survive interactive Ctrl+D: {transcript}"
     );
 }
+
+#[test]
+fn an_unfinished_end_names_the_line_and_the_statements_that_were_not_sent() {
+    let Some(uri) = uri() else { return };
+    let table = Table::new(&uri, "unsent_end");
+    let insert = format!("INSERT INTO {} VALUES (2);", table.name);
+    let output = run_pipe(
+        &["--plain", "connect", &uri],
+        format!("{insert}\n\n{insert} {insert} /* open").as_bytes(),
+    );
+    let messages = stderr(&output);
+    assert_eq!(code(&output), 7, "{messages}");
+    assert!(
+        messages.contains(
+            "Nothing from line 3 on was sent, the 2 complete statements before it included"
+        ),
+        "{messages}"
+    );
+    assert_eq!(table.rows(), 2, "the first line ran, the last one did not");
+}
+
+#[test]
+fn a_pipe_that_loses_its_connection_does_not_end_with_success() {
+    let Some(uri) = uri() else { return };
+    for input in [
+        &b"SELECT pg_terminate_backend(pg_backend_pid());\nSELECT 61 AS later;\n"[..],
+        b"SELECT pg_terminate_backend(pg_backend_pid())",
+    ] {
+        let output = run_pipe(&["--plain", "connect", &uri], input);
+        let messages = stderr(&output);
+        assert_eq!(code(&output), 4, "{messages}");
+        assert!(messages.contains("Nothing more was sent."), "{messages}");
+        assert!(!stdout(&output).contains("61"));
+    }
+}

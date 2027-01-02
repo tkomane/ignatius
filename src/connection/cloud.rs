@@ -22,7 +22,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticKind, redaction};
 use secrecy::SecretString;
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -366,15 +366,6 @@ fn resolve_provider(
     Ok((provider, launch))
 }
 
-fn package_command(python: PathBuf, arguments: &[String]) -> Command {
-    let mut command = Command::new(python);
-    command
-        .args(["-IBm", "azure.cli"])
-        .args(arguments)
-        .env("AZ_INSTALLER", "MSI");
-    command
-}
-
 fn capture_command_output(command: &mut Command) -> &mut Command {
     command
         .kill_on_drop(true)
@@ -439,30 +430,49 @@ async fn collect_provider_output(mut child: Child) -> io::Result<ProviderOutput>
     })
 }
 
-fn spawn_provider(
+/// Starts `program` itself. `None` means that there is none, which is the only outcome
+/// after which a package may be looked for.
+fn spawn_native(
+    provider: &Provider,
     program: &str,
     arguments: &[String],
-    launch: Launch,
-    expired: impl Fn() -> bool,
-    msi_python: impl FnOnce() -> io::Result<Option<PathBuf>>,
-) -> io::Result<Child> {
+) -> Result<Option<Child>, Box<Diagnostic>> {
     match capture_command_output(Command::new(program).args(arguments)).spawn() {
-        Err(error) if launch == Launch::BuiltInEntra && error.kind() == io::ErrorKind::NotFound => {
-            if expired() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            let Some(python) = msi_python()? else {
-                return Err(error);
-            };
-            // Native spawn and the fixed local metadata calls run through the
-            // OS synchronously. Their elapsed time counts against the same limit.
-            if expired() {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            capture_command_output(&mut package_command(python, arguments)).spawn()
-        }
-        result => result,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result
+            .map(Some)
+            .map_err(|error| could_not_run(provider, program, &error.to_string())),
     }
+}
+
+/// Starts `az`, or the package that holds it when only its batch file is on `PATH`.
+fn spawn_az(
+    provider: &Provider,
+    program: &str,
+    arguments: &[String],
+    expired: impl Fn() -> bool,
+    variable: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Child, Box<Diagnostic>> {
+    if let Some(child) = spawn_native(provider, program, arguments)? {
+        return Ok(child);
+    }
+    let found = crate::platform::azure_cli::find(variable);
+    if expired() {
+        return Err(timed_out(provider, program));
+    }
+    let Some(cli) = found else {
+        return Err(az_not_found(provider, program));
+    };
+    let Some(python) = &cli.python else {
+        return Err(az_without_python(provider, program, &cli.launcher));
+    };
+    let mut command = Command::from(cli.installer.command(python, arguments));
+    capture_command_output(&mut command)
+        .spawn()
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => az_without_python(provider, program, &cli.launcher),
+            _ => could_not_run(provider, program, &error.to_string()),
+        })
 }
 
 /// Starts `gcloud`, or the package that holds it when only its batch file is on `PATH`.
@@ -474,9 +484,8 @@ fn spawn_gcloud(
     variable: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Child, Box<Diagnostic>> {
     let failed = |error: io::Error| could_not_run(provider, program, &error.to_string());
-    match capture_command_output(Command::new(program).args(arguments)).spawn() {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        result => return result.map_err(failed),
+    if let Some(child) = spawn_native(provider, program, arguments)? {
+        return Ok(child);
     }
     let found = crate::platform::google_cloud_cli::find(&variable);
     if expired() {
@@ -517,34 +526,14 @@ async fn fetch_selected(
             could_not_run(provider, &program, &error.to_string())
         }
     };
-    let output = if cfg!(all(windows, target_arch = "x86_64")) && launch == Launch::BuiltInEntra {
-        let deadline = Instant::now().checked_add(provider.timeout);
-        let expired = || deadline.is_some_and(|end| Instant::now() >= end);
-        let started = spawn_provider(
-            &program,
-            &arguments,
-            launch,
-            expired,
-            crate::platform::azure_cli_msi_python,
-        );
-        if expired() {
-            return Err(timed_out(provider, &program));
-        }
-        let wait = collect_provider_output(started.map_err(io_diagnostic)?);
-        match deadline {
-            Some(end) => tokio::time::timeout_at(end, wait).await,
-            // Preserve Tokio's timeout behavior outside the clock's range.
-            None => tokio::time::timeout(provider.timeout, wait).await,
-        }
-    } else if cfg!(windows) && launch == Launch::BuiltInGcp {
+    let output = if cfg!(windows) && launch != Launch::Direct {
         let start = Instant::now();
-        let child = spawn_gcloud(
-            provider,
-            &program,
-            &arguments,
-            || start.elapsed() >= provider.timeout,
-            |name| std::env::var_os(name),
-        )?;
+        let expired = || start.elapsed() >= provider.timeout;
+        let variable = |name: &str| std::env::var_os(name);
+        let child = match launch {
+            Launch::BuiltInEntra => spawn_az(provider, &program, &arguments, expired, variable),
+            _ => spawn_gcloud(provider, &program, &arguments, expired, variable),
+        }?;
         // Finding the package counts against the same limit.
         let left = provider.timeout.saturating_sub(start.elapsed());
         tokio::time::timeout(left, collect_provider_output(child)).await
@@ -749,6 +738,36 @@ fn not_found(provider: &Provider, program: &str) -> Box<Diagnostic> {
             provider.name
         ))
         .next_action(format!("install it, then {}", provider.remedy))
+        .technical("Provider", provider.name.clone()),
+    )
+}
+
+fn az_not_found(provider: &Provider, program: &str) -> Box<Diagnostic> {
+    Box::new(not_found(provider, program).likely_cause(
+        "no folder on PATH holds az.exe, or the az.cmd or az.bat that Microsoft's packages and \
+         pip install; a folder that is not a full path is not searched for the last two",
+    ))
+}
+
+/// A launcher is there, so saying that nothing is on the path would be wrong.
+fn az_without_python(provider: &Provider, program: &str, launcher: &Path) -> Box<Diagnostic> {
+    Box::new(
+        Diagnostic::new(
+            DiagnosticKind::Config,
+            format!("{program} is on the path, but the Python that runs it was not found"),
+            format!("asking {} for a credential", provider.name),
+        )
+        .likely_cause(format!(
+            "{} is there, but python.exe is not where an Azure CLI has it: beside the launcher in \
+             a virtual environment, otherwise one folder up. For an Azure CLI that pip installed \
+             for one user, PATH must hold the folder of python.exe too. A package manager's own \
+             launcher does not show where the Azure CLI is",
+            launcher.display()
+        ))
+        .next_action(
+            "put the Azure CLI's own folder on PATH: wbin from Microsoft's installer, bin from \
+             the ZIP package, or Scripts of the Python or virtual environment that pip used",
+        )
         .technical("Provider", provider.name.clone()),
     )
 }

@@ -391,6 +391,11 @@ pub enum Command {
     Runbook(RunbookArgs),
 
     /// Compare named PostgreSQL profiles with read-only catalog probes.
+    ///
+    /// PGPASSWORD, PGSERVICE, PGSERVICEFILE, PGSSLMODE, PGTARGETSESSIONATTRS,
+    /// PGSSLCERT and PGSSLKEY are not used, because one value would go to every
+    /// server. Give each profile its own settings, and its password in the password
+    /// file.
     Fleet(FleetArgs),
 
     /// Compare two local JSON or NDJSON result exports completely offline.
@@ -1217,7 +1222,16 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     let presentation = resolve_presentation(&cli.global, &facts);
     let out = &mut ReaderMayLeave {
         out,
-        allowed: cli.command.as_ref().is_some_and(answers_before_it_prints),
+        // These two stream, and decide about a reader that left themselves. Every
+        // other command does its work whether or not somebody reads what it says.
+        allowed: !matches!(cli.command, Some(Command::Listen(_) | Command::Export(_))),
+        left: false,
+    };
+    // With `2>&1 | head -1` the messages lose their reader too. They only tell
+    // about the work.
+    let err = &mut ReaderMayLeave {
+        out: err,
+        allowed: true,
         left: false,
     };
 
@@ -1384,46 +1398,10 @@ pub fn run(cli: &Cli, out: &mut impl Write, err: &mut impl Write) -> ExitCode {
     }
 }
 
-/// Whether a command has its whole answer before it prints the first line.
-///
-/// Commands that change a database, stream, or stop early when their reader has
-/// left are not here: each of them decides about a closed pipe itself.
-fn answers_before_it_prints(command: &Command) -> bool {
-    match command {
-        Command::Connect { check, .. } => *check,
-        Command::Backup(args) => args.dry_run,
-        Command::Restore(args) => args.dry_run,
-        Command::Seed(args) => !args.insert,
-        Command::Migrate(args) => !matches!(args.action, MigrateAction::Apply { .. }),
-        Command::Completion { .. }
-        | Command::Version { .. }
-        | Command::Config { .. }
-        | Command::Doctor { .. }
-        | Command::Lint(_)
-        | Command::Queries { .. }
-        | Command::Snippet(_)
-        | Command::Recovery(_)
-        | Command::Diagram(_)
-        | Command::Ddl(_)
-        | Command::Activity(_)
-        | Command::Audit(_)
-        | Command::Diff(_)
-        | Command::Docs(_)
-        | Command::Growth(_)
-        | Command::Partition(_)
-        | Command::ProfileQueries(_)
-        | Command::IndexAdvisor(_)
-        | Command::WalStats(_)
-        | Command::PoolStats(_)
-        | Command::MaskRules(_) => true,
-        _ => false,
-    }
-}
-
-/// Standard output whose reader may stop reading, as `head -1` does.
+/// An output whose reader may stop reading, as `head -1` does.
 ///
 /// Where that is `allowed`, the rest is dropped and the command ends with the
-/// exit code of its own answer. Every other error is passed on.
+/// exit code of its own work. Every other error is passed on.
 struct ReaderMayLeave<'a, W: Write> {
     out: &'a mut W,
     allowed: bool,
@@ -2088,7 +2066,6 @@ fn write_query_execution(
 ) -> Result<ExitCode, Diagnostic> {
     if let Err(error) = output::write_execution(out, execution, options) {
         let diagnostic = match error.kind() {
-            std::io::ErrorKind::BrokenPipe => return Ok(ExitCode::Success),
             std::io::ErrorKind::InvalidInput => output::refusal(&error),
             _ => io_diagnostic(error),
         };
@@ -2359,7 +2336,7 @@ fn history_command(
                         "{}  {:<11} {:<12} {}",
                         entry.when(),
                         entry.outcome.label(),
-                        entry.database,
+                        crate::query::value::aligned(&entry.database),
                         entry.one_line()
                     )
                     .ok();
@@ -2427,7 +2404,7 @@ fn history_command(
                         "{}  {:<11} {:<12} {:<10} {}",
                         entry.when(),
                         entry.outcome.label(),
-                        entry.database,
+                        crate::query::value::aligned(&entry.database),
                         entry.environment,
                         entry.one_line()
                     )
@@ -3212,8 +3189,11 @@ pub struct ImportArgs {
     /// semicolons or pipes instead.
     #[arg(long, value_name = "CHAR")]
     pub delimiter: Option<String>,
-    /// The input file does not contain a header row. Without this, the first
-    /// line of a CSV or TSV file is skipped.
+    /// The input file does not contain a header row, so its fields are loaded in
+    /// the order of the table. Without this, the first line of a CSV or TSV file
+    /// is the header. When every name in it is exactly a column of the table, each
+    /// field goes to the column it names, in any order, and the other columns get
+    /// their default. Other names are not used, which stderr then says.
     #[arg(long)]
     pub no_header: bool,
     /// Text representing NULL values. By default an empty field in CSV and \N in
@@ -3493,7 +3473,7 @@ fn run_import(
     // The start is read first and put back, so that a pipe works too.
     let mut start = Vec::new();
     std::io::Read::by_ref(&mut file)
-        .take(64 * 1024)
+        .take(crate::transfer::header::HEADER_BYTES)
         .read_to_end(&mut start)
         .map_err(unreadable)?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
@@ -3523,7 +3503,13 @@ fn run_import(
         (None, _) => b',',
     };
 
-    let options = crate::transfer::ImportOptions {
+    let names = if args.no_header {
+        Vec::new()
+    } else {
+        crate::transfer::header::header_names(&start, format, delimiter)
+    };
+
+    let mut options = crate::transfer::ImportOptions {
         schema,
         table,
         file_path: args.file.display().to_string(),
@@ -3548,6 +3534,24 @@ fn run_import(
         )
         .await
         .value?;
+        if !names.is_empty() {
+            let columns = session.import_columns(&options.schema, &options.table);
+            let columns = until_answered(&session, err, columns).await?;
+            // Without a table, COPY says what is missing.
+            if !columns.is_empty() {
+                let table = crate::query::sanitize_for_display(&format!(
+                    "{}.{}",
+                    options.schema, options.table
+                ));
+                let order = crate::transfer::header::field_order(&names, &columns, &table)?;
+                if let Some(notice) = order.notice(&table) {
+                    writeln!(err, "{notice}").map_err(io_diagnostic)?;
+                }
+                if matches!(order, crate::transfer::header::FieldOrder::Names { .. }) {
+                    options.columns = names;
+                }
+            }
+        }
         let source = std::io::Cursor::new(start).chain(file);
         let import = session.execute_import_from(&options, source);
         let res = until_answered(&session, err, import).await;
@@ -7372,33 +7376,21 @@ fn run_seed(
         rt.block_on(session.discover_selected_tables(args.schema.as_deref(), &args.tables))?;
     let mut tables = rt.block_on(session.analyze_seed_plan(args.schema.as_deref()))?;
     tables.retain(|table| selected.nodes.iter().any(|node| node.key == table.key));
-    if args.insert {
+    let (report, notices) = if args.insert {
         rt.block_on(session.prepare_seed_insert(&mut tables))?;
-    } else {
-        let unsupported = crate::seed::unsupported_columns(&tables);
-        if !unsupported.is_empty() {
-            writeln!(
-                err,
-                "Notice: seed has no valid values for these columns, so PostgreSQL will reject them: {}",
-                crate::query::value::sanitize_for_display(&unsupported.join(", "))
-            )
-            .map_err(io_diagnostic)?;
-        }
-    }
-    let (report, findings) = crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
-    if args.insert {
+        let (report, findings) =
+            rt.block_on(session.generate_seed_insert(&tables, args.rows, args.seed))?;
         findings.refuse()?;
-    } else if !findings.refused.is_empty() {
-        writeln!(
-            err,
-            "Notice: seed cannot satisfy these composite foreign keys: {}",
-            crate::query::value::sanitize_for_display(&findings.refused.join("; "))
-        )
-        .map_err(io_diagnostic)?;
-    }
-    for note in &findings.notes {
-        let note = crate::query::value::sanitize_for_display(note);
-        writeln!(err, "Notice: {note}").map_err(io_diagnostic)?;
+        (report, findings.notes)
+    } else {
+        let (report, findings) =
+            crate::seed::generate_checked_fixtures(&tables, args.rows, args.seed);
+        let notices = crate::seed::script_notices(&tables, &findings);
+        (report, notices)
+    };
+    for notice in &notices {
+        let notice = crate::query::value::sanitize_for_display(notice);
+        writeln!(err, "Notice: {notice}").map_err(io_diagnostic)?;
     }
 
     let rendered = match args.format {
@@ -7573,7 +7565,7 @@ fn run_snippet(
                             writeln!(
                                 out,
                                 "{:<20} {:<12} {:<8} {}",
-                                s.name,
+                                crate::query::value::aligned(&s.name),
                                 s.category.label(),
                                 builtin_label,
                                 s.title
@@ -8328,7 +8320,7 @@ fn write_migrate_apply_table(
                 "{:<7} {:<8} {:<20} {}",
                 "yes",
                 crate::query::sanitize_for_display(&entry.version),
-                crate::query::sanitize_for_display(&entry.name),
+                crate::query::value::aligned(&crate::query::sanitize_for_display(&entry.name)),
                 entry.execution_ms
             )
             .map_err(io_diagnostic)?;
@@ -9217,11 +9209,8 @@ fn write_report_output(
             .map_err(io_diagnostic)?;
         let _ = export.finish()?;
         writeln!(err, "{label} written to {}", destination.display()).map_err(io_diagnostic)?;
-    } else if let Err(error) = out.write_all(rendered.as_bytes()) {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            return Ok(ExitCode::Success);
-        }
-        return Err(io_diagnostic(error));
+    } else {
+        out.write_all(rendered.as_bytes()).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
@@ -9416,11 +9405,14 @@ pub struct BrowseArgs {
     pub desc: bool,
     /// Keyset cursor primary-key value(s) to continue from.
     ///
+    /// The `next_cursor` and `prev_cursor` lines print these flags, ready to paste into
+    /// bash or zsh. Repeat the other flags of the command, such as `--sort`, too.
+    ///
     /// Pass one `--after` per value, or join a composite key with commas. A single
     /// `--after` for a single-column key keeps commas inside the value; repeat
     /// `--after` when a value in a composite key contains a comma.
     /// Of a table with inheritance children, whose rows can share a key, pass every
-    /// value of the printed cursor: the key, tableoid and ctid.
+    /// printed value: the key, tableoid and ctid.
     #[arg(long, value_name = "VALUE")]
     pub after: Vec<String>,
     /// Step backward from the keyset cursor (`PageDirection::Prev`).
@@ -9914,7 +9906,7 @@ fn render_plan_snapshot_table(snapshot: &crate::plandiff::PlanSnapshot) -> Strin
                 "{:<8}  {:<24}  {:<18}  {:>10.2}  {:>10}  {:>10}  {:>10}",
                 node.path,
                 crate::query::sanitize_for_display(&node.node_type),
-                crate::query::sanitize_for_display(target),
+                crate::query::value::aligned(&crate::query::sanitize_for_display(target)),
                 node.total_cost,
                 rows,
                 format_opt_ms(node.actual_total_time_ms),
@@ -10199,11 +10191,8 @@ fn write_binary_output(
             destination.display()
         )
         .map_err(io_diagnostic)?;
-    } else if let Err(error) = out.write_all(bytes) {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            return Ok(ExitCode::Success);
-        }
-        return Err(io_diagnostic(error));
+    } else {
+        out.write_all(bytes).map_err(io_diagnostic)?;
     }
     Ok(ExitCode::Success)
 }
@@ -10536,6 +10525,7 @@ pub struct SnapshotCaptureArgs {
     /// Connection target: a URI, a keyword string, @profile, or a database name.
     pub target: Option<String>,
     /// Restrict the snapshot to a single schema (defaults to all non-system schemas).
+    /// One that does not exist is refused.
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
     /// Output representation format: json (default), table, or plain.
@@ -10588,6 +10578,8 @@ pub struct SnapshotCheckArgs {
     #[arg(long, value_name = "PATH")]
     pub against: PathBuf,
     /// Restrict the live capture to a single schema (defaults to baseline filter or all user schemas).
+    /// One that does not exist is refused, unless the baseline has objects in it: those are
+    /// then reported as dropped.
     #[arg(short = 's', long, value_name = "SCHEMA")]
     pub schema: Option<String>,
     /// Exit 1 when drift findings reach this severity threshold, or when a limit left part of a schema out.
@@ -10756,18 +10748,20 @@ fn read_bounded_utf8_file(
     max_bytes: usize,
     context: &str,
 ) -> Result<String, Diagnostic> {
-    let file = std::fs::File::open(path).map_err(|error| {
+    let unreadable = |error: std::io::Error| {
         Diagnostic::new(
             DiagnosticKind::Usage,
             format!("could not read {}: {error}", path.display()),
             context,
         )
         .next_action("verify that the file exists and is readable")
-    })?;
+    };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
     let mut raw = Vec::new();
+    // A directory opens, and only the read fails.
     file.take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut raw)
-        .map_err(io_diagnostic)?;
+        .map_err(unreadable)?;
     if raw.len() > max_bytes {
         return Err(Diagnostic::new(
             DiagnosticKind::Usage,
@@ -10825,6 +10819,11 @@ fn run_snapshot_capture(
         paths,
         ConnectFor::Reading,
         |session| async move {
+            if let Some(schema) = &schema {
+                session
+                    .require_schema(schema, "capturing a schema snapshot")
+                    .await?;
+            }
             let result = session.capture_schema_snapshot(schema.as_deref()).await;
             drop(session);
             result
@@ -10858,6 +10857,11 @@ fn run_snapshot_check(
         .schema
         .clone()
         .or_else(|| expected.schema_filter.clone());
+    // Everything in a schema that was dropped since is drift. One that the baseline
+    // does not know either is a wrong name, and nothing would be compared.
+    let unknown_schema = effective_schema
+        .clone()
+        .filter(|schema| !expected.has_objects_in(schema));
 
     let actual = connect_and_run(
         args.target.as_deref(),
@@ -10867,6 +10871,11 @@ fn run_snapshot_check(
         paths,
         ConnectFor::Reading,
         |session| async move {
+            if let Some(schema) = &unknown_schema {
+                session
+                    .require_schema(schema, "checking for schema drift")
+                    .await?;
+            }
             let result = session
                 .capture_schema_snapshot(effective_schema.as_deref())
                 .await;
@@ -11563,9 +11572,13 @@ fn queries_command(
                             writeln!(
                                 out,
                                 "{:<28} {:<16} {:<20} {}",
-                                crate::query::sanitize_for_display(&entry.name),
-                                col,
-                                crate::query::sanitize_for_display(&tags),
+                                crate::query::value::aligned(&crate::query::sanitize_for_display(
+                                    &entry.name
+                                )),
+                                crate::query::value::aligned(&col),
+                                crate::query::value::aligned(&crate::query::sanitize_for_display(
+                                    &tags
+                                )),
                                 summary
                             )
                             .map_err(io_diagnostic)?;

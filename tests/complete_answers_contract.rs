@@ -647,7 +647,7 @@ fn a_role_with_column_grants_pages_until_rows_that_it_cannot_tell_apart() {
         client.run(&format!("DROP OWNED BY {role}; DROP ROLE {role}"));
 
         assert!(
-            second.stdout.contains("next_cursor: id=3\n"),
+            second.stdout.contains("next_cursor: --after=3\n"),
             "{}",
             second.stdout
         );
@@ -818,6 +818,30 @@ fn the_index_advisor_keeps_what_enforces_and_what_differs() {
             );
         }
 
+        // Nothing was deleted from the parent yet, so these have no scan. The foreign
+        // key of each needs it all the same.
+        let report = json(&succeed(&[
+            "index-advisor",
+            scratch,
+            "--format",
+            "json",
+            "--min-size",
+            "0",
+        ]));
+        let unused: Vec<&str> = report["redundant_indexes"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter(|index| index["reason"] == "unused")
+            .filter_map(|index| index["index_name"].as_str())
+            .collect();
+        for needed in ["child", "not_null_p"] {
+            assert!(!unused.contains(&needed), "{needed}: {unused:?}");
+        }
+        for (other, why) in [("partly_p", "another condition"), ("b_id", "no key")] {
+            assert!(unused.contains(&other), "{other}, {why}: {unused:?}");
+        }
+
         let keys: Vec<Value> = mine("unindexed_foreign_keys")
             .iter()
             .map(|key| key["child_table"].clone())
@@ -918,7 +942,7 @@ fn a_part_of_a_report_that_failed_is_not_shown_as_empty() {
     // failure of these queries would give.
     let setup = "REVOKE SELECT ON pg_catalog.pg_stat_archiver, pg_catalog.pg_stat_replication, \
              pg_catalog.pg_stats FROM PUBLIC; \
-         REVOKE EXECUTE ON FUNCTION pg_catalog.cardinality(anyarray), pg_catalog.host(inet) \
+         REVOKE EXECUTE ON FUNCTION pg_catalog.unnest(anyarray), pg_catalog.host(inet) \
              FROM PUBLIC";
     in_scratch_database(&uri, setup, |client, scratch| {
         with_role(client, scratch, |_, outsider| {

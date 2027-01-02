@@ -88,8 +88,14 @@ pub enum EofInput {
     Empty,
     /// A trailing statement with closed quoting and comments, ready to run.
     Statement(String),
-    /// An unclosed quote, identifier, dollar-quoted body, or block comment.
-    Unterminated,
+    /// An unclosed quote, identifier, dollar-quoted body, or block comment. None of
+    /// the buffer is sent: what ends like that was cut off or is not what was meant.
+    Unterminated {
+        /// The line of the input that the buffer begins on.
+        line: usize,
+        /// How many complete statements stand before the unfinished one.
+        complete: usize,
+    },
 }
 
 /// Accumulates typed lines into statements.
@@ -100,6 +106,14 @@ pub enum EofInput {
 #[derive(Debug, Default)]
 pub struct Reader {
     buffer: String,
+    /// How many lines the input had so far.
+    lines: usize,
+    /// The line that the buffer begins on.
+    begins: usize,
+    /// Whether the buffer was read and only lacks its semicolon, so that a line
+    /// without one cannot complete it. A long `INSERT` is then not read again for
+    /// each of its lines.
+    lacks_semicolon: bool,
 }
 
 impl Reader {
@@ -111,7 +125,12 @@ impl Reader {
 
     /// Discards what has been typed so far.
     pub fn clear(&mut self) {
-        self.buffer.clear();
+        self.replace_buffer(String::new());
+    }
+
+    /// Counts a line of the input that was read for something else than SQL.
+    pub fn skip_line(&mut self) {
+        self.lines += 1;
     }
 
     /// The SQL that is currently being accumulated.
@@ -131,16 +150,19 @@ impl Reader {
 
     /// Applies one explicitly chosen completion to the accumulated SQL.
     pub fn apply_completion(&mut self, range: std::ops::Range<usize>, replacement: &str) -> bool {
+        self.lacks_semicolon = false;
         crate::query::completion::replace_range(&mut self.buffer, range, replacement)
     }
 
     /// Replaces the pending SQL after a successful local transformation.
     pub fn replace_buffer(&mut self, text: String) {
+        self.lacks_semicolon = false;
         self.buffer = text;
     }
 
     /// Adds one line of input.
     pub fn feed(&mut self, line: &str) -> Input {
+        self.lines += 1;
         // A meta-command is only a meta-command at the start of a statement.
         // Otherwise a backslash inside SQL would be intercepted.
         if line.trim_start().starts_with('\\') {
@@ -164,8 +186,14 @@ impl Reader {
             return Input::Blank;
         }
 
+        if !self.is_continuing() {
+            self.begins = self.lines;
+        }
         self.buffer.push_str(line);
         self.buffer.push('\n');
+        if self.lacks_semicolon && !line.contains(';') {
+            return Input::Incomplete;
+        }
 
         // Complete when the lexer agrees the last statement was terminated and
         // no quote, identifier, dollar body, or block comment is still open.
@@ -173,8 +201,10 @@ impl Reader {
         let complete = scan.closed && scan.statements.last().is_some_and(|last| last.terminated);
         if complete && !scan.statements.is_empty() {
             let sql = std::mem::take(&mut self.buffer);
+            self.lacks_semicolon = false;
             return Input::Statement(sql);
         }
+        self.lacks_semicolon = scan.closed;
         Input::Incomplete
     }
 
@@ -185,12 +215,20 @@ impl Reader {
     /// rather than dropped or sent half-finished.
     pub fn finish(&mut self) -> EofInput {
         let sql = std::mem::take(&mut self.buffer);
+        self.lacks_semicolon = false;
         if sql.trim().is_empty() {
             return EofInput::Empty;
         }
         let scan = statements::scan(&sql, statements::Strings::Standard);
         if !scan.closed {
-            return EofInput::Unterminated;
+            return EofInput::Unterminated {
+                line: self.begins,
+                complete: scan
+                    .statements
+                    .iter()
+                    .filter(|statement| statement.terminated)
+                    .count(),
+            };
         }
         if scan.statements.is_empty() {
             return EofInput::Empty;
@@ -416,23 +454,19 @@ pub fn run(
                 writeln!(err).ok();
                 if matches!(input, typed::Lines::Stream(_)) {
                     match reader.finish() {
-                        EofInput::Empty => {
-                            write_plain_idle(err, &session)?;
-                            return Ok(crate::ExitCode::Success);
-                        }
+                        EofInput::Empty => return leave(err, &session, true),
                         EofInput::Statement(sql) => {
                             at_eof = true;
                             (None, Some(sql))
                         }
-                        EofInput::Unterminated => {
+                        EofInput::Unterminated { line, complete } => {
                             write_plain_idle(err, &session).ok();
-                            return Err(unterminated_eof_diagnostic());
+                            return Err(unterminated_eof_diagnostic(line, complete));
                         }
                     }
                 } else {
                     // Leaving quietly is the right answer to Ctrl+D.
-                    write_plain_idle(err, &session)?;
-                    return Ok(crate::ExitCode::Success);
+                    return leave(err, &session, false);
                 }
             }
             Typed::Interrupted => {
@@ -463,8 +497,7 @@ pub fn run(
                     continue;
                 }
                 Input::Command(Command::Quit) => {
-                    write_plain_idle(err, &session)?;
-                    return Ok(crate::ExitCode::Success);
+                    return leave(err, &session, matches!(input, typed::Lines::Stream(_)));
                 }
                 Input::Command(Command::Help) => {
                     writeln!(err, "{}", help_text()).ok();
@@ -642,6 +675,7 @@ pub fn run(
             let answer = if at_eof {
                 String::new()
             } else {
+                reader.skip_line();
                 match runtime.block_on(input.next()) {
                     Typed::Line(answer) => answer.map_err(read_input_diagnostic)?,
                     Typed::End => String::new(),
@@ -763,9 +797,40 @@ pub fn run(
                 writeln!(err, "{}", diagnostic.headline).ok();
             }
         }
+
+        let lost = execution
+            .error
+            .as_ref()
+            .is_some_and(|error| error.kind == crate::diagnostics::DiagnosticKind::Connection);
+        if lost && matches!(input, typed::Lines::Stream(_)) {
+            write_plain_idle(err, &session)?;
+            return Ok(connection_lost(err));
+        }
     }
-    write_plain_idle(err, &session)?;
+    leave(err, &session, true)
+}
+
+/// Ends the client. Piped input that outlived its connection does not end with
+/// success. Someone at a terminal has read what happened.
+fn leave(
+    err: &mut impl std::io::Write,
+    session: &crate::postgres::Session,
+    piped: bool,
+) -> Result<crate::ExitCode, crate::diagnostics::Diagnostic> {
+    write_plain_idle(err, session)?;
+    if piped && session.is_closed() {
+        return Ok(connection_lost(err));
+    }
     Ok(crate::ExitCode::Success)
+}
+
+fn connection_lost(err: &mut impl std::io::Write) -> crate::ExitCode {
+    writeln!(
+        err,
+        "The connection to the server was lost. Nothing more was sent."
+    )
+    .ok();
+    crate::ExitCode::Connection
 }
 
 fn read_input_diagnostic(error: std::io::Error) -> crate::diagnostics::Diagnostic {
@@ -786,10 +851,18 @@ fn reader_stopped_diagnostic() -> crate::diagnostics::Diagnostic {
     .likely_cause("a fault in the client, or a terminal that can no longer be read")
 }
 
-fn unterminated_eof_diagnostic() -> crate::diagnostics::Diagnostic {
+fn unterminated_eof_diagnostic(line: usize, complete: usize) -> crate::diagnostics::Diagnostic {
+    let also = match complete {
+        0 => String::new(),
+        1 => ", the complete statement before it included".to_owned(),
+        count => format!(", the {count} complete statements before it included"),
+    };
     crate::diagnostics::Diagnostic::new(
         crate::diagnostics::DiagnosticKind::Query,
-        "the input ended inside an unclosed literal, identifier, dollar-quoted body, or comment",
+        format!(
+            "the input ended inside an unclosed literal, identifier, dollar-quoted body, or \
+             comment. Nothing from line {line} on was sent{also}"
+        ),
         "finishing plain-mode input",
     )
     .likely_cause(

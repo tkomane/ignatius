@@ -633,6 +633,16 @@ impl<'a> KeyPlan<'a> {
         }
     }
 
+    /// The columns that parents of other tables fill together, and the values they can
+    /// have, for each group that holds one of `columns`.
+    pub(super) fn combinations(&self, columns: &[usize]) -> Vec<(&[usize], &[Vec<&'a str>])> {
+        let groups = self.groups.iter();
+        groups
+            .filter(|group| group.columns.iter().any(|at| columns.contains(at)))
+            .map(|group| (group.columns.as_slice(), group.rows.as_slice()))
+            .collect()
+    }
+
     /// Fills the keys to the own table again where they share one of the `changed` columns.
     pub(super) fn follow(
         &self,

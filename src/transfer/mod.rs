@@ -14,6 +14,7 @@ use std::io::{self, BufRead};
 
 pub mod backup_file;
 pub mod client_tool;
+pub mod header;
 
 pub use client_tool::ToolConnection;
 
@@ -673,7 +674,8 @@ pub fn parse_csv_header_and_sample(
             current_row.push(current_field);
             current_field = String::new();
 
-            if !current_row.iter().all(|s| s.trim().is_empty()) {
+            // `COPY` takes the first line as the header, also when it is blank.
+            if rows.is_empty() || !current_row.iter().all(|s| s.trim().is_empty()) {
                 rows.push(current_row);
             }
             current_row = Vec::new();

@@ -243,6 +243,46 @@ pub fn read_only_session_binds(sql: &str) -> bool {
     })
 }
 
+/// The first command in `sql` that PostgreSQL carries out in a read-only session,
+/// although it rewrites storage, statistics or the server's configuration, or ends
+/// a prepared transaction that wrote.
+///
+/// Checked against PostgreSQL 14 and 18. Read-only is about the rows and the
+/// catalogue, so the server refuses every other command that changes something,
+/// but not these. Advisory like the rest of this module: it does not see what a
+/// function or a `DO` block runs, or that `COPY TO` writes a file on the server.
+///
+/// `standard_strings` is the server's `standard_conforming_strings`. Without an
+/// answer from it, either reading counts.
+#[must_use]
+pub fn runs_despite_read_only(sql: &str, standard_strings: Option<bool>) -> Option<&'static str> {
+    let legacy = legacy_reading(sql).filter(|_| standard_strings != Some(true));
+    let standard = (standard_strings != Some(false) || legacy.is_none()).then(|| split(sql));
+    let standard = standard
+        .into_iter()
+        .flatten()
+        .map(|statement| (statement, Strings::Standard));
+    let legacy = legacy
+        .into_iter()
+        .flatten()
+        .map(|statement| (statement, Strings::Legacy));
+    standard.chain(legacy).find_map(|(statement, strings)| {
+        let words = leading_words(&statement.text, strings);
+        let mut words = words.iter().map(String::as_str);
+        Some(match words.next()? {
+            "vacuum" => "VACUUM",
+            "analyze" | "analyse" => "ANALYZE",
+            "reindex" => "REINDEX",
+            "cluster" => "CLUSTER",
+            "checkpoint" => "CHECKPOINT",
+            "alter" if words.next() == Some("system") => "ALTER SYSTEM",
+            "commit" if words.next() == Some("prepared") => "COMMIT PREPARED",
+            "rollback" if words.next() == Some("prepared") => "ROLLBACK PREPARED",
+            _ => return None,
+        })
+    })
+}
+
 /// The sentence a review or refusal of `sqls` adds when only the reading with
 /// `standard_conforming_strings` off raised their impact, so that nobody is told
 /// flatly that a `SELECT` destroys data.

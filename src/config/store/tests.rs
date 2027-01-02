@@ -22,7 +22,7 @@ fn manual_theme_wrong_shape_uses_the_typed_safe_line() {
     assert_eq!(
         error.theme_refusal_line(),
         Some(
-            "configuration error: ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\" or \"custom\"."
+            "configuration error: ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\"."
         )
     );
     assert_eq!(error.exit_code(), crate::ExitCode::Config);
@@ -221,11 +221,11 @@ fn manual_theme_first_failure_order_is_shared_by_load_and_migration() {
     for (source, expected) in [
         (
             "[ui]\ntheme = \"other\"\n[theme]\nextends = 7\n",
-            "configuration error: ui.theme = \"other\" is not a theme. Use \"dark\", \"light\", \"high-contrast\" or \"custom\".",
+            "configuration error: ui.theme = \"other\" is not a theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\".",
         ),
         (
             "[ui]\ntheme = \"auto\"\n[theme]\nextends = 7\n",
-            "configuration error: [theme] extends must be a string. Use \"dark\", \"light\" or \"high-contrast\".",
+            "configuration error: [theme] extends must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
         ),
         (
             "[ui]\ntheme = \"custom\"\n",
@@ -237,7 +237,7 @@ fn manual_theme_first_failure_order_is_shared_by_load_and_migration() {
         ),
         (
             "[theme]\nextends = 7\naaa = 7\n",
-            "configuration error: [theme] extends must be a string. Use \"dark\", \"light\" or \"high-contrast\".",
+            "configuration error: [theme] extends must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
         ),
         (
             "[theme]\nzzz = \"red\"\naaa = 7\ntext = \"red\"\n",

@@ -58,6 +58,9 @@ struct Snapshot {
     text: Arc<str>,
     cursor: usize,
     missing_recovery_tail: bool,
+    /// Whether the change that undo and redo step over here put generated SQL
+    /// in the place of text that was not saved.
+    replaced_draft: bool,
 }
 
 /// Stands for a text without a second copy of it.
@@ -452,9 +455,28 @@ impl Editor {
     /// Replaces the whole buffer as an edit rather than a file load, keeping
     /// the saved baseline so unsaved-draft checks still count the replacement.
     pub fn replace_text(&mut self, text: impl Into<String>) {
+        let draft = self.has_unsaved_text();
         if self.replace_buffer(text.into()) {
             self.modified = true;
+            if let Some(replaced) = self.past.back_mut() {
+                replaced.replaced_draft = draft;
+            }
         }
+    }
+
+    /// The drafts that [`Self::replace_text`] took away and that only undo still
+    /// holds. One that was undone, saved or put back into the text is not among them.
+    pub(crate) fn replaced_drafts(&self) -> impl Iterator<Item = &str> {
+        self.past
+            .iter()
+            .filter(|snapshot| snapshot.replaced_draft)
+            .map(|snapshot| &*snapshot.text)
+            .filter(|draft| {
+                !self.text.contains(draft.trim())
+                    && self
+                        .original
+                        .is_none_or(|original| !original.matches(draft))
+            })
     }
 
     fn replace_buffer(&mut self, text: String) -> bool {
@@ -654,6 +676,77 @@ impl Editor {
         true
     }
 
+    /// Inserts a whole statement as one undoable edit, on lines of its own.
+    ///
+    /// It never lands inside another statement or behind its text: it goes after the
+    /// one that the cursor is in, which gets the `;` that it lacks, because PostgreSQL
+    /// would read the two as one. Refuses what [`Self::insert_paste`] refuses.
+    pub fn insert_statement(&mut self, sql: &str) -> bool {
+        let sql = normalise_line_endings(sql);
+        if sql.is_empty() || sql.len() > PASTE_LIMIT_BYTES {
+            return false;
+        }
+        let (at, mut lead) = self.statement_gap();
+        let eol = self.line_break_to_insert(at);
+        let line_start = self.line_starts[self.line_index_at(at)];
+        if lead.is_empty() && !self.text[line_start..at].trim().is_empty() {
+            lead.push_str(eol);
+        }
+        let line_end = line_content_end(&self.text, self.line_feed_after(at));
+        let tail = if self.text[at..line_end].trim().is_empty() {
+            ""
+        } else {
+            eol
+        };
+        self.record(EditKind::Insert, false);
+        self.last_insert_was_space = false;
+        self.insert_str_at(at, &format!("{lead}{sql}{tail}"));
+        self.cursor = at + lead.len() + sql.len();
+        self.end_undo_run();
+        self.after_edit();
+        true
+    }
+
+    /// Where a new statement goes for this cursor, and what ends the one before it.
+    fn statement_gap(&self) -> (usize, String) {
+        use crate::query::statements::{ends_in_line_comment, statement_at};
+
+        let text: &str = &self.text;
+        let Some(near) = statement_at(text, self.cursor) else {
+            // Nothing but space and comments.
+            let blank = text[self.line_start()..self.line_end()].trim().is_empty();
+            return (if blank { self.cursor } else { text.len() }, String::new());
+        };
+        if self.cursor < near.start {
+            return (self.cursor, String::new());
+        }
+        if !near.terminated {
+            let eol = self.line_break_to_insert(near.end);
+            // A psql command ends with its line.
+            let close = if near.text.starts_with('\\') {
+                String::new()
+            } else if ends_in_line_comment(&near.text) {
+                format!("{eol};")
+            } else {
+                ";".to_owned()
+            };
+            return (near.end, format!("{close}{eol}"));
+        }
+        let closed = text[near.end..]
+            .find(';')
+            .map_or(text.len(), |semicolon| near.end + semicolon + 1);
+        let at = self.cursor.max(closed);
+        let line_end = line_content_end(text, self.line_feed_after(at));
+        // A comment behind the statement stays there, and stays whole.
+        if text[at..line_end].trim_start().starts_with("--")
+            || ends_in_line_comment(&text[closed..at])
+        {
+            (line_end, String::new())
+        } else {
+            (at, String::new())
+        }
+    }
+
     /// Toggles a `-- ` SQL line comment on the current line, preserving leading
     /// whitespace indentation, as one non-coalesced undo step.
     pub fn toggle_line_comment(&mut self) -> bool {
@@ -850,7 +943,10 @@ impl Editor {
         self.past_bytes -= previous.text.len();
         // A step only changes sides here. Dropping one could lose the newest text,
         // which is nowhere else, so that only a new change makes room.
-        self.future.push_back(self.snapshot());
+        self.future.push_back(Snapshot {
+            replaced_draft: previous.replaced_draft,
+            ..self.snapshot()
+        });
         self.restore_snapshot(previous);
     }
 
@@ -859,7 +955,10 @@ impl Editor {
         let Some(next) = self.future.pop_back() else {
             return;
         };
-        let current = self.snapshot();
+        let current = Snapshot {
+            replaced_draft: next.replaced_draft,
+            ..self.snapshot()
+        };
         self.past_bytes += current.text.len();
         self.past.push_back(current);
         self.restore_snapshot(next);
@@ -870,6 +969,7 @@ impl Editor {
             text: Arc::from(self.text.as_str()),
             cursor: self.cursor,
             missing_recovery_tail: self.missing_recovery_tail,
+            replaced_draft: false,
         }
     }
 

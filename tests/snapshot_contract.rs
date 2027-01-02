@@ -243,3 +243,80 @@ fn snapshot_capture_and_drift_check_contract_without_mutating_database() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_schema_that_neither_side_has_is_refused_and_a_dropped_one_is_drift() {
+    let uri = uri_or_skip();
+    if uri.is_empty() {
+        return;
+    }
+    let root = root();
+    let schema = format!("ignatius_snapshot_{}", std::process::id());
+    let ignatius = |args: &[&str]| binary(&root).args(args).output().expect("run ignatius");
+    let sql = |sql: &str| {
+        let output = ignatius(&["query", &uri, "-c", sql]);
+        assert_eq!(code(&output), 0, "{sql}: {}", stderr(&output));
+    };
+    let baseline = root.join("baseline.json").display().to_string();
+    let wrong = root.join("wrong.json").display().to_string();
+
+    let capture = |schema: &str, path: &str| {
+        ignatius(&["snapshot", "capture", &uri, "-s", schema, "-o", path])
+    };
+    let refused = capture("publik", &wrong);
+    assert_eq!(code(&refused), 2, "{}", stderr(&refused));
+    assert!(stderr(&refused).contains(r#"schema "publik" does not exist"#));
+    assert!(!Path::new(&wrong).exists());
+
+    sql(&format!(
+        "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; CREATE TABLE {schema}.t (id int)"
+    ));
+    let captured = capture(&schema, &baseline);
+    assert_eq!(code(&captured), 0, "{}", stderr(&captured));
+    let check = |path: &str, more: &[&str]| {
+        let mut args = vec!["snapshot", "check", uri.as_str(), "--against", path];
+        args.extend(more);
+        ignatius(&args)
+    };
+    assert_eq!(code(&check(&baseline, &[])), 0);
+    let typo = check(&baseline, &["--schema", "publik"]);
+    assert_eq!(code(&typo), 2, "{}", stderr(&typo));
+
+    // A file that an earlier version made of a schema that was never there.
+    let json = std::fs::read_to_string(&baseline).expect("read the baseline");
+    let mut json: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+    json["schema_filter"] = "publik".into();
+    json["tables"] = serde_json::json!([]);
+    std::fs::write(&wrong, json.to_string()).expect("write a baseline");
+    let empty = check(&wrong, &["--fail-on", "never"]);
+    assert_eq!(code(&empty), 2, "{}", stderr(&empty));
+
+    sql(&format!("DROP SCHEMA {schema} CASCADE"));
+    for more in [&[][..], &["--schema", &schema]] {
+        let dropped = check(&baseline, more);
+        assert_eq!(code(&dropped), 1, "{}", stderr(&dropped));
+        assert!(stdout(&dropped).contains(&format!("{schema}.t")));
+    }
+}
+
+#[test]
+fn a_directory_in_place_of_a_file_is_a_usage_error() {
+    let root = root();
+    let folder = root.display().to_string();
+    for args in [
+        &[
+            "snapshot",
+            "check",
+            "postgres://127.0.0.1:1/x",
+            "--against",
+            &folder,
+        ][..],
+        &["runbook", "--file", &folder, "--dry-run"],
+    ] {
+        let output = binary(&root).args(args).output().expect("run ignatius");
+        let err = stderr(&output);
+        assert_eq!(code(&output), 2, "{args:?}: {err}");
+        assert!(err.contains(&format!("could not read {folder}")), "{err}");
+        assert!(!err.contains("Internal error"), "{err}");
+    }
+}

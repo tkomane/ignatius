@@ -351,7 +351,7 @@ fn run_editor_in_pty(
     // The quit hint comes from the painted workbench, after raw mode and the
     // input thread are ready.
     let result = wait_for_editor_frame(&mut child, stdout.path(), "the workbench", |screen| {
-        screen.contains("Ctrl+Q")
+        screen.contains("Ctrl+P")
     })
     .and_then(|()| drive(&mut child, stdout.path(), &tty_record))
     .and_then(|()| quit_editor_in_pty(&mut child, stdout.path()));

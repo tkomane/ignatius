@@ -50,16 +50,14 @@ than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
 The [release notes](../../release-notes/0.1.0-rc.5.md#known-limitations) list the faults that
 can mislead you or stop a common task. These are the others that we know of and that you can
-meet in use. None is known to change data in your database by itself.
+meet in use. None is known to change data in your database by itself. Those that `main` has
+fixed since are no longer in this list: see "Unreleased" in the [changelog](../../CHANGELOG.md).
 
 **Connecting**
 
 - `PGOPTIONS` with a setting other than the time limits, `search_path` and read-only is
   refused.
-- An unescaped colon in a `.pgpass` password is accepted. `psql` cuts the password there.
-- An empty `PGCONNECT_TIMEOUT` counts as not set. `psql` refuses it.
-- On Windows, the Azure CLI is found only from Microsoft's installer, and `gcloud` only from
-  Google's own package.
+- On Windows, `gcloud` is found only from Google's own package.
 - `pool-stats` cannot read the admin console of PgBouncer. Connect it to a database.
 - The warning about a `SET` behind a pooler does not see what a function or `DO` block sets.
 - A password written in an unusual place can still show in a message.
@@ -72,29 +70,20 @@ meet in use. None is known to change data in your database by itself.
 - `a[low:high]` asks for a parameter `:high`. Write `a[low : high]`.
 - Format writes `- a` for `-a`. The meaning stays.
 - In plain mode on production, a mistyped word such as `SELEC` is called a write.
-- After a fault in the part that reads its input, plain mode says so and ends with exit code
-  `0`.
 - "Strip comments" keeps a comment that stands inside a text continued over several lines.
 
 **Reports and commands**
 
-- `audit`, `diagram`, `growth` and `partition` give an empty report for
-  `--schema information_schema` and `pg_catalog`.
-- `seed --insert` can fail, and rolls back, for a `CHECK` constraint, for a text primary key or
-  another unique column that is no integer key, and for a unique constraint on foreign keys
-  beside the primary key. [Details](#synthetic-seed-writes)
-- The notices of `seed`, such as a table that gets fewer rows, do not show on its screen in the
-  workbench.
-- `diagram` marks a column that a unique index only includes, or one of several columns that are
-  unique together, with `UQ`.
-- `index-advisor`, and `snapshot capture` without `--schema`, can fail with exit code `7` when
-  someone drops a table or an index at the same moment.
-- `docs` in Mermaid draws a foreign key with a unique index as "many".
-- `ddl` writes an index that was made with `ON ONLY` as an ordinary one.
+- `seed --insert` can fail, and rolls back, for a `CHECK` or exclusion constraint, for a unique
+  index on most expressions, and for a required foreign key to a table that gets no new rows,
+  such as one whose enum key is used up. [Details](#synthetic-seed-writes)
+- `snapshot capture` can end with exit code `7` while other sessions drop tables or indexes
+  without a pause. Run it again.
+- `snapshot check --schema` with a file of the whole database reports the objects of the other
+  schemas as dropped. Check against a file made with the same `--schema`.
+- `ddl` writes a primary key or unique constraint that was made with `ALTER TABLE ONLY` on a
+  partitioned table, and lacks a partition, as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
-- `snapshot` lists a foreign key to a partitioned table again for each of its partitions.
-- `browse --after` refuses a text key that holds a comma. This is fixed after 0.1.0-rc.5.
-- `analytics` leaves `NaN` out of the mean and the percentiles.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.
@@ -103,29 +92,18 @@ meet in use. None is known to change data in your database by itself.
 
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
+- On the Pub/Sub screen, which takes the name of a channel after 0.1.0-rc.5, `*` means a
+  channel of that name for `l` and `n`, but every channel for `u`.
 - An import cannot be cancelled on the import screen while it runs.
-- When only the second connection, which reads the object tree, ends, the header does not say
-  so. Screens such as Server activity then show an error, also when you open them again. Connect
-  again with `Ctrl+K n`.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
-- A statement that you draft from a result row is written at the cursor, also behind other text
-  on the same line.
-- The Pub/Sub screen uses only the channel `events`.
 - The object tree keeps procedures, aggregates and window functions in the group
   `functions`. The row of each one says what it is.
-- The preview of the test data generator starts at the first table, not at the selected one.
-- A click in the empty space after the last column of the results selects nothing.
 
 **Looks**
 
-- Tables of `browse`, `analytics` and some reports and lists do not line up with wide
-  characters, such as Japanese.
 - A tab in pasted SQL is shown as `\t`, and a tab as delimiter as nothing in the import screen.
 - In a window of about 42 columns, the keys at the bottom are cut off.
 - In a terminal that does not draw dim text, `NULL` and the text `[null]` look the same.
-- An unknown `theme` in the configuration gets a message that names only four of the nine.
-- Box drawing is used when any of `LC_ALL`, `LC_CTYPE` and `LANG` says UTF-8, also when the
-  first one that counts does not.
 
 ## What a report cannot see
 
@@ -167,7 +145,8 @@ then, and `null` in JSON, never zero.
   Only a B-tree can cover a shorter one. An index that is unique, backs a
   constraint, is the replica identity or belongs to a partitioned index is never
   in the list, used or not. `UNUSED` counts scans on this server since its
-  statistics began. A standby counts its own.
+  statistics began. A standby counts its own. An index that a foreign key needs is
+  not listed as `UNUSED`, unless another one that stays supports the key.
 - **`index-advisor`, bloat.** The estimate compares the size of a B-tree with that
   of a fresh one, from the row count, the fillfactor and the column widths that
   `ANALYZE` measured. Without those widths there is no estimate, and the report
@@ -175,6 +154,14 @@ then, and `null` in JSON, never zero.
 - **`index-advisor`, foreign keys.** An index supports a foreign key when it
   begins with its columns in any order. A partial index does only when it leaves
   out nothing but `NULL`. Partitions are listed one by one.
+- **`audit`.** It lists the grants on tables, partitioned and foreign tables, views and
+  materialized views, with `MAINTAIN` from PostgreSQL 17 on. A grant on single columns
+  stands beside them as `SELECT (email, phone)`, in the text, in JSON and in the script
+  that the screen drafts. Grants on schemas, sequences, functions and the rest are not
+  in it.
+- **`audit`, `diagram`, `growth` and `partition`** leave out the schemas that belong to
+  PostgreSQL. `--schema` with `information_schema` or a name that begins with `pg_` is
+  refused with exit code `2`.
 - **`profile-queries`.** PostgreSQL picks the first `--limit` statements, at most
   200, by the chosen order and after `--min-calls`. The totals are those of the
   statements shown.
@@ -186,7 +173,8 @@ then, and `null` in JSON, never zero.
 - **`browse`.** Each row is on exactly one page while the table does not change,
   whatever the sort. Paging needs a primary key, so a view shows only its first
   page. `--after` takes the key of the last row, and with `--sort` that row must
-  still exist. Paging is refused when `extra_float_digits` or `DateStyle` makes
+  still exist. The `next_cursor` and `prev_cursor` lines of `table` and `plain` hold the
+  flags to add, quoted for bash and zsh. Paging is refused when `extra_float_digits` or `DateStyle` makes
   the session round a value it would continue from.
   For a single-column key, a single `--after` keeps any commas in the value. For a
   composite key, join the values with commas or repeat `--after` once per value;
@@ -258,17 +246,31 @@ Connection details use the selected entry at startup and after a profile
 switch. A configured provider shows its executable and output format, with
 arguments hidden and a lifetime defined by the provider.
 
-On the Windows x64 build, the built-in `entra` provider tries native `az`
-first. When the native program is missing at spawn, the standard MSI under
-the Program Files known folder can supply its bundled interpreter if the
-installed `wbin` directory is on PATH. The client launches that interpreter
-directly and retains the existing timeout and TLS requirement.
+On Windows, the built-in `entra` provider tries a native `az` first. Microsoft's
+packages and `pip` install only a batch file, so the client then goes through the
+absolute directories on PATH in order and starts the Python of the first Azure CLI:
+
+| Azure CLI from | Launcher on PATH | Python that is started |
+| --- | --- | --- |
+| Microsoft's installer (MSI) | `wbin\az.cmd` | `python.exe` one directory up |
+| Microsoft's ZIP package | `bin\az.cmd` | `python.exe` one directory up |
+| `pip` in a virtual environment | `Scripts\az.bat` | `python.exe` in `Scripts` |
+| `pip` | `Scripts\az.bat` | `python.exe` one directory up |
+| `pip install --user` | `Scripts\az.bat`, with the package in `site-packages` beside `Scripts` | the first `python.exe` in an absolute directory on PATH |
+
+The batch file itself never runs, and the timeout and TLS requirement stay the same.
+Python ignores its own environment variables, such as `PYTHONPATH` and `PYTHONHOME`,
+and imports nothing from the current directory. An `az.cmd` or `az.bat` without such
+a Python, such as a package manager's shim, is passed over. When nothing else is
+found, the message names it.
 
 On Windows Server 2025 x64, the account-free probe confirmed that the
 automatic launcher reported the registered Azure CLI MSI version `2.93.0`
 with `version --output json`. Bare `az` reported a missing program on the
-same MSI search path. Other Windows package layouts and live Entra PostgreSQL
-authentication remain unverified. [Hosted Windows fallback probe](https://github.com/tkomane/ignatius/actions/runs/45695897697/job/139493085072)
+same MSI search path. That was the launcher for the MSI only, before it covered the
+other layouts. Their directories and commands come from Microsoft's build scripts and
+from the `azure-cli` 2.94.1 package on PyPI. No real ZIP or `pip` installation was
+started on Windows, and live Entra PostgreSQL authentication remains unverified. [Hosted Windows fallback probe](https://github.com/tkomane/ignatius/actions/runs/45695897697/job/139493085072)
 
 On Windows Server 2025 x64 image `20261116.315.1`, the built-in `aws`
 provider directly launched the standard AWS CLI v2 MSI's `aws.exe`.
@@ -361,7 +363,7 @@ that ends TLS the group describes the leg to the proxy.
 
 `connect_timeout` is a whole number of seconds, as in libpq. `0` or a negative number
 waits without a limit, and anything else, such as `10s`, is refused. The same goes for
-`PGCONNECT_TIMEOUT`.
+`PGCONNECT_TIMEOUT`, also when it is set but empty.
 
 `target_session_attrs` follows the libpq vocabulary (`any`, `read-write`,
 `read-only`, `primary`, `standby`) across CLI (`--target-session-attrs`),
@@ -590,7 +592,8 @@ object-tree connections keep their default `search_path`.
 **Files read**: `pg_service.conf`, from `PGSERVICEFILE`, then
 `~/.pg_service.conf`, then `$PGSYSCONFDIR/pg_service.conf`. `.pgpass`, from
 `PGPASSFILE`, then `~/.pgpass` on Unix or `%APPDATA%\postgresql\pgpass.conf` on
-Windows. A space at the end of a `.pgpass` line belongs to the password, as in libpq.
+Windows. A space at the end of a `.pgpass` line belongs to the password, and a colon in
+the password needs a backslash before it, as in libpq: the password ends at a bare one.
 Where a service file has a service or a parameter twice, the first one counts,
 as in libpq.
 
@@ -688,7 +691,7 @@ explicitly in the tuner or in `[ui]`.
 
 When profiles exist and the interactive client was started without a target,
 profile flag, route option, or safety option, the first frame opens a searchable
-picker. The first row is `Use default connection settings`; it uses the ordinary
+picker. Its first row is then `Use default connection settings`; it uses the ordinary
 CLI, service-file, environment and built-in precedence. The remaining rows are
 the profiles in deterministic configuration order. Their detail is a bounded,
 display-only summary of known fields: location, database, role, TLS mode,
@@ -701,7 +704,14 @@ back to the same server and database by the same choice: the profile that the cl
 started with, or the default row when it was started without one. Another profile uses its
 own classification and read-only setting, also when it leads to the same database. `localhost` and
 `127.0.0.1` count as two servers, so look at the header after a choice. Other
-flags, such as `--sslmode` or `--statement-timeout`, count for the first connection only.
+flags, such as `--sslmode` or `--statement-timeout`, do not apply to these rows.
+
+A client that was started with a target, a profile or plain defaults offers **Connect again as
+started** as the first row, also without any profile. It resolves the same address with every
+flag of the command line again, as a new start would. The client keeps the address in memory
+only, and shows it without a password. It does not keep a password that you typed: it asks
+again, unless the address, the environment or a password file holds one. When a service file
+now leads to another server or database, it refuses.
 
 Reading or searching the picker performs no network call, provider command,
 metadata load, history write or configuration change. Enter sends only the
@@ -1368,8 +1378,8 @@ PostgreSQL then refuses the write itself, with exit `7`. That suits a read the
 keyword check mistakes for a write, such as a `WITH` query with `update` in a
 string. Everything else still needs `--allow-write`: a script can switch
 read-only off, `DO` and `CALL` can commit and start a writable transaction, and
-PostgreSQL runs `VACUUM FULL`, `REINDEX` and `ALTER SYSTEM` in a read-only
-session. `bench` does not accept it, because its runs share one session.
+the client, not the server, refuses `VACUUM` and its kind
+([read-only](#what-read-only-does-not-stop)). `bench` does not accept it, because its runs share one session.
 
 `profile-queries --reset` needs `--allow-write` on a production target too. With
 `--read-only` it is always refused, since PostgreSQL resets the statistics in a
@@ -1409,8 +1419,8 @@ CLI applies the same rule through `--confirm-production` on `maintain` and
 `run-routine`; it has no `CLUSTER` command. `profile-routine` always needs the flag
 there, and so does `runbook --allow-writes` when a cell that would run writes. On a
 read-only connection `maintain` and the maintenance screen run nothing but the progress
-view. PostgreSQL itself allows it there, so `VACUUM` in `query` or a runbook still runs. Rollback undoes only what
-PostgreSQL can roll back, so a sequence a routine advanced stays advanced.
+view. Rollback undoes only what PostgreSQL can roll back, so a sequence a routine
+advanced stays advanced.
 
 Where a routine call runs depends on rollback:
 
@@ -1556,7 +1566,9 @@ without a question, and plain mode does not ask.
 
 The first quit also stays while a tab holds SQL that quitting would drop, and says how
 many tabs do. That is SQL that differs from what you opened or saved last, and that is not
-in the history. Text that is back to where it started does not count. Crash recovery does not keep it, because a normal quit is no crash.
+in the history. Text that is back to where it started does not count.
+SQL that a screen's generated SQL replaced in the editor counts until you undo that, also when
+the generated SQL has run or was saved. Crash recovery does not keep it, because a normal quit is no crash.
 SQL that ran counts too when the history is off or paused, when it holds a credential,
 or when it is older than the 200 newest statements. A comment beside or below SQL that ran
 counts, unless it ran with it. A `psql` command such as `\dt` does not.
@@ -1603,6 +1615,22 @@ running at that moment, which may be the comparison.
 `--read-only` is the real control: it asks the server to refuse writes for the
 session, and PostgreSQL enforces it. Where a [connection
 pooler](#connection-poolers) cannot keep it, Ignatius refuses to connect.
+
+### What read-only does not stop
+
+PostgreSQL 14 to 18 carries out `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `CHECKPOINT`,
+`ALTER SYSTEM`, `COMMIT PREPARED` and `ROLLBACK PREPARED` in a read-only session all the
+same. So Ignatius refuses them there itself, in `query`, `runbook`, `bench`, plain mode
+and the editor: with `--read-only`, a read-only profile, or
+`default_transaction_read_only` on for any other reason. It asks the server first, so a
+script that switches read-only off can run them. The exit code of `query` is `2`. With
+`--output` it is `9`, as for every statement that fails there.
+
+That check reads the first words of each statement. It does not see what a function or a
+`DO` block runs, and PostgreSQL lets those run `ANALYZE` and `REINDEX`. Nor does it stop
+what changes something outside the tables: `COPY ... TO` a file or program on the
+server, `NOTIFY`, or functions such as `pg_switch_wal()`. Permissions are the control for
+those.
 
 ## Query plans
 
@@ -1742,7 +1770,8 @@ transaction, its rows remain subject to the caller's commit or rollback.
 `--dry-run` requires the wrapper and conflicts with `--no-transaction`. Its
 row count is reported after PostgreSQL acknowledges rollback. COPY and commit
 errors retain SQLSTATE when available and omit diagnostic text that could
-contain input values.
+contain input values. When PostgreSQL refuses the `COPY` before any of the file is
+sent, as for a table that does not exist, its message is shown.
 
 `ignatius import` and `ignatius export` read and write CSV, TSV and PostgreSQL
 binary COPY data. `--format jsonl` and `--format sql` are refused with exit `2`
@@ -1751,7 +1780,21 @@ For JSON lines or `INSERT` output use `ignatius query --format ndjson` or
 `--format insert`. To run a file of `INSERT` statements use
 `ignatius query --file`. There is no JSON lines import.
 
-CSV and TSV files have a header line unless `--no-header` is given. A TSV import
+CSV and TSV files have a header line unless `--no-header` is given. When every name
+in it is exactly the name of one column of the table, and none comes twice, the names
+are the column list of the `COPY`. So the order of the fields does not matter, and a
+column that is not in the header gets its default. stderr says when the order differs
+and which columns are left out. Otherwise the fields are loaded in the order of the
+table, as `psql` does, and stderr says which names matched no column, or that none did.
+That is refused with exit `2`, before `COPY` starts, when the number of names is not the
+number of columns, or when a name belongs to another column than the one at its place. A
+name that differs from a column only in case, quotes, spaces or punctuation belongs to that
+column, unless it is exactly the name of another. PostgreSQL refuses a header that
+names a generated column; without one, generated columns do not count. Values for an
+identity column are taken from the file, as `COPY` does. `--no-header` always loads in
+the order of the table. A byte order mark before the first name is ignored. The
+import wizard always loads by the names in the header, and PostgreSQL refuses one that
+is no column. A TSV import
 skips the first line on every supported version and reports that on stderr. A
 TSV export with a header needs PostgreSQL 15, where `COPY` gained `HEADER` for
 the text format; on 14 it is refused with exit `2` before `COPY` starts
@@ -1987,9 +2030,31 @@ them. With `--insert`, any other type, such as `jsonb`, an array, `inet` or
 `interval`, is refused before anything is inserted, and the column is named.
 Without it, the command warns on standard error. These can still make
 PostgreSQL reject the insert, which then rolls back and names the table: a
-unique column that is not an integer key, a `CHECK` constraint, a partition key
-outside every partition, and a foreign key to a table that is not part of the
-run.
+`CHECK` constraint, an exclusion constraint, a unique index on most expressions or
+on an expression with a `WHERE`, a partition key outside every partition, and a
+foreign key to a table that is not part of the run or gets no rows in it.
+
+**Primary keys and unique keys** do not repeat in a run, whatever their type. That covers
+unique constraints, unique indexes, one on `lower(email)` included, and keys of several
+columns. A row that repeats one gets another value:
+
+- A column that makes up its value draws again, and then counts: `sample_code`,
+  `sample_code_2`. The text stays as short as the column asks. A code such as `char(2)` gets
+  a number with letters, such as `0a`.
+- Foreign keys and enums take the next combination that no row has.
+- If nothing is left, such as for a unique enum of three labels, a column that can be empty
+  stays empty. Otherwise the table gets fewer rows. A notice on standard error says which
+  and how many.
+- A unique index with a `WHERE` leaves rows out. If it reads a text, a number or a date, such as
+  `WHERE deleted_at IS NULL`, a row with a repeated key stays once nothing else is left. If it
+  reads only flags or enums, such as `WHERE is_default`, the table gets fewer rows.
+- With `--insert`, `seed` looks the new keys up in the tables, and avoids those that are
+  there. So the same command can run again with the same `--seed`. Another insert at the
+  same moment can still take a key. Where the role may insert and not read, a notice says so,
+  and PostgreSQL rejects the rows if a key is there already.
+
+The same `--seed` gives the same rows for the same tables. With `--insert` they also depend
+on the keys that the tables hold.
 
 **A primary key that holds foreign keys of one column** to other tables does not repeat in a
 run:
@@ -2002,13 +2067,11 @@ run:
 - If no combination is left, the table gets fewer rows, and a notice on standard error says
   how many. That happens when the parents have few rows, or are not part of the run: `seed`
   does not read the rows of a parent that `--table` leaves out, and uses the value `1` for
-  it. An insert then still fails if the table already holds that key, so name the parent
-  with `--table` as well.
+  it. Name the parent with `--table` as well to get more rows.
 - `seed` does not know the value of a generated column in the key. Where no combination is
   left, the row stays as it was drawn, because that value can still make it another one.
 
-This does not cover a primary key column that refers to its own table, or a `UNIQUE`
-constraint on the foreign keys next to another primary key. Both can still get a value twice.
+The same holds for a unique key that holds foreign keys.
 
 A foreign key of several columns gets its values from one parent row:
 
@@ -2036,9 +2099,8 @@ A foreign key of several columns gets its values from one parent row:
   it. When all columns of these keys count up, the insert is tried, because parents from
   before the run can fit.
 
-A unique constraint beside the primary key can still be violated. So can a foreign key of
-one column, where a key of several columns gives that column its value and the parent row
-does not refer to the same table.
+A foreign key of one column can still be violated where a key of several columns gives that
+column its value and the parent row does not refer to the same table.
 
 ## Schema comparison and DDL scripts
 
@@ -2244,7 +2306,12 @@ ASCII separators when colour or Unicode styling is unavailable.
   `insert-row-delete-sql` and `insert-row-upsert-sql` drafts name the source
   table's columns, not result aliases, and refuse when a named column is not
   one plain column of that table or would be named twice. A keyed `DELETE`
-  names only its key column. With no single source relation (such as a
+  names only its key column. The `UPDATE` and the `DELETE` are keyed by the whole
+  primary key, which they read from the server first. Where the table has none,
+  the result lacks a part of it, other tables inherit from the table or the
+  server cannot be asked, they are keyed by the selected column and start with a
+  comment that they may match several rows. A unique key that is no primary key
+  is not used. With no single source relation (such as a
   join, set operation, CTE or no `FROM`) they keep the `"table_name"`
   placeholder beside the result labels. Feature 172 adds
   `copy-table-upsert-sql` (keyed by the cursor column, same source column rule),
@@ -2739,6 +2806,12 @@ read/write safety contract:
   `snapshot check --fail-on <breaking|warning|any|never>`, `runbook` write-guard
   refusal or `@expect-rows` mismatch) return exit code `1` (`ExitCode::Findings`)
   alongside structured `table`, `plain`, `json`, or `markdown` output.
+- **`NaN` and `Infinity` in `analytics`.** The mean, the deviation and the percentiles leave
+  them out, where `avg` in PostgreSQL gives `NaN` or `Infinity`. A notice says how many. In
+  `plain` that number is `not_finite`, and in `json` `not_finite_count`.
+- **Snapshot schemas.** `snapshot capture --schema` refuses a schema that does not exist
+  with exit `2`. So does `snapshot check`, also for the schema that the baseline names,
+  unless the baseline has objects in it. Those are then reported as dropped.
 - **Snapshot limits.** A snapshot keeps at most 500 tables, views, sequences and
   enum types each, 5000 columns, 5000 constraints, 2000 indexes and 1000 policies.
   A comparison with a snapshot that reached a limit is incomplete: the report says
@@ -2747,6 +2820,12 @@ read/write safety contract:
   can look dropped or added. For a larger database, make a baseline for each schema
   with `snapshot capture --schema` and check against that. The workbench overlay has
   no schema filter.
+- **Foreign keys to a partitioned table.** PostgreSQL keeps a copy of such a key for each
+  partition. A snapshot holds the key that was declared, and not the copies. A file from
+  `0.1.0-rc.5` or earlier holds them too, without a mark. `snapshot check` leaves out of such
+  a file each key that looks like a copy and that the database does not list. A `Note` in the
+  report (`note` in `plain` and `json`) names them. Capture the file again to compare
+  everything.
 
 ## Structured values, plan history and fleet health
 
@@ -2764,6 +2843,8 @@ read/write safety contract:
   profiles. PostgreSQL catalog snapshots, extension versions and a fixed
   settings allowlist use read-only sessions. A partial or unavailable target
   stays visible in the report. Drift and incomplete evidence return exit 1.
+  It does not use `PGPASSWORD` and the other variables that
+  [the reference](../reference/cli.md#exit-codes) lists.
 
 ## Platforms
 

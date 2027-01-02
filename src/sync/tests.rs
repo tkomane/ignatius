@@ -170,9 +170,9 @@ fn circular_dependencies_detected() {
 
 #[test]
 fn format_helpers() {
-    assert_eq!(truncate_str("short", 10), "short");
+    assert_eq!(truncate_str("short", 10).to_string(), "short");
     assert_eq!(
-        truncate_str("very_long_string_that_exceeds", 10),
+        truncate_str("very_long_string_that_exceeds", 10).to_string(),
         "very_lo..."
     );
 

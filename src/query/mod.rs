@@ -25,6 +25,7 @@ pub mod update;
 
 pub use classify::{
     Impact, classify, classify_all, classify_sql, legacy_only_note, read_only_session_binds,
+    runs_despite_read_only,
 };
 pub use export::{Abandoned, Export, Finished};
 pub use format::{FormatError, FormattedSql, MAX_FORMAT_BYTES, ProtectedRegion, format_sql};

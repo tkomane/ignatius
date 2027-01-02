@@ -2,6 +2,7 @@
 
 use crate::query::identifiers::quote_identifier;
 use crate::query::value::ReportText;
+pub use crate::query::value::fit as truncate_str;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -413,17 +414,6 @@ pub(crate) fn read_only_destination(cause: &str) -> crate::diagnostics::Diagnost
     )
     .likely_cause(cause)
     .next_action("use a connection that may write, or --dry-run to verify")
-}
-
-/// Truncates string with ellipsis if exceeding max length.
-#[must_use]
-pub fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.chars().count() <= max_len {
-        s.to_string()
-    } else {
-        let truncated: String = s.chars().take(max_len.saturating_sub(3)).collect();
-        format!("{truncated}...")
-    }
 }
 
 /// Formats byte quantities into human-readable strings (B, KiB, MiB, GiB).

@@ -103,6 +103,14 @@ impl Node {
         }
     }
 
+    /// Whether the last load of its children was refused, and the reason stands there.
+    fn was_refused(&self) -> bool {
+        matches!(
+            self.children.first().map(|child| &child.kind),
+            Some(NodeKind::Message(text)) if text != NOTHING_HERE
+        )
+    }
+
     /// Whether this node can have children at all.
     #[must_use]
     pub fn is_expandable(&self) -> bool {
@@ -257,6 +265,23 @@ pub enum MetadataPayload {
         /// The indexes on it.
         indexes: Vec<ObjectSummary>,
     },
+}
+
+/// How many closed groups one filter reads, and how many objects they may hold. Above
+/// that the tree says what it did not look in.
+const FILTER_GROUP_LIMIT: usize = 50;
+const FILTER_OBJECT_LIMIT: i64 = 10_000;
+
+/// Shown under a node that turned out to hold nothing.
+const NOTHING_HERE: &str = "nothing here";
+
+/// Groups that the filter has not looked in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FilterGaps {
+    /// Groups whose objects are on their way.
+    pub reading: usize,
+    /// Groups that nobody has read, or that could not be read.
+    pub unread: usize,
 }
 
 /// Cached flattened projection of [`ObjectTree::roots`] and
@@ -480,6 +505,94 @@ impl ObjectTree {
         Some((request, path, query))
     }
 
+    /// Starts reading the groups that nobody has opened, so that the filter finds what
+    /// is in them, within a limit. Nothing is opened by this.
+    pub fn load_for_filter(&mut self) -> Vec<(RequestId, NodePath, MetadataQuery)> {
+        for root in &mut self.roots {
+            if let NodeKind::Schema(summary) = &root.kind
+                && summary.usable
+                && !root.loaded
+            {
+                root.children = group_nodes(summary);
+                root.loaded = true;
+            }
+        }
+        let mut wanted = Vec::new();
+        let mut objects = 0i64;
+        for (index, root) in self.roots.iter().enumerate() {
+            let groups = match &root.kind {
+                NodeKind::Extensions => vec![(vec![index], root)],
+                _ => root
+                    .children
+                    .iter()
+                    .enumerate()
+                    .map(|(group, node)| (vec![index, group], node))
+                    .collect(),
+            };
+            for (path, node) in groups {
+                if (node.loaded && !node.was_refused()) || node.pending.is_some() {
+                    continue;
+                }
+                let count = match &node.kind {
+                    NodeKind::Group { count, .. } => *count,
+                    NodeKind::Extensions => 0,
+                    _ => continue,
+                };
+                if wanted.len() < FILTER_GROUP_LIMIT
+                    && objects.saturating_add(count) <= FILTER_OBJECT_LIMIT
+                {
+                    objects += count;
+                    wanted.push(path);
+                }
+            }
+        }
+        let mut loads = Vec::with_capacity(wanted.len());
+        for path in wanted {
+            let Some(query) = self.query_for(&path) else {
+                continue;
+            };
+            let request = self.allocate_request();
+            if let Some(node) = self.node_mut(&path) {
+                node.pending = Some(request);
+                node.children.clear();
+                loads.push((request, path, query));
+            }
+        }
+        self.invalidate_rows_cache();
+        loads
+    }
+
+    /// What the filter has not looked in, so that an empty answer is not taken for a
+    /// complete one.
+    #[must_use]
+    pub fn filter_gaps(&self) -> FilterGaps {
+        let mut gaps = FilterGaps::default();
+        for root in &self.roots {
+            if let NodeKind::Schema(summary) = &root.kind
+                && !root.loaded
+                && summary.usable
+            {
+                gaps.unread += group_nodes(summary)
+                    .iter()
+                    .filter(|node| matches!(node.kind, NodeKind::Group { .. }))
+                    .count();
+                continue;
+            }
+            let own = matches!(root.kind, NodeKind::Extensions).then_some(root);
+            for node in own.into_iter().chain(&root.children) {
+                if !matches!(node.kind, NodeKind::Group { .. } | NodeKind::Extensions) {
+                    continue;
+                }
+                if node.pending.is_some() {
+                    gaps.reading += 1;
+                } else if !node.loaded || node.was_refused() {
+                    gaps.unread += 1;
+                }
+            }
+        }
+        gaps
+    }
+
     /// Collapses the selected node, or moves to its parent when already closed.
     pub fn collapse_selected(&mut self) {
         let Some(row) = self.selected_row() else {
@@ -553,6 +666,11 @@ impl ObjectTree {
     /// Returns whether the payload was used, so a caller can tell a stale answer
     /// from an applied one.
     pub fn apply(&mut self, request: RequestId, path: &[usize], payload: MetadataPayload) -> bool {
+        // With a filter, matches from a group above would push the selection away.
+        let kept = (!self.filter.is_empty() && self.selected > 0)
+            .then(|| self.selected_row())
+            .flatten()
+            .map(|row| row.path);
         let Some(node) = self.node_mut(path) else {
             return false;
         };
@@ -587,9 +705,14 @@ impl ObjectTree {
         };
         if node.children.is_empty() {
             node.children
-                .push(Node::new(NodeKind::Message("nothing here".to_owned())));
+                .push(Node::new(NodeKind::Message(NOTHING_HERE.to_owned())));
         }
         self.invalidate_rows_cache();
+        if let Some(kept) = kept
+            && let Some(row) = self.with_rows(|rows| rows.iter().position(|row| row.path == kept))
+        {
+            self.selected = row;
+        }
         true
     }
 
@@ -661,27 +784,19 @@ impl ObjectTree {
             self.invalidate_rows_cache();
             return true;
         }
-        let schema = summary.name.clone();
-        let groups: Vec<Node> = ObjectKind::IN_SCHEMA
-            .iter()
-            .filter_map(|kind| {
-                let count = summary.count(*kind);
-                (count > 0).then(|| {
-                    Node::new(NodeKind::Group {
-                        schema: schema.clone(),
-                        kind: *kind,
-                        count,
-                    })
-                })
-            })
-            .collect();
+        // What the filter or an earlier opening read is kept. What could not be read
+        // gets another try.
+        if node.loaded {
+            for group in &mut node.children {
+                if group.was_refused() {
+                    *group = Node::new(group.kind.clone());
+                }
+            }
+        } else {
+            node.children = group_nodes(summary);
+        }
         node.expanded = true;
         node.loaded = true;
-        node.children = if groups.is_empty() {
-            vec![Node::new(NodeKind::Message("nothing here".to_owned()))]
-        } else {
-            groups
-        };
         self.invalidate_rows_cache();
         true
     }
@@ -730,6 +845,28 @@ impl ObjectTree {
             return None;
         };
         Some((object, column))
+    }
+}
+
+/// The groups in a schema. Their counts came with the schema.
+fn group_nodes(summary: &SchemaSummary) -> Vec<Node> {
+    let groups: Vec<Node> = ObjectKind::IN_SCHEMA
+        .iter()
+        .filter_map(|kind| {
+            let count = summary.count(*kind);
+            (count > 0).then(|| {
+                Node::new(NodeKind::Group {
+                    schema: summary.name.clone(),
+                    kind: *kind,
+                    count,
+                })
+            })
+        })
+        .collect();
+    if groups.is_empty() {
+        vec![Node::new(NodeKind::Message(NOTHING_HERE.to_owned()))]
+    } else {
+        groups
     }
 }
 
@@ -937,7 +1074,8 @@ fn node_label_contains_ascii_icase(kind: &NodeKind, lower_filter: &str) -> bool 
         NodeKind::Object(object) => contains_ascii_icase(&object.name, lower_filter),
         NodeKind::Column(column) => contains_ascii_icase(&column.name, lower_filter),
         NodeKind::Extensions => contains_ascii_icase("extensions", lower_filter),
-        NodeKind::Message(text) => contains_ascii_icase(text, lower_filter),
+        // It says something about the tree and names nothing in the database.
+        NodeKind::Message(_) => false,
     }
 }
 

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::branding::{PRODUCT_NAME, VERSION};
 use crate::query::number_order::{IntervalKey, MoneyKey, NumberKey};
 use crate::query::result::{RETAINED_DATA_UNAVAILABLE, ResultSet};
-use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
+use crate::query::value::{Cell, NULL_MARKER, display_width, pad_to_width, sanitize_for_display};
 
 /// Number of histogram buckets computed for every column profile.
 pub const HISTOGRAM_BUCKETS: usize = 8;
@@ -63,6 +63,10 @@ pub struct ColumnProfile {
     pub max_value: Option<String>,
     /// Count of non-null values parsed as finite numbers.
     pub numeric_count: usize,
+    /// Count of the values that are numbers but not finite ones: `NaN`, `Infinity` and what
+    /// this program cannot hold. The statistics below leave them out, where PostgreSQL's
+    /// `avg` gives `NaN` or `Infinity`.
+    pub not_finite_count: usize,
     /// Arithmetic mean of finite numeric values, when `numeric_count > 0`.
     pub mean: Option<f64>,
     /// Population standard deviation of finite numeric values, when `numeric_count > 0`.
@@ -109,6 +113,12 @@ impl ResultAnalytics {
         self.render_table_with_glyphs(false)
     }
 
+    /// Each column whose statistics leave out some of its values, with what they leave out.
+    fn left_out(&self) -> impl Iterator<Item = (String, String)> {
+        let columns = self.columns.iter().filter(|col| col.not_finite_count > 0);
+        columns.map(|col| (sanitize_for_display(&col.name), col.left_out_label()))
+    }
+
     /// Renders a tabular summary using ASCII or Unicode sparklines depending on `unicode`.
     #[must_use]
     pub fn render_table_with_glyphs(&self, unicode: bool) -> String {
@@ -130,6 +140,9 @@ impl ResultAnalytics {
                 "Notice: statistics reflect only the {} retained row(s) of {} seen.",
                 self.row_count, self.rows_seen
             );
+        }
+        for (column, left_out) in self.left_out() {
+            let _ = writeln!(out, "Notice: column {column}: {left_out}.");
         }
         out.push('\n');
 
@@ -176,7 +189,7 @@ impl ResultAnalytics {
         }
         for row in &rows {
             for (i, cell) in row.iter().enumerate() {
-                widths[i] = widths[i].max(cell.chars().count());
+                widths[i] = widths[i].max(display_width(cell));
             }
         }
 
@@ -214,7 +227,7 @@ impl ResultAnalytics {
         for col in &self.columns {
             let _ = writeln!(
                 out,
-                "column={} type={} total={} non_null={} null={} empty={} null_pct={:.2} distinct={}{} min={} max={} mean={} stddev={} p50={} p95={} sparkline={}",
+                "column={} type={} total={} non_null={} null={} empty={} null_pct={:.2} distinct={}{} min={} max={} mean={} stddev={} p50={} p95={} not_finite={} sparkline={}",
                 sanitize_for_display(&col.name),
                 sanitize_for_display(&col.type_name),
                 col.total_rows,
@@ -230,6 +243,7 @@ impl ResultAnalytics {
                 format_opt_f64(col.stddev),
                 format_opt_f64(col.p50),
                 format_opt_f64(col.p95),
+                col.not_finite_count,
                 col.sparkline_ascii,
             );
         }
@@ -240,6 +254,18 @@ impl ResultAnalytics {
     #[must_use]
     pub fn render_json(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_owned())
+    }
+}
+
+impl ColumnProfile {
+    /// Says how many values the mean, the deviation and the percentiles leave out.
+    #[must_use]
+    pub fn left_out_label(&self) -> String {
+        format!(
+            "mean, deviation and percentiles leave out {} value{} of NaN or Infinity",
+            self.not_finite_count,
+            if self.not_finite_count == 1 { "" } else { "s" }
+        )
     }
 }
 
@@ -441,6 +467,11 @@ pub fn profile_result_set(set: &ResultSet) -> ResultAnalytics {
             min_value,
             max_value,
             numeric_count,
+            not_finite_count: if is_money || is_interval {
+                0
+            } else {
+                ordered_count.saturating_sub(numeric_count)
+            },
             mean,
             stddev,
             p50,
@@ -646,7 +677,15 @@ pub fn render_html_report(set: &ResultSet, title: &str, analytics: &ResultAnalyt
         out.push_str("</td>\n");
         out.push_str("        </tr>\n");
     }
-    out.push_str("      </tbody>\n    </table>\n  </div>\n</section>\n");
+    out.push_str("      </tbody>\n    </table>\n  </div>\n");
+    for (column, left_out) in analytics.left_out() {
+        let _ = writeln!(
+            out,
+            "  <p class=\"muted\">Column {}: {left_out}.</p>",
+            escape_html(&column)
+        );
+    }
+    out.push_str("</section>\n");
 
     out.push_str("<section class=\"card\">\n");
     let _ = writeln!(out, "  <h2>Result Rows ({})</h2>", set.rows.len());
@@ -1008,11 +1047,7 @@ fn write_padded_row(out: &mut String, cols: &[&str; 12], widths: &[usize; 12]) {
         if i > 0 {
             out.push_str(" | ");
         }
-        out.push_str(cell);
-        let len = cell.chars().count();
-        for _ in len..*width {
-            out.push(' ');
-        }
+        out.push_str(&pad_to_width(cell, *width));
     }
     out.push('\n');
 }

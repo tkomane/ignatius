@@ -2234,6 +2234,8 @@ mod with_server {
             assert_eq!(stdout(&refused), "", "{undone}");
         }
         let locks = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND \
+                     database = (SELECT oid FROM pg_database \
+                                 WHERE datname = current_database()) AND \
                      (classid::bigint << 32 | objid::bigint) = $KEY";
         let locks = locks.replace("$KEY", &ignatius::migrate::ADVISORY_LOCK_KEY.to_string());
         let held = binary()
@@ -8482,6 +8484,277 @@ fn live_reports_end_quietly_when_their_reader_leaves_early() {
             stderr(&left)
         );
     }
+}
+
+/// Work that is done has the exit code of that work, also when nobody reads what the
+/// command says about it, on stdout or on stderr. Work that failed keeps its own.
+#[test]
+fn live_changes_end_with_the_code_of_their_work_when_their_reader_leaves_early() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    let schema = format!("ig_reader_{}", std::process::id());
+    let run = |sql: &str| {
+        let ran = binary()
+            .args(["query", &uri, "-c", sql, "--format", "csv", "--no-header"])
+            .output()
+            .expect("run SQL");
+        assert_eq!(code(&ran), 0, "{sql}: {}", stderr(&ran));
+        stdout(&ran).trim().to_owned()
+    };
+    run(&format!(
+        "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}; \
+         CREATE TABLE {schema}.seeded (id int PRIMARY KEY, note text); \
+         CREATE TABLE {schema}.imported (id int); \
+         CREATE FUNCTION {schema}.f() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+    ));
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).expect("write the file");
+        path.to_str().expect("a path").to_owned()
+    };
+    let csv = path("rows.csv", "id\n41\n");
+    let runbook = path(
+        "book.md",
+        &format!(
+            "```sql\nINSERT INTO {schema}.imported VALUES (7);\n```\n```sql\nSELECT 1 / 0;\n```\n"
+        ),
+    );
+    let function = format!("{schema}.f");
+    let seeded = format!("{schema}.seeded");
+    let insert = format!("INSERT INTO {schema}.imported VALUES (8); SELECT 1 / 0");
+    let cases: [(&[&str], i32); 12] = [
+        (
+            &[
+                "import", &uri, "--schema", &schema, "--table", "imported", "--file", &csv,
+            ],
+            0,
+        ),
+        (
+            &["seed", &uri, "--insert", "--table", &seeded, "--rows", "3"],
+            0,
+        ),
+        (&["maintain", &uri, "vacuum", &seeded], 0),
+        (&["maintain", &uri, "analyze", &seeded], 0),
+        (&["maintain", &uri, "reindex", &seeded], 0),
+        (&["maintain", &uri, "progress"], 0),
+        (&["notify", &uri, "ig_reader", "gone"], 0),
+        (&["run-routine", &uri, &function], 0),
+        (&["profile-routine", &uri, &function], 0),
+        (
+            &["sync", "--source", &uri, "--schema", &schema, "--dry-run"],
+            0,
+        ),
+        (&["runbook", "--file", &runbook, &uri, "--allow-writes"], 1),
+        (&["query", &uri, "-c", &insert], 7),
+    ];
+    for (args, expected) in cases {
+        let (reader, writer) = std::io::pipe().expect("a pipe");
+        drop(reader);
+        // As `2>&1 | head -1`.
+        let both = binary()
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(writer.try_clone().expect("the same pipe"))
+            .stderr(writer)
+            .status()
+            .expect("run without a reader");
+        assert_eq!(both.code(), Some(expected), "{args:?}, both gone");
+        if args[0] == "seed" {
+            run(&format!("TRUNCATE {schema}.seeded"));
+        }
+        let left = without_a_reader(args);
+        assert_eq!(code(&left), expected, "{args:?}: {}", stderr(&left));
+        assert!(!stderr(&left).contains("Broken pipe"), "{}", stderr(&left));
+    }
+    let count = |what: &str| run(&format!("SELECT count(*) FROM {schema}.{what}"));
+    assert_eq!(count("imported WHERE id = 41"), "2");
+    assert_eq!(count("imported WHERE id = 7"), "2");
+    assert_eq!(count("seeded"), "3");
+
+    let migrations = dir.path().join("migrations");
+    std::fs::create_dir(&migrations).expect("a folder");
+    std::fs::write(
+        migrations.join("0001_reader.sql"),
+        "CREATE TABLE public.reader_applied (id int);\n",
+    )
+    .expect("a migration");
+    // The ledger is one for each database, so this needs its own.
+    run(&format!("DROP SCHEMA {schema} CASCADE"));
+    run(&format!("CREATE DATABASE {schema}"));
+    let (server, tail) = uri.rsplit_once('/').expect("a database in the URI");
+    let options = tail
+        .split_once('?')
+        .map_or_else(String::new, |(_, o)| format!("?{o}"));
+    let own = format!("{server}/{schema}{options}");
+    let migrations = migrations.to_str().expect("a path");
+    for dry_run in [true, false] {
+        let mut args = vec!["migrate", "apply", &own, "--dir", migrations];
+        args.extend(dry_run.then_some("--dry-run"));
+        let left = without_a_reader(&args);
+        assert_eq!(code(&left), 0, "{args:?}: {}", stderr(&left));
+        let applied = binary()
+            .args(["query", &own, "--format", "csv", "--no-header", "-c"])
+            .arg("SELECT to_regclass('public.reader_applied') IS NULL")
+            .output()
+            .expect("look for the table");
+        let missing = if dry_run { "t" } else { "f" };
+        assert_eq!(stdout(&applied).trim(), missing, "{}", stderr(&applied));
+    }
+    run(&format!("DROP DATABASE {schema} WITH (FORCE)"));
+}
+
+/// PostgreSQL itself carries these out in a read-only session.
+#[test]
+fn live_read_only_refuses_the_commands_that_postgresql_runs_all_the_same() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let query = |sql: &str, options: &[&str]| {
+        binary()
+            .args(["query", &uri, "-c", sql])
+            .args(options)
+            .output()
+            .expect("run a query")
+    };
+    // A catalogue table, so that nothing has to be made for it.
+    for (sql, command) in [
+        ("VACUUM pg_catalog.pg_am", "VACUUM"),
+        ("ANALYSE pg_catalog.pg_am", "ANALYZE"),
+        ("/* now */ REINDEX TABLE pg_catalog.pg_am", "REINDEX"),
+        ("CLUSTER", "CLUSTER"),
+        ("CHECKPOINT", "CHECKPOINT"),
+        ("ALTER SYSTEM RESET work_mem", "ALTER SYSTEM"),
+        ("SELECT 1; VACUUM pg_catalog.pg_am", "VACUUM"),
+    ] {
+        let refused = query(sql, &["--read-only"]);
+        assert_eq!(code(&refused), 2, "{sql}: {}", stderr(&refused));
+        let expected = format!("refusing {command} on a read-only session; it was not sent");
+        assert!(stderr(&refused).contains(&expected), "{}", stderr(&refused));
+    }
+    // The session decides, not the option alone.
+    let on = "SET default_transaction_read_only = on; REINDEX TABLE pg_catalog.pg_am";
+    assert_eq!(code(&query(on, &[])), 2);
+    for allowed in [
+        "EXPLAIN ANALYZE SELECT 1",
+        "SHOW work_mem",
+        "SET default_transaction_read_only = off; ANALYZE pg_catalog.pg_am",
+    ] {
+        let ran = query(allowed, &["--read-only"]);
+        assert_eq!(code(&ran), 0, "{allowed}: {}", stderr(&ran));
+    }
+    let ran = query("ANALYZE pg_catalog.pg_am", &[]);
+    assert_eq!(code(&ran), 0, "{}", stderr(&ran));
+
+    let output = dir.path().join("rows.csv");
+    let streamed = query(
+        "ANALYZE pg_catalog.pg_am",
+        &[
+            "--read-only",
+            "--format",
+            "csv",
+            "--output",
+            output.to_str().expect("a path"),
+        ],
+    );
+    assert_eq!(code(&streamed), 9, "{}", stderr(&streamed));
+    assert!(stderr(&streamed).contains("refusing ANALYZE"));
+
+    let book = dir.path().join("book.md");
+    std::fs::write(&book, "```sql\nCHECKPOINT;\n```\n```sql\nSELECT 1;\n```\n").expect("write");
+    let book = book.to_str().expect("a path");
+    let runbook = ["runbook", "--file", book, &uri, "--allow-writes"];
+    let ran = binary()
+        .args(runbook)
+        .arg("--read-only")
+        .output()
+        .expect("run a runbook");
+    assert_eq!(code(&ran), 1, "{}", stdout(&ran));
+    assert!(
+        stdout(&ran).contains("refusing CHECKPOINT"),
+        "{}",
+        stdout(&ran)
+    );
+    assert!(
+        stdout(&ran).contains("passed=1 failed=1"),
+        "{}",
+        stdout(&ran)
+    );
+
+    let bench = binary()
+        .args(["bench", &uri, "--read-only", "--no-rollback", "--runs", "1"])
+        .args(["-c", "ANALYZE pg_catalog.pg_am"])
+        .output()
+        .expect("run a benchmark");
+    assert_eq!(code(&bench), 2, "{}", stderr(&bench));
+    assert!(
+        stderr(&bench).contains("refusing ANALYZE"),
+        "{}",
+        stderr(&bench)
+    );
+}
+
+/// An empty report would say that PostgreSQL's own schemas were looked at.
+#[test]
+fn live_reports_refuse_the_schemas_that_they_leave_out() {
+    let uri = env::var("IGNATIUS_TEST_PG_URI").unwrap_or_default();
+    if uri.is_empty() {
+        eprintln!("skipping: IGNATIUS_TEST_PG_URI is not set");
+        return;
+    }
+    for report in [
+        &["audit"][..],
+        &["diagram"],
+        &["growth"],
+        &["partition", "status"],
+    ] {
+        for schema in ["information_schema", "pg_catalog", "pg_toast"] {
+            let refused = binary()
+                .args(report)
+                .args([&uri, "--schema", schema])
+                .output()
+                .expect("run a report");
+            assert_eq!(
+                code(&refused),
+                2,
+                "{report:?} {schema}: {}",
+                stdout(&refused)
+            );
+            assert_eq!(stdout(&refused), "", "{report:?} {schema}");
+            assert!(
+                stderr(&refused).contains("this report does not cover it"),
+                "{report:?} {schema}: {}",
+                stderr(&refused)
+            );
+        }
+    }
+}
+
+/// `psql` refuses it, and a limit that nobody chose is no better for a script.
+#[test]
+fn an_empty_connect_timeout_in_the_environment_is_refused() {
+    let output = binary()
+        .env("PGCONNECT_TIMEOUT", "")
+        .args([
+            "query",
+            "postgres://someone@127.0.0.1:1/nothing",
+            "-c",
+            "SELECT 1",
+        ])
+        .output()
+        .expect("run a query");
+    assert_eq!(code(&output), 3, "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("invalid connect_timeout \"\""),
+        "{}",
+        stderr(&output)
+    );
 }
 
 /// Every other error is still an error, and never a panic.

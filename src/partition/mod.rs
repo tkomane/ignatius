@@ -8,6 +8,7 @@
 mod tests;
 
 use crate::query::identifiers::quote_identifier;
+use crate::query::value::fit as truncate_cell;
 use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt::Write as _;
 
@@ -881,18 +882,6 @@ fn bound_sort_key(bound: &str) -> (u8, i64) {
         },
         PartitionBound::Default => (2, 0),
         PartitionBound::Unparsed => (3, 0),
-    }
-}
-
-fn truncate_cell(input: &str, max_chars: usize) -> String {
-    let count = input.chars().count();
-    if count <= max_chars {
-        input.to_owned()
-    } else if max_chars <= 3 {
-        input.chars().take(max_chars).collect()
-    } else {
-        let kept: String = input.chars().take(max_chars - 3).collect();
-        format!("{kept}...")
     }
 }
 

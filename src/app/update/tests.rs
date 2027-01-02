@@ -2000,13 +2000,65 @@ fn split_palette_commands_use_underlying_focus_and_active_keys() {
 }
 
 #[test]
+fn a_tree_filter_has_the_closed_groups_read_by_either_key_and_after_a_reload() {
+    use crate::app::tree::MetadataQuery;
+    let schemas = || {
+        vec![crate::postgres::metadata::SchemaSummary {
+            name: "sales".to_owned(),
+            usable: true,
+            counts: BTreeMap::from([(crate::postgres::ObjectKind::Table, 3)]),
+        }]
+    };
+    let asked = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::LoadMetadata { query, .. } => Some(query.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        MetadataQuery::Objects {
+            schema: "sales".to_owned(),
+            kind: crate::postgres::ObjectKind::Table,
+        },
+        MetadataQuery::Extensions,
+    ];
+    for action in [Action::StartFilter, Action::Insert('/')] {
+        let mut model = connected();
+        model.focus = Focus::Objects;
+        model.tree.set_schemas(schemas());
+        let effects = update(&mut model, Message::Action(action.clone()));
+        assert!(model.tree.filtering);
+        assert_eq!(asked(&effects), expected, "{action:?}");
+        // They are on their way, so they are not asked for again.
+        update(&mut model, Message::Action(Action::Insert('o')));
+        assert!(update(&mut model, Message::Action(Action::StartFilter)).is_empty());
+        let effects = update(&mut model, Message::SchemasLoaded(Box::new(Ok(schemas()))));
+        assert_eq!(asked(&effects), expected, "a reloaded tree is empty again");
+    }
+
+    let mut lost = connected();
+    lost.tree.set_schemas(schemas());
+    update(&mut lost, Message::ConnectionLost);
+    assert!(update(&mut lost, Message::Action(Action::StartFilter)).is_empty());
+}
+
+#[test]
 fn split_paging_tracks_zoom_and_tree_filter_prelude() {
     let mut model = connected();
     model.size = (120, 40);
     model.focus = Focus::Objects;
     model.tree.roots = (0..100)
         .map(|n| {
-            crate::app::tree::Node::new(crate::app::tree::NodeKind::Message(format!("row {n}")))
+            crate::app::tree::Node::new(crate::app::tree::NodeKind::Schema(
+                crate::postgres::metadata::SchemaSummary {
+                    name: format!("row {n}"),
+                    usable: true,
+                    counts: BTreeMap::new(),
+                },
+            ))
         })
         .collect();
     model.tree.filter = "row".into();
@@ -3141,6 +3193,59 @@ fn choosing_a_profile_emits_only_its_name_and_clears_server_facts() {
     assert!(model.pending_copy.is_none());
     assert!(!model.result_grid.show_types);
     assert!(model.result_grid.freeze_first);
+    assert!(model.palette.is_none());
+}
+
+#[test]
+fn a_session_started_with_an_address_can_connect_to_it_again_without_any_profile() {
+    let mut model = connected();
+    model.editor.set_text("SELECT 1;");
+    update(&mut model, Message::ConnectionLost);
+    assert!(model.connection_profiles.is_empty());
+    update(&mut model, Message::Action(Action::OpenConnectionPicker));
+    assert!(model.palette.is_none(), "there is nothing to offer");
+
+    let started = crate::app::connection_picker::StartedConnection {
+        target: "ada@db.example.net:5432/shop".to_owned(),
+        transport: "verify-full".to_owned(),
+        environment: crate::connection::Environment::Production,
+        read_only: true,
+        auth: None,
+        provider_presentation: None,
+    };
+    model.started_connection = Some(started.clone());
+    update(&mut model, Message::Action(Action::OpenConnectionPicker));
+    let first = model
+        .palette
+        .as_ref()
+        .expect("connection picker")
+        .selected_entry()
+        .expect("the first row");
+    assert_eq!(first.label, "Connect again as started");
+    assert_eq!(
+        first.detail,
+        "ada@db.example.net:5432/shop | TLS verify-full | environment PROD | read-only"
+    );
+
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::ConnectAsStarted]
+    );
+    assert_eq!(
+        model.connection,
+        ConnectionState::Connecting {
+            step: ConnectingStep::ResolvingProfile,
+            target: started.target,
+        }
+    );
+    assert_eq!(
+        model.target_environment,
+        Some(crate::connection::Environment::Production)
+    );
+    assert_eq!(model.editor.text(), "SELECT 1;");
+
+    // While it connects, a second choice starts nothing.
+    update(&mut model, Message::Action(Action::OpenConnectionPicker));
     assert!(model.palette.is_none());
 }
 
@@ -14413,6 +14518,51 @@ fn schema_diff_multi_schema_selection_and_swap() {
 }
 
 #[test]
+fn the_import_screen_takes_a_typed_path_and_previews_that_file() {
+    let mut model = with_selected_table();
+    update(&mut model, Message::Action(Action::ImportData));
+    model.import_wizard.as_mut().unwrap().step = crate::app::model::ImportWizardStep::Execute;
+
+    // Leaving the prompt changes nothing.
+    assert!(update(&mut model, Message::Action(Action::Insert('f'))).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "orders.csv");
+    update(&mut model, Message::Action(Action::Dismiss));
+    assert!(model.name_prompt.is_none());
+    assert_eq!(
+        model.import_wizard.as_ref().unwrap().file_path,
+        "orders.csv"
+    );
+
+    update(&mut model, Message::Action(Action::Insert('f')));
+    for _ in 0.."orders.csv".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    assert!(
+        update(&mut model, Message::Action(Action::Activate)).is_empty(),
+        "an empty path is no file"
+    );
+    assert!(model.name_prompt.is_some());
+    update(
+        &mut model,
+        Message::Pasted("~/data/new orders.csv\n".into()),
+    );
+    assert_eq!(
+        update(&mut model, Message::Action(Action::Activate)),
+        vec![Effect::LoadImportPreview {
+            request: model.import_wizard_request,
+            file_path: "~/data/new orders.csv".to_owned(),
+            schema: "public".to_owned(),
+            table: "orders".to_owned(),
+        }]
+    );
+    assert!(model.name_prompt.is_none());
+    let wizard = model.import_wizard.as_ref().unwrap();
+    assert!(wizard.loading && !wizard.can_run());
+    assert_eq!(wizard.step, crate::app::model::ImportWizardStep::SourceFile);
+    assert_eq!(wizard.options().file_path, "~/data/new orders.csv");
+}
+
+#[test]
 fn import_wizard_overlay_lifecycle_navigation_and_editor_loading() {
     let mut model = with_selected_table();
 
@@ -15492,7 +15642,12 @@ fn the_whole_database_is_maintained_only_when_it_is_chosen() {
         update(&mut model, Message::Action(Action::Insert(tab)));
         update(&mut model, Message::Action(Action::Insert('d')));
         update(&mut model, Message::Action(Action::Insert('t')));
-        assert!(model.name_prompt.is_none(), "tab {tab}");
+        // On the first tab it names the channel.
+        assert_eq!(
+            model.name_prompt.take().map(|prompt| prompt.purpose),
+            (tab == '1').then_some(crate::app::model::NamePurpose::NotifyChannel),
+            "tab {tab}"
+        );
     }
     update(&mut model, Message::Action(Action::Insert('2')));
     assert!(run_maintenance(&mut model).target.is_some());
@@ -17104,6 +17259,7 @@ fn open_filled_report(model: &mut Model, screen: &str) {
                     has_identity: false,
                     computes_key: false,
                     composite_foreign_keys: Vec::new(),
+                    unique_keys: Vec::new(),
                 }],
                 rows_per_table: 20,
                 loading: false,
@@ -17351,6 +17507,7 @@ fn every_other_screen_shows_every_key_at_each_size_and_in_ascii() {
                 " Tab/1-3 Tabs",
                 " k/j Select",
                 " r/Enter Run/Poll",
+                " t Channel",
                 " l Listen",
                 " n Notify",
                 " Esc Close",
@@ -28762,7 +28919,7 @@ fn results_ndjson_table_insert_array_literal_and_row_update_work_cleanly() {
     // 2. InsertRowUpdateSql uses selected visible column "id" as WHERE key and infers target table.
     model.focus = Focus::Results;
     model.selected_row = 1;
-    assert!(update(&mut model, Message::Action(Action::InsertRowUpdateSql)).is_empty());
+    draft_with_key(&mut model, Action::InsertRowUpdateSql, &["id"]);
     assert_eq!(model.focus, Focus::Editor);
     assert_eq!(
         model.editor.text(),
@@ -28864,7 +29021,7 @@ fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_cleanly() {
     // 1. InsertRowDeleteSql drafts single-undo DELETE keyed on visible column "id".
     model.focus = Focus::Results;
     model.editor.set_text("");
-    assert!(update(&mut model, Message::Action(Action::InsertRowDeleteSql)).is_empty());
+    draft_with_key(&mut model, Action::InsertRowDeleteSql, &["id"]);
     assert_eq!(model.focus, Focus::Editor);
     assert_eq!(
         model.editor.text(),
@@ -34494,16 +34651,51 @@ fn generated_copy_and_insert_refuse_columns_that_are_not_source_columns() {
     );
 }
 
+/// Drafts a keyed statement, and answers the question for the key with these columns.
+fn draft_with_key(model: &mut Model, action: Action, key: &[&str]) {
+    let effects = update(model, Message::Action(action));
+    let request = match effects.as_slice() {
+        [] => return,
+        [Effect::LoadRowKey { request, .. }] => *request,
+        other => panic!("a draft only asks for the key: {other:?}"),
+    };
+    assert!(model.row_draft.is_some());
+    let mut relation = update_relation();
+    let column = relation.columns.remove(1);
+    relation.columns = vec![column.clone()];
+    relation.columns.extend(
+        key.iter()
+            .map(|name| crate::postgres::metadata::ColumnInfo {
+                name: (*name).to_owned(),
+                primary_key: true,
+                ..column.clone()
+            }),
+    );
+    assert!(
+        update(
+            model,
+            Message::UpdateTargetLoaded {
+                request,
+                result: Box::new(Ok(relation)),
+                transaction: None,
+            },
+        )
+        .is_empty()
+    );
+    assert!(model.row_draft.is_none());
+}
+
 fn drafted_keyed_sql(
     sql: &str,
     columns: &[&str],
     row: &[&str],
     selected: usize,
     action: Action,
+    key: &[&str],
 ) -> (String, String) {
     let mut model = aliased_copy_model(sql, columns, row);
     model.selected_column = selected;
-    assert!(update(&mut model, Message::Action(action)).is_empty());
+    draft_with_key(&mut model, action, key);
     (
         model.editor.text().to_owned(),
         model.buffer_notice.clone().unwrap_or_default(),
@@ -34533,16 +34725,118 @@ fn keyed_row_drafts_key_and_set_source_columns_not_result_aliases() {
             &["Lovelace", "Ada"],
             0,
             action.clone(),
+            &["last_name"],
         );
         assert_eq!(text, expected, "{action:?}");
     }
 }
 
 #[test]
+fn a_row_update_and_delete_use_the_primary_key_and_not_the_selected_column() {
+    let sql = "SELECT region AS r, id, status FROM orders";
+    let drafted = |action, key: &[&str]| {
+        drafted_keyed_sql(
+            sql,
+            &["r", "id", "status"],
+            &["eu", "7", "open"],
+            2,
+            action,
+            key,
+        )
+    };
+    let (text, notice) = drafted(Action::InsertRowDeleteSql, &["id"]);
+    assert_eq!(text, "DELETE FROM \"orders\"\nWHERE \"id\" = '7';");
+    assert!(!notice.contains("several"), "{notice}");
+    let (text, _) = drafted(Action::InsertRowUpdateSql, &["region", "id"]);
+    assert_eq!(
+        text,
+        "UPDATE \"orders\"\nSET \"status\" = 'open'\nWHERE \"region\" = 'eu'\n  AND \"id\" = '7';"
+    );
+
+    // No key, or a part of it that the result lacks.
+    for key in [&[][..], &["id", "line"][..]] {
+        let (text, notice) = drafted(Action::InsertRowDeleteSql, key);
+        assert!(
+            text.starts_with("-- May match several rows")
+                && text.ends_with("\nDELETE FROM \"orders\"\nWHERE \"status\" = 'open';"),
+            "{text}"
+        );
+        assert!(notice.contains("It may match several rows"), "{notice}");
+        let (text, _) = drafted(Action::InsertRowUpdateSql, key);
+        assert!(
+            text.starts_with("-- May match several rows")
+                && text.ends_with("WHERE \"status\" = 'open';"),
+            "{text}"
+        );
+    }
+
+    // An upsert is keyed by the column that is selected, as before.
+    let (text, _) = drafted(Action::InsertRowUpsertSql, &[]);
+    assert!(text.contains("ON CONFLICT (\"status\")"), "{text}");
+}
+
+#[test]
+fn a_row_draft_finds_a_hidden_key_and_writes_nothing_over_what_came_later() {
+    let model = || {
+        let mut model = aliased_copy_model(
+            "SELECT id, status FROM orders",
+            &["id", "status"],
+            &["7", "open"],
+        );
+        model.selected_column = 0;
+        assert!(model.result_grid.toggle_column(0, 2));
+        model.selected_column = 1;
+        model
+    };
+    let mut hidden = model();
+    draft_with_key(&mut hidden, Action::InsertRowUpdateSql, &["id"]);
+    assert_eq!(
+        hidden.editor.text(),
+        "UPDATE \"orders\"\nSET \"status\" = 'open'\nWHERE \"id\" = '7';"
+    );
+
+    let mut left = model();
+    let effects = update(&mut left, Message::Action(Action::InsertRowDeleteSql));
+    let [Effect::LoadRowKey { request, .. }] = effects.as_slice() else {
+        panic!("the key is asked for: {effects:?}");
+    };
+    left.focus = Focus::Editor;
+    update(
+        &mut left,
+        Message::UpdateTargetLoaded {
+            request: *request,
+            result: Box::new(Ok(update_relation())),
+            transaction: None,
+        },
+    );
+    assert_eq!(left.editor.text(), "");
+    let notice = left.buffer_notice.as_deref().unwrap_or_default();
+    assert!(notice.starts_with("No DELETE was drafted"), "{notice}");
+
+    // Without a connection there is nobody to ask, and the draft says so.
+    let mut lost = model();
+    update(&mut lost, Message::ConnectionLost);
+    lost.focus = Focus::Results;
+    assert!(update(&mut lost, Message::Action(Action::InsertRowDeleteSql)).is_empty());
+    assert!(
+        lost.editor.text().starts_with("-- May match several rows"),
+        "{}",
+        lost.editor.text()
+    );
+}
+
+#[test]
 fn keyed_row_drafts_refuse_a_key_or_set_column_that_is_not_a_source_column() {
     let sql = "SELECT id, upper(name) AS shout FROM people";
     let draft = |selected: usize, action: Action| {
-        drafted_keyed_sql(sql, &["id", "shout"], &["1", "ADA"], selected, action)
+        drafted_keyed_sql(
+            sql,
+            &["id", "shout"],
+            &["1", "ADA"],
+            selected,
+            action,
+            &["id"],
+        )
     };
 
     // DELETE writes only the key column, so another column cannot block it.
@@ -35394,7 +35688,7 @@ fn keyed_row_drafts_refuse_rounded_float_text() {
         let mut model = typed_copy_model(sql, &["id", "v"], &types, &["1", "3"]);
         model.selected_column = selected;
         model.session_extra_float_digits = digits.map(str::to_owned);
-        assert!(update(&mut model, Message::Action(action)).is_empty());
+        draft_with_key(&mut model, action, &["id"]);
         (
             model.editor.text().to_owned(),
             model.buffer_notice.clone().unwrap_or_default(),
@@ -36564,6 +36858,53 @@ fn connection_lost_clears_maintenance_state_and_rejects_late_replies() {
             .is_some_and(|status| status.contains("connection ended")),
         "stale progress reply must not overwrite disconnect status"
     );
+}
+
+#[test]
+fn the_pubsub_screen_listens_on_and_notifies_the_channel_that_was_typed() {
+    let mut model = connected();
+    update(&mut model, Message::Action(Action::MaintenanceOps));
+    assert!(update(&mut model, Message::Action(Action::Insert('t'))).is_empty());
+    assert_eq!(model.name_prompt.as_ref().unwrap().typed, "events");
+    for _ in 0.."events".len() {
+        update(&mut model, Message::Action(Action::Backspace));
+    }
+    update(&mut model, Message::Action(Action::Activate));
+    assert!(model.name_prompt.is_some(), "a channel needs a name");
+    for ch in "Jobs".chars() {
+        update(&mut model, Message::Action(Action::Insert(ch)));
+    }
+    assert!(
+        update(&mut model, Message::Action(Action::Activate)).is_empty(),
+        "nothing is sent yet"
+    );
+    assert!(model.name_prompt.is_none());
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Insert('l'))).as_slice(),
+        [Effect::SubscribeChannel { channel, .. }] if channel == "Jobs"
+    ));
+    assert!(matches!(
+        update(&mut model, Message::Action(Action::Insert('n'))).as_slice(),
+        [Effect::DispatchNotification { channel, .. }] if channel == "Jobs"
+    ));
+
+    // `*` stands for all of them in UNLISTEN.
+    let ops = model.maintenance_ops.as_mut().unwrap();
+    ops.channel_input = "*".into();
+    ops.channels = Some(vec!["Jobs".into(), "events".into()]);
+    let effects = update(&mut model, Message::Action(Action::Insert('u')));
+    let [Effect::UnsubscribeChannel { request, channel }] = effects.as_slice() else {
+        panic!("{effects:?}");
+    };
+    update(
+        &mut model,
+        Message::ChannelUnsubscribed {
+            request: *request,
+            channel: channel.clone(),
+            result: Box::new(Ok(())),
+        },
+    );
+    assert_eq!(model.maintenance_ops.unwrap().channels, Some(Vec::new()));
 }
 
 #[test]

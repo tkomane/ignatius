@@ -438,33 +438,33 @@ fn table_ndjson_insert_array_literal_and_row_update_escape_and_bound_cleanly() {
     assert!(build_column_array_literal(&[&Cell::Text("bad\0".to_owned())], 5).is_err());
 
     let update_sql =
-        build_row_update_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, 0).unwrap();
+        build_row_update_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, &[0]).unwrap();
     assert_eq!(
         update_sql,
         "UPDATE \"Analytics\".\"o'connor\"\nSET \"tag \"\"name\"\"\" = 'O''Reilly',\n    \"note\" = NULL\nWHERE \"id\" = '1';"
     );
     let single_update =
-        build_row_update_sql(None, &["only_col".to_owned()], &[Cell::Null], 0).unwrap();
+        build_row_update_sql(None, &["only_col".to_owned()], &[Cell::Null], &[0]).unwrap();
     assert_eq!(
         single_update,
         "UPDATE \"table_name\"\nSET \"only_col\" = NULL\nWHERE \"only_col\" IS NULL;"
     );
-    assert!(build_row_update_sql(None, &cols, &r1, 9).is_err());
-    assert!(build_row_update_sql(None, &[], &r1, 0).is_err());
+    assert!(build_row_update_sql(None, &cols, &r1, &[9]).is_err());
+    assert!(build_row_update_sql(None, &[], &r1, &[0]).is_err());
 
     let delete_sql =
-        build_row_delete_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, 0).unwrap();
+        build_row_delete_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, &[0]).unwrap();
     assert_eq!(
         delete_sql,
         "DELETE FROM \"Analytics\".\"o'connor\"\nWHERE \"id\" = '1';"
     );
-    let delete_null = build_row_delete_sql(None, &cols, &[Cell::Null], 0).unwrap();
+    let delete_null = build_row_delete_sql(None, &cols, &[Cell::Null], &[0]).unwrap();
     assert_eq!(
         delete_null,
         "DELETE FROM \"table_name\"\nWHERE \"id\" IS NULL;"
     );
-    assert!(build_row_delete_sql(None, &cols, &r1, 9).is_err());
-    assert!(build_row_delete_sql(None, &[], &r1, 0).is_err());
+    assert!(build_row_delete_sql(None, &cols, &r1, &[9]).is_err());
+    assert!(build_row_delete_sql(None, &[], &r1, &[0]).is_err());
 
     let upsert_sql =
         build_row_upsert_sql(Some((Some("Analytics"), "o'connor")), &cols, &r1, 0).unwrap();

@@ -1405,6 +1405,28 @@ impl Session {
         (result, transaction)
     }
 
+    /// Reads the key of a result's source for a statement that is only drafted.
+    ///
+    /// Like [`Self::update_relation_for_workbench`], without the question whether the
+    /// session may write.
+    pub(crate) async fn relation_for_draft(
+        &self,
+        schema: Option<&str>,
+        relation: &str,
+    ) -> (
+        Result<crate::postgres::metadata::UpdateRelation, Diagnostic>,
+        Option<crate::query::result::TransactionState>,
+    ) {
+        let _gate = self.user_sql_gate.lock().await;
+        let result = self.update_relation(schema, relation).await;
+        let transaction = if result.is_err() {
+            Some(self.transaction_state().await)
+        } else {
+            None
+        };
+        (result, transaction)
+    }
+
     /// Reads the one catalogue snapshot used for local completion.
     pub async fn completion_catalog(
         &self,
@@ -1739,6 +1761,8 @@ impl Session {
         if cancel.is_some_and(crate::postgres::bench::BenchmarkCancelHandle::is_cancelled) {
             return Err(crate::postgres::bench::cancelled_diagnostic());
         }
+        self.refuse_despite_read_only(sql, QueryPrivacy::Ordinary, 1)
+            .await?;
         match cancel {
             Some(cancel) => {
                 crate::postgres::bench::run_benchmark_with_cancel(
@@ -1753,6 +1777,11 @@ impl Session {
             }
             None => crate::postgres::bench::run_benchmark(&self.client, sql, config, label).await,
         }
+    }
+
+    /// Refuses a schema that does not exist in this database.
+    pub async fn require_schema(&self, schema: &str, attempted: &str) -> Result<(), Diagnostic> {
+        crate::postgres::metadata::require_schema(&self.client, schema, attempted).await
     }
 
     /// Captures a bounded canonical PostgreSQL schema snapshot for drift detection.
@@ -2010,6 +2039,106 @@ impl Session {
         }
         crate::seed::share_first_numbers(tables);
         Ok(())
+    }
+
+    /// Generates the rows for a direct insert, apart from the keys that the tables hold
+    /// already. Each round looks the generated keys up, and the next one avoids those found.
+    pub async fn generate_seed_insert(
+        &self,
+        tables: &[crate::seed::TableGenerator],
+        rows: usize,
+        seed: u64,
+    ) -> Result<(crate::seed::FixtureReport, crate::seed::SeedFindings), Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        let mut beside = crate::seed::Beside::default();
+        loop {
+            let (report, mut findings) = crate::seed::generate_beside(tables, rows, seed, &beside);
+            if !findings.refused.is_empty() {
+                return Ok((report, findings));
+            }
+            let mut is_new = false;
+            for (table, data) in tables.iter().zip(&report.tables) {
+                for lookup in crate::seed::lookups(table, data) {
+                    let Some(held) = self.find_seed_keys(table, &lookup).await? else {
+                        findings.notes.push(format!(
+                            "{} cannot be read by this role, so seed does not know which keys it \
+                             holds. PostgreSQL rejects the rows if one is there already",
+                            table.key.display()
+                        ));
+                        break;
+                    };
+                    let known = (table.key.clone(), lookup.columns);
+                    let known = beside.held.entry(known).or_default();
+                    for (key, _) in held.into_iter().filter_map(|at| lookup.keys.get(at)) {
+                        is_new |= known.insert(key.clone());
+                    }
+                }
+            }
+            if !is_new {
+                return Ok((report, findings));
+            }
+            beside.round += 1;
+        }
+    }
+
+    /// The places of the keys in `lookup` that some row of the table has, or `None` where the
+    /// role may insert into the table and not read it.
+    async fn find_seed_keys(
+        &self,
+        table: &crate::seed::TableGenerator,
+        lookup: &crate::seed::Lookup,
+    ) -> Result<Option<Vec<usize>>, Diagnostic> {
+        if lookup.keys.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let parts = lookup.columns.iter().enumerate();
+        let (mut arrays, mut names, mut tests) = (Vec::new(), Vec::new(), Vec::new());
+        for (part, column) in parts {
+            let column = &table.columns[*column];
+            arrays.push(format!("${}::text[]", part + 1));
+            names.push(format!("v{part}"));
+            // The type is that under a domain, and PostgreSQL does not compare a domain over
+            // an enum with its enum.
+            tests.push(format!(
+                "held.{}::{type_name} = new.v{part}::{type_name}",
+                crate::query::identifiers::quote_identifier(&column.name),
+                type_name = column.data_type
+            ));
+        }
+        let sql = format!(
+            "SELECT new.place FROM unnest({}) WITH ORDINALITY AS new({}, place) \
+             WHERE EXISTS (SELECT 1 FROM {} held WHERE {})",
+            arrays.join(", "),
+            names.join(", "),
+            table.key.qualified_sql(),
+            tests.join(" AND ")
+        );
+        let values: Vec<Vec<&str>> = (0..lookup.columns.len())
+            .map(|part| {
+                let keys = lookup.keys.iter();
+                keys.map(|(_, values)| values[part].as_str()).collect()
+            })
+            .collect();
+        let values: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = values
+            .iter()
+            .map(|values| values as &(dyn tokio_postgres::types::ToSql + Sync))
+            .collect();
+        let phase = format!("looking for the new keys in {}", table.key.display());
+        let rows = match self.client.query(&sql, &values).await {
+            Err(e)
+                if e.code() == Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE) =>
+            {
+                return Ok(None);
+            }
+            // A value that its type does not have, such as the `1` for want of a parent. No
+            // row can hold it, and the insert will say so after the notices.
+            Err(e) if e.code().is_some_and(|code| code.code().starts_with("22")) => Vec::new(),
+            rows => rows.map_err(|e| TransferOperation::Seed.error(&e, &phase))?,
+        };
+        let places = rows.iter().map(|row| row.get::<_, i64>(0) - 1);
+        Ok(Some(
+            places.filter_map(|at| usize::try_from(at).ok()).collect(),
+        ))
     }
 
     /// Commits the generated inserts together and returns their server-reported row count.
@@ -3263,6 +3392,17 @@ impl Session {
             .map_err(|e| from_query_error(&e, 1))
     }
 
+    /// The columns of the table that an import can name, in the order of the table.
+    /// None when there is no such table.
+    pub async fn import_columns(
+        &self,
+        schema: &str,
+        table: &str,
+    ) -> Result<Vec<crate::transfer::header::TargetColumn>, Diagnostic> {
+        let _guard = self.user_sql_gate.lock().await;
+        crate::postgres::metadata::import_columns(&self.client, schema, table).await
+    }
+
     /// Executes a bulk data import using `COPY ... FROM STDIN`.
     ///
     /// A transactional import owns its transaction and must start in autocommit.
@@ -3381,7 +3521,7 @@ impl Session {
         use futures_util::SinkExt;
         use std::io::BufRead;
 
-        let refused = |error| TransferOperation::Import.error(&error, "COPY import");
+        let refused = |error: &_| TransferOperation::Import.error(error, "COPY import");
         let unreadable = |error: std::io::Error| {
             Diagnostic::new(
                 DiagnosticKind::Usage,
@@ -3397,7 +3537,20 @@ impl Session {
             bytes += crate::transfer::skip_text_header(&mut source).map_err(unreadable)?;
         }
         let copy_sql = crate::transfer::build_copy_from_sql(options);
-        let sink = self.client.copy_in(&copy_sql).await.map_err(refused)?;
+        let sink = self.client.copy_in(&copy_sql).await.map_err(|error| {
+            let mut diagnostic = refused(&error);
+            // No part of the file was sent yet, so this message holds none of it. It
+            // names the table or column that is missing.
+            if let Some(db) = error.as_db_error()
+                && diagnostic.kind == DiagnosticKind::Query
+            {
+                diagnostic.headline = format!("COPY import failed: {}", db.message());
+                diagnostic
+                    .technical
+                    .retain(|field| field.label != "Privacy");
+            }
+            diagnostic
+        })?;
         let mut sink = std::pin::pin!(sink.with_completion());
         loop {
             // Returning drops the sink, which makes PostgreSQL discard the COPY.
@@ -3407,11 +3560,14 @@ impl Session {
                 break;
             }
             let chunk = bytes::Bytes::copy_from_slice(chunk);
-            sink.as_mut().send(chunk).await.map_err(refused)?;
+            sink.as_mut()
+                .send(chunk)
+                .await
+                .map_err(|error| refused(&error))?;
             source.consume(length);
             bytes += length as u64;
         }
-        let rows = sink.finish().await.map_err(refused)?;
+        let rows = sink.finish().await.map_err(|error| refused(&error))?;
         Ok((rows, bytes))
     }
 
@@ -3739,6 +3895,9 @@ impl Session {
         sink: &mut dyn FnMut(StreamEvent) -> std::io::Result<()>,
         privacy: QueryPrivacy,
     ) -> Result<u64, StreamStop> {
+        self.refuse_despite_read_only(sql, privacy, 1)
+            .await
+            .map_err(|refusal| StreamStop::Server(Box::new(refusal)))?;
         let stream = self
             .client
             .simple_query_raw(sql)
@@ -4125,6 +4284,54 @@ impl Session {
         }
     }
 
+    /// Refuses a command that a read-only session would carry out all the same.
+    ///
+    /// The server is asked, and only for such a command: a profile, a role or an
+    /// earlier statement can have switched read-only on or off. A standby without
+    /// the default is left to its own errors, which are about recovery.
+    async fn refuse_despite_read_only(
+        &self,
+        sql: &str,
+        privacy: QueryPrivacy,
+        statement_number: usize,
+    ) -> Result<(), Diagnostic> {
+        if crate::query::runs_despite_read_only(sql, None).is_none() {
+            return Ok(());
+        }
+        let attempted = "checking whether the session is read-only";
+        let row = single_row(
+            &self.client,
+            "SELECT pg_catalog.current_setting('default_transaction_read_only'), \
+             pg_catalog.current_setting('transaction_read_only'), \
+             pg_catalog.current_setting('standard_conforming_strings')",
+        )
+        .await
+        .map_err(|error| {
+            let mut diagnostic = privacy.diagnostic(&error, statement_number);
+            attempted.clone_into(&mut diagnostic.attempted);
+            diagnostic
+        })?;
+        let writable = row
+            .as_ref()
+            .is_some_and(|row| row.get(0) == Some("off") || row.get(1) == Some("off"));
+        // What stands inside a string for this server is no command.
+        let strings = row.as_ref().and_then(|row| row.get(2)).map(|on| on == "on");
+        let command = crate::query::runs_despite_read_only(sql, strings);
+        let Some(command) = command.filter(|_| !writable) else {
+            return Ok(());
+        };
+        Err(Diagnostic::new(
+            DiagnosticKind::Usage,
+            format!("refusing {command} on a read-only session; it was not sent"),
+            attempted,
+        )
+        .likely_cause(format!(
+            "default_transaction_read_only is on, and PostgreSQL runs {command} even then, so \
+             the server would not refuse it"
+        ))
+        .next_action("use a session that may write if this is intended"))
+    }
+
     async fn execute_bound(
         &self,
         sql: &str,
@@ -4193,6 +4400,14 @@ impl Session {
             } else {
                 workbench.then(super::structured::EditSettings::default)
             };
+            if let Err(diagnostic) = self
+                .refuse_despite_read_only(&statement.text, privacy, index + 1)
+                .await
+            {
+                return self
+                    .failed_execution(job, started, results, diagnostic.in_statement(index + 1))
+                    .await;
+            }
             operation.hold_unattributed();
             let statement_started = Instant::now();
             match self
@@ -5514,6 +5729,18 @@ where
     Ok((client, notices, notifications, connection_lost, driver))
 }
 
+/// When the operating system asks an idle connection whether the other end is still there.
+///
+/// The usual two hours let a dead connection look alive, and firewalls and load balancers
+/// drop an idle one long before that. Together these end a connection after about three
+/// minutes without any answer, so a shorter interruption is survived. Only the network
+/// has to answer: a server that is busy, or a session in a transaction, is left alone.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+/// How long after an unanswered question the next one follows.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// How many unanswered questions end the connection. Windows always uses ten.
+const KEEPALIVE_RETRIES: u32 = 12;
+
 /// Builds the driver configuration from a resolved target.
 fn build_config(target: &ConnectionTarget) -> tokio_postgres::Config {
     let mut config = tokio_postgres::Config::new();
@@ -5539,7 +5766,10 @@ fn build_config(target: &ConnectionTarget) -> tokio_postgres::Config {
         .user(&target.user)
         .dbname(&target.database)
         .application_name(&target.application_name)
-        .connect_timeout(target.connect_timeout);
+        .connect_timeout(target.connect_timeout)
+        .keepalives_idle(KEEPALIVE_IDLE)
+        .keepalives_interval(KEEPALIVE_INTERVAL)
+        .keepalives_retries(KEEPALIVE_RETRIES);
 
     if let Some(password) = &target.password {
         config.password(password.expose_secret());

@@ -83,6 +83,10 @@ A table trigger function is checked against each table whose trigger uses it, be
 
 Against a production-classified target, `ignatius query`, `export`, `analytics`, `bench` and `plan-diff --analyze` refuse any non-read statement unless `--allow-write` is passed, and so does `profile-queries --reset`. In `query`, `export`, `analytics` and `plan-diff`, `--read-only` also lets a single data statement run, and the server refuses the write. `ignatius import`, `ignatius restore`, `ignatius profile-routine` and `ignatius runbook --allow-writes` need `--confirm-production` there.
 
+`ignatius import` takes the first line of a CSV or TSV file as its header, unless you pass `--no-header`. When every name in it is exactly a column of the table, each field goes to the column that it names, in any order, and a column that is not in the header gets its default. Otherwise the fields are loaded in the order of the table, and stderr says so. That is refused with exit `2` when the number of names does not fit the table, or when a name belongs to another column than the one at its place. [Compatibility](../support/compatibility.md#bulk-import-transactions) has the details.
+
+`browse` ends with a `next_cursor` line that holds the flags for the next page, such as `--after=42`. Add them to the same command: bash and zsh read them back exactly, also when the key holds quotes, commas or line breaks. For a script, `--format json` has the values.
+
 `browse --after` takes each cursor value as its own `--after` flag, or a composite key joined with commas. For a single-column key, a single `--after` keeps commas inside the value; repeat `--after` when a value in a composite key holds a comma. For a table with inheritance children, pass the key, `tableoid` and `ctid` (either one `--after` per value, or joined with `,tableoid,(block,item)` at the end).
 
 `ignatius restore` is not one transaction: after an error the database may hold a part of the archive. `--create` restores into the database named in the archive, not into the target. [Compatibility](../support/compatibility.md#backup-and-restore) has the details, with the TLS policy that `pg_dump` and `pg_restore` get.
@@ -104,6 +108,12 @@ Against a production-classified target, `ignatius query`, `export`, `analytics`,
 | `70` | Internal error |
 
 Descriptions match each command's `--help`.
+
+Piped into plain mode (`ignatius --plain connect`), a script runs to its end as at a prompt: a failed statement, a write that production safeguards turned away and a transaction left open are said on stderr, and the exit code is still `0`. It is `4` when the connection was lost, `7` when the input ended inside an unclosed quote or comment, and `70` when the input could not be read. To stop at an error, use `ignatius query`.
+
+`fleet` does not use `PGPASSWORD`, `PGSERVICE`, `PGSERVICEFILE`, `PGSSLMODE`, `PGTARGETSESSIONATTRS`, `PGSSLCERT` or `PGSSLKEY`, because one value would go to every server it compares. Give each profile its own settings, and its password in the password file (`PGPASSFILE`) or through an identity provider. A profile that only `PGPASSWORD` can open is reported as `unavailable` with `authentication`.
+
+When the program that reads the output stops early, as in `ignatius sync ... | head -1`, the command still does all its work and ends with the exit code of that work. The same holds for its messages, as with `2>&1 | head -1`. Only `listen` stops then, with `0`, because its work is what it prints. Output that fails for another reason, such as a full disk, ends with `70`.
 
 `Ctrl+C` during `maintain` or `run-routine` cancels the command on the server and exits `8` once PostgreSQL confirms that it stopped. If the request cannot be delivered, or you press `Ctrl+C` again before PostgreSQL confirms, the exit code is `4` and the command may still be running. `import`, `export`, `migrate apply`, `bench`, `analytics`, `runbook`, `browse` and `plan-diff` do the same, and send no further statement. [Compatibility](../support/compatibility.md#connection-parameters) lists which commands limit how long a statement may take.
 

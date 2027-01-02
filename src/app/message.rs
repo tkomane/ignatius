@@ -2359,6 +2359,10 @@ pub enum Effect {
         /// `Some` selects that profile; `None` uses normal defaults.
         profile: Option<String>,
     },
+    /// Resolve and open what the command line named, with the same flags.
+    ///
+    /// The address stays in the runtime, because it may hold a password.
+    ConnectAsStarted,
     /// Run SQL under a job identity.
     Execute {
         /// Identity to report back with the result.
@@ -2517,6 +2521,14 @@ pub enum Effect {
     },
     /// Resolve a result source relation and read its update metadata.
     LoadUpdateTarget {
+        /// Identity used to reject a late response.
+        request: u64,
+        /// The source relation named by the retained SELECT.
+        relation: crate::query::RelationReference,
+    },
+    /// Read the same metadata for a statement that is only drafted, so a read-only
+    /// session may ask too. Answered by [`Message::UpdateTargetLoaded`].
+    LoadRowKey {
         /// Identity used to reject a late response.
         request: u64,
         /// The source relation named by the retained SELECT.

@@ -4189,7 +4189,10 @@ fn an_import_refused_before_it_starts_keeps_the_session() {
             .block_on(fx.session.execute_import(&options, b"1\n"))
             .expect_err("a read-only session cannot import");
         assert_eq!(sqlstate(&refused), "25006");
-        assert_eq!(refused.headline, "COPY import failed");
+        assert_eq!(
+            refused.headline,
+            "COPY import failed: cannot execute COPY FROM in a read-only transaction"
+        );
         run("SELECT 1");
     }
 
@@ -9800,8 +9803,9 @@ fn results_ndjson_table_insert_array_literal_and_row_update_sql_work_against_liv
 
     let mut updated_row = set.rows[0].clone();
     updated_row[2] = Cell::Text("updated note".into());
-    let update_sql = build_row_update_sql(Some((None, "m61_dst")), &set.columns, &updated_row, 0)
-        .expect("row update sql");
+    let update_sql =
+        build_row_update_sql(Some((None, "m61_dst")), &set.columns, &updated_row, &[0])
+            .expect("row update sql");
     let upd_exec = fx.block_on(fx.session.execute(&update_sql, 10, JobId(9945)));
     assert_eq!(upd_exec.status, ExecutionStatus::Succeeded, "{upd_exec:?}");
 
@@ -10238,8 +10242,9 @@ fn results_row_delete_upsert_tsv_and_distinct_column_copy_work_against_live_post
     );
 
     // 2. Live keyed DELETE removes row 1 cleanly.
-    let delete_sql = build_row_delete_sql(Some((None, "m66_items")), &set.columns, &set.rows[0], 0)
-        .expect("build delete");
+    let delete_sql =
+        build_row_delete_sql(Some((None, "m66_items")), &set.columns, &set.rows[0], &[0])
+            .expect("build delete");
     let del_res = fx.block_on(fx.session.execute(&delete_sql, 100, JobId(9983)));
     assert_eq!(del_res.status, ExecutionStatus::Succeeded, "{del_res:?}");
 
@@ -15527,11 +15532,11 @@ fn generated_copy_and_insert_replay_aliased_columns_into_their_source_columns() 
         .expect("one source relation")
         .columns;
     let update =
-        build_row_update_sql(Some(relation), &keyed, &set.rows[0][1..], 0).expect("UPDATE");
+        build_row_update_sql(Some(relation), &keyed, &set.rows[0][1..], &[0]).expect("UPDATE");
     assert_eq!(run(&update, 10175).statements[0].rows_affected, Some(1));
     assert_eq!(rows_of(run(stored, 10176)), original);
     let delete =
-        build_row_delete_sql(Some(relation), &keyed, &set.rows[0][1..], 0).expect("DELETE");
+        build_row_delete_sql(Some(relation), &keyed, &set.rows[0][1..], &[0]).expect("DELETE");
     assert_eq!(run(&delete, 10177).statements[0].rows_affected, Some(1));
     assert_eq!(rows_of(run(stored, 10178)), original[1..]);
 }
@@ -16554,7 +16559,7 @@ fn keyed_row_drafts_refuse_to_write_back_floats_rounded_by_extra_float_digits() 
         Some((None, "ignatius_m126_float")),
         &columns,
         &row,
-        0,
+        &[0],
     )
     .expect("draft");
     m126_result(&fx, &format!("{unguarded} RESET extra_float_digits"), 10302);

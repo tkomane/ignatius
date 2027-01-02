@@ -1,6 +1,6 @@
 //! Compare bounded PostgreSQL fleet observations without database I/O.
 
-use crate::query::value::ReportText;
+use crate::query::value::{ReportText, aligned, display_width};
 use crate::snapshot::{SchemaSnapshot, diff_snapshots};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -476,7 +476,7 @@ impl FleetReport {
             let _ = write!(
                 output,
                 "profile={} status={} environment={}",
-                target.profile,
+                aligned(&target.profile),
                 target.status.label(),
                 target.environment
             );
@@ -513,7 +513,7 @@ impl FleetReport {
         let profile_width = self
             .targets
             .iter()
-            .map(|target| target.profile.len())
+            .map(|target| display_width(&target.profile))
             .max()
             .unwrap_or(7)
             .max(7);
@@ -543,7 +543,7 @@ impl FleetReport {
             let _ = writeln!(
                 output,
                 "{:profile_width$}  {:<11}  {:<11}  {version:<8}  {tls:<14}  {read_only:<9}  {detail}",
-                target.profile,
+                aligned(&target.profile),
                 target.status.label(),
                 target.environment
             );

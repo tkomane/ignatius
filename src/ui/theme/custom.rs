@@ -193,7 +193,7 @@ fn lower_selection(value: Option<&toml::Value>) -> Result<ThemeSelection, ThemeR
     };
     let Some(value) = value.as_str() else {
         return Err(ThemeRefusal::new(
-            "ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\" or \"custom\".",
+            "ui.theme must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\".",
         ));
     };
     match value {
@@ -207,7 +207,7 @@ fn lower_selection(value: Option<&toml::Value>) -> Result<ThemeSelection, ThemeR
         "custom" => Ok(ThemeSelection::Custom),
         "auto" => Ok(ThemeSelection::Auto),
         other => Err(ThemeRefusal::new(format!(
-            "ui.theme = \"{}\" is not a theme. Use \"dark\", \"light\", \"high-contrast\" or \"custom\".",
+            "ui.theme = \"{}\" is not a theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\", \"paper\", \"auto\" or \"custom\".",
             reflected(other)
         ))),
     }
@@ -234,12 +234,12 @@ pub fn lower_theme_inputs(
         Some(value) => {
             let Some(value) = value.as_str() else {
                 return Err(ThemeRefusal::new(
-                    "[theme] extends must be a string. Use \"dark\", \"light\" or \"high-contrast\".",
+                    "[theme] extends must be a string. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
                 ));
             };
             let Some(choice) = ThemeChoice::parse(value) else {
                 return Err(ThemeRefusal::new(format!(
-                    "[theme] extends = \"{}\" is not a built-in theme. Use \"dark\", \"light\" or \"high-contrast\".",
+                    "[theme] extends = \"{}\" is not a built-in theme. Use \"dark\", \"light\", \"high-contrast\", \"field-industrial\", \"material\", \"atelier\" or \"paper\".",
                     reflected(value)
                 )));
             };

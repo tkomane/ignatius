@@ -190,3 +190,35 @@ fn the_ddl_script_of_partitioned_keys_can_be_run_again() {
     live.run(&["query", &live.uri, "--file", file.to_str().expect("a path")]);
     assert_eq!(live.query(keys), before, "{script}");
 }
+
+/// A snapshot holds the declared keys. A new partition of the parent changes no key.
+#[test]
+fn a_snapshot_lists_the_declared_keys_and_a_new_partition_is_no_new_key() {
+    let Some(live) = Live::new("snapshot") else {
+        return;
+    };
+    let file = live.root.join("snapshot.json");
+    let file = file.to_str().expect("a path");
+    live.report(&["snapshot", "capture", "--format", "json", "-o", file]);
+    let text = std::fs::read_to_string(file).expect("the snapshot");
+    let snapshot: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let mut found = Vec::new();
+    for table in snapshot["tables"].as_array().expect("tables") {
+        for key in table["constraints"].as_array().expect("constraints") {
+            if key["kind"] == "FOREIGN KEY" {
+                found.push((table["name"].clone(), key["name"].clone()));
+            }
+        }
+    }
+    let expected = KEYS
+        .iter()
+        .map(|(table, key, _)| ((*table).into(), (*key).into()));
+    assert_eq!(found, expected.collect::<Vec<_>>());
+
+    let check = ["snapshot", "check", "--format", "plain", "--against", file];
+    assert!(live.report(&check).contains("status=clean"));
+    live.query("CREATE TABLE par3 PARTITION OF par FOR VALUES FROM (20) TO (30)");
+    let report = live.report(&check);
+    assert!(report.contains("table_added"), "{report}");
+    assert!(!report.contains("FOREIGN KEY"), "{report}");
+}

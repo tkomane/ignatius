@@ -3793,6 +3793,7 @@ fn a_long_list_shows_its_selected_row_at_80x24() {
                 has_identity: false,
                 computes_key: false,
                 composite_foreign_keys: Vec::new(),
+                unique_keys: Vec::new(),
             })
             .collect(),
         ..Default::default()
@@ -4583,4 +4584,73 @@ fn the_plan_header_leaves_out_whole_facts_and_never_the_hotspot() {
         }
     }
     assert!(two_rows > 0);
+}
+
+/// The screen of the test data generator says what the command says about the rows, and
+/// the preview shows the table that is selected in the list.
+#[test]
+fn the_test_data_screen_shows_the_notices_and_the_selected_table() {
+    use crate::app::model::SyntheticSeedState;
+    use crate::seed::{ColumnGenerator, TableGenerator, UniqueKey};
+    use crate::sync::TableKey;
+
+    let table = |name: &str, unique: bool| TableGenerator {
+        key: TableKey::new("public", name),
+        columns: vec![ColumnGenerator::infer(
+            "flag", "boolean", false, false, None, None,
+        )],
+        has_identity: false,
+        computes_key: false,
+        composite_foreign_keys: Vec::new(),
+        unique_keys: unique
+            .then(|| UniqueKey {
+                columns: vec!["flag".into()],
+                empty_repeats: false,
+                only_where: Vec::new(),
+            })
+            .into_iter()
+            .collect(),
+    };
+    let presentation = ascii_presentation();
+    let shown = |state: &SyntheticSeedState, width: u16, height: u16| {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        render_synthetic_seed(state, &presentation, area, &mut buf);
+        buffer_to_string(&buf)
+    };
+    let mut state = SyntheticSeedState {
+        tables: vec![table("plain", false), table("few", true)],
+        loading: false,
+        ..Default::default()
+    };
+    state.regenerate();
+    state.move_selection(1);
+    for tab in [0, 1, 0, 1] {
+        state.set_tab(tab);
+        let text = shown(&state, 120, 40);
+        assert!(
+            text.contains("Notice: public.few gets 2 of 10 rows, because"),
+            "{text}"
+        );
+    }
+    let text = shown(&state, 120, 40);
+    assert!(
+        text.contains("Table: public.few (2 generated rows)"),
+        "{text}"
+    );
+
+    // More than fit are counted, and those of the selected table come first.
+    state.tables = (0..30).map(|at| table(&format!("t{at}"), true)).collect();
+    state.regenerate();
+    state.move_selection(20);
+    let text = shown(&state, 100, 24);
+    assert!(text.contains("Notice: public.t21 gets 2"), "{text}");
+    assert!(text.contains("Notices not shown: 29."), "{text}");
+    assert!(text.contains("Table: public.t21 "), "{text}");
+
+    // Without a notice the rows of the table keep the space.
+    state.tables = vec![table("plain", false)];
+    state.regenerate();
+    state.move_selection(0);
+    assert!(!shown(&state, 120, 40).contains("Notice"));
 }

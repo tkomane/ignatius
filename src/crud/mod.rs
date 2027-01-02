@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostics::{Diagnostic, DiagnosticKind};
 use crate::query::identifiers::quote_identifier;
 use crate::query::lexer::{Kind as LexemeKind, lexemes};
-use crate::query::value::{Cell, NULL_MARKER, sanitize_for_display};
+use crate::query::value::{Cell, NULL_MARKER, display_width, fit, sanitize_for_display};
 
 /// Default number of rows requested per keyset page.
 pub const DEFAULT_PAGE_SIZE: usize = 50;
@@ -913,19 +913,14 @@ impl BrowsePage {
         let mut widths: Vec<usize> = self
             .columns
             .iter()
-            .map(|c| {
-                sanitize_for_display(c)
-                    .chars()
-                    .count()
-                    .clamp(4, TABLE_COL_MAX_WIDTH)
-            })
+            .map(|c| display_width(&sanitize_for_display(c)).clamp(4, TABLE_COL_MAX_WIDTH))
             .collect();
 
         for row in &self.rows {
             for (idx, cell) in row.iter().enumerate() {
                 if let Some(w) = widths.get_mut(idx) {
                     let rendered = format_cell_display(cell.as_deref());
-                    let len = rendered.chars().count().min(TABLE_COL_MAX_WIDTH);
+                    let len = display_width(&rendered).min(TABLE_COL_MAX_WIDTH);
                     if len > *w {
                         *w = len;
                     }
@@ -938,7 +933,7 @@ impl BrowsePage {
             .iter()
             .enumerate()
             .map(|(i, col)| {
-                let text = truncate_ascii(&sanitize_for_display(col), widths[i]);
+                let text = fit(&sanitize_for_display(col), widths[i]);
                 format!("{text:<width$}", width = widths[i])
             })
             .collect();
@@ -954,7 +949,7 @@ impl BrowsePage {
                 let cells: Vec<String> = (0..self.columns.len())
                     .map(|i| {
                         let raw = row.get(i).and_then(Option::as_deref);
-                        let rendered = truncate_ascii(&format_cell_display(raw), widths[i]);
+                        let rendered = fit(&format_cell_display(raw), widths[i]);
                         format!("{rendered:<width$}", width = widths[i])
                     })
                     .collect();
@@ -963,12 +958,12 @@ impl BrowsePage {
         }
 
         if let Some(prev) = &self.prev_cursor {
-            let _ = writeln!(out, "prev_cursor: {}", format_cursor_summary(prev));
+            let _ = writeln!(out, "prev_cursor: --prev {}", cursor_flags(prev));
         } else if self.has_prev {
             let _ = writeln!(out, "prev_cursor: none, because {}", self.why_no_cursor());
         }
         if let Some(next) = &self.next_cursor {
-            let _ = writeln!(out, "next_cursor: {}", format_cursor_summary(next));
+            let _ = writeln!(out, "next_cursor: {}", cursor_flags(next));
         } else if self.has_more {
             let _ = writeln!(out, "next_cursor: none, because {}", self.why_no_cursor());
         }
@@ -1008,10 +1003,10 @@ impl BrowsePage {
         let _ = writeln!(out, "columns={cols_line}");
 
         if let Some(prev) = &self.prev_cursor {
-            let _ = writeln!(out, "prev_cursor={}", format_cursor_summary(prev));
+            let _ = writeln!(out, "prev_cursor=--prev {}", cursor_flags(prev));
         }
         if let Some(next) = &self.next_cursor {
-            let _ = writeln!(out, "next_cursor={}", format_cursor_summary(next));
+            let _ = writeln!(out, "next_cursor={}", cursor_flags(next));
         }
 
         for (row_idx, row) in self.rows.iter().enumerate() {
@@ -1044,31 +1039,45 @@ fn format_cell_display(value: Option<&str>) -> String {
     }
 }
 
-fn format_cursor_summary(cursor: &KeysetCursor) -> String {
+/// The flags that continue from this cursor, as bash and zsh read them back.
+///
+/// Each value has a flag of its own, so a comma in it cannot be taken for the next
+/// one. A value that cannot be shown as it is goes into `$'...'`.
+fn cursor_flags(cursor: &KeysetCursor) -> String {
+    let plain = |ch: char| ch.is_ascii_alphanumeric() || "_-./:,@%+".contains(ch);
     cursor
-        .pk_columns
+        .pk_values
         .iter()
-        .zip(&cursor.pk_values)
-        .map(|(col, val)| {
-            let v = match val {
-                None => NULL_MARKER.to_owned(),
-                Some(s) => sanitize_for_display(s),
-            };
-            format!("{}={v}", sanitize_for_display(col))
+        .map(|value| {
+            let value = value.as_deref().unwrap_or(NULL_MARKER);
+            if !value.is_empty() && value.chars().all(plain) {
+                format!("--after={value}")
+            } else if sanitize_for_display(value) == value {
+                format!("--after='{}'", value.replace('\'', r"'\''"))
+            } else {
+                format!(
+                    "--after=$'{}'",
+                    value.chars().map(ansi_c).collect::<String>()
+                )
+            }
         })
         .collect::<Vec<_>>()
-        .join(",")
+        .join(" ")
 }
 
-fn truncate_ascii(text: &str, max_len: usize) -> String {
-    if text.chars().count() <= max_len {
-        return text.to_owned();
+/// One character inside `$'...'`.
+fn ansi_c(ch: char) -> String {
+    let mut buffer = [0; 4];
+    let text: &str = ch.encode_utf8(&mut buffer);
+    match ch {
+        '\\' => r"\\".to_owned(),
+        '\'' => r"\'".to_owned(),
+        '\n' => r"\n".to_owned(),
+        '\r' => r"\r".to_owned(),
+        '\t' => r"\t".to_owned(),
+        _ if sanitize_for_display(text) == text => text.to_owned(),
+        _ => text.bytes().map(|byte| format!("\\x{byte:02X}")).collect(),
     }
-    if max_len <= 3 {
-        return text.chars().take(max_len).collect();
-    }
-    let prefix: String = text.chars().take(max_len - 3).collect();
-    format!("{prefix}...")
 }
 
 fn validate_identifier(name: &str, label: &str) -> Result<(), Diagnostic> {

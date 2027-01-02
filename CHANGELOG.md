@@ -9,6 +9,52 @@ source can generate user-facing notes.
 ## Unreleased
 
 - Improved: The release and compatibility pages name `0.1.0-rc.5` as the published test version. The evidence of its build is kept in `release-evidence/runs/0.1.0-rc.5/`, byte for byte as published.
+- Fixed: `ignatius import --table schema.name` loads into that schema, also with quoted names. It failed without a reason. **For a script:** a table whose own name holds a dot needs double quotes, `--table '"a.b"'`, and `--schema` with another schema in `--table` is refused with exit `2`.
+- Fixed: `ignatius browse --after` accepts a text key that holds a comma, when the table has one key column.
+- Fixed: Plain mode sends the last statement of a pipe also without `;`. It dropped it and ended with `0`. An unclosed quote or comment at the end gives exit `7`.
+- Fixed: Plain mode ends with exit code `70` after a fault in the part that reads its input. It ended with `0`.
+- New: The connection picker (`Ctrl+K n`) starts with "Connect again as started". It uses the address and every flag that Ignatius was started with again, for example after a lost connection, and is there without any profile too. A password that you typed is not kept, so it is asked for again.
+- New: The import screen takes the path of a file with `f`. It opened only a file named after the table, in the folder where you started Ignatius.
+- New: The Pub/Sub screen takes the name of a channel with `t`. It used only `events`.
+- Fixed: "UPDATE statement" and "DELETE statement" for a result row put the whole primary key of the table in the `WHERE`, whichever column you selected. Where the table has none or the result lacks a part of it, they use the selected column, and a comment above the statement says that it may match several rows.
+- Fixed: A statement that you draft from a result starts on a line of its own, after the statement that the cursor is in. That one gets the `;` that it lacks.
+- Fixed: The filter of the object tree also finds objects in the groups that you have not opened. It reads up to 50 groups with up to 10,000 objects. Beyond that it says how many groups it did not look in, and no longer that no object matches.
+- Fixed: When only the second connection, which reads the object tree, ends, Ignatius opens a new one. Until then, and when that fails, screens such as Server activity read on the connection of your queries, and the header says so if there is room.
+- Fixed: When a server or network goes silent, an idle connection ends after about three minutes and the workbench says "Connection lost". It could go on saying "Ready" for hours.
+- Fixed: A click in the empty space after the last column of the results selects the row.
+- Improved: With an open transaction, the connection picker says that connecting rolls it back, also to the same server.
+- Fixed: `Ctrl+Q` and closing a tab count a draft that generated SQL replaced, also when that SQL has run or was saved. The draft was then left in undo alone, and quitting dropped it without a word. The question says that undo brings it back.
+- Fixed: `ignatius import` loads a CSV or TSV file by the names in its header when every name is exactly a column of the table. A file with the columns in another order was loaded into the wrong ones with exit `0`. A column that is not in the header gets its default. Other names are not used, and stderr says so. **A script can now get exit `2`**, before anything is sent, when the number of names does not fit the table, or when a name belongs to another column than the one at its place. `--no-header` always loads in the order of the table. [Details](docs/support/compatibility.md#bulk-import-transactions)
+- Fixed: A byte order mark before the first column name no longer makes an import fail on the import screen, and a blank first line is the header there too, as `COPY` takes it.
+- Fixed: An import into a table or column that does not exist says which one. It said only `COPY import failed`.
+- Fixed: `ignatius snapshot capture` and `snapshot check` refuse a schema that does not exist with exit `2`. A misspelled name gave an empty snapshot, and a check against it could never fail. A schema that the baseline has objects in and that was dropped since is still drift.
+- Changed: The `next_cursor` and `prev_cursor` lines of `ignatius browse` hold the flags for that page, such as `--after=42`, quoted for bash and zsh. They held `id=42`, which paged from the wrong place when it was pasted after `--after` for a text key. JSON is unchanged.
+- Fixed: When piped input of plain mode ends inside an unclosed quote or comment, the message says from which line on nothing was sent, and how many complete statements that includes.
+- Fixed: Piped plain mode ends with exit code `4` when it lost its connection, and sends nothing more. It ended with `0`.
+- Improved: Plain mode no longer reads a long statement again for each line that has no semicolon and stands in no open quote or comment. An `INSERT` over 20000 lines took seconds to read.
+- Fixed: A directory in place of the file for `snapshot check --against` or `runbook --file` is a usage error, exit `2`. It was reported as an internal error, exit `70`.
+- Fixed: `ignatius docs` with an unknown schema no longer names a command that does not exist.
+- Documentation: The reference lists the exit codes of plain mode, and the variables such as `PGPASSWORD` that `fleet` does not use.
+- Fixed: `ignatius seed --insert` fills ordinary tables whose primary key is text or a `uuid`, with unique emails, codes, numbers or dates, with a unique index on `lower(email)` or a unique generated column, and with a unique constraint on foreign keys beside the primary key. Two rows could get the same value there, and PostgreSQL refused the whole run. A row that repeats a key now takes another value, as short as the column asks. The same command can run again with the same `--seed`, because `seed` looks for the new keys in the tables first. When nothing is left, such as for a unique enum, a notice says which table gets fewer rows or which column stays empty.
+- Fixed: The screen of the test data generator in the workbench shows the notices that `ignatius seed` prints, such as a table that gets fewer rows. Its preview shows the table that you selected. It started at the first one.
+- Fixed: `ignatius snapshot` holds a foreign key to a partitioned table once, as it was declared. It also held PostgreSQL's copy for each partition, so a new partition looked like a new key and a dropped one like a lost key. With a file from 0.1.0-rc.5 or earlier, `snapshot check` leaves those copies out, and a note names them.
+- Fixed: `ignatius diagram` marks a column as unique (`UQ`) or as primary key only when it is one. It also marked columns that an index only includes, and each of several columns that are unique together. A foreign key that holds a unique column is drawn as one to one.
+- Fixed: `ignatius docs --format mermaid` draws a foreign key that is unique as one row at most. It drew every one as many.
+- Fixed: `ignatius ddl` keeps `ON ONLY` for an index on a partitioned table that lacks an index on some partition, and writes the indexes that are attached to it. It wrote an ordinary index, which also makes the missing ones.
+- Fixed: `ignatius analytics` and its screen say how many `NaN` and `Infinity` values the mean, the deviation and the percentiles leave out.
+- Fixed: The tables of `browse`, `analytics`, `plan`, `diagram`, the reports and the lists line up with wide characters such as Japanese, in the command and in the workbench.
+- Fixed: A command whose reader stops early, as in `ignatius sync ... | head -1`, ends with the exit code of its work. `sync`, `import`, `maintain`, `seed --insert`, `migrate apply`, `notify`, `run-routine`, `profile-routine` and `history export` ended with `70` although their work was done. It also holds for `2>&1 | head -1`, where `backup`, `runbook` and every `--output` ended with `70` too. Only `listen` still stops when its reader does, with `0`.
+- Fixed: `ignatius query ... | head -1` ended with `0` when a statement failed and the reader had stopped before. It now ends with `7` and says why, as without a pipe.
+- Security: With `--read-only`, a read-only profile, or `default_transaction_read_only` on, Ignatius refuses `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `CHECKPOINT`, `ALTER SYSTEM`, `COMMIT PREPARED` and `ROLLBACK PREPARED` in `query`, `runbook`, `bench`, plain mode and the editor. PostgreSQL carries them out there. **A script that relies on this** gets exit `2` from `query`, and a failed cell in `runbook`. A script that switches read-only off itself can run them. [What read-only does not stop](docs/support/compatibility.md#what-read-only-does-not-stop)
+- Fixed: `ignatius audit` and the security screen show grants on single columns, grants on materialized views, and `MAINTAIN` from PostgreSQL 17 on. A column grant reads `SELECT (email, phone)`, in JSON too.
+- Fixed: `ignatius index-advisor` no longer calls an index unused when a foreign key would be left without one.
+- Fixed: `audit`, `diagram`, `growth` and `partition` refuse `--schema information_schema` and names that begin with `pg_`, with exit `2`. They gave an empty report with exit `0`, because they do not cover PostgreSQL's own schemas.
+- Fixed: The message about an unknown `theme` names all nine, and the one about `extends` all seven.
+- Fixed: Box drawing follows the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is not empty. With `LC_ALL=C` and a UTF-8 `LANG` it was still used.
+- Fixed: The password in a `.pgpass` line ends at a colon without a backslash, and a single backslash at its end is kept, as in `psql`. **A password with a bare colon** now needs `\:` in that file.
+- Fixed: An empty `PGCONNECT_TIMEOUT` is refused with exit `3`, as `psql` refuses it. It counted as not set.
+- Fixed: On Windows, `auth = "entra"` also works when the Azure CLI came from Microsoft's ZIP package or from `pip`, including a virtual environment and `pip install --user`. Before, it was found only from Microsoft's installer. As for `gcloud`, its Python starts directly and no batch file runs. No real ZIP or `pip` installation was started on Windows yet.
+- Improved: When `az` cannot be found on Windows, the message says which files were looked for. An `az.cmd` or `az.bat` without its Python, such as a package manager's own launcher, is named instead of being called not installed.
 
 ## [0.1.0-rc.5]
 

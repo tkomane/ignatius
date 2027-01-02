@@ -543,7 +543,7 @@ exec "$QA_BINARY" --ascii --color never connect "$QA_TARGET" -f "$QA_SQL""#;
         });
         bench.send(DOWN);
         bench.press(DELETE_ROW_SQL, "a DELETE of the mango", |screen| {
-            in_order(screen, &["DELETE FROM", "WHERE \"amount\" = '95'"])
+            in_order(screen, &["DELETE FROM", "WHERE \"id\" = '4'"])
         });
         bench.press(RUN_STATEMENT, "the DELETE", |s| {
             s.contains("1 row affected")

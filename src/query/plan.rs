@@ -10,6 +10,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::fmt;
 
+use super::value::display_width;
+
 /// Maximum JSON response accepted for one plan.
 pub const MAX_PLAN_JSON_BYTES: usize = 1024 * 1024;
 /// Maximum number of nodes retained in one plan document.
@@ -1014,13 +1016,13 @@ impl PlanDocument {
             "Share",
             "Flags",
         ];
-        let mut widths = headers.map(|h| h.chars().count());
+        let mut widths = headers.map(display_width);
         let mut rows = Vec::new();
         let mut row_num = 0usize;
         collect_ascii_plan_rows(self, &self.root, &mut Vec::new(), &mut row_num, &mut rows);
         for row in &rows {
             for (idx, cell) in row.iter().enumerate() {
-                widths[idx] = widths[idx].max(cell.chars().count());
+                widths[idx] = widths[idx].max(display_width(cell));
             }
         }
 
@@ -1291,7 +1293,7 @@ fn format_ascii_plan_row(
     let mut out = String::from("|");
     for idx in 0..9 {
         let cell = cells[idx];
-        let pad = widths[idx].saturating_sub(cell.chars().count());
+        let pad = widths[idx].saturating_sub(display_width(cell));
         out.push(' ');
         if right_align[idx] {
             for _ in 0..pad {

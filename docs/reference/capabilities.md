@@ -62,4 +62,6 @@ Feature slugs such as `026-schema-er-diagrams` correspond to [the roadmap](../pr
 
 `ignatius --plain connect "$DATABASE_URL"` starts a line-oriented interactive mode with no alternate screen, colour, or box drawing, built for screen readers, `TERM=dumb`, and pipes while preserving every production safeguard and transaction cue.
 
+Piped input is read a line at a time. A line's statements are sent once the last one ends with a semicolon, and what is left at the end of the input is sent too. When it ends inside an unclosed quote, dollar-quoted body or comment, nothing from the last unsent line on is sent, and the message names that line. [Exit codes](cli.md#exit-codes) says what a script gets back: a failed statement does not change the exit code of plain mode, so use `ignatius query` where it must.
+
 At a terminal, `Ctrl+C` cancels a running statement. At a prompt it drops the statement you are typing, with all its lines, and says so. An open transaction stays open. `Ctrl+D` or `\q` leaves; inside a started statement `\q` is SQL, so press `Ctrl+C` first.

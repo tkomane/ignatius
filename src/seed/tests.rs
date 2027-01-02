@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 #[test]
 fn prng_is_deterministic_and_reproducible() {
@@ -104,6 +105,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -137,6 +139,7 @@ fn generate_fixtures_parent_child_referential_integrity() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -204,6 +207,7 @@ fn fixture_report_formatters() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "id".to_string(),
@@ -398,6 +402,7 @@ fn an_insert_names_the_columns_it_cannot_fill() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             ColumnGenerator::infer("id", "integer", true, false, None, None),
             ColumnGenerator::infer("payload", data_type, false, true, None, None),
@@ -421,6 +426,7 @@ fn an_identity_column_is_overridden_and_a_table_can_refer_to_itself() {
         has_identity: true,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             id,
             ColumnGenerator::infer("boss", "integer", false, true, Some((&key, "id")), None),
@@ -454,6 +460,7 @@ fn a_foreign_key_gets_values_of_the_column_it_references() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
     };
     let tables = [
         table(
@@ -534,6 +541,7 @@ fn a_choice_of_two_takes_both_values_in_a_table_of_two_columns() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
     };
     let report = generate_fixtures(&[table], 100, 42);
     for column in 0..2 {
@@ -558,6 +566,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             ColumnGenerator {
                 name: "tenant_id".to_owned(),
@@ -588,6 +597,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
             parent_table: users_key.clone(),
             parent_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
         }],
+        unique_keys: Vec::new(),
         columns: vec![
             plain_col("order_id", "integer", true, false),
             plain_col("tenant_id", "integer", false, false),
@@ -601,6 +611,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
         has_identity: false,
         computes_key: false,
         composite_foreign_keys: Vec::new(),
+        unique_keys: Vec::new(),
         columns: vec![
             plain_col("org_id", "integer", true, false),
             plain_col("tenant_id", "integer", true, false),
@@ -625,6 +636,7 @@ fn composite_fk_two_and_three_columns_keep_parent_tuples_intact() {
                 "code".to_owned(),
             ],
         }],
+        unique_keys: Vec::new(),
         columns: vec![
             plain_col("id", "integer", true, false),
             plain_col("org_id", "integer", false, false),
@@ -675,6 +687,7 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("region", "uuid", true, false),
                 plain_col("account_id", "integer", true, false),
@@ -690,6 +703,7 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
                 parent_table: gp_key,
                 parent_columns: vec!["account_id".to_owned(), "region".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("reg", "uuid", true, false),
                 plain_col("acct", "integer", true, false),
@@ -706,6 +720,7 @@ fn composite_fk_handles_reversed_column_order_and_three_level_chain() {
                 parent_table: p_key,
                 parent_columns: vec!["project_id".to_owned(), "reg".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("reg", "uuid", false, false),
                 plain_col("proj", "integer", false, false),
@@ -743,6 +758,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("TenantId", "integer", true, false),
                 plain_col("Item\"Code", "uuid", true, false),
@@ -758,6 +774,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
                 parent_table: parent_key,
                 parent_columns: vec!["TenantId".to_owned(), "Item\"Code".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("TenantRef", "integer", false, true),
                 plain_col("Item\"Ref", "uuid", false, true),
@@ -782,6 +799,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![
                 ColumnGenerator {
                     name: "a".to_owned(),
@@ -813,6 +831,7 @@ fn composite_fk_supports_mixed_case_quoted_identifiers_and_nullable_columns() {
                 parent_table: TableKey::new("public", "absent"),
                 parent_columns: vec!["a".to_owned(), "b".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("a", "integer", false, true),
                 plain_col("b", "integer", false, true),
@@ -835,6 +854,7 @@ fn composite_fk_generation_is_deterministic_across_runs() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("k1", "integer", true, false),
                 plain_col("k2", "uuid", true, false),
@@ -850,6 +870,7 @@ fn composite_fk_generation_is_deterministic_across_runs() {
                 parent_table: p_key,
                 parent_columns: vec!["k1".to_owned(), "k2".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("k1", "integer", false, false),
                 plain_col("k2", "uuid", false, false),
@@ -871,6 +892,7 @@ fn keyed(name: &str, columns: &[&str], keys: &[(&str, &str, &str)]) -> TableGene
         key: TableKey::new("public", name),
         has_identity: false,
         computes_key: false,
+        unique_keys: Vec::new(),
         columns: columns
             .iter()
             .map(|column| {
@@ -1321,6 +1343,7 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![plain_col("id", "integer", true, false)],
         },
         TableGenerator {
@@ -1328,6 +1351,7 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![
                 ColumnGenerator::infer(
                     "tenant_id",
@@ -1350,6 +1374,7 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
                 parent_table: users_key,
                 parent_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 ColumnGenerator::infer(
                     "tenant_id",
@@ -1368,6 +1393,7 @@ fn composite_fk_overrides_single_column_fk_and_updates_downstream_single_fk() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![ColumnGenerator::infer(
                 "order_tenant",
                 "integer",
@@ -1416,6 +1442,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
                 parent_table: self_key.clone(),
                 parent_columns: vec!["tenant_id".to_owned(), "id".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("tenant_id", "integer", true, false),
                 plain_col("id", "integer", true, false),
@@ -1433,6 +1460,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
                 parent_table: missing_key,
                 parent_columns: vec!["a".to_owned(), "b".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("a", "integer", false, false),
                 plain_col("b", "integer", false, false),
@@ -1448,6 +1476,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
                 parent_table: self_key.clone(),
                 parent_columns: vec!["tenant_id".to_owned()],
             }],
+            unique_keys: Vec::new(),
             columns: vec![
                 plain_col("a", "integer", false, false),
                 plain_col("b", "integer", false, false),
@@ -1458,6 +1487,7 @@ fn composite_fk_never_emits_empty_sql_literal_when_unfilled_or_invalid() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: Vec::new(),
+            unique_keys: Vec::new(),
             columns: vec![ColumnGenerator::infer(
                 "ref_parent_tenant",
                 "integer",
@@ -1518,6 +1548,7 @@ fn a_composite_key_inside_the_primary_key_takes_each_parent_once() {
             has_identity: false,
             computes_key: false,
             composite_foreign_keys: keys,
+            unique_keys: Vec::new(),
         }
     };
     let key = |columns: [&str; 2], parent: &str| CompositeForeignKey {
@@ -1720,4 +1751,192 @@ fn a_table_gets_the_rows_that_its_parents_allow_and_says_so() {
              parent rows in public.link for each row (l)",
         ]
     );
+}
+
+/// Gives a table its unique keys, each with its columns apart by blanks.
+fn unique(mut table: TableGenerator, keys: &[&str]) -> TableGenerator {
+    let names = |key: &&str| key.split(' ').map(str::to_owned).collect();
+    table.unique_keys = keys
+        .iter()
+        .map(|key| UniqueKey {
+            columns: names(key),
+            empty_repeats: false,
+            only_where: Vec::new(),
+        })
+        .collect();
+    table
+}
+
+fn repeats(table: &TableGenerator, rows: &[Vec<String>], key: &[&str]) -> bool {
+    let places: Vec<usize> = key
+        .iter()
+        .map(|name| table.columns.iter().position(|c| c.name == *name).unwrap())
+        .collect();
+    let mut seen = HashSet::new();
+    rows.iter()
+        .map(|row| places.iter().map(|&at| &row[at]).collect::<Vec<_>>())
+        .any(|key| key.iter().all(|value| *value != "NULL") && !seen.insert(key))
+}
+
+#[test]
+fn unique_columns_of_every_type_do_not_repeat_and_keep_their_length() {
+    let mut roles = keyed("role", &["id!", "kind:text"], &[]);
+    roles.columns[1].strategy = SeedStrategy::EnumChoice {
+        choices: ["a", "b", "c"].map(str::to_owned).to_vec(),
+    };
+    let tables = [
+        keyed("currency", &["code!:character(3)"], &[]),
+        unique(
+            keyed(
+                "usr",
+                &[
+                    "id!:uuid",
+                    "email:character varying(20)",
+                    "name:text",
+                    "badge:integer",
+                    "level:smallint",
+                    "price:numeric(5,0)",
+                ],
+                &[],
+            ),
+            &["email", "name", "badge", "level", "price"],
+        ),
+        unique(
+            drawing("member", &["id!", "u>usr.id", "c>currency.code"]),
+            &["u c"],
+        ),
+        unique(drawing("one", &["id!", "u>usr.id", "slug:text"]), &["u"]),
+        unique(roles, &["id kind"]),
+    ];
+    for seed in 0..20 {
+        for rows in [1, 10, 300] {
+            let (report, findings) = generate_checked_fixtures(&tables, rows, seed);
+            assert_eq!(findings, SeedFindings::default());
+            assert_keys_hold(&tables, &report);
+            for (table, data) in tables.iter().zip(&report.tables) {
+                assert_eq!(data.rows.len(), rows, "{}", data.key.table);
+                assert!(!has_repeated_key(table, &data.rows), "{}", data.key.table);
+                for key in &table.unique_keys {
+                    let key: Vec<&str> = key.columns.iter().map(String::as_str).collect();
+                    assert!(!repeats(table, &data.rows, &key), "{key:?} {:?}", data.rows);
+                }
+                for (at, column) in table.columns.iter().enumerate() {
+                    let limit = text_limit(&column.data_type).unwrap_or(usize::MAX);
+                    let fits = |row: &Vec<String>| bare_value(&row[at]).chars().count() <= limit;
+                    assert!(data.rows.iter().all(fits), "{}", column.name);
+                }
+            }
+            let (again, _) = generate_checked_fixtures(&tables, rows, seed);
+            assert_eq!(again.render_sql(), report.render_sql());
+        }
+    }
+}
+
+#[test]
+fn a_run_without_a_repeated_key_is_the_same_with_and_without_the_key() {
+    let plain = [
+        keyed("usr", &["id!", "email:text"], &[]),
+        drawing("pair", &["id!", "a>usr.id", "b>usr.id"]),
+        keyed("after", &["id!", "n:integer"], &[]),
+    ];
+    let with_keys = [
+        unique(plain[0].clone(), &["email"]),
+        unique(plain[1].clone(), &["a b"]),
+        plain[2].clone(),
+    ];
+    let (mut same, mut changed) = (0, 0);
+    for seed in 0..40 {
+        let plain = generate_fixtures(&plain, 8, seed);
+        let report = generate_fixtures(&with_keys, 8, seed);
+        // The table after them never notices.
+        assert_eq!(plain.tables[2].rows, report.tables[2].rows);
+        if repeats(&with_keys[1], &plain.tables[1].rows, &["a", "b"]) {
+            changed += 1;
+            assert_ne!(plain.tables[1].rows, report.tables[1].rows);
+        } else {
+            same += 1;
+            assert_eq!(plain.render_sql(), report.render_sql());
+        }
+    }
+    assert!(same > 0 && changed > 0);
+}
+
+#[test]
+fn a_unique_key_without_values_left_gives_fewer_rows_or_stays_empty() {
+    let few = |name: &str, nullable: &str| {
+        let status = format!("status{nullable}:boolean");
+        unique(keyed(name, &["id!", &status], &[]), &["status"])
+    };
+    let (report, findings) = generate_checked_fixtures(&[few("must", ""), few("can", "?")], 5, 1);
+    let rows: Vec<usize> = report.tables.iter().map(|table| table.rows.len()).collect();
+    assert_eq!(rows, [2, 5]);
+    assert_eq!(report.total_rows, 7);
+    let empty = report.tables[1].rows.iter().filter(|row| row[1] == "NULL");
+    assert_eq!(empty.count(), 3);
+    assert_eq!(
+        findings.notes,
+        [
+            "public.must gets 2 of 5 rows, because seed finds no other value for its unique \
+             key (status)",
+            "public.can leaves its unique key (status) empty in 3 rows, because seed finds no \
+             other value for it",
+        ]
+    );
+
+    // With NULLS NOT DISTINCT, one empty row is the most.
+    let mut once = few("once", "?");
+    once.unique_keys[0].empty_repeats = true;
+    let (report, _) = generate_checked_fixtures(&[once], 5, 1);
+    assert_eq!(report.tables[0].rows.len(), 2);
+}
+
+#[test]
+fn a_unique_key_of_a_composite_foreign_key_takes_each_parent_once() {
+    let tables = [
+        keyed("usr", &["t!", "id!"], &[]),
+        unique(
+            keyed("profile", &["id!", "t", "u"], &[("t u", "usr", "t id")]),
+            &["t u"],
+        ),
+    ];
+    for seed in 0..20 {
+        let (report, findings) = generate_checked_fixtures(&tables, 40, seed);
+        assert_eq!(findings, SeedFindings::default());
+        assert_keys_hold(&tables, &report);
+        assert_eq!(report.tables[1].rows.len(), 40);
+        assert!(!repeats(&tables[1], &report.tables[1].rows, &["t", "u"]));
+    }
+}
+
+/// Each run finds the rows of all runs before it, and still gets its own.
+#[test]
+fn the_same_seed_fills_a_table_hundreds_of_times() {
+    let table = unique(keyed("visit", &["id!:uuid", "day:date"], &[]), &["day"]);
+    let mut known: [HashSet<Vec<String>>; 2] = Default::default();
+    for run in 1..=240 {
+        let mut beside = Beside::default();
+        let rows = loop {
+            let (mut report, _) = generate_beside(std::slice::from_ref(&table), 3, 42, &beside);
+            let data = report.tables.remove(0);
+            let mut is_new = false;
+            for (lookup, known) in lookups(&table, &data).into_iter().zip(&known) {
+                let held = (table.key.clone(), lookup.columns);
+                let held = beside.held.entry(held).or_default();
+                let keys = lookup.keys.into_iter().map(|(key, _)| key);
+                for key in keys.filter(|key| known.contains(key)) {
+                    is_new |= held.insert(key);
+                }
+            }
+            if !is_new {
+                break data;
+            }
+            beside.round += 1;
+        };
+        assert_eq!(rows.rows.len(), 3, "run {run}");
+        for (lookup, known) in lookups(&table, &rows).into_iter().zip(&mut known) {
+            for (key, _) in lookup.keys {
+                assert!(known.insert(key), "run {run}");
+            }
+        }
+    }
 }

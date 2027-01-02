@@ -8,6 +8,7 @@
 //! and rendered deterministically into Role Hierarchy, Table RLS Posture & Policies,
 //! ACL Privilege Grants, or JSON reports.
 
+use crate::query::value::fit as truncate_cell;
 use crate::query::value::{ReportText, sanitize_for_display};
 use std::fmt::Write as _;
 
@@ -179,6 +180,7 @@ pub struct TableGrantEntry {
     /// Role receiving the grant (`grantee`).
     pub grantee: String,
     /// Sorted list of granted privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, etc.).
+    /// One that holds for some columns only names them: `SELECT (email, phone)`.
     pub privileges: Vec<String>,
     /// Those of `privileges` that were granted `WITH GRANT OPTION`, sorted.
     pub grantable: Vec<String>,
@@ -380,7 +382,6 @@ impl SecurityAuditSnapshot {
         } else {
             quote_identifier(&grant.grantee)
         };
-        let privs = grant.privileges.join(", ");
         let plain: Vec<&str> = grant
             .privileges
             .iter()
@@ -406,9 +407,10 @@ impl SecurityAuditSnapshot {
             "-- Reviewed Privilege Grant Script for {}.{}\n\
              {grants}\
              -- To revoke instead:\n\
-             -- REVOKE {privs} ON TABLE {} FROM {};\n",
+             -- REVOKE {} ON TABLE {} FROM {};\n",
             sanitize_for_display(&grant.schema),
             sanitize_for_display(&grant.table),
+            sanitize_for_display(&grant.privileges.join(", ")),
             sanitize_for_display(&fq),
             sanitize_for_display(&grantee)
         )
@@ -669,18 +671,6 @@ impl SecurityAuditSnapshot {
         }
         let _ = writeln!(out, "  ],\n  \"truncated\": {}\n}}", self.truncated);
         out
-    }
-}
-
-fn truncate_cell(input: &str, max_chars: usize) -> String {
-    let count = input.chars().count();
-    if count <= max_chars {
-        input.to_owned()
-    } else if max_chars <= 3 {
-        input.chars().take(max_chars).collect()
-    } else {
-        let kept: String = input.chars().take(max_chars - 3).collect();
-        format!("{kept}...")
     }
 }
 

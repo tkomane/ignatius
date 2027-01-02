@@ -497,7 +497,11 @@ fn rows_by_definition(tree: &ObjectTree) -> Vec<TreeRow> {
                 walk(child, &[path, &[index]].concat(), filter, &mut below);
             }
         }
-        if node.label().to_ascii_lowercase().contains(filter) || !below.is_empty() {
+        // A message names nothing in the database, so a filter never finds one.
+        let found = filter.is_empty()
+            || !matches!(node.kind, NodeKind::Message(_))
+                && node.label().to_ascii_lowercase().contains(filter);
+        if found || !below.is_empty() {
             rows.push(TreeRow {
                 depth: path.len() - 1,
                 label: node.label(),
@@ -614,6 +618,7 @@ fn the_tree_never_draws_old_rows_whatever_changes_it() {
                         tree.expand_schema(&path);
                     }
                 }
+                15 => waiting.extend(tree.load_for_filter()),
                 _ => tree.move_selection(dice.below(9) as isize - 4),
             }
             let expected = rows_by_definition(&tree);

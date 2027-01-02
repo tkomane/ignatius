@@ -28,6 +28,8 @@ PGOPTIONS="-c search_path=tenant_a -c statement_timeout=5s" ignatius query @stag
 
 Anything else in them is refused, and so are parameters such as `hostaddr`, `require_auth` and `ssl_min_protocol_version=TLSv1.3`, which would change the server or the protection of the connection. The message names the parameter, and the environment variable if it came from one. A parameter that only tunes the connection, such as `keepalives`, is not applied, and every command says so once on standard error. [The full list](../support/compatibility.md#server-options-and-refused-parameters).
 
+When a server or the network goes silent, an idle connection ends after about three minutes, and the workbench then says "Connection lost". Ignatius asks with TCP keepalive after 60 seconds and then every 10, up to 12 times. This also keeps a firewall or load balancer from dropping an idle connection. While an answer is awaited for something that was sent, the operating system decides how long to try, often about 15 minutes.
+
 In a URI, a password with special characters has to be encoded: `/` as `%2F`, `?` as `%3F`, `@` as `%40` and `%` as `%25`. A password file or the prompt takes it as it is.
 
 ## Configuration Profiles (`config.toml`)
@@ -48,7 +50,7 @@ it. [First-run preferences and offline fonts](../support/compatibility.md#first-
 
 The full example, with every key explained, is under [Configuration Profiles](../../README.md#configuration-profiles-configtoml) in the README.
 
-With profiles configured and no target argument passed, Ignatius opens a searchable connection picker; `Ctrl+K n` brings it back at any time. `nerd-font` icons are strictly opt-in and never guessed from terminal environment variables.
+With profiles configured and no target argument passed, Ignatius opens a searchable connection picker; `Ctrl+K n` brings it back at any time. When you started with an address or flags instead, its first row, **Connect again as started**, uses the same ones again, for example after a lost connection. `nerd-font` icons are strictly opt-in and never guessed from terminal environment variables.
 
 ## Cloud Identity
 
@@ -58,7 +60,13 @@ Profiles can request short-lived tokens from your cloud CLI over TLS:
 - `auth = "aws"` runs `aws rds generate-db-auth-token`
 - `auth = "gcp"` runs `gcloud sql generate-login-token`
 
-On Windows, the `bin` folder of the Google Cloud CLI must be on `PATH`, as Google's installer offers to do.
+On Windows, the `bin` folder of the Google Cloud CLI must be on `PATH`, as Google's installer offers to do. For the Azure CLI it is the folder that holds `az.cmd` or `az.bat`:
+
+| Azure CLI from | Folder on `PATH` |
+| --- | --- |
+| Microsoft's installer | `wbin`, which the installer adds |
+| Microsoft's ZIP package | `bin` in the unpacked folder |
+| `pip` | `Scripts` of that Python or virtual environment. After `pip install --user`, the folder of `python.exe` too |
 
 Token negotiation is tested end-to-end against PostgreSQL over verified TLS; live cloud-hosted provider runs await controlled accounts as recorded in [the compatibility guide](../support/compatibility.md#cloud-identity-providers).
 

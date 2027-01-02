@@ -144,9 +144,12 @@ fn test_pool_section_parsing() {
 
 #[test]
 fn test_truncate_str() {
-    assert_eq!(truncate_str("short", 10), "short");
-    assert_eq!(truncate_str("exactlength", 11), "exactlength");
-    assert_eq!(truncate_str("longerstringthanallowed", 10), "longers...");
+    assert_eq!(truncate_str("short", 10).to_string(), "short");
+    assert_eq!(truncate_str("exactlength", 11).to_string(), "exactlength");
+    assert_eq!(
+        truncate_str("longerstringthanallowed", 10).to_string(),
+        "longers..."
+    );
 }
 
 #[test]

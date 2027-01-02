@@ -619,7 +619,10 @@ fn finish_reports_unclosed_quotes_dollar_tags_and_block_comments() {
         for line in lines {
             assert_eq!(reader.feed(line), Input::Incomplete, "{lines:?}");
         }
-        assert_eq!(reader.finish(), EofInput::Unterminated, "{lines:?}");
+        let EofInput::Unterminated { line: 1, complete } = reader.finish() else {
+            panic!("{lines:?}");
+        };
+        assert_eq!(complete, lines[0].matches("SELECT 1;").count(), "{lines:?}");
         assert!(!reader.is_continuing(), "finish clears the buffer");
     }
 }
@@ -627,7 +630,7 @@ fn finish_reports_unclosed_quotes_dollar_tags_and_block_comments() {
 #[test]
 fn plain_reader_and_eof_diagnostics_use_contract_exit_codes() {
     assert_eq!(
-        unterminated_eof_diagnostic().exit_code(),
+        unterminated_eof_diagnostic(1, 0).exit_code(),
         crate::ExitCode::Query
     );
     assert_eq!(
@@ -642,4 +645,64 @@ fn plain_reader_and_eof_diagnostics_use_contract_exit_codes() {
         .exit_code(),
         crate::ExitCode::Internal
     );
+}
+
+#[test]
+fn an_unfinished_end_says_from_which_line_on_nothing_was_sent() {
+    let mut reader = Reader::default();
+    assert!(matches!(reader.feed("SELECT 1;"), Input::Statement(_)));
+    assert_eq!(reader.feed(""), Input::Blank);
+    assert!(matches!(reader.feed("\\c"), Input::Command(_)));
+    reader.skip_line();
+    assert_eq!(reader.feed("SELECT 2; SELECT 3; SELECT"), Input::Incomplete);
+    assert_eq!(reader.feed("'4"), Input::Incomplete);
+    assert_eq!(
+        reader.finish(),
+        EofInput::Unterminated {
+            line: 5,
+            complete: 2
+        }
+    );
+    for (complete, end) in [
+        (0, "Nothing from line 5 on was sent"),
+        (
+            1,
+            "line 5 on was sent, the complete statement before it included",
+        ),
+        (
+            2,
+            "line 5 on was sent, the 2 complete statements before it included",
+        ),
+    ] {
+        let headline = unterminated_eof_diagnostic(5, complete).headline;
+        assert!(headline.ends_with(end), "{headline}");
+    }
+}
+
+/// The reader skips lines that cannot complete a statement. That may never change
+/// where a statement ends, so every order of these lines is compared with a reader
+/// that reads everything again.
+#[test]
+fn skipping_lines_without_a_semicolon_never_moves_the_end_of_a_statement() {
+    const LINES: [&str; 11] = [
+        "SELECT 1", ";", "'", "x;'", "/* a", "*/", "$$", "-- note;", "2; /* b", "\"; \"", "3;",
+    ];
+    for number in 0..LINES.len().pow(4) {
+        let mut reader = Reader::default();
+        let mut whole = String::new();
+        let mut rest = number;
+        for _ in 0..4 {
+            let line = LINES[rest % LINES.len()];
+            rest /= LINES.len();
+            whole.push_str(line);
+            whole.push('\n');
+            let scan = statements::scan(&whole, statements::Strings::Standard);
+            let expected = if scan.closed && scan.statements.last().is_some_and(|s| s.terminated) {
+                Input::Statement(std::mem::take(&mut whole))
+            } else {
+                Input::Incomplete
+            };
+            assert_eq!(reader.feed(line), expected, "{number}");
+        }
+    }
 }

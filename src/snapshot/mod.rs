@@ -215,6 +215,11 @@ pub struct SchemaSnapshot {
     pub enums: Vec<EnumSnapshot>,
     /// True when any object bound capped the snapshot contents.
     pub truncated: bool,
+    /// True when the foreign keys are those that were declared. Files up to `0.1.0-rc.5`
+    /// lack this, and also hold PostgreSQL's copy of a key for each partition of its
+    /// parent. It is not part of the fingerprint.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declared_keys_only: bool,
 }
 
 impl Default for SchemaSnapshot {
@@ -224,6 +229,18 @@ impl Default for SchemaSnapshot {
 }
 
 impl SchemaSnapshot {
+    /// Whether the snapshot holds any object of this schema.
+    #[must_use]
+    pub fn has_objects_in(&self, schema: &str) -> bool {
+        self.tables.iter().any(|table| table.schema == schema)
+            || self.views.iter().any(|view| view.schema == schema)
+            || self
+                .sequences
+                .iter()
+                .any(|sequence| sequence.schema == schema)
+            || self.enums.iter().any(|item| item.schema == schema)
+    }
+
     /// Creates an empty, unfinalized snapshot for an optional schema filter.
     #[must_use]
     pub fn new(schema_filter: Option<String>) -> Self {
@@ -236,6 +253,7 @@ impl SchemaSnapshot {
             sequences: Vec::new(),
             enums: Vec::new(),
             truncated: false,
+            declared_keys_only: true,
         }
     }
 
@@ -245,9 +263,7 @@ impl SchemaSnapshot {
     #[must_use]
     pub fn finalize(mut self) -> Self {
         self.sort_and_bound();
-        self.fingerprint_sha256.clear();
-        let canonical_json = serde_json::to_vec(&self).unwrap_or_default();
-        self.fingerprint_sha256 = sha256_hex(&canonical_json);
+        self.fingerprint_sha256 = self.compute_fingerprint();
         self
     }
 
@@ -257,6 +273,7 @@ impl SchemaSnapshot {
         let mut copy = self.clone();
         copy.sort_and_bound();
         copy.fingerprint_sha256.clear();
+        copy.declared_keys_only = false;
         let canonical_json = serde_json::to_vec(&copy).unwrap_or_default();
         sha256_hex(&canonical_json)
     }
@@ -580,6 +597,10 @@ pub struct SnapshotDiffReport {
     /// True when a snapshot reached its limit, so part of a schema was not compared.
     #[serde(default)]
     pub incomplete: bool,
+    /// What was left out of the comparison, when one of the snapshots comes from a version
+    /// that listed more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Deterministically ordered list of detected schema drift findings.
     pub findings: Vec<DriftFinding>,
     /// Number of `Breaking` findings.
@@ -654,6 +675,9 @@ impl SnapshotDiffReport {
         if self.incomplete {
             let _ = writeln!(out, "Incomplete:          {INCOMPLETE_NOTE}.");
         }
+        if let Some(note) = &self.note {
+            let _ = writeln!(out, "Note:                {}", sanitize_ascii(note));
+        }
         out.push('\n');
         let _ = writeln!(out, "-- Findings ({}) --", self.findings.len());
         if self.findings.is_empty() {
@@ -712,6 +736,9 @@ impl SnapshotDiffReport {
             }
         );
         let _ = writeln!(out, "incomplete={}", self.incomplete);
+        if let Some(note) = &self.note {
+            let _ = writeln!(out, "note={}", sanitize_ascii(note));
+        }
         let _ = writeln!(out, "fingerprints_match={}", self.fingerprints_match);
         let _ = writeln!(
             out,
@@ -757,16 +784,23 @@ pub fn diff_snapshots(expected: &SchemaSnapshot, actual: &SchemaSnapshot) -> Sna
     expected_canon.sort_and_bound();
     let mut actual_canon = actual.clone();
     actual_canon.sort_and_bound();
+    let copies = if actual.declared_keys_only && !expected.declared_keys_only {
+        leave_out_copies(&mut expected_canon, &actual_canon)
+    } else if expected.declared_keys_only && !actual.declared_keys_only {
+        leave_out_copies(&mut actual_canon, &expected_canon)
+    } else {
+        Vec::new()
+    };
 
-    let expected_fingerprint = if expected.fingerprint_sha256.is_empty() {
+    let expected_fingerprint = if expected_canon.fingerprint_sha256.is_empty() {
         expected_canon.compute_fingerprint()
     } else {
-        expected.fingerprint_sha256.clone()
+        expected_canon.fingerprint_sha256.clone()
     };
-    let actual_fingerprint = if actual.fingerprint_sha256.is_empty() {
+    let actual_fingerprint = if actual_canon.fingerprint_sha256.is_empty() {
         actual_canon.compute_fingerprint()
     } else {
-        actual.fingerprint_sha256.clone()
+        actual_canon.fingerprint_sha256.clone()
     };
     let fingerprints_match = expected_fingerprint == actual_fingerprint;
 
@@ -807,11 +841,57 @@ pub fn diff_snapshots(expected: &SchemaSnapshot, actual: &SchemaSnapshot) -> Sna
         actual_fingerprint,
         fingerprints_match,
         incomplete: expected_canon.truncated || actual_canon.truncated,
+        note: (!copies.is_empty()).then(|| {
+            format!(
+                "one of the snapshots was written by 0.1.0-rc.5 or earlier, which also listed a \
+                 foreign key once for each partition of its parent. These were left out, and the \
+                 fingerprint is the one without them: {}. Capture that snapshot again to compare \
+                 everything",
+                copies.join(", ")
+            )
+        }),
         findings,
         breaking_count,
         warning_count,
         info_count,
     }
+}
+
+/// Takes out of a file from `0.1.0-rc.5` or earlier what can be the copy of a foreign key
+/// for one partition of its parent: another key on the same columns that `new` does not
+/// have. Returns their names, because the file does not say which ones are copies.
+fn leave_out_copies(old: &mut SchemaSnapshot, new: &SchemaSnapshot) -> Vec<String> {
+    /// The columns of a key, and what follows the name of its parent.
+    fn around_parent(key: &ConstraintSnapshot) -> Option<(&str, &str)> {
+        let (columns, parent) = key.definition.split_once(" REFERENCES ")?;
+        Some((columns, parent.find('(').map_or("", |at| &parent[at..])))
+    }
+    let mut left_out = Vec::new();
+    for table in &mut old.tables {
+        let same =
+            |other: &&TableSnapshot| (&other.schema, &other.name) == (&table.schema, &table.name);
+        let Some(declared) = new.tables.iter().find(same).map(|table| &table.constraints) else {
+            continue;
+        };
+        let name = table.qualified_name();
+        table.constraints.retain(|key| {
+            let is_copy = key.kind == "FOREIGN KEY"
+                // PostgreSQL makes up the names of copies, such as `orders_fkey_1`.
+                && (key.name.ends_with(|c: char| c.is_ascii_digit()) || key.name.ends_with("_fkey"))
+                && declared.iter().all(|other| other.name != key.name)
+                && declared.iter().any(|other| {
+                    other.kind == key.kind && around_parent(other) == around_parent(key)
+                });
+            if is_copy {
+                left_out.push(format!("{name}.{}", key.name));
+            }
+            !is_copy
+        });
+    }
+    if !left_out.is_empty() {
+        old.fingerprint_sha256.clear();
+    }
+    left_out
 }
 
 /// Computes the lowercase 64-character hex SHA-256 digest of raw bytes.

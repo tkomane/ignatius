@@ -178,6 +178,8 @@ pub enum MetadataLink {
     Dedicated,
     /// A second connection could not be opened, and why.
     Unavailable(String),
+    /// The second connection ended while the session went on.
+    Ended,
 }
 
 impl MetadataLink {
@@ -189,6 +191,7 @@ impl MetadataLink {
             Self::Opening => "opening its own connection",
             Self::Dedicated => "own connection",
             Self::Unavailable(_) => "shared connection, its own was refused",
+            Self::Ended => "shared connection, its own ended",
         }
     }
 }
@@ -2057,6 +2060,8 @@ pub struct SyntheticSeedState {
     pub status_message: Option<String>,
     /// Last generated fixture report.
     pub report: Option<crate::seed::FixtureReport>,
+    /// What the command prints as notices about these rows, such as a table that gets fewer.
+    pub notices: Vec<String>,
 }
 
 impl Default for SyntheticSeedState {
@@ -2070,6 +2075,7 @@ impl Default for SyntheticSeedState {
             loading: true,
             status_message: None,
             report: None,
+            notices: Vec::new(),
         }
     }
 }
@@ -2078,11 +2084,13 @@ impl SyntheticSeedState {
     /// Generates fixture report using current tables, row count, and seed.
     pub fn regenerate(&mut self) {
         if !self.tables.is_empty() {
-            self.report = Some(crate::seed::generate_fixtures(
+            let (report, findings) = crate::seed::generate_checked_fixtures(
                 &self.tables,
                 self.rows_per_table,
                 self.seed,
-            ));
+            );
+            self.notices = crate::seed::script_notices(&self.tables, &findings);
+            self.report = Some(report);
         }
     }
 
@@ -2108,10 +2116,10 @@ impl SyntheticSeedState {
         self.selected_idx = next as usize;
     }
 
-    /// Switches the active tab and resets selected index.
+    /// Switches the active tab. Both list the same tables, so the selected one stays.
     pub fn set_tab(&mut self, tab: usize) {
         self.active_tab = tab;
-        self.selected_idx = 0;
+        self.move_selection(0);
     }
 
     /// Cycles the seed and regenerates fixtures.
@@ -3183,6 +3191,10 @@ pub enum NamePurpose {
         /// Why the latest name could not be read.
         error: Option<&'static str>,
     },
+    /// Choosing the channel the Pub/Sub monitor works on.
+    NotifyChannel,
+    /// Choosing the file the import screen reads.
+    ImportFile,
     /// Editing a reviewed directive in the active editor buffer.
     EditPsqlArguments {
         /// Identity and revision of the editor when the prompt opened.
@@ -3342,7 +3354,13 @@ impl NamePrompt {
 
     /// Whether the name is edited at a caret, rather than only at its end.
     pub(crate) fn edits_name_at_caret(&self) -> bool {
-        self.saves_query() || matches!(self.purpose, NamePurpose::MaintenanceTarget { .. })
+        self.saves_query()
+            || matches!(
+                self.purpose,
+                NamePurpose::MaintenanceTarget { .. }
+                    | NamePurpose::ImportFile
+                    | NamePurpose::NotifyChannel
+            )
     }
 
     pub(crate) fn set_name_error(&mut self, message: Option<&'static str>) {
@@ -3512,6 +3530,34 @@ impl NamePrompt {
             subject: "Table to maintain, as name or schema.name".to_owned(),
             purpose: NamePurpose::MaintenanceTarget { error: None },
             note: "Taken as typed, so case matters. Empty clears the target.".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for a notification channel, starting from the one in use.
+    #[must_use]
+    pub fn for_notify_channel(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "Channel to listen on and to notify".to_owned(),
+            purpose: NamePurpose::NotifyChannel,
+            note: "Taken as typed, so case matters. Nothing is sent yet.".to_owned(),
+            export_format: None,
+            prepare_picker: None,
+        }
+    }
+
+    /// Opens a prompt for the file to import, starting from the one that it has.
+    #[must_use]
+    pub fn for_import_file(current: impl Into<String>) -> Self {
+        Self {
+            typed: current.into(),
+            caret: None,
+            subject: "File to import".to_owned(),
+            purpose: NamePurpose::ImportFile,
+            note: "From the folder where you started, or a whole path. ~ is your home.".to_owned(),
             export_format: None,
             prepare_picker: None,
         }
@@ -4401,6 +4447,38 @@ pub struct UpdateLookup {
     pub source: crate::query::UpdateSource,
 }
 
+/// What a keyed draft from a result row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyedRowSqlKind {
+    /// `UPDATE ... SET ... WHERE`.
+    Update,
+    /// `DELETE FROM ... WHERE`.
+    Delete,
+    /// `INSERT ... ON CONFLICT`.
+    Upsert,
+}
+
+impl KeyedRowSqlKind {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Update => "UPDATE",
+            Self::Delete => "DELETE",
+            Self::Upsert => "UPSERT",
+        }
+    }
+}
+
+/// A draft from a result row that waits for the primary key of its table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowDraft {
+    /// Monotonic request identity, shared with the cell update lookups.
+    pub request: u64,
+    /// The statement to draft.
+    pub kind: KeyedRowSqlKind,
+    /// Result identity to revalidate when the response returns.
+    pub candidate: UpdateCandidate,
+}
+
 /// A replacement value prompt for one update candidate.
 #[derive(Clone)]
 pub struct UpdatePrompt {
@@ -5208,8 +5286,17 @@ pub(crate) struct SavingQuery {
 pub(crate) struct QuitStakes {
     /// Work that the server may finish without them.
     pub work: Option<UnfinishedWork>,
-    /// How many tabs hold changed SQL that is kept nowhere.
-    pub drafts: usize,
+    /// The changed SQL that is kept nowhere.
+    pub drafts: UnkeptDrafts,
+}
+
+/// Changed SQL that is kept nowhere once its tab is gone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UnkeptDrafts {
+    /// How many tabs hold some.
+    pub tabs: usize,
+    /// Whether one of them holds it only in undo, because generated SQL replaced it.
+    pub replaced: bool,
 }
 
 /// The complete application state.
@@ -5268,6 +5355,9 @@ pub struct Model {
     /// keeps those outside this state object and receives only a profile name
     /// when a row is chosen.
     pub connection_profiles: Vec<crate::app::connection_picker::ConnectionProfileSummary>,
+    /// What the command line connected to, so that the picker can offer it again.
+    /// `None` when the session started without a target.
+    pub started_connection: Option<crate::app::connection_picker::StartedConnection>,
     /// Where the object tree reads from.
     pub metadata_link: MetadataLink,
     /// What the query engine is doing.
@@ -5352,6 +5442,8 @@ pub struct Model {
     pub pending_copy_kind: CopyKind,
     /// A result-cell update waiting for live relation metadata.
     pub update_lookup: Option<UpdateLookup>,
+    /// The row `UPDATE` or `DELETE` that waits for the key of its table.
+    pub row_draft: Option<RowDraft>,
     /// A replacement value being typed for a result-cell update.
     pub update_prompt: Option<UpdatePrompt>,
     /// A generated update waiting for its final review confirmation.
@@ -5934,6 +6026,13 @@ impl Model {
         })
     }
 
+    /// Whether the connection picker has a route to offer: a profile, or what this
+    /// session was started with.
+    #[must_use]
+    pub fn can_choose_connection(&self) -> bool {
+        !self.connection_profiles.is_empty() || self.started_connection.is_some()
+    }
+
     /// Whether an open overlay is running something on the user's session: a
     /// benchmark, a routine call with rollback off, or a maintenance command.
     /// The overlay cannot be closed, the connection cannot be changed and no
@@ -6045,27 +6144,29 @@ impl Model {
             work: self.unfinished_work(),
             drafts: self.unkept_drafts(),
         };
-        (stakes.work.is_some() || stakes.drafts > 0).then_some(stakes)
+        (stakes.work.is_some() || stakes.drafts.tabs > 0).then_some(stakes)
     }
 
-    /// How many tabs hold SQL that was changed and that a normal quit loses.
+    /// The SQL that was changed and that a normal quit loses.
     ///
     /// Crash recovery does not keep it: a normal quit closes the journal.
-    fn unkept_drafts(&self) -> usize {
-        self.unkept_drafts_among(|_, _, _| true)
+    fn unkept_drafts(&self) -> UnkeptDrafts {
+        self.unkept_drafts_among(|_, _| true, None)
     }
 
     /// [`Self::unkept_drafts`] among the tabs that `counts` accepts. It gets each
-    /// tab, the text in it as it is now, and whether the tab is the open one.
+    /// tab and whether it is the open one. `saving` is the tab and the revision of
+    /// a text that is being saved, which counts as kept.
     pub(crate) fn unkept_drafts_among(
         &self,
-        counts: impl Fn(&crate::buffer::EditorBuffer, &Editor, bool) -> bool,
-    ) -> usize {
+        counts: impl Fn(&crate::buffer::EditorBuffer, bool) -> bool,
+        saving: Option<(u64, u64)>,
+    ) -> UnkeptDrafts {
         let active = self
             .buffers
             .active_idx
             .min(self.buffers.count().saturating_sub(1));
-        let changed: Vec<&str> = self
+        let changed: Vec<(Option<&str>, Vec<&str>)> = self
             .buffers
             .buffers
             .iter()
@@ -6074,14 +6175,27 @@ impl Model {
                 // The open tab is edited here and copied into its buffer later.
                 let open = index == active;
                 let editor = if open { &self.editor } else { &buffer.editor };
-                (counts(buffer, editor, open) && editor.has_unsaved_text()).then(|| editor.text())
+                let text = (editor.has_unsaved_text()
+                    && saving != Some((buffer.id, editor.revision())))
+                .then(|| editor.text());
+                let replaced: Vec<&str> = editor.replaced_drafts().collect();
+                (counts(buffer, open) && (text.is_some() || !replaced.is_empty()))
+                    .then_some((text, replaced))
             })
             .collect();
+        let mut drafts = UnkeptDrafts::default();
         if changed.is_empty() {
-            return 0;
+            return drafts;
         }
         let kept = self.text_in_history();
-        changed.iter().filter(|sql| !is_kept(sql, &kept)).count()
+        for (text, replaced) in changed {
+            let in_undo = replaced.iter().any(|sql| !is_kept(sql, &kept));
+            if in_undo || text.is_some_and(|sql| !is_kept(sql, &kept)) {
+                drafts.tabs += 1;
+            }
+            drafts.replaced |= in_undo;
+        }
+        drafts
     }
 
     /// Every statement and comment that can be found in the history again.

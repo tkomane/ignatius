@@ -410,7 +410,7 @@ fn browse_page_renderers_produce_plain_ascii_and_distinguish_null() {
     assert!(table.is_ascii());
     assert!(table.contains("[null]"));
     assert!(table.contains("alice\\x1B[31m"));
-    assert!(table.contains("next_cursor: id=2"));
+    assert!(table.contains("next_cursor: --after=2\n"));
 
     let plain = page.render_plain();
     assert!(plain.is_ascii());
@@ -766,4 +766,62 @@ fn qa_filter_predicate_edge_cases_with_unicode_escapes_comments_and_legacy_strin
         req.filter_predicate = Some(rejected.to_owned());
         assert!(build_keyset_browse_sql(&req).is_err(), "{rejected}");
     }
+}
+
+/// Cells with wide characters keep the lines of the table straight, cut or not.
+#[test]
+fn a_browse_table_of_wide_characters_lines_up() {
+    let text = |value: &str| Some(value.to_owned());
+    let page = BrowsePage {
+        schema: "public".to_owned(),
+        table: "t".to_owned(),
+        columns: vec!["名前".to_owned(), "n".to_owned()],
+        pk_columns: vec!["n".to_owned()],
+        rows: vec![
+            vec![text("日本語"), text("1")],
+            vec![text(&"長い".repeat(40)), text("2")],
+            vec![text("plain"), None],
+        ],
+        page_size: 50,
+        has_more: false,
+        has_prev: false,
+        next_cursor: None,
+        prev_cursor: None,
+        key_reach: crate::crud::KeyReach::OneRow,
+    };
+    let table = page.render_table();
+    let widths: Vec<usize> = table
+        .lines()
+        .filter(|line| line.starts_with(['|', '+']))
+        .map(display_width)
+        .collect();
+    assert_eq!(widths.len(), 5, "{table}");
+    assert!(widths.iter().all(|width| *width == widths[0]), "{table}");
+}
+
+#[test]
+fn a_printed_cursor_is_the_flags_that_continue_from_it() {
+    let flags = |values: &[Option<&str>]| {
+        cursor_flags(&KeysetCursor {
+            pk_columns: vec!["k".to_owned(); values.len()],
+            pk_values: values
+                .iter()
+                .map(|value| value.map(str::to_owned))
+                .collect(),
+            sort: None,
+        })
+    };
+    assert_eq!(flags(&[Some("-5")]), "--after=-5");
+    assert_eq!(flags(&[Some("")]), "--after=''");
+    assert_eq!(flags(&[Some("k=!hist")]), "--after='k=!hist'");
+    assert_eq!(flags(&[Some("it's")]), r"--after='it'\''s'");
+    assert_eq!(flags(&[Some("a,b"), Some("2")]), "--after=a,b --after=2");
+    assert_eq!(
+        flags(&[None, Some("16400"), Some("(0,1)")]),
+        "--after='[null]' --after=16400 --after='(0,1)'"
+    );
+    assert_eq!(
+        flags(&[Some("a\n'\\\t\u{1b}[31m\u{202e}\u{e9}")]),
+        "--after=$'a\\n\\'\\\\\\t\\x1B[31m\\xE2\\x80\\xAE\u{e9}'"
+    );
 }
