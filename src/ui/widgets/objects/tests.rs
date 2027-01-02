@@ -220,6 +220,28 @@ fn a_configured_first_frame_offers_the_connection_picker_key() {
 }
 
 #[test]
+fn a_bare_start_that_found_no_server_says_how_to_name_one() {
+    let mut model = Model::new(100);
+    model.started_connection = Some(crate::app::connection_picker::StartedConnection {
+        target: "postgres@localhost:5432/postgres".to_owned(),
+        transport: "prefer".to_owned(),
+        environment: crate::connection::Environment::Unclassified,
+        read_only: false,
+        auth: None,
+        provider_presentation: None,
+    });
+    model.started_by_default = true;
+    let tree = render_tree(&model, 80, 30);
+    assert!(tree.contains("Add a profile in config.toml"), "{tree}");
+    assert!(tree.contains("pass a connection target"), "{tree}");
+    assert!(tree.contains("Ctrl+K n Connections."), "{tree}");
+
+    model.started_by_default = false;
+    let tree = render_tree(&model, 80, 30);
+    assert!(!tree.contains("Add a profile in config.toml"), "{tree}");
+}
+
+#[test]
 fn a_tree_error_keeps_its_headline_and_next_action() {
     let mut model = Model::new(100);
     model.connection = ConnectionState::Connected(session());

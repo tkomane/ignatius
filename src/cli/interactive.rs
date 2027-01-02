@@ -792,6 +792,7 @@ async fn event_loop(
             &provider_presentations,
         )
     });
+    model.started_by_default = kept.as_ref().is_some_and(KeptFlags::names_no_server);
     model.connection = match target.as_ref() {
         Some(target) => {
             let step = connecting_step_for(target.sslmode);
@@ -3119,6 +3120,11 @@ impl KeptFlags {
             endpoints: started.endpoints.clone(),
             database: started.database.clone(),
         }
+    }
+
+    /// Whether neither an address nor a flag said where to connect.
+    fn names_no_server(&self) -> bool {
+        self.address.is_none() && self.typed.host.is_none() && self.typed.profile.is_none()
     }
 
     /// Whether the choice alone leads to that server and database. A service file can

@@ -887,7 +887,7 @@ fn render_empty_objects(
                 ),
             ]));
             prose_lines.push(Line::from(Span::styled(
-                "Add a profile in config.toml or pass a connection target when starting.",
+                NAME_A_SERVER,
                 theme.style(Token::Muted),
             )));
         } else {
@@ -903,10 +903,12 @@ fn render_empty_objects(
                     theme.style(Token::Warning).add_modifier(Modifier::BOLD),
                 ),
             ]));
-            prose_lines.push(Line::from(Span::styled(
-                "Object names appear after reload.",
-                theme.style(Token::Muted),
-            )));
+            let advice = if model.started_by_default && model.connection_profiles.is_empty() {
+                NAME_A_SERVER
+            } else {
+                "Object names appear after reload."
+            };
+            prose_lines.push(Line::from(Span::styled(advice, theme.style(Token::Muted))));
             if let Some((key, label)) =
                 keymap.contextual_hint(&crate::app::Action::OpenConnectionPicker)
             {
@@ -932,7 +934,7 @@ fn render_empty_objects(
         };
         let headline = if gaps.reading > 0 {
             "No match so far."
-        } else if gaps.unread > 0 {
+        } else if gaps.unread > 0 || model.tree.may_have_changed() {
             "No match in what was read."
         } else {
             "No object matches this filter."
@@ -965,6 +967,17 @@ fn render_empty_objects(
                 ),
                 theme.style(Token::Warning),
             )));
+        }
+        if model.tree.may_have_changed() {
+            prose_lines.push(Line::from(Span::styled(
+                "SQL that ran since may have changed the objects.",
+                theme.style(Token::Warning),
+            )));
+            let reload_key = action_key_label(keymap, &crate::app::Action::ReloadObjects);
+            hint_lines.push(Line::from(vec![
+                Span::styled(format!(" {reload_key} "), keycap),
+                Span::styled("Reload the tree.", theme.style(Token::Text)),
+            ]));
         }
         hint_lines.push(Line::from(vec![
             Span::styled(
@@ -1021,6 +1034,10 @@ fn render_empty_objects(
     }
     Paragraph::new(hint_lines).render(hints_rect, buf);
 }
+
+/// What to do where nothing says which server is meant.
+const NAME_A_SERVER: &str =
+    "Add a profile in config.toml or pass a connection target when starting.";
 
 /// The icon for a tree row. Icons are supplementary: the label already carries
 /// the kind for groups, and the detail carries it for objects.

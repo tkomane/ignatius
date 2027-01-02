@@ -88,6 +88,10 @@ pub struct Node {
     pub loaded: bool,
     /// The load this node is waiting for, when it is waiting.
     pub pending: Option<RequestId>,
+    /// Whether the filter asked for its children, and nobody has opened it since.
+    by_filter: bool,
+    /// The request that last asked for its children, `0` before the first.
+    asked: u64,
 }
 
 impl Node {
@@ -100,6 +104,8 @@ impl Node {
             expanded: false,
             loaded: false,
             pending: None,
+            by_filter: false,
+            asked: 0,
         }
     }
 
@@ -109,6 +115,17 @@ impl Node {
             self.children.first().map(|child| &child.kind),
             Some(NodeKind::Message(text)) if text != NOTHING_HERE
         )
+    }
+
+    /// Whether an earlier reading found objects, which a new one that fails leaves in sight.
+    fn has_found(&self) -> bool {
+        !self.children.is_empty() && !self.was_refused()
+    }
+
+    fn forget_filter_reading(&mut self) {
+        if self.by_filter && !self.expanded {
+            self.loaded = false;
+        }
     }
 
     /// Whether this node can have children at all.
@@ -337,6 +354,8 @@ pub struct ObjectTree {
     pub loading: bool,
     /// Set when the tree could not be loaded at all.
     pub error: Option<Diagnostic>,
+    /// Whether a statement may have changed the catalogue since the schemas were read.
+    changed: bool,
     /// Counter handing out request identities.
     next_request: u64,
     /// Self-validating cache of flattened rows.
@@ -362,6 +381,7 @@ impl ObjectTree {
         self.filtering = false;
         self.loading = false;
         self.error = None;
+        self.changed = false;
         self.next_request = self.next_request.wrapping_add(1).max(1);
         self.invalidate_rows_cache();
     }
@@ -389,8 +409,27 @@ impl ObjectTree {
             .collect();
         self.loading = false;
         self.error = None;
+        self.changed = false;
         self.selected = 0;
         self.invalidate_rows_cache();
+    }
+
+    /// Notes that a statement may have changed the catalogue. What the filter read before
+    /// it counts as unread.
+    pub fn note_possible_change(&mut self) {
+        self.changed = true;
+        for root in &mut self.roots {
+            root.forget_filter_reading();
+            for group in &mut root.children {
+                group.forget_filter_reading();
+            }
+        }
+    }
+
+    /// Whether a statement may have changed the catalogue since the schemas were read.
+    #[must_use]
+    pub const fn may_have_changed(&self) -> bool {
+        self.changed
     }
 
     /// Records a failure to load the tree.
@@ -483,7 +522,8 @@ impl ObjectTree {
     /// Expands the selected node, returning the load it needs.
     ///
     /// Returns `None` when the node cannot be expanded, is already loaded, or is
-    /// already waiting for an answer.
+    /// already waiting for an answer. What only the filter read is read again, unless the
+    /// filter still shows it.
     pub fn expand_selected(&mut self) -> Option<(RequestId, NodePath, MetadataQuery)> {
         let row = self.selected_row()?;
         if !row.expandable {
@@ -493,20 +533,24 @@ impl ObjectTree {
         let query = self.query_for(&path)?;
 
         let request = self.allocate_request();
+        let is_filtered = !self.filter.trim().is_empty();
         let node = self.node_mut(&path)?;
         node.expanded = true;
-        if node.loaded || node.pending.is_some() {
+        if node.pending.is_some() || node.loaded && (is_filtered || !node.by_filter) {
             self.invalidate_rows_cache();
             return None;
         }
         node.pending = Some(request);
+        node.asked = request.0;
+        node.by_filter = false;
         node.children.clear();
         self.invalidate_rows_cache();
         Some((request, path, query))
     }
 
-    /// Starts reading the groups that nobody has opened, so that the filter finds what
-    /// is in them, within a limit. Nothing is opened by this.
+    /// Starts reading the closed groups, so that the filter finds what is in them now,
+    /// within a limit. Those that nobody has read come first, then those read longest ago,
+    /// so that each new filter goes on where the last one stopped. Nothing is opened by this.
     pub fn load_for_filter(&mut self) -> Vec<(RequestId, NodePath, MetadataQuery)> {
         for root in &mut self.roots {
             if let NodeKind::Schema(summary) = &root.kind
@@ -517,8 +561,7 @@ impl ObjectTree {
                 root.loaded = true;
             }
         }
-        let mut wanted = Vec::new();
-        let mut objects = 0i64;
+        let mut closed = Vec::new();
         for (index, root) in self.roots.iter().enumerate() {
             let groups = match &root.kind {
                 NodeKind::Extensions => vec![(vec![index], root)],
@@ -530,7 +573,8 @@ impl ObjectTree {
                     .collect(),
             };
             for (path, node) in groups {
-                if (node.loaded && !node.was_refused()) || node.pending.is_some() {
+                let is_read = node.loaded && !node.was_refused();
+                if node.pending.is_some() || is_read && node.expanded && root.expanded {
                     continue;
                 }
                 let count = match &node.kind {
@@ -538,25 +582,35 @@ impl ObjectTree {
                     NodeKind::Extensions => 0,
                     _ => continue,
                 };
-                if wanted.len() < FILTER_GROUP_LIMIT
-                    && objects.saturating_add(count) <= FILTER_OBJECT_LIMIT
-                {
-                    objects += count;
-                    wanted.push(path);
-                }
+                closed.push((is_read, node.asked, count, path));
             }
         }
-        let mut loads = Vec::with_capacity(wanted.len());
-        for path in wanted {
+        closed.sort_by_key(|(is_read, asked, ..)| (*is_read, *asked));
+        let mut objects = 0i64;
+        let mut loads = Vec::new();
+        for (.., count, path) in closed {
             let Some(query) = self.query_for(&path) else {
                 continue;
             };
-            let request = self.allocate_request();
-            if let Some(node) = self.node_mut(&path) {
-                node.pending = Some(request);
-                node.children.clear();
-                loads.push((request, path, query));
+            if loads.len() >= FILTER_GROUP_LIMIT
+                || objects.saturating_add(count) > FILTER_OBJECT_LIMIT
+            {
+                continue;
             }
+            let request = self.allocate_request();
+            let Some(node) = self.node_mut(&path) else {
+                continue;
+            };
+            // What an earlier reading found stays in sight until the answer is there.
+            if node.was_refused() {
+                node.children.clear();
+            }
+            node.loaded = false;
+            node.pending = Some(request);
+            node.asked = request.0;
+            node.by_filter = true;
+            objects += count;
+            loads.push((request, path, query));
         }
         self.invalidate_rows_cache();
         loads
@@ -681,6 +735,11 @@ impl ObjectTree {
         }
         node.pending = None;
         node.loaded = true;
+        // The filter also finds the columns of tables that somebody opened.
+        let opened: Vec<Node> = std::mem::take(&mut node.children)
+            .into_iter()
+            .filter(|child| child.loaded)
+            .collect();
         node.children = match payload {
             MetadataPayload::Schemas(schemas) => schemas
                 .into_iter()
@@ -688,7 +747,17 @@ impl ObjectTree {
                 .collect(),
             MetadataPayload::Objects(objects) => objects
                 .into_iter()
-                .map(|object| Node::new(NodeKind::Object(object)))
+                .map(|object| {
+                    let was_opened = opened.iter().find(|node| {
+                        matches!(&node.kind, NodeKind::Object(old)
+                            if old.name == object.name && old.kind == object.kind)
+                    });
+                    let mut node = was_opened
+                        .cloned()
+                        .unwrap_or_else(|| Node::new(NodeKind::Object(object.clone())));
+                    node.kind = NodeKind::Object(object);
+                    node
+                })
                 .collect(),
             // Columns first, then indexes: what the relation holds, then what
             // makes it findable. It is the order `psql` prints them in, and the
@@ -725,6 +794,10 @@ impl ObjectTree {
             return false;
         }
         node.pending = None;
+        if node.by_filter && node.has_found() {
+            self.invalidate_rows_cache();
+            return true;
+        }
         node.loaded = true;
         node.children = vec![Node::new(NodeKind::Message(reason.to_owned()))];
         self.invalidate_rows_cache();
@@ -737,6 +810,10 @@ impl ObjectTree {
             && node.pending == Some(request)
         {
             node.pending = None;
+            if node.by_filter && node.has_found() {
+                self.invalidate_rows_cache();
+                return;
+            }
             node.children = [
                 crate::postgres::session::CatalogueDeferral::TITLE,
                 "Retry node when idle.",
@@ -769,6 +846,7 @@ impl ObjectTree {
     /// Builds the group nodes under a schema, which need no round trip because
     /// the counts arrived with the schema list.
     pub fn expand_schema(&mut self, path: &[usize]) -> bool {
+        let is_filtered = !self.filter.trim().is_empty();
         let Some(node) = self.node_mut(path) else {
             return false;
         };
@@ -784,9 +862,9 @@ impl ObjectTree {
             self.invalidate_rows_cache();
             return true;
         }
-        // What the filter or an earlier opening read is kept. What could not be read
-        // gets another try.
-        if node.loaded {
+        // The groups are made anew, so that opening one reads it again. A filter keeps
+        // what it found, and what could not be read gets another try.
+        if node.loaded && is_filtered {
             for group in &mut node.children {
                 if group.was_refused() {
                     *group = Node::new(group.kind.clone());

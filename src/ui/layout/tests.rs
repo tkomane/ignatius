@@ -3075,6 +3075,16 @@ fn a_filtered_tree_shows_the_filter_and_says_when_nothing_matches() {
     let text = render(&model);
     assert!(text.contains("No object matches this filter."), "{text}");
     assert!(text.contains("Searched \"zzz\"."), "{text}");
+
+    // A statement since then can have made one.
+    model.tree.note_possible_change();
+    for (request, path, _) in model.tree.load_for_filter() {
+        let nothing = crate::app::tree::MetadataPayload::Objects(Vec::new());
+        assert!(model.tree.apply(request, &path, nothing));
+    }
+    let text = render(&model);
+    assert!(text.contains("No match in what was read."), "{text}");
+    assert!(text.contains("Ctrl+K r Reload the tree."), "{text}");
 }
 
 #[test]

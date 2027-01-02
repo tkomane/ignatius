@@ -1908,6 +1908,39 @@ fn a_unique_key_of_a_composite_foreign_key_takes_each_parent_once() {
     }
 }
 
+/// A column with fewer values than rows costs a constant time for each row. The time is
+/// measured against the same table without the key, so a slow machine changes nothing.
+#[test]
+fn rows_past_the_last_value_of_a_key_cost_no_search() {
+    let measure = |table: &TableGenerator, rows: usize| {
+        let (report, _) = generate_checked_fixtures(std::slice::from_ref(table), rows, 42);
+        let run = || {
+            let start = std::time::Instant::now();
+            let _ = generate_checked_fixtures(std::slice::from_ref(table), rows, 42);
+            start.elapsed()
+        };
+        (report.tables[0].rows.len(), run().min(run()))
+    };
+    for (column, rows) in [
+        ("city:text", 30_000),
+        ("day:date", 1008),
+        ("price:numeric(2,0)", 100),
+    ] {
+        let plain = keyed("plain", &["id!", column], &[]);
+        let name = column.split(':').next().unwrap();
+        let (_, without) = measure(&plain, 30_000);
+        let (filled, with) = measure(&unique(plain, &[name]), 30_000);
+        assert!(
+            filled <= rows && filled * 100 >= rows * 95,
+            "{column}: {filled}"
+        );
+        assert!(
+            with < without * 40,
+            "{column}: {with:?}, {without:?} without"
+        );
+    }
+}
+
 /// Each run finds the rows of all runs before it, and still gets its own.
 #[test]
 fn the_same_seed_fills_a_table_hundreds_of_times() {
