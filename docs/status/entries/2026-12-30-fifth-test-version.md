@@ -25,7 +25,7 @@
   for `0.1.0-rc.4`. QA tried most of them again, with a release build.
 - **Known faults**: the notes list the ones that can mislead someone about data or safety, or
   stop a common task. The others are in
-  [compatibility](../../support/compatibility.md#known-faults-of-010-rc5).
+  [compatibility](https://github.com/tkomane/ignatius/blob/v0.1.0-rc.5/docs/support/compatibility.md#known-faults-of-010-rc5).
 - **Before the tag**: the owner approved publishing on 30 December 2026 at 08:15 SAST. The
   rehearsal build passed on this commit at the first attempt, with matching repeats. The hosted
   macOS tests passed at the second attempt, because GitHub had no machine for the first. The

@@ -19,6 +19,6 @@
   owner approved this on 1 January 2027. No real one was started on Windows.
 - **For scripts**: the changelog marks each change of an exit code or an output in bold or by
   its number. The next release notes have to say them first.
-- **Still open**: what the [compatibility page](../../support/compatibility.md#known-faults-of-010-rc5)
+- **Still open**: what the [compatibility page](../../support/compatibility.md#known-faults-of-010-rc6)
   still lists, such as `CHECK` constraints in `seed` and the keys of a 42 column window.
 - **Verification**: recorded in the pull request.

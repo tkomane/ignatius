@@ -36,6 +36,14 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
+**Prepared on 2 January 2027, not tagged and not published:** `0.1.0-rc.6`
+([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc6---2027-01-02),
+[notes](../../release-notes/0.1.0-rc.6.md)). It is to replace `0.1.0-rc.5`, the newest
+published version. The signing rehearsal and the tag wait for the owner's yes to one exact
+commit.
+
+### Fifth test version - 30 December 2026
+
 **Published on 30 December 2026** at 12:43 SAST: the tag `v0.1.0-rc.5` on
 `427821cfcbc217e74593d488513139a16badc575` built `ci/52703208050-1`, which became the
 pre-release `0.1.0-rc.5` with 23 files. It replaces `0.1.0-rc.3`, and GitHub locks its
