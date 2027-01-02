@@ -165,6 +165,40 @@ Dependabot proposes updates of crates and actions
 ([when](pipeline.md#what-stops-what)). The actionlint, Gitleaks and zizmor images are referenced inside `run:`
 scripts, which Dependabot does not track, so their digests are refreshed by hand.
 
+## Linux rehearsal of the release check - 2 January 2027
+
+This is a rehearsal of `008` T033 on one Linux machine, without a hosted run, a tag, a
+signature or a publication. It was run on the clean source
+`47b3f5217f7454f68ce5edbc2a9147a321837648`, which still has the version `0.1.0-rc.5`. That is
+not the commit that is to become `0.1.0`, and this section was written after the run. So T033
+stays open and must be repeated on that commit. The steps are those of the
+[quickstart](../../specs/008-release-experience/quickstart.md), on Ubuntu 24.04 x86-64 with
+Rust 1.97.1, glibc 2.39 and PostgreSQL 18.7 in containers.
+
+| Gate | Evidence | Result |
+| --- | --- | --- |
+| Source identity | `version --verbose`, with the default and with a given build identity | Pass: this revision, `clean` |
+| Formatting, lints, API documentation, documentation tests | `cargo --locked xtask verify` | Pass |
+| Workspace tests | The same run, over plain and TLS PostgreSQL and a Unix socket | Pass: 5,122 tests, 0 failed |
+| Tests that skip | The database tests again, through `scripts/refuse-skipped-tests.sh` | 8 skips, which CI allows too: `plpgsql_check`, PostGIS and pgvector one each, and 5 that need a server older than 18 |
+| Release contracts | 11 test files on records, notes, archives, pipeline, signing and publishing | Pass: 191 tests, also part of the 5,122 |
+| Linux archive | Built, packed and checked with the commands of `release.yml` | Pass: record, manifest, checksums and a scope of 5 files |
+| Inventory | CycloneDX 1.5, 331 components, compared with the captured build | Pass for the match. The `pass` for the dependency policy in it was typed in, because `cargo-deny` did not run |
+| Readiness | `xtask release check` on the record | Pass: refused with exit 1 and 6 blockers (no tag, signature, provenance or complete evidence) |
+| The extracted program | `scripts/release-runtime-smoke.py` | Pass: 11 checks, among them rollback and debug privacy |
+| The extracted program with a database | 31 spot checks each on PostgreSQL 18.7 and 14.25 | Pass |
+| Dependency policy, secret scan | `cargo-deny` and Gitleaks | Not done: not on this machine |
+| PostgreSQL 15 to 17, and the complete suite on 14 | CI | Not done here |
+| macOS and Windows archives, and the repeat builds | The hosted jobs | Not done |
+| The set of three targets (section 4) | `xtask release aggregate` | Not done: it needs the three hosted bundles. Only its contract tests ran |
+| Signature, provenance and kept evidence | The release workflows on a tag | Not done |
+| Use by hand, and with a screen reader | Warp, Windows Terminal and a Linux desktop | Not done |
+
+The archive `ignatius-0.1.0-rc.5-x86_64-unknown-linux-gnu.tar.gz` has 10,913,200 bytes and the
+SHA-256 `88bc18282197e6e699a7ed247ad6257c1079f7627d268c5f7d0b941f59017fbf`; the program in it has
+`a6dbc3f328a406535478cd6784ef9ce8ebd0feb2d5ba75e271ccdc8aa1d226e3`. Packing the program twice
+gave the same bytes. It is not the published archive of `0.1.0-rc.5`, and it was not kept.
+
 ## Installed Warp acceptance, PR 121 and ADR-0008 - 21 November 2026
 
 An isolated macOS 27.2.1 (`26B131`, arm64) run exercised the checksum-verified
