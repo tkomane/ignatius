@@ -1,4 +1,4 @@
-# The sixth test version is prepared - 2 January 2027
+# The sixth test version is published - 2 January 2027
 
 - **Why**: `0.1.0-rc.5` is public, and its `import` loads a file by position against the names
   in its header. A snapshot of a misspelled schema also makes a check that never fails. Both are
@@ -6,8 +6,9 @@
   ([entry](2027-01-02-most-known-limits-fixed.md)).
 - **What changed**: the version, its notes and the pages that name the next step. Nothing in the
   program changed here.
-- **The notes** compare with `0.1.0-rc.5`, the newest published version. They say first what
-  changes for scripts, because more exit codes change than between the versions before.
+- **The notes** compare with `0.1.0-rc.5`, the newest published version until then. They say
+  first what changes for scripts, because more exit codes change than between the versions
+  before.
 - **Checked here**: the lines for scripts, with the published `0.1.0-rc.5` and a debug build of
   this version, side by side on PostgreSQL 18.7: headers in `import`, schemas and old files in
   `snapshot`, `VACUUM` and its kind on read-only connections, piped plain mode, readers that stop
@@ -27,6 +28,16 @@
   stop a common task. Each was looked for in this version, except those about Windows, macOS and
   the providers. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc6).
-- **Next**: QA, tests on Apple silicon and a rehearsal of both release workflows on one commit of
-  `main`. The owner approved publishing on 2 January 2027. The signing rehearsal and the tag wait
-  for the owner's yes to that commit.
+- **Before the tag**: the owner approved publishing on 2 January 2027 at 07:43 SAST.
+  @@REHEARSAL_RESULT@@ The owner said yes to the signing and the tag, for this commit, on
+  @@OWNER_YES@@. @@SIGNING_REHEARSAL_RESULT@@
+- **The tag's own runs**: @@BUILD_REMARKS@@
+- **Published** on @@PUBLISHED_DAY@@ at @@PUBLISHED_TIME@@ SAST as a pre-release with @@FILE_COUNT@@
+  files, which GitHub locks
+  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6),
+  [runs and checksums](../../operations/release.md#current-candidate-review)).
+- **Tried from the public page**: all @@FILE_COUNT@@ files have the digests that GitHub gives. The
+  Linux archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25. The macOS and
+  Windows archives passed the hosted installation checks only. The attestation command of the
+  notes was not run from outside GitHub, because this environment cannot reach the Sigstore
+  root of trust.

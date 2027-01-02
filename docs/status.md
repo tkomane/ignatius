@@ -10,20 +10,13 @@ is in the [dated entries](#where-a-new-entry-goes).
 ## In short
 
 - The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.6`.
-- `0.1.0-rc.5` has been a public test version since 30 December 2026
-  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.5),
-  [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30)).
-  It replaces `0.1.0-rc.3` of 28 December, which hangs in the workbench on a statement that
-  ends in one unclosed double quote. Its [notes](../release-notes/0.1.0-rc.5.md) say what
-  changes for scripts.
-- `0.1.0-rc.5` loads a file into the wrong columns when its header has another order than the
-  table. `0.1.0-rc.6` has the fix and those of most limits that its notes list, and no
-  published version has them yet
-  ([entry](status/entries/2027-01-02-most-known-limits-fixed.md)).
-- `0.1.0-rc.6` is prepared to replace it, and is not tagged or published yet. The owner
-  approved it on [2 January 2027](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc6---2027-01-02). Its
-  [notes](../release-notes/0.1.0-rc.6.md) say what changes for scripts
-  ([entry](status/entries/2027-01-02-sixth-test-version.md)).
+- `0.1.0-rc.6` has been a public test version since @@PUBLISHED_DAY@@
+  ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6),
+  [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc6---2027-01-02)).
+  It replaces `0.1.0-rc.5` of 30 December, which loads a file into the wrong columns when its
+  header has another order than the table. It also closes most limits that the notes of that
+  version list ([entry](status/entries/2027-01-02-most-known-limits-fixed.md)). Its
+  [notes](../release-notes/0.1.0-rc.6.md) say what changes for scripts.
 - `0.1.0-rc.4` is skipped and never published. After its tag of 29 December 2026 a fault was
   found: `seed --insert` failed on tables that `0.1.0-rc.3` filled. The owner chose the same
   day to
@@ -42,7 +35,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release path | On 30 December 2026 `v0.1.0-rc.5` was built, signed, checked again and published by the three release workflows, as the three published test versions before it were. The public Linux archive passed 31 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2026-12-30-fifth-test-version.md) |
+| Release path | On @@PUBLISHED_DAY@@ `v0.1.0-rc.6` was built, signed, checked again and published by the three release workflows, as the four published test versions before it were. The public Linux archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2027-01-02-sixth-test-version.md) |
 
 ## Not done
 
@@ -74,17 +67,15 @@ and, the lesser ones, in [compatibility](support/compatibility.md#known-faults-o
 
 ## Waiting for the owner
 
-1. The signing rehearsal and the tag of `0.1.0-rc.6`, for one exact commit. The rehearsal
-   writes to a public log. [Steps](operations/release.md#steps)
-2. The approval of `0.1.0` itself. Those for the test versions do not cover it.
+1. The approval of `0.1.0` itself. Those for the test versions do not cover it.
    [Checklist](operations/release.md#owner-release-decision-checklist-adr-0008)
-3. A trademark search, and whether to register a domain. The name stays, although another
+2. A trademark search, and whether to register a domain. The name stays, although another
    tool has the same command.
    [What was checked](product/landscape.md)
-4. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
-5. Whether `0.1.0` may go out without use by hand in Warp, Windows Terminal, a Linux desktop
+3. A test of the private report route in [`SECURITY.md`](../SECURITY.md).
+4. Whether `0.1.0` may go out without use by hand in Warp, Windows Terminal, a Linux desktop
    and a screen reader, on the automated runs alone.
-6. Whether the workbench may try out a routine that writes, with rollback on. Today
+5. Whether the workbench may try out a routine that writes, with rollback on. Today
    PostgreSQL refuses it there.
    [Entry](status/archive/2026-12.md#the-routine-runner-works-with-procedures-and-writes---22-december-2026)
 
@@ -95,13 +86,11 @@ without the evidence that they ask for.
 
 ## Next actions, in order
 
-1. Rehearse `0.1.0-rc.6` on `main`, then sign, tag and publish it once the owner has said yes.
-   [Steps](operations/release.md#steps)
-2. Use the newest test version by hand in Warp, Windows Terminal and a Linux desktop, and plain
+1. Use `0.1.0-rc.6` by hand in Warp, Windows Terminal and a Linux desktop, and plain
    mode with a screen reader. Record each in `docs/support/compatibility.md`.
-3. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
+2. Get controlled Entra, AWS and Google Cloud accounts with a database, and record each
    provider and platform on its own.
-4. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
+3. Close `008` T033 on the exact commit that is to become `0.1.0`, then ask the owner.
 
 The [delivery plan](product/agent-delivery-plan.md) has the work packages behind these
 steps.

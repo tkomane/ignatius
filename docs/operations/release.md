@@ -23,9 +23,9 @@ the routes in increasing order of commitment. Each row assumes the ones above it
 | **G. Homebrew core and Winget** | Days, plus review | Their standards, their timelines | Hard | Everyone | F, plus a user base that justifies it |
 
 **Current distribution is C (public source), and D for test versions only,**
-the newest `0.1.0-rc.5` since 30 December 2026
-([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.5),
-[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc5---2026-12-30)).
+the newest `0.1.0-rc.6` since @@PUBLISHED_DAY@@
+([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6),
+[approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc6---2027-01-02)).
 [Current verification status](../status.md)
 
 The [compatibility matrix](../support/compatibility.md#release-target-matrix)
@@ -36,11 +36,25 @@ release. [ADR-0008](../architecture/decisions/0008-packaging-and-release.md#live
 
 ## Current candidate review
 
-**Prepared on 2 January 2027, not tagged and not published:** `0.1.0-rc.6`
-([approval](../architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc6---2027-01-02),
-[notes](../../release-notes/0.1.0-rc.6.md)). It is to replace `0.1.0-rc.5`, the newest
-published version. The signing rehearsal and the tag wait for the owner's yes to one exact
-commit.
+**Published on @@PUBLISHED_DAY@@** at @@PUBLISHED_TIME@@ SAST: the tag `v0.1.0-rc.6` on
+`ba46ed754015922a0d07f9a6b6d5076a5211597f` built `ci/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@`, which became the
+pre-release `0.1.0-rc.6` with @@FILE_COUNT@@ files. It replaces `0.1.0-rc.5`, and GitHub locks its
+files and its tag. The same commit was rehearsed first, build and signing.
+[Rehearsal](https://github.com/tkomane/ignatius/actions/runs/53286602854),
+[signing rehearsal](https://github.com/tkomane/ignatius/actions/runs/@@SIGNING_REHEARSAL_RUN@@),
+[macOS tests](https://github.com/tkomane/ignatius/actions/runs/53286604828),
+[build](https://github.com/tkomane/ignatius/actions/runs/@@BUILD_RUN@@),
+[signing](https://github.com/tkomane/ignatius/actions/runs/@@SIGNING_RUN@@),
+[check without publishing](https://github.com/tkomane/ignatius/actions/runs/@@CHECK_RUN@@),
+[publishing](https://github.com/tkomane/ignatius/actions/runs/@@PUBLISH_RUN@@),
+[release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6) and
+[retained evidence](../../release-evidence/runs/0.1.0-rc.6/@@BUILD_RUN@@-@@BUILD_ATTEMPT@@/release-record.json).
+
+| Target | Published archive SHA-256 |
+| --- | --- |
+| `aarch64-apple-darwin` | `@@SHA_MACOS@@` |
+| `x86_64-pc-windows-msvc` | `@@SHA_WINDOWS@@` |
+| `x86_64-unknown-linux-gnu` | `@@SHA_LINUX@@` |
 
 ### Fifth test version - 30 December 2026
 

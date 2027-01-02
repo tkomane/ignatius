@@ -980,7 +980,7 @@ def build_04_postgresql_support_window() -> tuple[int, int, str]:
 
     # Clean bottom note
     parts.append(
-        f'<text x="48" y="{h - 18}" class="sans" font-size="11.5" fill="{SECONDARY}">Current repo build: <tspan class="mono" fill="{INK}">0.1.0-rc.5</tspan> (no packaged release yet). All five majors 14-18 are digest-pinned and tested in CI; 0.2.0 shifts the window to 15-19.</text>'
+        f'<text x="48" y="{h - 18}" class="sans" font-size="11.5" fill="{SECONDARY}">Current repo build: <tspan class="mono" fill="{INK}">0.1.0-rc.5</tspan> (a public test version). All five majors 14-18 are digest-pinned and tested in CI; 0.2.0 shifts the window to 15-19.</text>'
     )
 
     return w, h, page_shell(heading, w, h, "\n  ".join(parts))
