@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en" data-theme="atelier">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Ignatius: the PostgreSQL workbench for your terminal</title>
+  <meta name="description" content="A full-screen PostgreSQL 14-18 workbench for the terminal. Plans, locks, reviewed edits, production guards, and scriptable CLI commands in one local binary with zero telemetry." />
+  <link rel="icon" href="assets/icon/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icon/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/icon/favicon-64.png" />
+  <link rel="apple-touch-icon" href="assets/icon/apple-touch-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    // Apply saved or URL-requested site polarity before first paint to prevent flash.
+    (function () {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var urlTheme = params.get("theme");
+        var stored = window.localStorage.getItem("ignatius-site-theme");
+        var chosen = (urlTheme === "paper" || urlTheme === "atelier")
+          ? urlTheme
+          : (stored === "paper" || stored === "atelier")
+            ? stored
+            : "atelier";
+        document.documentElement.setAttribute("data-theme", chosen);
+        if (params.get("reducedMotion") === "1") {
+          document.documentElement.classList.add("reduced-motion");
+        }
+        if (params.get("screenshot") === "1") {
+          document.documentElement.classList.add("screenshot-mode");
+        }
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "atelier");
+      }
+    })();
+  </script>
+</head>
+<body id="top">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a class="brand-wordmark" href="#top" aria-label="Ignatius home"><img class="brand-icon" src="assets/icon/favicon-64.png" width="24" height="24" alt="" /><span>Ignatius<span class="brand-dot" aria-hidden="true">.</span></span></a>
+
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#tour">Tour</a>
+        <a href="#themes">Themes</a>
+        <a href="#safety">Safety</a>
+        <a href="#reference">Reference</a>
+        <a href="#build">Build</a>
+      </nav>
+
+      <div class="polarity-toggle" role="group" aria-label="Page polarity">
+        <button type="button" class="polarity-btn" data-set-theme="atelier" aria-pressed="true">Atelier</button>
+        <button type="button" class="polarity-btn" data-set-theme="paper" aria-pressed="false">Paper</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Opening full-bleed hero -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-backdrop" aria-hidden="true">
+        <img
+          id="hero-editorial-img"
+          class="hero-editorial-img"
+          src="assets/editorial/hero-atelier.webp"
+          width="1344"
+          height="756"
+          alt=""
+          fetchpriority="high"
+        />
+        <div class="hero-scrim"></div>
+      </div>
+
+      <div class="hero-content" data-parallax="hero-text">
+        <h1 id="hero-title" class="hero-title">PostgreSQL, right in your terminal.</h1>
+        <p class="hero-lead">Plans, locks, reviewed edits and production guards in one local binary. Runs over SSH and in CI scripts.</p>
+        <div class="hero-action">
+          <a class="cta-primary" href="#build">Build from source</a>
+        </div>
+      </div>
+
+      <div class="hero-stage" data-parallax="hero-stage">
+        <div class="hero-frame">
+          <img
+            id="hero-workbench-img"
+            src="assets/screenshots/workbench-atelier.png"
+            width="2712"
+            height="1928"
+            alt="The Ignatius workbench in the atelier theme: top rail with role, host, database, and [PROD] marker, scrollable object tree, multi-tab SQL editor, and 14-row result grid sorted by amount_cents with column statistics underneath."
+            fetchpriority="high"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- Layered scroll-depth centerpiece -->
+    <section class="depth-track" id="depth-stage" aria-label="Architecture in depth">
+      <div class="depth-viewport">
+        <div class="depth-overscan" aria-hidden="true">
+          <div class="depth-plane plane-far" data-depth="far">
+            <svg class="depth-grid-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <radialGradient id="depth-aura" cx="28%" cy="52%" r="42%">
+                  <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.18" />
+                  <stop offset="60%" stop-color="var(--accent-2)" stop-opacity="0.06" />
+                  <stop offset="100%" stop-color="var(--bg)" stop-opacity="0" />
+                </radialGradient>
+              </defs>
+              <rect width="1440" height="900" fill="url(#depth-aura)" />
+              <g fill="none" stroke="var(--contour-stroke)" stroke-width="0.9">
+                <path d="M -80 280 C 310 220, 820 390, 1520 140" stroke-opacity="0.12" />
+                <path d="M -80 350 C 340 280, 850 430, 1520 210" stroke-opacity="0.16" />
+                <path d="M -80 420 C 370 330, 880 470, 1520 280" stroke-opacity="0.16" />
+                <path d="M -80 490 C 400 370, 910 510, 1520 350" stroke-opacity="0.12" />
+              </g>
+            </svg>
+          </div>
+
+          <!-- Sculpted Nano Banana keystone monolith paired with Atelier/Paper polarity -->
+          <div class="depth-plane plane-monolith" data-depth="monolith">
+            <img
+              id="depth-keystone-img"
+              class="keystone-sculpture"
+              src="assets/editorial/keystone-atelier.webp"
+              width="840"
+              height="840"
+              alt=""
+            />
+          </div>
+        </div>
+
+        <div class="depth-inner">
+          <div class="depth-copy-column">
+            <article class="depth-beat is-active" data-beat="0">
+              <h2>Three panes built for keyboard flow</h2>
+              <p>Keep the object tree, SQL editor and result grid together inside an 80x24 terminal. Every action works from the keyboard, and smaller terminals step cleanly down to one pane at a time.</p>
+            </article>
+            <article class="depth-beat" data-beat="1">
+              <h2>Separate self-time from root time</h2>
+              <p>PostgreSQL reports every node's duration with everything beneath it. Ignatius isolates exclusive self-time, scores the real hotspot, and flags estimate mismatches where actual rows diverge by at least 10x.</p>
+            </article>
+            <article class="depth-beat" data-beat="2">
+              <h2>Jump straight to the failing token</h2>
+              <p>When PostgreSQL rejects a query, preserved whitespace places the caret directly beneath the offending word. Press <code>Ctrl+D</code> to inspect the SQLSTATE, severity, hint and server fields.</p>
+            </article>
+          </div>
+
+          <div class="depth-frame-stack">
+            <figure class="depth-shot is-active" data-shot="0">
+              <img
+                id="depth-workbench-img"
+                src="assets/screenshots/workbench-atelier.png"
+                width="2712"
+                height="1928"
+                alt="Ignatius three-pane workbench showing schemas and tables on the left, multi-tab SQL editor on top, and sorted orders grid below."
+              />
+            </figure>
+            <figure class="depth-shot" data-shot="1">
+              <img
+                src="assets/screenshots/plan-explorer.png"
+                width="2712"
+                height="1928"
+                alt="Ignatius EXPLAIN ANALYZE plan explorer highlighting Sort as the measured-time hotspot and marking Seq Scan orders with estimate mismatch."
+              />
+            </figure>
+            <figure class="depth-shot" data-shot="2">
+              <img
+                src="assets/screenshots/error-diagnostics.png"
+                width="2712"
+                height="1928"
+                alt="Ignatius query error pane underlining custmer_id with a caret beneath it alongside SQLSTATE 42703 and ERROR severity."
+              />
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive workflow tour -->
+    <section class="section" id="tour" aria-labelledby="tour-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="tour-title">Walk through a day in the terminal</h2>
+          <p class="section-intro">Every recording captures real Ratatui widget buffers responding to real key presses over synthetic fixtures.</p>
+        </div>
+
+        <div class="tablist" role="tablist" aria-label="Workflow recordings" id="tour-tabs">
+          <button type="button" class="tab" role="tab" id="tour-tab-query" aria-selected="true" aria-controls="tour-panel" data-tour="query">Query and grid</button>
+          <button type="button" class="tab" role="tab" id="tour-tab-plan" aria-selected="false" aria-controls="tour-panel" tabindex="-1" data-tour="plan">Explain plan</button>
+          <button type="button" class="tab" role="tab" id="tour-tab-locks" aria-selected="false" aria-controls="tour-panel" tabindex="-1" data-tour="locks">Lock chains</button>
+          <button type="button" class="tab" role="tab" id="tour-tab-edit" aria-selected="false" aria-controls="tour-panel" tabindex="-1" data-tour="edit">Reviewed edit</button>
+          <button type="button" class="tab" role="tab" id="tour-tab-error" aria-selected="false" aria-controls="tour-panel" tabindex="-1" data-tour="error">Error to fix</button>
+          <button type="button" class="tab" role="tab" id="tour-tab-cancel" aria-selected="false" aria-controls="tour-panel" tabindex="-1" data-tour="cancel">Production cancel</button>
+          <button type="button" class="tab" role="tab" id="tour-tab-drift" aria-selected="false" aria-controls="tour-panel" tabindex="-1" data-tour="drift">Schema drift</button>
+        </div>
+
+        <div class="tour-panel" role="tabpanel" id="tour-panel" aria-labelledby="tour-tab-query">
+          <div class="media-frame">
+            <picture id="tour-picture">
+              <source id="tour-source" media="(prefers-reduced-motion: reduce)" srcset="assets/motion/workbench-tour-still.png" />
+              <img
+                id="tour-img"
+                src="assets/motion/workbench-tour.gif"
+                width="2136"
+                height="1572"
+                alt="The workbench opens with an object tree, an empty editor and an empty result pane. The user types a query, completes the table name from a list of objects in the schema, and runs it. Nine rows land in the grid, sorted by amount_cents without running the query again."
+              />
+            </picture>
+          </div>
+          <div class="media-caption">
+            <p id="tour-summary">Complete table names from your schema catalogue, run the query once, then sort, filter or inspect JSONB locally without hitting the server again.</p>
+            <p class="caption-key" id="tour-keys"><code>Ctrl+K Space</code> complete, <code>Ctrl+R</code> run, <code>Ctrl+K g</code> grid controls</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7-theme workbench preview -->
+    <section class="section section-tinted" id="themes" aria-labelledby="themes-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="themes-title">Seven palettes, tested to read cleanly</h2>
+          <p class="section-intro">Every non-border text token passes at least 4.5:1 contrast across all four surface tiers, and 7:1 in high-contrast. Colour is always backed by words.</p>
+        </div>
+
+        <div class="tablist" role="tablist" aria-label="Built-in terminal themes" id="theme-tabs">
+          <button type="button" class="tab" role="tab" id="theme-tab-atelier" aria-selected="true" aria-controls="theme-panel" data-preview-theme="atelier">atelier</button>
+          <button type="button" class="tab" role="tab" id="theme-tab-paper" aria-selected="false" aria-controls="theme-panel" tabindex="-1" data-preview-theme="paper">paper</button>
+          <button type="button" class="tab" role="tab" id="theme-tab-dark" aria-selected="false" aria-controls="theme-panel" tabindex="-1" data-preview-theme="dark">dark</button>
+          <button type="button" class="tab" role="tab" id="theme-tab-light" aria-selected="false" aria-controls="theme-panel" tabindex="-1" data-preview-theme="light">light</button>
+          <button type="button" class="tab" role="tab" id="theme-tab-field-industrial" aria-selected="false" aria-controls="theme-panel" tabindex="-1" data-preview-theme="field-industrial">field-industrial</button>
+          <button type="button" class="tab" role="tab" id="theme-tab-material" aria-selected="false" aria-controls="theme-panel" tabindex="-1" data-preview-theme="material">material</button>
+          <button type="button" class="tab" role="tab" id="theme-tab-high-contrast" aria-selected="false" aria-controls="theme-panel" tabindex="-1" data-preview-theme="high-contrast">high-contrast</button>
+        </div>
+
+        <div class="theme-panel" role="tabpanel" id="theme-panel" aria-labelledby="theme-tab-atelier">
+          <div class="media-frame" id="theme-media-container">
+            <img
+              id="theme-preview-img"
+              src="assets/screenshots/workbench-atelier.png"
+              width="2712"
+              height="1928"
+              alt="The Ignatius workbench rendered in the atelier theme: warm espresso dark surfaces with terracotta focus accent."
+            />
+            <div id="high-contrast-specimen" class="hc-specimen" hidden>
+              <svg viewBox="0 0 960 640" role="img" aria-label="Exact high-contrast palette token specimen generated from src/ui/theme.rs: black surface, white text and borders, yellow focus, mint success, coral danger, and cyan info.">
+                <rect width="960" height="640" fill="#000000" />
+                <rect x="28" y="28" width="904" height="584" fill="#000000" stroke="#FFFFFF" stroke-width="2" />
+                <rect x="28" y="28" width="904" height="48" fill="#101010" />
+                <line x1="28" y1="76" x2="932" y2="76" stroke="#FFFFFF" stroke-width="1.5" />
+                <text x="52" y="59" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="18" font-weight="700">Ignatius: app_user@orders-primary:5432/orders</text>
+                <rect x="572" y="40" width="84" height="24" fill="#FF8C8C" />
+                <text x="614" y="58" text-anchor="middle" fill="#000000" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15" font-weight="700">[PROD]</text>
+                <text x="908" y="59" text-anchor="end" fill="#FFFF00" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16" font-weight="700">high-contrast</text>
+
+                <rect x="48" y="98" width="236" height="456" fill="#000000" stroke="#FFFFFF" stroke-width="1.5" />
+                <text x="66" y="130" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16" font-weight="700">Objects</text>
+                <text x="66" y="168" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">public</text>
+                <text x="82" y="198" fill="#D0D0D0" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">tables (21)</text>
+                <rect x="64" y="212" width="204" height="30" fill="#FFFFFF" />
+                <text x="98" y="232" fill="#000000" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15" font-weight="700">orders</text>
+                <text x="98" y="264" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">customers</text>
+                <text x="98" y="294" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">invoices</text>
+                <text x="98" y="324" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">payments</text>
+
+                <rect x="304" y="98" width="608" height="202" fill="#000000" stroke="#FFFF00" stroke-width="2" />
+                <text x="322" y="128" fill="#FFFF00" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16" font-weight="700">Editor [focused]</text>
+                <text x="322" y="168" fill="#D0D0D0" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">-- Exact tokens from src/ui/theme.rs (7:1+ contrast)</text>
+                <text x="322" y="200" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16"><tspan fill="#B5D0FF" font-weight="700">SELECT</tspan> <tspan fill="#7DF0FF">id, status, amount_cents</tspan></text>
+                <text x="322" y="230" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16"><tspan fill="#B5D0FF" font-weight="700">FROM</tspan> <tspan fill="#FFFFFF">public.orders</tspan></text>
+                <text x="322" y="260" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16"><tspan fill="#B5D0FF" font-weight="700">WHERE</tspan> <tspan fill="#FFFFFF">amount_cents &gt;= </tspan><tspan fill="#FFFF00">10000</tspan><tspan fill="#FFFFFF"> AND status = </tspan><tspan fill="#5CFFA8">'paid'</tspan><tspan fill="#FFFFFF">;</tspan></text>
+
+                <rect x="304" y="320" width="608" height="234" fill="#000000" stroke="#FFFFFF" stroke-width="1.5" />
+                <text x="322" y="350" fill="#FFFFFF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="16" font-weight="700">Results<tspan x="410" fill="#5CFFA8">Completed</tspan></text>
+                <line x1="304" y1="368" x2="912" y2="368" stroke="#FFFFFF" stroke-width="1" />
+                <g font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15">
+                  <text y="398" fill="#FFFFFF" font-weight="700"><tspan x="322">id</tspan><tspan x="380">status</tspan><tspan x="596" text-anchor="end">amount_cents</tspan><tspan x="628">notes</tspan></text>
+                  <text y="432" fill="#FFFFFF"><tspan x="322">7</tspan><tspan x="380">paid</tspan><tspan x="596" text-anchor="end">128000</tspan><tspan x="628">invoice by email</tspan></text>
+                  <text y="464" fill="#FFFFFF"><tspan x="322">5</tspan><tspan x="380">paid</tspan><tspan x="596" text-anchor="end">51000</tspan><tspan x="628">NULL</tspan></text>
+                  <text y="496" fill="#FFFFFF"><tspan x="322">17</tspan><tspan x="380">paid</tspan><tspan x="596" text-anchor="end">33300</tspan><tspan x="628" fill="#D0D0D0" font-style="italic">[null]</tspan></text>
+                </g>
+                <text x="322" y="530" fill="#7DF0FF" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="14">Token preview specimen (no standalone PNG capture bundled yet)</text>
+
+                <line x1="28" y1="572" x2="932" y2="572" stroke="#FFFFFF" stroke-width="1.5" />
+                <text x="52" y="598" fill="#D0D0D0" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15"><tspan x="52">Ready</tspan><tspan x="120">|</tspan><tspan x="148">Autocommit</tspan></text>
+                <text x="908" y="598" text-anchor="end" fill="#FFFF00" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="15" font-weight="700">Ctrl+P Palette</text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="theme-meta">
+            <div class="theme-meta-copy">
+              <p id="theme-desc">Warm obsidian-espresso dark surfaces with terracotta focus and eucalyptus accents. Built-in default.</p>
+              <pre class="inline-config"><code id="theme-toml">[ui]
+theme = "atelier"</code></pre>
+            </div>
+            <dl class="swatch-strip" id="theme-swatches" aria-label="Exact palette tokens from src/ui/theme.rs"></dl>
+          </div>
+
+          <details class="picker-disclosure">
+            <summary>Preview the live Ctrl+P theme picker recording</summary>
+            <div class="media-frame disclosure-media">
+              <picture id="picker-picture">
+                <source id="picker-source" media="(prefers-reduced-motion: reduce)" srcset="assets/motion/theme-picker-still.png" />
+                <img
+                  id="picker-img"
+                  src="assets/motion/theme-picker.gif"
+                  width="2136"
+                  height="1572"
+                  loading="lazy"
+                  alt="Ctrl+P opens the command palette and typing theme: narrows it to the seven built-in themes. Stepping through redraws a small workbench preview in each palette before applying."
+                />
+              </picture>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- What it refuses to hide -->
+    <section class="section" id="safety" aria-labelledby="safety-title">
+      <div class="container safety-grid">
+        <div class="safety-lead">
+          <h2 id="safety-title">What it refuses to hide</h2>
+          <p>Terminal tools run against real databases. Ignatius surfaces connection posture, cancellation uncertainty and write risk in words, not colour alone.</p>
+        </div>
+
+        <dl class="safety-list">
+          <div class="safety-item">
+            <dt><code>[PROD]</code> stays visible</dt>
+            <dd>Mark a profile <code>prod</code> and the header shows <code>[PROD]</code> in every theme and at every width. <code>[READ ONLY]</code>, <code>[TX ACTIVE]</code> and <code>[TX FAILED]</code> appear beside it when active.</dd>
+          </div>
+          <div class="safety-item">
+            <dt>Cancellation waits for PostgreSQL</dt>
+            <dd>After <code>Ctrl+C</code>, <code>Cancellation requested</code> remains on screen with the clock running until the server answers. If the connection drops first, Ignatius reports the outcome as unknown.</dd>
+          </div>
+          <div class="safety-item">
+            <dt>Remote TLS verifies by default</dt>
+            <dd>Remote hosts default to <code>sslmode=verify-full</code> and a failed handshake is never retried in cleartext. TLS 1.3 offers hybrid <code>X25519MLKEM768</code> first, reading the negotiated group from the client handshake.</dd>
+          </div>
+          <div class="safety-item">
+            <dt>No telemetry, account or disk cache</dt>
+            <dd>Ignatius connects only to the servers you name, never phones home and never caches query results on disk. Pass <code>--no-history</code> to turn off both SQL history and crash recovery.</dd>
+          </div>
+          <div class="safety-item">
+            <dt>Advisory SQL classification</dt>
+            <dd>Workbench cell-edit refusals and CLI <code>--allow-write</code> gates catch mistakes before they leave your terminal. They do not replace the permissions of the PostgreSQL role you connect with.</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- Compact native reference table -->
+    <section class="section section-tinted" id="reference" aria-labelledby="ref-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="ref-title">Same job in the workbench or a script</h2>
+          <p class="section-intro"><code>Ctrl+P</code> searches more than 400 commands by name. <code>Ctrl+K</code> opens the chord guide on screen, leaving plain keys free for SQL.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="ref-table">
+            <thead>
+              <tr>
+                <th scope="col">Task</th>
+                <th scope="col">Workbench chord</th>
+                <th scope="col">Command line</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Compare two queries over repeated runs, rolled back by default</td>
+                <td><code>Ctrl+K '</code></td>
+                <td><code>ignatius bench</code></td>
+              </tr>
+              <tr>
+                <td>Draw tables and foreign keys</td>
+                <td><code>Ctrl+K m</code></td>
+                <td><code>ignatius diagram</code></td>
+              </tr>
+              <tr>
+                <td>Audit roles, privileges and row-level security</td>
+                <td><code>Ctrl+K t</code></td>
+                <td><code>ignatius audit</code></td>
+              </tr>
+              <tr>
+                <td>Read DDL for a table, view, function or index</td>
+                <td><code>Ctrl+K d</code></td>
+                <td><code>ignatius ddl</code></td>
+              </tr>
+              <tr>
+                <td>Load CSV, TSV or binary data with <code>COPY</code></td>
+                <td><code>Ctrl+K &lt;</code></td>
+                <td><code>ignatius import</code></td>
+              </tr>
+              <tr>
+                <td>Find slow statements in <code>pg_stat_statements</code></td>
+                <td><code>Ctrl+K %</code></td>
+                <td><code>ignatius profile-queries</code></td>
+              </tr>
+              <tr>
+                <td>Check indexes and bloat</td>
+                <td><code>Ctrl+K ^</code></td>
+                <td><code>ignatius index-advisor</code></td>
+              </tr>
+              <tr>
+                <td>Inspect logical replication and slots</td>
+                <td><code>Ctrl+K #</code></td>
+                <td><code>ignatius replication</code></td>
+              </tr>
+              <tr>
+                <td>Run or profile functions and procedures</td>
+                <td><code>Ctrl+K (</code></td>
+                <td><code>ignatius run-routine</code></td>
+              </tr>
+              <tr>
+                <td>Run guarded <code>VACUUM</code>, <code>ANALYZE</code> and <code>REINDEX</code></td>
+                <td><code>Ctrl+K &gt;</code></td>
+                <td><code>ignatius maintain</code></td>
+              </tr>
+              <tr>
+                <td>Run a Markdown file of SQL as a runbook</td>
+                <td><code>Ctrl+K ?</code></td>
+                <td><code>ignatius runbook</code></td>
+              </tr>
+              <tr>
+                <td>Compare schemas and draft the migration</td>
+                <td><code>Ctrl+K k</code></td>
+                <td><code>ignatius diff</code></td>
+              </tr>
+              <tr>
+                <td>Restore a backup into a scratch database and verify it</td>
+                <td>CLI only</td>
+                <td><code>ignatius restore-drill</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="exit-disclosure">
+          <summary>Script exit codes (0 through 70)</summary>
+          <div class="table-wrap">
+            <table class="ref-table">
+              <thead>
+                <tr>
+                  <th scope="col">Code</th>
+                  <th scope="col">Meaning</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="num"><code>0</code></td><td>Success</td></tr>
+                <tr><td class="num"><code>1</code></td><td>Findings at or above threshold (<code>lint</code>, <code>snapshot check</code>, <code>growth</code>, <code>bench</code>, <code>fleet</code>)</td></tr>
+                <tr><td class="num"><code>2</code></td><td>Usage error or guard refusal</td></tr>
+                <tr><td class="num"><code>3</code></td><td>Configuration error</td></tr>
+                <tr><td class="num"><code>4</code></td><td>Server unreachable (DNS, TCP, socket or timeout)</td></tr>
+                <tr><td class="num"><code>5</code></td><td>Authentication rejected</td></tr>
+                <tr><td class="num"><code>6</code></td><td>TLS failed under the requested policy</td></tr>
+                <tr><td class="num"><code>7</code></td><td>PostgreSQL reported an error for a statement</td></tr>
+                <tr><td class="num"><code>8</code></td><td>Cancelled by the user or server</td></tr>
+                <tr><td class="num"><code>9</code></td><td>Export interrupted; a <code>.partial</code> file may remain</td></tr>
+                <tr><td class="num"><code>70</code></td><td>Internal error</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Build from source -->
+    <section class="section" id="build" aria-labelledby="build-title">
+      <div class="container build-grid">
+        <div class="build-copy">
+          <h2 id="build-title">Build from source</h2>
+          <p>Source on <code>main</code> is <code>0.1.0-rc.5</code> (Apache-2.0, prerelease). No packaged stable release is published yet. Ignatius supports PostgreSQL 14 through 18 and no other database.</p>
+          <p>Building requires Rust (MSRV <code>1.90</code>, pinned <code>1.97.1</code>) and a platform C compiler. Running the disposable practice server also needs Docker and OpenSSL for local synthetic TLS certificates.</p>
+          <p>PostgreSQL 14 reached upstream end of life on 12 November 2026 and is carried best-effort in <code>0.1.x</code>. If another tool on your machine also installs a binary named <code>ignatius</code>, install to a separate directory with <code>cargo xtask install --dir PATH</code>.</p>
+        </div>
+
+        <div class="build-commands">
+          <div class="code-header">
+            <span>Run against the disposable practice database</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-quickstart">Copy</button>
+          </div>
+          <pre class="code-block" id="cmd-quickstart"><code>git clone https://github.com/tkomane/ignatius.git
+cd ignatius
+cargo xtask db up
+cargo xtask run</code></pre>
+
+          <div class="code-header">
+            <span>Install a release build into ~/.local/bin</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-install">Copy</button>
+          </div>
+          <pre class="code-block" id="cmd-install"><code>cargo xtask install
+ignatius connect "postgres://app_user@db.internal:5432/analytics"</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="footer-wordmark" href="#top">Ignatius<span class="brand-dot" aria-hidden="true">.</span></a>
+      <p class="footer-facts">PostgreSQL 14-18, local-first, zero telemetry, Apache-2.0.</p>
+      <a class="footer-link" href="https://github.com/tkomane/ignatius">Source on GitHub</a>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

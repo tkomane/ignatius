@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Execution safety pipeline from key press to server confirmation</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1200px;
+    height: 560px;
+    background: #FFFFFF;
+    color: #111111;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  svg {
+    display: block;
+    width: 1200px;
+    height: 560px;
+  }
+  .sans { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .halo {
+    paint-order: stroke;
+    stroke: #FFFFFF;
+    stroke-width: 7px;
+    stroke-linejoin: round;
+  }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-label="Execution safety pipeline from key press to server confirmation">
+  <rect x="0" y="0" width="1200" height="560" fill="#FFFFFF"/>
+  
+  <defs>
+    <marker id="arr-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#111111" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-sec" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#575B5F" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arr-acc" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#9A3115" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <text x="48" y="54" class="sans" font-size="22" font-weight="600" letter-spacing="-0.02em" fill="#111111">Execution safety pipeline from key press to server confirmation</text>
+  <line x1="48" y1="74" x2="1152" y2="74" stroke="#D8DCE0" stroke-width="1"/>
+  <line x1="185" y1="114" x2="185" y2="394" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="351" y1="114" x2="351" y2="394" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="517" y1="114" x2="517" y2="394" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="683" y1="114" x2="683" y2="394" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="858" y1="114" x2="858" y2="394" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="112" y1="200" x2="256" y2="200" stroke="#111111" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+  <line x1="278" y1="200" x2="422" y2="200" stroke="#111111" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+  <line x1="444" y1="200" x2="588" y2="200" stroke="#111111" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+  <line x1="610" y1="200" x2="754" y2="200" stroke="#111111" stroke-width="1.5" marker-end="url(#arr-ink)"/>
+  <circle cx="102" cy="200" r="5.5" fill="#111111"/>
+  <text x="102" y="166" text-anchor="middle" class="sans" font-size="14.5" font-weight="600" fill="#111111">Input</text>
+  <text x="102" y="234" text-anchor="middle" class="sans" font-size="12.5" fill="#111111">Key press, resize,</text>
+  <text x="102" y="251" text-anchor="middle" class="sans" font-size="12.5" fill="#111111">signal, or async reply</text>
+  <text x="102" y="278" text-anchor="middle" class="sans" font-size="12" fill="#575B5F">Emits <tspan class="mono" font-size="11" fill="#111111">Message</tspan></text>
+  <line x1="42" y1="336" x2="162" y2="336" stroke="#D8DCE0" stroke-width="1"/>
+  <text x="102" y="356" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">No blocking on UI</text>
+  <circle cx="268" cy="200" r="5.5" fill="#111111"/>
+  <text x="268" y="166" text-anchor="middle" class="sans" font-size="14.5" font-weight="600" fill="#111111">Pure reducer</text>
+  <text x="268" y="234" text-anchor="middle" class="mono" font-size="11.5" fill="#111111">update(&amp;mut Model,</text>
+  <text x="268" y="250" text-anchor="middle" class="mono" font-size="11.5" fill="#111111">Message)</text>
+  <text x="268" y="278" text-anchor="middle" class="sans" font-size="12" fill="#575B5F">Returns <tspan class="mono" font-size="11" fill="#111111">Vec&lt;Effect&gt;</tspan></text>
+  <line x1="208" y1="336" x2="328" y2="336" stroke="#D8DCE0" stroke-width="1"/>
+  <text x="268" y="356" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">No I/O, no clock, no lock</text>
+  <circle cx="434" cy="200" r="5.5" fill="#111111"/>
+  <text x="434" y="166" text-anchor="middle" class="sans" font-size="14.5" font-weight="600" fill="#111111">Effect executor</text>
+  <text x="434" y="234" text-anchor="middle" class="sans" font-size="12.5" fill="#111111">Async worker off</text>
+  <text x="434" y="251" text-anchor="middle" class="sans" font-size="12.5" fill="#111111">the render path</text>
+  <text x="434" y="278" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">Checks connection</text>
+  <text x="434" y="294" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">generation and job ID</text>
+  <line x1="374" y1="336" x2="494" y2="336" stroke="#D8DCE0" stroke-width="1"/>
+  <text x="434" y="356" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">Zero implicit retry or replay</text>
+  <circle cx="600" cy="200" r="5.5" fill="#9A3115"/>
+  <text x="600" y="166" text-anchor="middle" class="sans" font-size="14.5" font-weight="600" fill="#111111">Advisory guard</text>
+  <text x="600" y="234" text-anchor="middle" class="sans" font-size="12.5" fill="#111111">Lexer + <tspan class="mono" font-size="11.5">classify()</tspan></text>
+  <text x="600" y="252" text-anchor="middle" class="mono" font-size="10.8" fill="#9A3115">[PROD]</text>
+  <text x="600" y="278" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">Read, Write, Structural,</text>
+  <text x="600" y="294" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">EndsSession, Destructive</text>
+  <line x1="540" y1="336" x2="660" y2="336" stroke="#D8DCE0" stroke-width="1"/>
+  <text x="600" y="356" text-anchor="middle" class="sans" font-size="11.5" fill="#9A3115">Not a security boundary</text>
+  <circle cx="766" cy="200" r="5.5" fill="#111111"/>
+  <text x="766" y="166" text-anchor="middle" class="sans" font-size="14.5" font-weight="600" fill="#111111">PostgreSQL</text>
+  <text x="766" y="234" text-anchor="middle" class="sans" font-size="12.5" fill="#111111">Wire protocol via</text>
+  <text x="766" y="251" text-anchor="middle" class="mono" font-size="11.5" fill="#111111">tokio-postgres</text>
+  <text x="766" y="278" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">Dedicated cancel socket</text>
+  <text x="766" y="294" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">PG enforces permissions</text>
+  <line x1="706" y1="336" x2="826" y2="336" stroke="#D8DCE0" stroke-width="1"/>
+  <text x="766" y="356" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">Read-only objects session</text>
+  <text x="600" y="128" text-anchor="middle" class="sans" font-size="11.5" fill="#575B5F">Typed confirm for Destructive</text>
+  <line x1="600" y1="136" x2="600" y2="154" stroke="#D8DCE0" stroke-width="1"/>
+  <text x="876" y="118" class="sans" font-size="14.5" font-weight="600" fill="#9A3115">Truthful outcome</text>
+  <line x1="774" y1="200" x2="842" y2="200" stroke="#111111" stroke-width="1.5"/>
+  <line x1="842" y1="164" x2="842" y2="324" stroke="#9A3115" stroke-width="1.4"/>
+  <line x1="842" y1="164" x2="866" y2="164" stroke="#9A3115" stroke-width="1.4" marker-end="url(#arr-acc)"/>
+  <text x="876" y="154" class="sans" font-size="11" font-weight="600" fill="#575B5F">Cancel pending</text>
+  <text x="876" y="171" class="sans" font-size="12.4" font-weight="600" fill="#111111">"Cancellation requested"</text>
+  <text x="876" y="188" class="sans" font-size="11" fill="#575B5F">Wait for server reply</text>
+  <line x1="876" y1="204" x2="1152" y2="204" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="842" y1="244" x2="866" y2="244" stroke="#9A3115" stroke-width="1.4" marker-end="url(#arr-acc)"/>
+  <text x="876" y="234" class="sans" font-size="11" font-weight="600" fill="#575B5F">Server confirmed</text>
+  <text x="876" y="251" class="sans" font-size="12.4" font-weight="600" fill="#111111">"Query cancelled by server"</text>
+  <text x="876" y="268" class="sans" font-size="11" fill="#575B5F">Matching job ID required</text>
+  <line x1="876" y1="284" x2="1152" y2="284" stroke="#E6EAEE" stroke-width="1"/>
+  <line x1="842" y1="324" x2="866" y2="324" stroke="#9A3115" stroke-width="1.4" marker-end="url(#arr-acc)"/>
+  <text x="876" y="314" class="sans" font-size="11" font-weight="600" fill="#575B5F">Socket dropped</text>
+  <text x="876" y="331" class="sans" font-size="11.8" font-weight="600" fill="#111111">"Connection lost - query outcome unknown"</text>
+  <text x="876" y="348" class="sans" font-size="11" fill="#575B5F">No retry; prior result kept</text>
+  <path d="M 766 380 L 766 442 L 102 442 L 102 382" fill="none" stroke="#575B5F" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arr-sec)"/>
+  <text x="434.0" y="446" text-anchor="middle" class="sans halo" font-size="12" fill="#575B5F">New <tspan class="mono" font-size="11" fill="#111111">Message</tspan> returns to reducer; stale job IDs and old connection generations are discarded</text>
+  <line x1="268" y1="376" x2="268" y2="494" stroke="#D8DCE0" stroke-width="1.2" marker-end="url(#arr-sec)"/>
+  <text x="268" y="514" text-anchor="middle" class="sans" font-size="12" fill="#111111"><tspan class="mono" font-size="11.5">render(&amp;Model)</tspan> draws frame</text>
+  <text x="268" y="531" text-anchor="middle" class="sans" font-size="11" fill="#575B5F">Pure function of state; colour always supplementary to words</text>
+  <text x="1152" y="514" text-anchor="end" class="sans" font-size="11.5" fill="#575B5F">CLI exit code for cancelled statement: <tspan class="mono" fill="#111111">8</tspan>  |  Query error: <tspan class="mono" fill="#111111">7</tspan>  |  Connection error: <tspan class="mono" fill="#111111">4</tspan></text>
+</svg>
+</body>
+</html>
