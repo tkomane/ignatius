@@ -10577,7 +10577,8 @@ pub struct SnapshotCheckArgs {
     /// Path to the expected baseline schema snapshot JSON file.
     #[arg(long, value_name = "PATH")]
     pub against: PathBuf,
-    /// Restrict the live capture to a single schema (defaults to baseline filter or all user schemas).
+    /// Compare a single schema, also with a baseline of the whole database (defaults to the
+    /// schema of the baseline, or all user schemas).
     /// One that does not exist is refused, unless the baseline has objects in it: those are
     /// then reported as dropped.
     #[arg(short = 's', long, value_name = "SCHEMA")]
@@ -10852,7 +10853,27 @@ fn run_snapshot_check(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<ExitCode, Diagnostic> {
-    let expected = read_expected_snapshot(&args.against)?;
+    let mut expected = read_expected_snapshot(&args.against)?;
+    if let Some(schema) = &args.schema {
+        if let Some(held) = expected
+            .schema_filter
+            .as_ref()
+            .filter(|held| *held != schema)
+        {
+            return Err(Diagnostic::new(
+                DiagnosticKind::Usage,
+                format!(
+                    "the snapshot holds only the schema {}",
+                    crate::query::identifiers::quote_identifier(held)
+                ),
+                "checking for schema drift",
+            )
+            .next_action(
+                "leave out --schema, or check against a snapshot that has the schema you name",
+            ));
+        }
+        expected = expected.of_schema(schema);
+    }
     let effective_schema = args
         .schema
         .clone()

@@ -241,6 +241,19 @@ impl SchemaSnapshot {
             || self.enums.iter().any(|item| item.schema == schema)
     }
 
+    /// The part of this snapshot that a capture of one schema would hold, with the
+    /// fingerprint of that part. A snapshot that reached its limit stays marked so,
+    /// because it does not say which schema lost an object.
+    #[must_use]
+    pub fn of_schema(mut self, schema: &str) -> Self {
+        self.tables.retain(|table| table.schema == schema);
+        self.views.retain(|view| view.schema == schema);
+        self.sequences.retain(|sequence| sequence.schema == schema);
+        self.enums.retain(|item| item.schema == schema);
+        self.schema_filter = Some(schema.to_owned());
+        self.finalize()
+    }
+
     /// Creates an empty, unfinalized snapshot for an optional schema filter.
     #[must_use]
     pub fn new(schema_filter: Option<String>) -> Self {
@@ -623,10 +636,12 @@ impl SnapshotDiffReport {
         }
     }
 
-    /// Returns `true` when any finding was emitted or fingerprints differ.
+    /// Returns `true` when any finding was emitted or fingerprints differ. A snapshot that
+    /// reached its limit has another fingerprint for that alone, so there only a finding
+    /// is drift.
     #[must_use]
     pub fn has_drift(&self) -> bool {
-        !self.fingerprints_match || !self.findings.is_empty()
+        !self.findings.is_empty() || (!self.fingerprints_match && !self.incomplete)
     }
 
     /// Returns `true` when nothing was found, but part of a schema was not compared.

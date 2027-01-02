@@ -685,3 +685,19 @@ fn copies_of_a_foreign_key_in_an_old_file_are_no_drift() {
     let report = diff_snapshots(&old, &new);
     assert!(report.fingerprints_match && report.note.is_none());
 }
+
+#[test]
+fn a_part_of_a_snapshot_is_what_a_capture_of_that_schema_holds() {
+    let mut whole = sample_baseline_snapshot();
+    whole.schema_filter = None;
+    let mut elsewhere = whole.tables[0].clone();
+    elsewhere.schema = "other".to_owned();
+    whole.tables.push(elsewhere);
+    let alone = sample_baseline_snapshot().finalize();
+
+    let part = whole.finalize().of_schema("public");
+
+    assert_eq!(part, alone);
+    assert!(!diff_snapshots(&part, &alone).has_drift());
+    assert!(!part.of_schema("nowhere").has_objects_in("public"));
+}

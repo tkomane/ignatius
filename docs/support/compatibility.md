@@ -79,8 +79,6 @@ fixed since are no longer in this list: see "Unreleased" in the [changelog](../.
   such as one whose enum key is used up. [Details](#synthetic-seed-writes)
 - `snapshot capture` can end with exit code `7` while other sessions drop tables or indexes
   without a pause. Run it again.
-- `snapshot check --schema` with a file of the whole database reports the objects of the other
-  schemas as dropped. Check against a file made with the same `--schema`.
 - `ddl` writes a primary key or unique constraint that was made with `ALTER TABLE ONLY` on a
   partitioned table, and lacks a partition, as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
@@ -2812,6 +2810,8 @@ read/write safety contract:
 - **Snapshot schemas.** `snapshot capture --schema` refuses a schema that does not exist
   with exit `2`. So does `snapshot check`, also for the schema that the baseline names,
   unless the baseline has objects in it. Those are then reported as dropped.
+  With `--schema`, `snapshot check` compares that schema alone, also against a file of the
+  whole database. A file that holds only another schema is refused with exit `2`.
 - **Snapshot limits.** A snapshot keeps at most 500 tables, views, sequences and
   enum types each, 5000 columns, 5000 constraints, 2000 indexes and 1000 policies.
   A comparison with a snapshot that reached a limit is incomplete: the report says
