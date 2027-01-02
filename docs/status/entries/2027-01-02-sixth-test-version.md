@@ -29,15 +29,15 @@
   the providers. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc6).
 - **Before the tag**: the owner approved publishing on 2 January 2027 at 07:43 SAST.
-  @@REHEARSAL_RESULT@@ The owner said yes to the signing and the tag, for this commit, on
-  @@OWNER_YES@@. @@SIGNING_REHEARSAL_RESULT@@
-- **The tag's own runs**: @@BUILD_REMARKS@@
-- **Published** on @@PUBLISHED_DAY@@ at @@PUBLISHED_TIME@@ SAST as a pre-release with @@FILE_COUNT@@
+  The rehearsal build and the hosted macOS tests both passed on this commit at the first attempt, with matching repeats. The owner's own Apple silicon Mac passed 5,104 tests. The owner said yes to the signing and the tag, for this commit, on
+  2 January 2027 at 13:40 SAST. The signing rehearsal then passed, and the tag was made at 13:43 SAST.
+- **The tag's own runs**: the build made all three archives, their repeats matched, and the installation tests passed on all three systems, all at the first attempt. Signing, the check without publishing and publishing each passed at the first attempt too.
+- **Published** on 2 January 2027 at 14:28 SAST as a pre-release with 23
   files, which GitHub locks
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6),
   [runs and checksums](../../operations/release.md#current-candidate-review)).
-- **Tried from the public page**: all @@FILE_COUNT@@ files have the digests that GitHub gives. The
-  Linux archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25. The macOS and
+- **Tried from the public page**: all 23 files have the digests that GitHub gives. The
+  Linux archive passed 31 spot checks on PostgreSQL 18.7 and 14.25. The macOS and
   Windows archives passed the hosted installation checks only. The attestation command of the
   notes was not run from outside GitHub, because this environment cannot reach the Sigstore
   root of trust.

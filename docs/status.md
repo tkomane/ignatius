@@ -10,7 +10,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 ## In short
 
 - The product is built and merged. The version in `Cargo.toml` is `0.1.0-rc.6`.
-- `0.1.0-rc.6` has been a public test version since @@PUBLISHED_DAY@@
+- `0.1.0-rc.6` has been a public test version since 2 January 2027
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6),
   [approval](architecture/decisions/0008-packaging-and-release.md#owner-approval-of-010-rc6---2027-01-02)).
   It replaces `0.1.0-rc.5` of 30 December, which loads a file into the wrong columns when its
@@ -35,7 +35,7 @@ is in the [dated entries](#where-a-new-entry-goes).
 | Connections | Passwords, certificates, TLS with `verify-full`, several hosts, profiles and cloud tokens | [Connecting](reference/connecting.md), [compatibility](support/compatibility.md#authentication) |
 | PostgreSQL 14 to 18 | Every version is tested in CI on Linux, with and without TLS | [Versions](support/compatibility.md#postgresql-server-versions) |
 | macOS, Windows and Linux | CI builds and tests all three. Automated terminal checks ran on each | [Terminals](support/compatibility.md#terminals), [platforms](support/compatibility.md#platforms) |
-| Release path | On @@PUBLISHED_DAY@@ `v0.1.0-rc.6` was built, signed, checked again and published by the three release workflows, as the four published test versions before it were. The public Linux archive passed @@SPOT_CHECKS@@ spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2027-01-02-sixth-test-version.md) |
+| Release path | On 2 January 2027 `v0.1.0-rc.6` was built, signed, checked again and published by the three release workflows, as the four published test versions before it were. The public Linux archive passed 31 spot checks on PostgreSQL 18.7 and 14.25 | [Runs and checksums](operations/release.md#current-candidate-review), [entry](status/entries/2027-01-02-sixth-test-version.md) |
 
 ## Not done
 

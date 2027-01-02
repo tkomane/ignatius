@@ -142,7 +142,7 @@ build cache, and the one job that can sign runs no code of the project, only on 
 whose digests a read-only job checked.
 `release-publish.yml` checks both again and is the only one that can publish. The
 test versions `0.1.0-rc.1`, `0.1.0-rc.2`, `0.1.0-rc.3`, `0.1.0-rc.5` and `0.1.0-rc.6` went
-through all three, the first on 25 December 2026 and the newest on @@PUBLISHED_DAY@@.
+through all three, the first on 25 December 2026 and the newest on 2 January 2027.
 `0.1.0-rc.4` was built and never published. What remains: whoever can merge a change to
 these workflows can publish, and the files of the first two can still be replaced on GitHub.
 Later ones are locked.

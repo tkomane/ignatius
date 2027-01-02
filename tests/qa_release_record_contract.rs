@@ -110,9 +110,25 @@ e8bafeb4a027dbb26347cb92fdc869a3ebba02b0976956c7bcc647a645b26f81  release-manife
 ",
     ),
     (
-        "0.1.0-rc.6", // As GitHub reported them on @@PUBLISHED_DAY@@.
+        "0.1.0-rc.6", // As GitHub reported them on 2 January 2027.
         "\
-@@PUBLISHED_SUMS@@
+ee718b81ae76bb3db805930e7cb1ba4b70f1f0c6ca449c3ebc3f6d414b9b8c67  SHA256SUMS
+893a547f703a68316a3b55ef1ab077d3901000ae1794f9118a9a764d2b3f89fe  aarch64-apple-darwin.cdx.json
+6e61f685e0d7d6dfbe7ced67678275d88f3e3c3f824cdfa4656f340a28331d38  ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz.intoto.jsonl
+c0b8b184359e47b444227fcc8b05844c9e5c4d350708e1a6473923a57e293280  ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz.sigstore.json
+724b2266733baf197fd2d487063b8646adb9ee552763960841ff4172a0d4dba7  ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip.intoto.jsonl
+c4cf882f756d7544c542e7f6cb4022cdd1267904b52c23d258ebf6d345077569  ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip.sigstore.json
+2c976121fa7418fe5c4c49e1ef84b845057be57767b9b7f8860cd5e156ef53d4  ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz.intoto.jsonl
+5d46c3219d4ccba3d0adc827e3ba946a3784f81f3aa173b1d97a1a91db814fe6  ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz.sigstore.json
+8e28fd0e7113c399117d1dc442015b6c4bce05b7fe893b6c6e6ed367fff16d05  index.json
+38e634dd8bfaa32132d615d0d83a0416cbcd25497d83134a63de200240304bfc  release-manifest.json
+49decf8cee8013b558646ef391d91f562da4f9b44cc06293149aae5ce8e2e674  release-record.json
+f4980319d16d18322cef7cdd16437a621f8285f391224f975fce37e2e90f9005  runtime/aarch64-apple-darwin.json
+36634c9fd69ea34dac8df1897a23eec032a278baeb4ebfa6f914c10551f71e7c  runtime/x86_64-pc-windows-msvc.json
+81d90997a589b6ea5917b8b96314ce9337dd344405c006ca7f5221a84e1b0b21  runtime/x86_64-unknown-linux-gnu.json
+536d032b1c11e35fa1695ef340537c3beb2658c39b8cb5c1b80f1e35c3ac336a  trust-verification-summary.json
+f143ec607181b285c42c06bc90b5bf73718cea09d865692172cc889866404891  x86_64-pc-windows-msvc.cdx.json
+f74ba3798159252445c174a3ce94cab4ef9b513d170bf917b6be6dd06b442fdf  x86_64-unknown-linux-gnu.cdx.json
 ",
     ),
 ];

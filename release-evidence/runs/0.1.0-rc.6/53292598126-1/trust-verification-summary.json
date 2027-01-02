@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "mode": "non-publishing-signing-and-attestation",
+  "source_revision": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+  "candidate_run": "53292598126",
+  "candidate_attempt": "1",
+  "signing_run_id": "53296800145",
+  "signing_run_attempt": "1",
+  "release_tag": "v0.1.0-rc.6",
+  "signer_identity": "https://github.com/tkomane/ignatius/.github/workflows/release-sign.yml@refs/tags/v0.1.0-rc.6",
+  "oidc_issuer": "https://token.actions.githubusercontent.com",
+  "slsa_signer_workflow": "tkomane/ignatius/.github/workflows/release-sign.yml",
+  "signing_ref": "refs/tags/v0.1.0-rc.6",
+  "signing_sha": "ba46ed754015922a0d07f9a6b6d5076a5211597f",
+  "predicate_type": "https://slsa.dev/provenance/v1",
+  "archives_verified": [
+    "ignatius-0.1.0-rc.6-aarch64-apple-darwin.tar.gz",
+    "ignatius-0.1.0-rc.6-x86_64-unknown-linux-gnu.tar.gz",
+    "ignatius-0.1.0-rc.6-x86_64-pc-windows-msvc.zip"
+  ]
+}
