@@ -29,9 +29,14 @@
   the providers. The others are in
   [compatibility](../../support/compatibility.md#known-faults-of-010-rc6).
 - **Before the tag**: the owner approved publishing on 2 January 2027 at 07:43 SAST.
-  The rehearsal build and the hosted macOS tests both passed on this commit at the first attempt, with matching repeats. The owner's own Apple silicon Mac passed 5,104 tests. The owner said yes to the signing and the tag, for this commit, on
-  2 January 2027 at 13:40 SAST. The signing rehearsal then passed, and the tag was made at 13:43 SAST.
-- **The tag's own runs**: the build made all three archives, their repeats matched, and the installation tests passed on all three systems, all at the first attempt. Signing, the check without publishing and publishing each passed at the first attempt too.
+  The rehearsal build and the hosted macOS tests both passed on
+  `ba46ed754015922a0d07f9a6b6d5076a5211597f` at the first attempt, and the repeat builds
+  matched. The owner's own Apple silicon Mac passed 5,104 tests. The owner said yes to the
+  signing and the tag, for this commit, on 2 January 2027 at 13:40 SAST. The signing rehearsal
+  then passed, and the tag was made at 13:43 SAST.
+- **The tag's own runs**: the build made all three archives, their repeats matched, and the
+  installation tests passed on all three systems, all at the first attempt. Signing, the check
+  without publishing and publishing each passed at the first attempt too.
 - **Published** on 2 January 2027 at 14:28 SAST as a pre-release with 23
   files, which GitHub locks
   ([release](https://github.com/tkomane/ignatius/releases/tag/v0.1.0-rc.6),

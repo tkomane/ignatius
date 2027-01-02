@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Mutex, OnceLock};
 
+use ignatius::clipboard::base64_encode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -766,6 +767,19 @@ fn the_pages_say_of_every_published_version_what_its_record_says() {
     assert!(status.contains(&words), "{words}");
     let pipeline = page("docs/operations/pipeline.md");
     assert!(pipeline.contains(&format!(" version={newest} ")));
+    assert!(pipeline.contains(&format!(" $version = '{newest}' ")));
+    let signer = format!("release-sign.yml@refs/tags/v{newest} ");
+    assert_eq!(pipeline.matches(&signer).count(), 2, "{signer}");
+    assert!(status.contains(&format!(" `v{newest}` was built, signed, checked again ")));
+    let threats = page("docs/security/threat-model.md");
+    let went = threats
+        .split("went through all three")
+        .next()
+        .expect("text");
+    let went = went.rsplit("test versions ").next().expect("text");
+    for (version, _) in PUBLISHED {
+        assert!(went.contains(&format!("`{version}`")), "{version}: {went}");
+    }
 
     // Every one of these facts is compared: a wrong one is noticed.
     for (pointer, wrong) in [
@@ -782,6 +796,48 @@ fn the_pages_say_of_every_published_version_what_its_record_says() {
         *record.pointer_mut(pointer).expect("field") = wrong;
         let found = differences(&guide, &record, &evidence[newest]);
         assert_eq!(found.len(), 1, "{pointer}: {found:?}");
+    }
+}
+
+/// The pages from outside the release work once said that nothing was public, days after
+/// a test version was. The report in one file holds copies of the pictures.
+#[test]
+fn the_research_pages_do_not_deny_a_published_version() {
+    let pages = [
+        "docs/assets/visuals/04_postgresql_support_window.html",
+        "docs/research/postgresql-terminal-landscape-2027.md",
+        "docs/research/visual-architecture.html",
+        "docs/research/visual-architecture.md",
+        "scripts/render-demolab-visuals.py",
+        "site/README.md",
+        "site/index.html",
+    ];
+    for path in pages {
+        let text = page(path).to_lowercase();
+        for denial in [
+            "no public release yet",
+            "no packaged release yet",
+            "no packaged binary yet",
+            "not yet packaged",
+            "current repo build",
+            "/users/",
+        ] {
+            assert!(!text.contains(denial), "{path}: {denial}");
+        }
+    }
+
+    let report = page("docs/research/visual-architecture.html");
+    let pictures = files_below(&repository().join("docs/assets/visuals"));
+    let pictures: Vec<&String> = pictures
+        .iter()
+        .filter(|name| name.ends_with(".png"))
+        .collect();
+    assert_eq!(pictures.len(), 4, "{pictures:?}");
+    for name in pictures {
+        let path = repository().join("docs/assets/visuals").join(name);
+        let picture = base64_encode(&std::fs::read(path).expect("a picture"));
+        let held = report.contains(&format!("data:image/png;base64,{picture}\""));
+        assert!(held, "the report holds another {name}");
     }
 }
 

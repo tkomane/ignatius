@@ -10,7 +10,7 @@ PostgreSQL 14 reached end-of-life on 2026-11-12 and PostgreSQL 19.0 launched on 
 
 ## 1. Methodology and Baseline
 
-This report refreshes the historical snapshot in [docs/product/landscape.md](../product/landscape.md) (originally 2026-08-15, with naming re-checks on 2026-12-22 and 2026-12-28). Baseline Ignatius facts come directly from the files of this repository:
+This report refreshes the historical snapshot in [docs/product/landscape.md](../product/landscape.md) (originally 2026-08-15, with naming re-checks on 2026-12-22 and 2026-12-28). Baseline Ignatius facts come directly from the files of this repository as they were at `0.1.0-rc.5`. The test version `0.1.0-rc.6` replaced that one later the same day:
 
 - Product identity and version: `Ignatius` (`ignatius`), version `0.1.0-rc.5`, Rust edition `2024`, MSRV `1.90`, Apache-2.0, `publish = false` ([Cargo.toml](../../Cargo.toml), [src/branding.rs](../../src/branding.rs)).
 - Support window and TLS capabilities: [docs/support/compatibility.md](../support/compatibility.md) and [ADR-0004](../architecture/decisions/0004-tls-and-trust.md).
