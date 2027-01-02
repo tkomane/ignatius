@@ -46,12 +46,11 @@ one JSON envelope with a `Plan` root, ordered `Plans` children, planner cost
 fields, and optional analysis metrics. Unknown server fields are ignored rather
 than guessed. The local display is bounded at 1 MiB and 500 retained nodes.
 
-## Known faults of 0.1.0-rc.5
+## Known faults of 0.1.0-rc.6
 
-The [release notes](../../release-notes/0.1.0-rc.5.md#known-limitations) list the faults that
+The [release notes](../../release-notes/0.1.0-rc.6.md#known-limitations) list the faults that
 can mislead you or stop a common task. These are the others that we know of and that you can
-meet in use. None is known to change data in your database by itself. Those that `main` has
-fixed since are no longer in this list: see "Unreleased" in the [changelog](../../CHANGELOG.md).
+meet in use. None is known to change data in your database by itself.
 
 **Connecting**
 
@@ -70,6 +69,7 @@ fixed since are no longer in this list: see "Unreleased" in the [changelog](../.
 - `a[low:high]` asks for a parameter `:high`. Write `a[low : high]`.
 - Format writes `- a` for `-a`. The meaning stays.
 - In plain mode on production, a mistyped word such as `SELEC` is called a write.
+- `COPY ... FROM STDIN` in plain mode ends the connection, and nothing is loaded. Use `import`.
 - "Strip comments" keeps a comment that stands inside a text continued over several lines.
 
 **Reports and commands**
@@ -82,6 +82,9 @@ fixed since are no longer in this list: see "Unreleased" in the [changelog](../.
 - `ddl` writes a primary key or unique constraint that was made with `ALTER TABLE ONLY` on a
   partitioned table, and lacks a partition, as an ordinary one.
 - `snapshot` reads at most 500 tables. It says `INCOMPLETE` when there are more.
+- `import` takes the line `sep=;` that Excel can put first for the header, and loads the real
+  header as a row where its columns take text. stderr says that the names were not used. Remove
+  that line.
 - A `restore-drill` that is killed leaves its scratch database behind.
 - An `export` that is killed can miss up to 64 KiB of received rows in its `.partial` file.
   `Ctrl+C` writes them.
@@ -90,8 +93,8 @@ fixed since are no longer in this list: see "Unreleased" in the [changelog](../.
 
 - After `kill -9` or a crash, the recovered text can lack what you typed in the last two
   seconds.
-- On the Pub/Sub screen, which takes the name of a channel after 0.1.0-rc.5, `*` means a
-  channel of that name for `l` and `n`, but every channel for `u`.
+- On the Pub/Sub screen, `*` means a channel of that name for `l` and `n`, but every channel
+  for `u`.
 - An import cannot be cancelled on the import screen while it runs.
 - A `WHERE` drafted from a results filter compares as the type does, so `1` also finds `1.0`.
 - The object tree keeps procedures, aggregates and window functions in the group

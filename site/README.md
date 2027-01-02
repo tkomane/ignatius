@@ -1,6 +1,6 @@
 # Ignatius showcase site
 
-Zero-build, local-first static showcase site for Ignatius (`0.1.0-rc.5`, Apache-2.0). No external fonts, trackers, analytics, CDNs, or runtime network requests.
+Zero-build, local-first static showcase site for Ignatius (`0.1.0-rc.6`, Apache-2.0). No external fonts, trackers, analytics, CDNs, or runtime network requests.
 
 ## Files
 

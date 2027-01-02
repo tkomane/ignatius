@@ -252,6 +252,15 @@ and conditions as the approval of `0.1.0-rc.1`, and no other version. The signin
 and the tag `v0.1.0-rc.5` are a separate yes of the owner, for one exact commit on `main`.
 `0.1.0` still needs its own approval.
 
+## Owner approval of 0.1.0-rc.6 - 2027-01-02
+
+On 2 January 2027 at 07:43 SAST the owner approved publishing `0.1.0-rc.6` as a public
+test version that replaces `0.1.0-rc.5`, once it has passed every test. The recorded
+reference is `approval:owner-2027-01-02-v0.1.0-rc.6`. It covers the same files, destination
+and conditions as the approval of `0.1.0-rc.1`, and no other version. The signing rehearsal
+and the tag `v0.1.0-rc.6` are a separate yes of the owner, for one exact commit on `main`.
+`0.1.0` still needs its own approval.
+
 ## Trust verification and governance specification (W11 and W13)
 
 Under W11 and W13, the trust contract establishes deterministic SBOM generation,
